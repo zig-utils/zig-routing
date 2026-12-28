@@ -1818,12 +1818,13 @@ test "what waited too long is refused only while there is too much to do" {
             io.sleepMs(10);
         }
 
-        fn ask(address: io.Address, for_ms: u64, counts: *[2]std.atomic.Value(usize)) void {
-            const until = io.Deadline.fromNowMs(for_ms);
+        /// Asks for half a second, or until one of the eight was refused.
+        fn ask(address: io.Address, until_refused: bool, counts: *[2]std.atomic.Value(usize)) void {
+            const until = io.Deadline.fromNowMs(if (until_refused) 60_000 else 500);
             const stream = io.Stream.connect(address) catch return;
             defer stream.close();
             var buf: [512]u8 = undefined;
-            while (!until.expired()) {
+            while (!until.expired() and !(until_refused and counts[1].load(.monotonic) != 0)) {
                 stream.writeAll("GET / HTTP/1.1\r\n\r\n") catch return;
                 const answer = readResponse(stream, &buf) catch return;
                 const refused = std.mem.startsWith(u8, answer, "HTTP/1.1 503");
@@ -1832,18 +1833,19 @@ test "what waited too long is refused only while there is too much to do" {
             }
         }
     };
-    var none: u8 = 0;
-    var server: Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = 1, .max_wait_ms = 25, .patience_ms = 300 }, .{ .context = &none, .handle = Slow.handle });
-    try server.start();
-    defer server.stop();
-    // Eight at a time wait 70 ms each, for a short while and for a long one.
-    for ([_]u64{ 100, 1500 }) |for_ms| {
+    // Eight at a time wait 70 ms each: within the worker's patience, and until
+    // it is over. How long that takes is up to the machine.
+    for ([_]u32{ 600_000, 300 }) |patience_ms| {
+        var none: u8 = 0;
+        var server: Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = 1, .max_wait_ms = 25, .patience_ms = patience_ms }, .{ .context = &none, .handle = Slow.handle });
+        try server.start();
+        defer server.stop();
+        const is_patient = patience_ms > 300;
         var counts: [2]std.atomic.Value(usize) = @splat(.init(0));
         var threads: [8]std.Thread = undefined;
-        for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, Slow.ask, .{ io.Address.loopback(server.port), for_ms, &counts });
+        for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, Slow.ask, .{ io.Address.loopback(server.port), !is_patient, &counts });
         for (threads) |thread| thread.join();
         try testing.expect(counts[0].load(.monotonic) != 0);
-        try testing.expectEqual(for_ms > 1000, counts[1].load(.monotonic) != 0);
-        io.sleepMs(20);
+        try testing.expectEqual(!is_patient, counts[1].load(.monotonic) != 0);
     }
 }
