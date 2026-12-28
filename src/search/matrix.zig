@@ -258,7 +258,7 @@ fn Job(comptime K: type) type {
             var options = query.settings.search;
             options.direction = direction;
             // Every start uses it, so knowing more about the ends pays off.
-            aim.reach = guide.default_reach * @min(ends.len, 64);
+            aim.reach = @as(usize, guide.default_reach) * @min(ends.len, 64);
             const potential = try aim.aim(direction, self.candidates, control);
             while (true) {
                 const start = self.next.fetchAdd(1, .monotonic);
