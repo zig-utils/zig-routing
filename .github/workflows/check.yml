@@ -1,0 +1,35 @@
+name: Profile
+on:
+  push:
+    branches: ['check/pair']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  tables:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: tables
+      - run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          zig build bench-matrix 2>&1 | grep -A6 "error:" | head -60 || true
+          id=$(gh run list -b check/profgraph -s success -L 1 --json databaseId -q '.[0].databaseId'); gh run download $id -n denmark -D dl
+          mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; ls d; nproc
+          git worktree add -q ../before 602edc860d52d2469a5834cec6652301cf49f038
+          for round in 1 2 3; do for side in before after; do
+            dir=$PWD; [ $side = after ] || dir=$PWD/../before
+            echo "SIDE $side"; (cd $dir; timeout 1200 zig build bench-matrix -- $GITHUB_WORKSPACE/d/graph 4 2>&1 | tail -40)
+          done; done
