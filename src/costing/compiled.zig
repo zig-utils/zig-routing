@@ -156,6 +156,7 @@ pub fn compileInto(comptime Model: type, options: Model.Canonical, classes: []co
     hash.update(std.mem.asBytes(&rules.floors.edge_factor));
     hash.update(std.mem.asBytes(&rules.floors.speed_ratio));
     hash.update(std.mem.asBytes(&rules.floors.turn_factor));
+    hash.update(std.mem.asBytes(&rules.node_access_mask));
     hash.update(&rules.model_metric_key);
     var key: MetricKey = undefined;
     hash.final(&key);
