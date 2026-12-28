@@ -2421,6 +2421,27 @@ test "turn restriction history crosses junction aliases without steady-state hea
     }
 }
 
+test "pedestrian streets and roads only walkers may use end up as footways" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const layout = try gurka.mapToCoordinates("A---B---C---D", 100);
+    const fixture = try gurka.Map.init(arena.allocator(), layout, &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "pedestrian" }} },
+        .{ .label = "BC", .tags = &.{
+            .{ .key = "highway", .value = "residential" }, .{ .key = "motor_vehicle", .value = "no" },
+            .{ .key = "bicycle", .value = "no" },          .{ .key = "foot", .value = "yes" },
+        } },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for ([_][2][]const u8{ .{ "A", "B" }, .{ "B", "C" }, .{ "C", "D" } }, [_]graph.constants.Use{ .footway, .footway, .road }) |ends, use| {
+        const class = try view.class((try view.edge(try directedBetween(view, &fixture, ends[0], ends[1]))).cls.class_id);
+        try testing.expectEqual(@as(u8, @backingInt(use)), @as(u8, class.category.use));
+    }
+}
+
 test "country defaults apply within borders and preserve explicitly tagged modes" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
