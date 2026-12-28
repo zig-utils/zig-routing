@@ -1,0 +1,153 @@
+//! Lazy A* potentials over the elimination tree.
+//!
+//! A sweep from the targets up the tree prices the way down to them from
+//! every ancestor. The distance of any other node is then the least of that
+//! and of its arcs up to nodes that are already known, and every head of a
+//! node is one of its ancestors.
+//!
+//! Reference: Strasser and Zeitz, A Fast and Tight Heuristic for A* in Road Networks.
+const std = @import("std");
+const cch = @import("cch.zig");
+const metric = @import("metric.zig");
+const compiled = @import("../costing/compiled.zig");
+const memory = @import("../infra/arena.zig");
+const paged = @import("../search/paged.zig");
+const NodeId = @import("../graph/format.zig").NodeId;
+
+pub const Direction = enum {
+    /// Cost from a node to the nearest target, for a forward search.
+    to_target,
+    /// Cost from the nearest source to a node, for a reverse search.
+    from_source,
+};
+
+pub const Seed = struct {
+    node: u32,
+    /// Cost between this node and the target itself, in ticks.
+    ticks: metric.Weight = 0,
+};
+
+pub const Counters = struct {
+    hits: usize = 0,
+    nodes: usize = 0,
+    arcs: usize = 0,
+};
+
+/// Distances for one set of targets. All memory comes from the request arena
+/// and is gone when it rewinds.
+pub const Potential = struct {
+    const Memo = paged.EdgeStatus(u32);
+
+    topology: *const cch.View,
+    /// Weights towards the root and away from it, seen from the targets.
+    climb: []const metric.Weight,
+    descend: []const metric.Weight,
+    pool: memory.PagePool(16 * 1024),
+    /// Both store the distance plus one, so that zero is unknown. The value
+    /// for no path is stored one tick lower, which keeps it a lower bound.
+    swept: Memo,
+    known: Memo,
+    stack: []u32,
+    counters: Counters = .{},
+
+    pub fn init(arena: *memory.Arena, topology: *const cch.View, weights: *const metric.Metric, direction: Direction, seeds: []const Seed) !Potential {
+        if (weights.topology_hash != topology.header.topology_hash or weights.up.len != topology.heads.len or
+            weights.down.len != topology.heads.len) return error.MetricMismatch;
+        const a = arena.allocator();
+        const nodes = topology.header.node_count;
+        var self: Potential = .{
+            .topology = topology,
+            .climb = if (direction == .to_target) weights.up else weights.down,
+            .descend = if (direction == .to_target) weights.down else weights.up,
+            .pool = .init(arena),
+            .swept = try .init(a, nodes),
+            .known = try .init(a, nodes),
+            .stack = try a.alloc(u32, topology.header.level_count),
+        };
+        for (seeds) |seed| {
+            if (seed.node >= nodes) return error.InvalidNode;
+            try self.improve(seed.node, seed.ticks);
+        }
+        // Each seed's ancestors form one path to the root. Seeds are few, so
+        // a node shared by several paths is simply swept again.
+        for (seeds) |seed| {
+            var next: ?u32 = seed.node;
+            while (next) |node| : (next = topology.parent(node)) {
+                const here = read(&self.swept, node) orelse continue;
+                for (topology.first_up[node]..topology.first_up[node + 1]) |arc| {
+                    self.counters.arcs += 1;
+                    const weight = self.descend[arc];
+                    if (weight != metric.no_path) try self.improve(topology.heads[arc], here +| weight);
+                }
+            }
+        }
+        return self;
+    }
+
+    fn improve(self: *Potential, node: u32, ticks: metric.Weight) !void {
+        const slot = try self.swept.at(&self.pool, node);
+        const stored = @min(ticks, metric.no_path - 1) + 1;
+        if (slot.* == 0 or stored < slot.*) slot.* = stored;
+    }
+
+    fn read(memo: *const Memo, node: u32) ?metric.Weight {
+        const stored = memo.get(node);
+        return if (stored == 0) null else stored - 1;
+    }
+
+    /// The least cost in ticks, or `no_path - 1` when there is no path.
+    pub fn get(self: *Potential, node: u32) !metric.Weight {
+        if (read(&self.known, node)) |ticks| {
+            self.counters.hits += 1;
+            return ticks;
+        }
+        // A known node has only known ancestors, so the unknown ones are the
+        // lower end of this path. Price them from the top.
+        var depth: usize = 0;
+        var next: ?u32 = node;
+        while (next) |unknown| : (next = self.topology.parent(unknown)) {
+            if (self.known.get(unknown) != 0) break;
+            self.stack[depth] = unknown;
+            depth += 1;
+        }
+        var result: metric.Weight = metric.no_path - 1;
+        while (depth > 0) {
+            depth -= 1;
+            const at = self.stack[depth];
+            const first = self.topology.first_up[at];
+            const end = self.topology.first_up[at + 1];
+            result = read(&self.swept, at) orelse metric.no_path - 1;
+            for (self.topology.heads[first..end], self.climb[first..end]) |head, weight| {
+                result = @min(result, weight +| (self.known.get(head) - 1));
+            }
+            self.counters.nodes += 1;
+            self.counters.arcs += end - first;
+            (try self.known.at(&self.pool, at)).* = result + 1;
+        }
+        return result;
+    }
+
+    /// The interface the search core expects of a potential.
+    pub fn estimator(self: *Potential) Estimator {
+        return .{ .potential = self };
+    }
+};
+
+pub const Estimator = struct {
+    potential: *Potential,
+
+    pub fn estimate(self: Estimator, node: NodeId) f32 {
+        return self.estimateAt(node, 0);
+    }
+
+    /// The metric bounds label sums only up to `exact_cost`. A path beyond
+    /// it still costs at least what is left up to there.
+    pub fn estimateAt(self: Estimator, node: NodeId, cost: f32) f32 {
+        // Without memory for the memo, zero is still a valid estimate.
+        const ticks = self.potential.get(@backingInt(node)) catch return 0;
+        const units = @as(f64, @floatFromInt(ticks)) / compiled.ticks_per_cost;
+        const bound = @min(units, @max(0, @as(f64, metric.exact_cost) - cost));
+        const rounded: f32 = @floatCast(bound);
+        return if (rounded <= bound) rounded else std.math.nextAfter(f32, rounded, 0);
+    }
+};
