@@ -7,6 +7,7 @@ const model = @import("trip.zig");
 const directions = @import("directions.zig");
 const linear_references = @import("linear_references.zig");
 const recosts = @import("recosts.zig");
+const heights = @import("../search/heights.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 
@@ -96,6 +97,7 @@ const Encoder = struct {
             const summary: model.Summary = leg.summary orelse .{};
             try w.beginObject();
             const seen = try self.maneuvers(&trip_leg, leg.maneuver);
+            if (self.options.elevation_interval > 0) try writeHeights(w, trip_leg.node, self.options, self.deadline);
             try w.beginObjectField("summary");
             if (self.options.admin_crossings) try self.admins(&trip_leg);
             if (leg.level_changes.len != 0) {
@@ -353,6 +355,22 @@ const Encoder = struct {
         try w.field("language", self.options.language);
     }
 };
+
+/// The heights along a leg. An unknown one is -500 in both units.
+pub fn writeHeights(w: *Writer, nodes: []const model.Node, options: *const request.Options, deadline: Deadline) !void {
+    const factor: f32 = if (options.units == .miles) geo.constants.feet_per_meter else 1;
+    const found = try heights.along(w.gpa, nodes, options.elevation_interval, deadline);
+    defer w.gpa.free(found);
+    w.setPrecision(1);
+    defer w.setPrecision(default_precision);
+    try w.field("elevation_interval", options.elevation_interval * factor);
+    try w.beginArrayField("elevation");
+    for (found, 0..) |height, i| {
+        if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+        try w.value(if (height == heights.unknown) height else height * factor);
+    }
+    try w.endArray();
+}
 
 fn elapsed(leg: model.TripLeg) model.Cost {
     return if (leg.node.len == 0) .{} else elapsedAt(leg.node[leg.node.len - 1]);

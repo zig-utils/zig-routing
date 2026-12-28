@@ -74,6 +74,7 @@ pub const Call = struct {
     max_alternates: u32 = 0,
     /// Those that price the routes again.
     vehicles: []const recosts.Vehicle = &.{},
+    elevation: ?@import("../elevation/root.zig").Source = null,
     /// Fill a matrix in place of finding a route.
     matrix: ?matrix_action.Query = null,
     /// Find what is within reach in place of a route.
@@ -130,6 +131,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     const call: Call = .{
         .view = view,
         .vehicles = vehicles,
+        .elevation = svc.elevation(),
         .arena = ctx.arena,
         .scratch = scratch,
         .options = options,
@@ -413,6 +415,7 @@ fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Rou
             .leg_id = @intCast(i),
             .leg_count = @intCast(path.legs.len),
             .recosts = try recosted(call, path, leg),
+            .elevation = call.elevation,
         }, control);
     }
     return .{ .legs = output };

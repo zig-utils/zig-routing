@@ -148,7 +148,7 @@ pub const Service = struct {
     limits: Limits = .{},
     actions: []const Action = &action_order,
     handlers: [14]?ActionFn = @splat(null),
-    /// Opaque per-service state handlers can reach (elevation tiles, graph, ...).
+    /// The source of heights, an `elevation.Source`.
     state: ?*anyopaque = null,
     graph: ?*const @import("../graph/reader.zig").View = null,
     /// Metrics that guide searches, for graphs with a hierarchy.
@@ -163,6 +163,12 @@ pub const Service = struct {
     trace: TraceSettings = .{},
     /// Threads that one matrix request may use.
     matrix_threads: usize = 1,
+
+    /// The heights that `state` leads to, if the server has any.
+    pub fn elevation(self: *const Service) ?@import("../elevation/root.zig").Source {
+        const source: *const @import("../elevation/root.zig").Source = @ptrCast(@alignCast(self.state orelse return null));
+        return source.*;
+    }
 
     pub fn register(self: *Service, action: Action, f: ActionFn) void {
         self.handlers[@backingInt(action)] = f;
