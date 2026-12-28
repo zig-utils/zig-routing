@@ -136,9 +136,13 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
                         if (threads == 1 and one == &spread[0] and @abs(old[0] - new[0]) > 1.0 / 60.0) {
                             const spot_at = result.grid.tiles.center(@intCast(cell));
                             std.debug.print("GRID {d:.5},{d:.5} search {d:.3} cells {d:.3} from {d:.5},{d:.5}\n", .{ spot_at.lat, spot_at.lng, old[0], new[0], at.lat, at.lng });
+                            var shown_near: usize = 0;
                             for (events.items) |event| {
                                 const near = view.coordinates.?[@backingInt(event.node)].toOsmPoint();
-                                if (near.distance(spot_at) < 700) std.debug.print("  NEAR edge {d} {d} m opposite {d} cost {d:.2} secs {d:.2} previous {d:.2} {any} use {d} dead {any} not_thru {any} access {any}\n", .{ event.label.edge, view.edges[event.label.edge].geom.len_m, @backingInt(view.oppEdge(event.label.edgeId()) catch unreachable), event.label.cost, event.label.secs, if (event.previous) |before| before.secs else -1, view.edges[event.label.edge].cls.class_id, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).category.use, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).flags.dead_end, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).flags.not_thru, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).access });
+                                if (near.distance(spot_at) > 250 or shown_near == 10) continue;
+                                if (@abs(event.label.secs / 60 - @min(old[0], new[0])) > 1.5) continue;
+                                shown_near += 1;
+                                std.debug.print("  NEAR edge {d} {d} m opposite {d} cost {d:.2} secs {d:.2} previous {d:.2} {any} use {d} dead {any} not_thru {any} access {any}\n", .{ event.label.edge, view.edges[event.label.edge].geom.len_m, @backingInt(view.oppEdge(event.label.edgeId()) catch unreachable), event.label.cost, event.label.secs, if (event.previous) |before| before.secs else -1, view.edges[event.label.edge].cls.class_id, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).category.use, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).flags.dead_end, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).flags.not_thru, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).access });
                             }
                         }
                     }
