@@ -76,7 +76,7 @@ pub fn meet(call: street_route.Call, kernel: anytype, travel: tripleg.Travel, en
         for (options.locations[0..i]) |other| furthest = @max(furthest, apart(location, other));
     }
     // Nobody can meet sooner than halfway between the two furthest places.
-    const edge = try centroid.find(engine, call.arena, kernel, origins, settings.search.excluded, furthest / 2 * kernel.metreLowerBound(), control);
+    const edge = try centroid.find(engine, call.arena, kernel, origins, settings.search.excluded, furthest / 2 * kernel.metreLowerBound(), aim.unaimed(), control);
 
     const middle = try midpoint(a, call.view, edge, control);
     const ends = try a.alloc(candidates.PathEdge, 2);
