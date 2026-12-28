@@ -1,4 +1,5 @@
 const std = @import("std");
+const cch = @import("cch.zig");
 const partition = @import("partition.zig");
 const flow = @import("inertial_flow.zig");
 const reader = @import("../graph/reader.zig");
@@ -85,6 +86,27 @@ fn validate(order: partition.Order, view: *const reader.View, options: partition
     try std.testing.expectEqual(@as(u32, 0), order.cells[0].begin);
     try std.testing.expectEqual(view.nodes.len, order.cells[0].end);
     try std.testing.expectEqual(order.cells.len, try validateCell(order, view, ranks, 0, options));
+
+    // The ranges cover every rank once, and the cells are made of whole ones.
+    var next: u32 = 0;
+    for (order.ranges) |range| {
+        try std.testing.expectEqual(next, range.begin);
+        try std.testing.expect(range.begin < range.end);
+        next = range.end;
+    }
+    try std.testing.expectEqual(view.nodes.len, next);
+    for (order.cells) |cell| {
+        for ([_]u32{ cell.begin, cell.separator_begin }) |begin| {
+            if (begin == view.nodes.len) continue;
+            const at = std.sort.lowerBound(partition.Range, order.ranges, begin, compareBegin);
+            try std.testing.expect(at < order.ranges.len);
+            try std.testing.expectEqual(begin, order.ranges[at].begin);
+        }
+    }
+}
+
+fn compareBegin(begin: u32, range: partition.Range) std.math.Order {
+    return std.math.order(begin, range.begin);
 }
 
 fn validateCell(order: partition.Order, view: *const reader.View, ranks: []const u32, index: u32, options: partition.Options) !u32 {
@@ -159,6 +181,72 @@ test "grid dissection removes crossings, respects balance and is identical with 
     try std.testing.expect(single.cells[root.right].directed_edges > options.leaf_edges);
     try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(single.nodes), std.mem.sliceAsBytes(parallel.nodes));
     try std.testing.expectEqualSlices(u8, std.mem.sliceAsBytes(single.cells), std.mem.sliceAsBytes(parallel.cells));
+}
+
+/// Arcs of the hierarchy that contracts the nodes in this order.
+fn hierarchyArcs(order: partition.Order, view: *const reader.View) !u32 {
+    const n = order.nodes.len;
+    const ranks = try a.alloc(u32, n);
+    defer a.free(ranks);
+    for (order.nodes, 0..) |node, rank| ranks[@backingInt(node)] = @intCast(rank);
+    const Edge = struct { head: u32 };
+    const edges = try a.alloc(Edge, view.edges.len);
+    defer a.free(edges);
+    const first = try a.alloc(u32, n + 1);
+    defer a.free(first);
+    var next: u32 = 0;
+    for (order.nodes, first[0..n]) |node, *begin| {
+        begin.* = next;
+        for (try view.outEdges(node)) |edge| {
+            edges[next] = .{ .head = ranks[edge.head] };
+            next += 1;
+        }
+    }
+    first[n] = next;
+    var topology = try cch.build(a, first, edges, 0, .none);
+    defer topology.deinit();
+    return topology.view.header.arc_count;
+}
+
+test "leaves are dissected for the hierarchy without changing the cells" {
+    const width = 40;
+    var points: [width * width]format.Coordinate = undefined;
+    var links: std.ArrayList(Link) = .empty;
+    defer links.deinit(a);
+    for (&points, 0..) |*point, id| {
+        const x = id % width;
+        const y = id / width;
+        point.* = .{ .lng = @intCast(10_000 * x), .lat = @intCast(10_000 * y) };
+        if (x > 0) try links.append(a, .{ @intCast(id - 1), @intCast(id) });
+        if (y > 0) try links.append(a, .{ @intCast(id - width), @intCast(id) });
+    }
+    const fixture = try Fixture.init(&points, links.items);
+    defer fixture.deinit();
+    for ([_]u32{ 2_000, 65_536 }) |leaf_edges| {
+        const coarse_options: partition.Options = .{ .leaf_edges = leaf_edges, .fine_edges = 65_536 };
+        const coarse = try partition.build(a, &fixture.view, coarse_options);
+        defer coarse.deinit(a);
+        var options = coarse_options;
+        options.fine_edges = 32;
+        const fine = try partition.build(a, &fixture.view, options);
+        defer fine.deinit(a);
+        options.threads = 8;
+        const parallel = try partition.build(a, &fixture.view, options);
+        defer parallel.deinit(a);
+        try validate(coarse, &fixture.view, options);
+        try validate(fine, &fixture.view, options);
+        try expectSameRanges(coarse, fine);
+        try std.testing.expectEqualSlices(format.NodeId, fine.nodes, parallel.nodes);
+        try std.testing.expectEqualSlices(partition.Range, fine.ranges, parallel.ranges);
+        for (fine.ranges) |range| {
+            // A piece is small, and so is what separates two of them.
+            try std.testing.expect(range.end - range.begin <= width + 1);
+        }
+        const before = try hierarchyArcs(coarse, &fixture.view);
+        const after = try hierarchyArcs(fine, &fixture.view);
+        if (leaf_edges == 65_536) try std.testing.expect(after * 2 < before) else try std.testing.expect(after < before);
+    }
+    try std.testing.expectError(error.InvalidPartitionOptions, partition.build(a, &fixture.view, .{ .fine_edges = 0 }));
 }
 
 test "islands, isolated nodes, coincident intersections, parallel roads and loops" {
@@ -307,7 +395,7 @@ test "leaf ordering lays a shuffled road out at consecutive ranks" {
     for (&links, 1..) |*link, i| link.* = .{ ids[i - 1], ids[i] };
     const fixture = try Fixture.init(&points, &links);
     defer fixture.deinit();
-    const options: partition.Options = .{ .leaf_edges = 1_000, .max_link_gap = std.math.maxInt(u32) };
+    const options: partition.Options = .{ .leaf_edges = 1_000, .fine_edges = 1_000, .max_link_gap = std.math.maxInt(u32) };
     const order = try partition.build(a, &fixture.view, options);
     defer order.deinit(a);
     try std.testing.expectEqual(@as(usize, 1), order.cells.len);
