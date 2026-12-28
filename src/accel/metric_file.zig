@@ -127,7 +127,8 @@ pub const Stored = struct {
     }
 };
 
-pub const Filename = [43:0]u8;
+const name_len = 43;
+pub const Filename = [name_len:0]u8;
 
 pub fn filename(key: Key) Filename {
     var name: Filename = undefined;
@@ -136,6 +137,86 @@ pub fn filename(key: Key) Filename {
     name[39..43].* = ".bin".*;
     name[name.len] = 0;
     return name;
+}
+
+/// The key in the name of a metric file, or null for any other file.
+pub fn keyOfName(name: []const u8) ?Key {
+    var key: Key = undefined;
+    if (name.len != name_len or !std.mem.startsWith(u8, name, "metric-")) return null;
+    _ = std.fmt.hexToBytes(&key, name[7..39]) catch return null;
+    // Uppercase digits are no name that `filename` writes.
+    return if (std.mem.eql(u8, name, &filename(key))) key else null;
+}
+
+pub const State = enum {
+    usable,
+    /// Written for another topology, such as an earlier build of the bundle.
+    other_graph,
+    /// Written by a release that prices roads in another way.
+    other_costing,
+    damaged,
+};
+
+pub const Entry = struct {
+    key: Key,
+    bytes: u64,
+    state: State,
+
+    fn before(_: void, a: Entry, b: Entry) bool {
+        return std.mem.order(u8, &a.key, &b.key) == .lt;
+    }
+};
+
+/// Whether a server on this topology would use a file. Its weights are only
+/// read when `payload` is set.
+pub fn inspect(directory: io.Directory, key: Key, topology_hash: u64, payload: bool, deadline: io.Deadline) !Entry {
+    const file = try directory.readFile(&filename(key));
+    defer file.close();
+    var entry: Entry = .{ .key = key, .bytes = 0, .state = .damaged };
+    const mapping = io.Mapping.mapFd(file, .read_only) catch return entry;
+    defer mapping.unmap();
+    entry.bytes = mapping.bytes.len;
+    const view = parse(mapping.bytes) catch |err| {
+        if (err == error.MetricCostingMismatch) entry.state = .other_costing;
+        return entry;
+    };
+    if (!std.mem.eql(u8, &view.key, &key)) return entry;
+    const header: *const Header = @ptrCast(mapping.bytes.ptr);
+    if (payload and try hash(mapping.bytes[@sizeOf(Header)..], deadline) != header.payload_hash) return entry;
+    entry.state = if (view.topology_hash == topology_hash) .usable else .other_graph;
+    return entry;
+}
+
+/// The metric files of a directory, ordered by key.
+pub fn list(a: std.mem.Allocator, path: []const u8, topology_hash: u64, payload: bool, deadline: io.Deadline) ![]Entry {
+    const root = if (path.len > 1) std.mem.trimEnd(u8, path, "/") else path;
+    const directory = try io.Directory.open(root);
+    defer directory.close();
+    var keys: std.ArrayList(Key) = .empty;
+    defer keys.deinit(a);
+    const Finder = struct {
+        a: std.mem.Allocator,
+        keys: *std.ArrayList(Key),
+        root: []const u8,
+
+        fn visit(self: @This(), file: []const u8) !void {
+            const name = file[self.root.len + 1 ..];
+            if (keyOfName(name)) |key| try self.keys.append(self.a, key);
+        }
+    };
+    try io.walkFilesUntil(root, deadline, Finder{ .a = a, .keys = &keys, .root = root }, Finder.visit);
+    var entries: std.ArrayList(Entry) = .empty;
+    errdefer entries.deinit(a);
+    for (keys.items) |key| {
+        // A running server may drop a file at any time.
+        const entry = inspect(directory, key, topology_hash, payload, deadline) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return err,
+        };
+        try entries.append(a, entry);
+    }
+    std.mem.sort(Entry, entries.items, {}, Entry.before);
+    return entries.toOwnedSlice(a);
 }
 
 pub fn parse(bytes: []align(io.page_size) const u8) !View {
