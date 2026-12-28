@@ -147,6 +147,8 @@ pub const Options = struct {
     recostings: []const Recosting = &.{},
     filters: attributes.Filter = .{},
     elevation_interval: f32 = 0,
+    turn_lanes: bool = false,
+    admin_crossings: bool = false,
     ignore_closures: ?bool = null,
     filter_closures: bool = true,
     verbose: bool = false,
@@ -709,6 +711,8 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
         o.directions_type = dt;
     };
     o.roundabout_exits = json.get(bool, root, "/roundabout_exits", true);
+    o.turn_lanes = json.get(bool, root, "/turn_lanes", false);
+    o.admin_crossings = json.get(bool, root, "/admin_crossings", false);
 
     // Costing, including the deprecated aliases.
     const requested_costing = json.get([]const u8, root, "/costing", "none");
