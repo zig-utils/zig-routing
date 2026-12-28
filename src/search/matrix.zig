@@ -209,8 +209,8 @@ fn Job(comptime K: type) type {
             if (query.settings.date_time_type != .no_time) {
                 const arrival = route.waypoints[1];
                 if (arrival.date_time) |text| out.date_time = try keep.dupe(u8, text);
-                if (arrival.time_zone_offset) |text| out.time_zone_offset = try keep.dupe(u8, text);
-                if (arrival.time_zone_name) |text| out.time_zone_name = try keep.dupe(u8, text);
+                if (arrival.time_zone_offset.len != 0) out.time_zone_offset = try keep.dupe(u8, arrival.time_zone_offset);
+                if (arrival.time_zone_name.len != 0) out.time_zone_name = try keep.dupe(u8, arrival.time_zone_name);
             }
             if (query.shapes) {
                 const trip = try legs.build(a, self.view, kernel, route, &correlations, control);
