@@ -1,0 +1,125 @@
+const std = @import("std");
+const cch = @import("cch.zig");
+const metric = @import("metric.zig");
+const file = @import("metric_file.zig");
+const potential = @import("potential.zig");
+const fixtures = @import("metric_test.zig");
+const memory = @import("../infra/arena.zig");
+const io = @import("../infra/io.zig");
+const costing = @import("../costing/root.zig");
+const kernels = @import("../match/kernel.zig");
+const json = @import("../api/json.zig");
+const EdgeClass = @import("../graph/class_table.zig").EdgeClass;
+const testing = std.testing;
+
+fn checkWeight(weight: metric.Weight) !void {
+    const back = file.unpack(file.pack(weight));
+    if (weight == metric.no_path) return testing.expectEqual(weight, back);
+    try testing.expect(back <= weight);
+    if (weight < 4096) try testing.expectEqual(weight, back);
+    if (weight <= file.greatest) try testing.expect(@as(u64, weight - back) * 10_000 <= @as(u64, weight) * 3);
+}
+
+test "compact weights round down by less than 0.03% and keep their order" {
+    for (0..1 << 16) |i| {
+        const small: file.Small = @intCast(i);
+        try testing.expectEqual(small, file.pack(file.unpack(small)));
+        if (i != 0) try testing.expect(file.unpack(small - 1) < file.unpack(small));
+    }
+    for (0..32) |bit| for ([_]i64{ -1, 0, 1 }) |step| {
+        try checkWeight(std.math.cast(u32, (@as(i64, 1) << @intCast(bit)) + step) orelse continue);
+    };
+    var random = std.Random.DefaultPrng.init(94);
+    for (0..100_000) |_| try checkWeight(random.random().int(u32) >> random.random().int(u5));
+    try testing.expectEqual(file.greatest, file.unpack(file.pack(metric.no_path - 1)));
+}
+
+test "a stored metric gives the same potentials and refuses another graph or damage" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    var random = std.Random.DefaultPrng.init(4);
+    const fixture = try fixtures.Fixture.init(a, random.random(), 24, 60);
+    var topology = try cch.build(testing.allocator, fixture.first_edge, fixture.edges, 0, .none);
+    defer topology.deinit();
+    var weights = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, fixtures.Bounds{ .ticks = fixture.ticks }, 1, .{});
+    defer weights.deinit(testing.allocator);
+    const key: [16]u8 = @splat(7);
+    var built = try file.Stored.compress(testing.allocator, &weights, key, .none);
+    defer built.deinit();
+
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const scratch = try parent.temporaryChild();
+    defer parent.deleteDir(&scratch.name) catch {};
+    defer scratch.dir.close();
+    const name = file.filename(key);
+    defer scratch.dir.deleteFile(&name) catch {};
+    try built.save(scratch.dir);
+    try built.save(scratch.dir);
+    const hash = topology.view.header.topology_hash;
+    {
+        var mapped = try file.Stored.open(scratch.dir, key, hash, .none);
+        defer mapped.deinit();
+        try testing.expectEqualSlices(u8, built.bytes, mapped.bytes);
+        var arena = memory.Arena.init(testing.allocator, .{});
+        defer arena.deinit();
+        var one = try potential.Potential.init(&arena, &topology.view, built.view, .to_target, &.{.{ .node = 3 }});
+        var two = try potential.Potential.init(&arena, &topology.view, mapped.view, .to_target, &.{.{ .node = 3 }});
+        for (0..24) |node| try testing.expectEqual(try one.get(@intCast(node)), try two.get(@intCast(node)));
+    }
+    try testing.expectError(error.MetricMismatch, file.Stored.open(scratch.dir, key, hash +% 1, .none));
+    try testing.expectError(error.FileNotFound, file.Stored.open(scratch.dir, @splat(8), hash, .none));
+
+    // Every damaged header field and any damaged weight is refused.
+    const damaged = try a.alignedAlloc(u8, .fromByteUnits(io.page_size), built.bytes.len);
+    for ([_]usize{ 0, 8, 12, 16, 32, 40, 48, 52, @sizeOf(file.Header), built.bytes.len - 1 }) |at| {
+        @memcpy(damaged, built.bytes);
+        damaged[at] ^= 1;
+        const target = try scratch.dir.temporaryFile();
+        defer target.file.close();
+        try target.file.writeAll(damaged);
+        try scratch.dir.replaceFile(&target.name, &name);
+        if (file.Stored.open(scratch.dir, key, hash, .none)) |stored| {
+            var opened = stored;
+            opened.deinit();
+            return error.DamageAccepted;
+        } else |_| {}
+    }
+    try testing.expectError(error.InvalidMetricHeader, file.parse(damaged[0..32]));
+}
+
+fn autoKey(a: std.mem.Allocator, text: []const u8, settings: @import("guide.zig").Settings) !file.Key {
+    const auto = costing.auto;
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, try json.parse(a, text), &warnings, .none));
+    const classes = [_]EdgeClass{.{ .access = .{ .forward = 0xfff, .reverse = 0xfff } }};
+    const tables = try costing.compiled.compileInto(auto.Model, profile, &classes, try a.alloc(f32, 1), .none);
+    return file.keyOf(kernels.Motor(auto){ .profile = &profile, .tables = &tables, .arena = a, .control = .{} }, settings);
+}
+
+test "metric keys follow the prices and nothing else" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const plain = try autoKey(a, "{}", .{});
+    // The default spelled out, and a limit that only forbids roads.
+    for ([_][]const u8{ "{\"use_highways\":0.5}", "{\"height\":3.5}", "{\"width\":2.2,\"length\":9}" }) |same| {
+        try testing.expectEqual(plain, try autoKey(a, same, .{}));
+    }
+    for ([_][]const u8{
+        "{\"use_highways\":0.4}",
+        "{\"use_tolls\":0.1}",
+        "{\"top_speed\":90}",
+        "{\"maneuver_penalty\":9}",
+        "{\"gate_cost\":45}",
+        "{\"shortest\":true}",
+        "{\"service_penalty\":3}",
+        "{\"speed_types\":[\"freeflow\"]}",
+    }) |other| {
+        errdefer std.debug.print("{s}\n", .{other});
+        try testing.expect(!std.mem.eql(u8, &plain, &try autoKey(a, other, .{})));
+    }
+    try testing.expect(!std.mem.eql(u8, &plain, &try autoKey(a, "{}", .{ .speeds = .traffic })));
+    try testing.expect(!std.mem.eql(u8, &plain, &try autoKey(a, "{}", .{ .fold_turns = false })));
+}

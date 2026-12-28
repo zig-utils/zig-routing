@@ -6843,8 +6843,10 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
         kernel = .{ .profile = &profile, .tables = &tables };
     const bounds: accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel, .settings = .{ .fold_turns = fold_turns } };
     const topology = &view.contraction.?;
-    var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 4, .none);
+    var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 4, .{});
     defer weights.deinit(testing.allocator);
+    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), .none);
+    defer small.deinit();
 
     var arena = Arena.init(testing.allocator, .{});
     defer arena.deinit();
@@ -6852,9 +6854,13 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     defer scratch.deinit();
     var engine = try search.Search(Kernel, routing.search.queue.Heap).init(testing.allocator, view);
     defer engine.deinit();
-    var guide: accel.guide.Guide(Kernel) = .init(&scratch, topology, &weights, bounds);
+    var guide: accel.guide.Guide(Kernel) = .init(&scratch, .{ .topology = topology, .view = small.view }, bounds);
+    var straight_scratch = Arena.init(testing.allocator, .{});
+    defer straight_scratch.deinit();
+    var straight: accel.guide.Guide(Kernel) = .init(&straight_scratch, null, bounds);
     var plain: usize = 0;
     var guided: usize = 0;
+    var straightened: usize = 0;
     var found: usize = 0;
     for (0..120) |_| {
         defer arena.reset();
@@ -6880,6 +6886,11 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
             };
             const path = try actual;
             try testing.expectEqual(expected.cost, path.cost);
+            // Without a metric the straight line leads to the same route.
+            const line = try straight.aim(direction, if (direction == .forward) to.all else from.all, .{});
+            const other = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, line, .{});
+            try testing.expectEqual(expected.cost, other.cost);
+            straightened += other.settled;
             plain += expected.settled;
             guided += path.settled;
             found += 1;
@@ -6888,6 +6899,7 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     errdefer std.debug.print("{t}: {d} routes settled {d} labels, {d} unguided\n", .{ mode, found, guided, plain });
     try testing.expect(found > 40);
     try testing.expect(guided * 2 < plain);
+    try testing.expect(guided < straightened and straightened <= plain + found);
 }
 
 test "a guided search costs the same as an unguided one and settles fewer labels" {
@@ -6911,4 +6923,101 @@ test "a guided search costs the same as an unguided one and settles fewer labels
     try checkGuided(costing.auto, kernels.Motor(costing.auto), a, view, rng, try costing.auto.parse(a, .auto, steady, &warnings, .none), .auto, true);
     try checkGuided(costing.truck, kernels.Motor(costing.truck), a, view, rng, try costing.truck.parse(a, .null, &warnings, .none), .truck, true);
     try checkGuided(costing.motorcycle, kernels.Motor(costing.motorcycle), a, view, rng, try costing.motorcycle.parse(a, .motor_scooter, .null, &warnings, .none), .motor_scooter, true);
+}
+
+test "a metric cache builds a repeated option set once and keeps metrics in use" {
+    const accel = routing.accel;
+    const auto = routing.costing.auto;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(97);
+    var built = try Built.assembleWithOptions(try townDataset(a, random.random(), 9, 8), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const topology = &view.contraction.?;
+
+    const Setup = struct {
+        profile: auto.Profile,
+        tables: routing.costing.compiled.Compiled,
+        key: accel.metric_file.Key,
+
+        fn kernel(self: *const @This(), alloc: std.mem.Allocator) Kernel {
+            return .{ .profile = &self.profile, .tables = &self.tables, .arena = alloc, .control = .{} };
+        }
+    };
+    var setups: [4]Setup = undefined;
+    for (&setups, 0..) |*setup, i| {
+        var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
+        const text = try std.fmt.allocPrint(a, "{{\"maneuver_penalty\":{d}}}", .{i + 1});
+        setup.profile = try auto.Model.canonicalize(try auto.parse(a, .auto, try routing.api.json.parse(a, text), &warnings, .none));
+        setup.tables = try routing.costing.compiled.compileInto(auto.Model, setup.profile, view.classes.?, try a.alloc(f32, view.classes.?.len), .none);
+        setup.key = accel.metric_file.keyOf(setup.kernel(a), .{});
+    }
+    const size = @sizeOf(accel.metric_file.Header) + topology.heads.len * 4;
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const scratch = try parent.temporaryChild();
+    defer parent.deleteDir(&scratch.name) catch {};
+    defer scratch.dir.close();
+    defer for (setups) |setup| scratch.dir.deleteFile(&accel.metric_file.filename(setup.key)) catch {};
+    {
+        // Room for two of these metrics.
+        var cache: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{ .max_bytes = size * 2, .threads = 2 }, .directory = try io.Directory.open(&scratch.name) };
+        try cache.start();
+        defer cache.deinit();
+        const first = &setups[0];
+        try testing.expect(cache.acquire(first.key) == null);
+        try cache.want(view, first.kernel(a), .{}, first.key, false);
+        cache.settle();
+        // Seen once, so nothing was built for it.
+        try testing.expectEqual(0, cache.counters.built.load(.monotonic));
+        const Client = struct {
+            fn run(shared: *accel.cache.Cache, graph_view: *const graph.reader.View, setup: *const Setup) void {
+                for (0..50) |_| {
+                    const lease = shared.acquire(setup.key) orelse {
+                        shared.want(graph_view, setup.kernel(testing.allocator), .{}, setup.key, false) catch unreachable;
+                        continue;
+                    };
+                    std.debug.assert(std.mem.eql(u8, &lease.weights().key, &setup.key));
+                    lease.release();
+                }
+            }
+        };
+        var threads: [8]std.Thread = undefined;
+        for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, Client.run, .{ &cache, view, first });
+        for (threads) |thread| thread.join();
+        cache.settle();
+        try testing.expectEqual(1, cache.counters.built.load(.monotonic));
+
+        // A metric in use survives while others come and go.
+        const lease = cache.acquire(first.key).?;
+        const sum = checksum(lease.weights());
+        for (setups[1..]) |*setup| {
+            try cache.want(view, setup.kernel(a), .{}, setup.key, true);
+            cache.settle();
+            try testing.expect(cache.bytes <= size * 2);
+        }
+        try testing.expectEqual(2, cache.counters.evicted.load(.monotonic));
+        try testing.expectEqual(sum, checksum(lease.weights()));
+        lease.release();
+        try testing.expect(cache.acquire(setups[1].key) == null);
+    }
+    // After a restart the files are read and nothing is built.
+    var again: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{}, .directory = try io.Directory.open(&scratch.name) };
+    try again.start();
+    defer again.deinit();
+    for (&setups) |*setup| try again.want(view, setup.kernel(a), .{}, setup.key, true);
+    again.settle();
+    try testing.expectEqual(0, again.counters.built.load(.monotonic));
+    try testing.expectEqual(setups.len, again.counters.opened.load(.monotonic));
+    for (setups) |setup| again.acquire(setup.key).?.release();
+}
+
+fn checksum(weights: routing.accel.metric_file.View) u64 {
+    var hash = std.hash.XxHash3.init(0);
+    hash.update(std.mem.sliceAsBytes(weights.up));
+    hash.update(std.mem.sliceAsBytes(weights.down));
+    return hash.final();
 }

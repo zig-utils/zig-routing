@@ -2,14 +2,17 @@
 
 const std = @import("std");
 
+pub const cache = @import("cache.zig");
 pub const cch = @import("cch.zig");
 pub const guide = @import("guide.zig");
 pub const metric = @import("metric.zig");
+pub const metric_file = @import("metric_file.zig");
 pub const partition = @import("partition.zig");
 pub const potential = @import("potential.zig");
 
 test {
     _ = @import("cch_test.zig");
+    _ = @import("metric_file_test.zig");
     _ = @import("metric_test.zig");
     _ = @import("partition_test.zig");
     _ = @import("potential_test.zig");

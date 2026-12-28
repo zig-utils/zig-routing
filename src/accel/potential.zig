@@ -9,6 +9,7 @@
 const std = @import("std");
 const cch = @import("cch.zig");
 const metric = @import("metric.zig");
+const metric_file = @import("metric_file.zig");
 const compiled = @import("../costing/compiled.zig");
 const memory = @import("../infra/arena.zig");
 const paged = @import("../search/paged.zig");
@@ -41,8 +42,8 @@ pub const Potential = struct {
 
     topology: *const cch.View,
     /// Weights towards the root and away from it, seen from the targets.
-    climb: []const metric.Weight,
-    descend: []const metric.Weight,
+    climb: []const metric_file.Small,
+    descend: []const metric_file.Small,
     pool: memory.PagePool(16 * 1024),
     /// Both store the distance plus one, so that zero is unknown. The value
     /// for no path is stored one tick lower, which keeps it a lower bound.
@@ -51,7 +52,7 @@ pub const Potential = struct {
     stack: []u32,
     counters: Counters = .{},
 
-    pub fn init(arena: *memory.Arena, topology: *const cch.View, weights: *const metric.Metric, direction: Direction, seeds: []const Seed) !Potential {
+    pub fn init(arena: *memory.Arena, topology: *const cch.View, weights: metric_file.View, direction: Direction, seeds: []const Seed) !Potential {
         if (weights.topology_hash != topology.header.topology_hash or weights.up.len != topology.heads.len or
             weights.down.len != topology.heads.len) return error.MetricMismatch;
         const a = arena.allocator();
@@ -77,7 +78,7 @@ pub const Potential = struct {
                 const here = read(&self.swept, node) orelse continue;
                 for (topology.first_up[node]..topology.first_up[node + 1]) |arc| {
                     self.counters.arcs += 1;
-                    const weight = self.descend[arc];
+                    const weight = metric_file.unpack(self.descend[arc]);
                     if (weight != metric.no_path) try self.improve(topology.heads[arc], here +| weight);
                 }
             }
@@ -119,7 +120,7 @@ pub const Potential = struct {
             const end = self.topology.first_up[at + 1];
             result = read(&self.swept, at) orelse metric.no_path - 1;
             for (self.topology.heads[first..end], self.climb[first..end]) |head, weight| {
-                result = @min(result, weight +| (self.known.get(head) - 1));
+                result = @min(result, metric_file.unpack(weight) +| (self.known.get(head) - 1));
             }
             self.counters.nodes += 1;
             self.counters.arcs += end - first;

@@ -1,6 +1,7 @@
 const std = @import("std");
 const cch = @import("cch.zig");
 const metric = @import("metric.zig");
+const metric_file = @import("metric_file.zig");
 const potential = @import("potential.zig");
 const fixtures = @import("metric_test.zig");
 const compiled = @import("../costing/compiled.zig");
@@ -21,15 +22,17 @@ test "lazy potentials equal the shortest distance to the nearest target" {
         const fixture = try fixtures.Fixture.init(a, rng, n, rng.uintLessThan(usize, n * 3) + 1);
         var topology = try cch.build(testing.allocator, fixture.first_edge, fixture.edges, 0, .none);
         defer topology.deinit();
-        var weights = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, fixtures.Bounds{ .ticks = fixture.ticks }, 2, .none);
+        var weights = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, fixtures.Bounds{ .ticks = fixture.ticks }, 2, .{});
         defer weights.deinit(testing.allocator);
+        var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), .none);
+        defer small.deinit();
         const distance = try fixture.distances(a);
 
         const seeds = try a.alloc(potential.Seed, rng.intRangeAtMost(usize, 1, 3));
         for (seeds) |*seed| seed.* = .{ .node = rng.uintLessThan(u32, @intCast(n)), .ticks = rng.uintLessThan(u32, 3000) };
         for ([_]potential.Direction{ .to_target, .from_source }) |direction| {
             arena.reset();
-            var guide = try potential.Potential.init(&arena, &topology.view, &weights, direction, seeds);
+            var guide = try potential.Potential.init(&arena, &topology.view, small.view, direction, seeds);
             for (0..n * 2) |_| {
                 const node = rng.uintLessThan(u32, @intCast(n));
                 var expected: u64 = metric.no_path - 1;
@@ -55,12 +58,14 @@ test "lazy potentials equal the shortest distance to the nearest target" {
     const edges = [_]struct { head: u32 }{ .{ .head = 1 }, .{ .head = 0 } };
     var topology = try cch.build(testing.allocator, &.{ 0, 1, 2 }, &edges, 0, .none);
     defer topology.deinit();
-    var weights = try metric.customise(testing.allocator, &topology.view, &.{ 0, 1, 2 }, &edges, fixtures.Bounds{ .ticks = &.{ 1000 + metric.slack_ticks, compiled.forbidden_tick } }, 1, .none);
+    var weights = try metric.customise(testing.allocator, &topology.view, &.{ 0, 1, 2 }, &edges, fixtures.Bounds{ .ticks = &.{ 1000 + metric.slack_ticks, compiled.forbidden_tick } }, 1, .{});
     defer weights.deinit(testing.allocator);
+    var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), .none);
+    defer small.deinit();
     counting.resetCounts();
     for (0..4) |_| {
         arena.reset();
-        var guide = try potential.Potential.init(&arena, &topology.view, &weights, .to_target, &.{.{ .node = 1 }});
+        var guide = try potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{.{ .node = 1 }});
         const estimator = guide.estimator();
         try testing.expectEqual(1, estimator.estimate(@fromBackingInt(@as(u32, 0))));
         try testing.expectEqual(0, estimator.estimate(@fromBackingInt(@as(u32, 1))));
@@ -75,11 +80,13 @@ test "a potential refuses the metric of another topology" {
     const edges = [_]struct { head: u32 }{ .{ .head = 1 }, .{ .head = 0 } };
     var topology = try cch.build(testing.allocator, &.{ 0, 1, 2 }, &edges, 0, .none);
     defer topology.deinit();
-    var weights = try metric.customise(testing.allocator, &topology.view, &.{ 0, 1, 2 }, &edges, fixtures.Bounds{ .ticks = &.{ 10, 10 } }, 1, .none);
+    var weights = try metric.customise(testing.allocator, &topology.view, &.{ 0, 1, 2 }, &edges, fixtures.Bounds{ .ticks = &.{ 10, 10 } }, 1, .{});
     defer weights.deinit(testing.allocator);
+    var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), .none);
+    defer small.deinit();
     var arena = memory.Arena.init(testing.allocator, .{});
     defer arena.deinit();
-    try testing.expectError(error.InvalidNode, potential.Potential.init(&arena, &topology.view, &weights, .to_target, &.{.{ .node = 2 }}));
-    weights.topology_hash +%= 1;
-    try testing.expectError(error.MetricMismatch, potential.Potential.init(&arena, &topology.view, &weights, .to_target, &.{}));
+    try testing.expectError(error.InvalidNode, potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{.{ .node = 2 }}));
+    small.view.topology_hash +%= 1;
+    try testing.expectError(error.MetricMismatch, potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{}));
 }

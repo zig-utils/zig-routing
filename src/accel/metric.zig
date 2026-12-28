@@ -7,9 +7,9 @@
 //!
 //! Reference: Dibbelt, Strasser and Wagner, Customizable Contraction Hierarchies.
 const std = @import("std");
-const io = @import("../infra/io.zig");
 const cch = @import("cch.zig");
 const compiled = @import("../costing/compiled.zig");
+const Control = @import("../search/search.zig").Control;
 
 /// Ticks. The largest value also stands for no path, and is a lower bound of
 /// every cost that does not fit.
@@ -45,10 +45,10 @@ pub const Metric = struct {
 
 /// `bounds.lowerBound(edge index)` returns the least cost of a directed edge
 /// in ticks, or `compiled.forbidden_tick`. It is called from every thread.
-pub fn customise(gpa: std.mem.Allocator, topology: *const cch.View, first_edge: []const u32, edges: anytype, bounds: anytype, threads: usize, deadline: io.Deadline) !Metric {
+pub fn customise(gpa: std.mem.Allocator, topology: *const cch.View, first_edge: []const u32, edges: anytype, bounds: anytype, threads: usize, control: Control) !Metric {
     const nodes: usize = topology.header.node_count;
     if (first_edge.len != nodes + 1 or edges.len != topology.header.edge_count) return error.ContractionMismatch;
-    if (deadline.expired()) return error.DeadlineExceeded;
+    try control.check();
     const up = try gpa.alloc(Weight, topology.header.arc_count);
     errdefer gpa.free(up);
     const down = try gpa.alloc(Weight, topology.header.arc_count);
@@ -69,7 +69,7 @@ pub fn customise(gpa: std.mem.Allocator, topology: *const cch.View, first_edge: 
         .up = up,
         .down = down,
         .positions = positions,
-        .deadline = deadline,
+        .control = control,
     };
     var spawned: [max_threads - 1]std.Thread = undefined;
     var started: usize = 0;
@@ -80,7 +80,7 @@ pub fn customise(gpa: std.mem.Allocator, topology: *const cch.View, first_edge: 
     job.team.open(@intCast(started + 1));
     job.work(0);
     for (spawned[0..started]) |thread| thread.join();
-    if (job.expired.load(.acquire)) return error.DeadlineExceeded;
+    if (job.stopped.load(.acquire)) return error.Cancelled;
     return .{ .up = up, .down = down, .topology_hash = topology.header.topology_hash };
 }
 
@@ -136,9 +136,9 @@ fn Job(comptime Edges: type, comptime Bounds: type) type {
         /// One slot per tree level for each thread. The heads of a node are
         /// ancestors of each other, so their heights are distinct.
         positions: []u32,
-        deadline: io.Deadline,
+        control: Control,
         team: Team = .{},
-        expired: std.atomic.Value(bool) = .init(false),
+        stopped: std.atomic.Value(bool) = .init(false),
 
         fn run(self: *Self, index: usize) void {
             self.work(index);
@@ -172,8 +172,8 @@ fn Job(comptime Edges: type, comptime Bounds: type) type {
         }
 
         fn alive(self: *Self) bool {
-            if (self.deadline.expired()) self.expired.store(true, .release);
-            return !self.expired.load(.acquire);
+            self.control.check() catch self.stopped.store(true, .release);
+            return !self.stopped.load(.acquire);
         }
 
         fn take(self: *Self, len: usize, share: usize) ?[2]usize {
