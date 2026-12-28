@@ -1,0 +1,19 @@
+name: Dirs
+on:
+  push:
+    branches: ['check/dirs']
+jobs:
+  dirs:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+      - run: |
+          set +e
+          f=$(ls probe/dirs.zig */probe/dirs.zig .github/*/dirs.zig 2>/dev/null | head -1); [ -n "$f" ] || f=$(git ls-files | grep dirs.zig | head -1)
+          mkdir sample; for i in 1 2 3 4; do echo x > sample/metric-$i.zrmt; done
+          for m in Debug ReleaseFast; do echo "RESULT mode $m"; zig run -lc -O $m "$f" 2>&1 || zig run -lc -O$m "$f" 2>&1; done
+          std=$(dirname "$(which zig)")/lib/std; grep -n 'opendir\|readdir' $std/c.zig | sed 's/^/RESULT /'
+          true
