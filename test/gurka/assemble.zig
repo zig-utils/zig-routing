@@ -2421,6 +2421,27 @@ test "turn restriction history crosses junction aliases without steady-state hea
     }
 }
 
+test "pedestrian streets and roads only walkers may use end up as footways" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const layout = try gurka.mapToCoordinates("A---B---C---D", 100);
+    const fixture = try gurka.Map.init(arena.allocator(), layout, &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "pedestrian" }} },
+        .{ .label = "BC", .tags = &.{
+            .{ .key = "highway", .value = "residential" }, .{ .key = "motor_vehicle", .value = "no" },
+            .{ .key = "bicycle", .value = "no" },          .{ .key = "foot", .value = "yes" },
+        } },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for ([_][2][]const u8{ .{ "A", "B" }, .{ "B", "C" }, .{ "C", "D" } }, [_]graph.constants.Use{ .footway, .footway, .road }) |ends, use| {
+        const class = try view.class((try view.edge(try directedBetween(view, &fixture, ends[0], ends[1]))).cls.class_id);
+        try testing.expectEqual(@as(u8, @backingInt(use)), @as(u8, class.category.use));
+    }
+}
+
 test "country defaults apply within borders and preserve explicitly tagged modes" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -6827,6 +6848,17 @@ fn townDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usiz
     return .{ .nodes = nodes.items, .ways = ways.items, .relations = &.{} };
 }
 
+/// Let only traffic with a destination there into some of the streets.
+fn withDestinationStreets(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    var out = town;
+    const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
+    for (ways) |*way| if (rng.uintLessThan(u8, 9) == 0) {
+        way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "access", .value = "destination" }} });
+    };
+    out.ways = ways;
+    return out;
+}
+
 /// Route between random places with and without the hierarchy. The searches
 /// also check every step they take in a debug build.
 fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool) !void {
@@ -6862,7 +6894,6 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     var guided: usize = 0;
     var straightened: usize = 0;
     var found: usize = 0;
-    var sides: [2][5]f64 = @splat(@splat(0));
     for (0..120) |_| {
         defer arena.reset();
         var places: [2][2]routing.snap.candidates.PathEdge = undefined;
@@ -6892,27 +6923,16 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
             const other = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, line, .{});
             try testing.expectEqual(expected.cost, other.cost);
             straightened += other.settled;
-            {
-                const side = &sides[@intFromBool(direction == .reverse)];
-                const last = if (direction == .forward) path.segments[0].edge else try view.oppEdge(path.segments[path.segments.len - 1].edge);
-                const near: graph.format.NodeId = @fromBackingInt((try view.edge(last)).head);
-                side[0] += 1;
-                side[1] += @floatFromInt(expected.settled);
-                side[2] += @floatFromInt(path.settled);
-                side[3] += aimed.estimate(near);
-                side[4] += path.cost;
-            }
             plain += expected.settled;
             guided += path.settled;
             found += 1;
         }
     }
-    for (sides, 0..) |side, i| std.debug.print("STAT {t} fold {} {s}: {d} routes, plain {d:.0}, guided {d:.0}, bound {d:.1} of cost {d:.1}\n", .{ mode, fold_turns, if (i == 0) "forward" else "reverse", side[0], side[1] / side[0], side[2] / side[0], side[3] / side[0], side[4] / side[0] });
-    std.debug.print("STAT straight {d}\n", .{straightened / found});
-    if (found > 0) return;
     errdefer std.debug.print("{t}: {d} routes settled {d} labels, {d} unguided\n", .{ mode, found, guided, plain });
     try testing.expect(found > 40);
-    try testing.expect(guided * 2 < plain);
+    // Without the turns the bound misses most of what a drive through this
+    // town costs, so there it only has to help.
+    try testing.expect(if (fold_turns) guided * 2 < plain else guided < plain);
     try testing.expect(guided < straightened and straightened <= plain + found);
 }
 
@@ -6924,7 +6944,7 @@ test "a guided search costs the same as an unguided one and settles fewer labels
     const a = storage.allocator();
     var random = std.Random.DefaultPrng.init(96);
     const rng = random.random();
-    var built = try Built.assembleWithOptions(try townDataset(a, rng, 18, 16), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    var built = try Built.assembleWithOptions(try withBollards(a, rng, try withDestinationStreets(a, rng, try townDataset(a, rng, 18, 16))), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
     defer built.deinit();
     const view = &built.bundle.view;
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
@@ -6937,6 +6957,90 @@ test "a guided search costs the same as an unguided one and settles fewer labels
     try checkGuided(costing.auto, kernels.Motor(costing.auto), a, view, rng, try costing.auto.parse(a, .auto, steady, &warnings, .none), .auto, true);
     try checkGuided(costing.truck, kernels.Motor(costing.truck), a, view, rng, try costing.truck.parse(a, .null, &warnings, .none), .truck, true);
     try checkGuided(costing.motorcycle, kernels.Motor(costing.motorcycle), a, view, rng, try costing.motorcycle.parse(a, .motor_scooter, .null, &warnings, .none), .motor_scooter, true);
+}
+
+test "the bound charges for the only ways into a destination street" {
+    const costing = routing.costing;
+    const auto = costing.auto;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(98);
+    var built = try Built.assembleWithOptions(try withDestinationStreets(a, random.random(), try townDataset(a, random.random(), 12, 10)), .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, .null, &warnings, .none));
+    const classes = view.classes.?;
+    const tables = try costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+    const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+    const bounds: routing.accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+    const penalty = 600 * costing.compiled.ticks_per_cost;
+    var entrances: usize = 0;
+    for (view.edges, 0..) |*edge, i| {
+        const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+        if (!tables.allowed(.{ .hot = edge }) or !(try view.class(edge.cls.class_id)).flags.destination_only) continue;
+        const start: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
+        const range = try view.outEdgeRange(start);
+        var ways_in: usize = 0;
+        const charged = for (range.first..range.end) |back| {
+            const incoming = try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back)))));
+            if (!tables.allowed(.{ .hot = incoming })) continue;
+            const flags = (try view.class(incoming.cls.class_id)).flags;
+            if (back == i and !flags.dead_end and range.count() > 1) continue;
+            if (flags.destination_only) break false;
+            ways_in += 1;
+        } else ways_in > 0;
+        if (!charged) continue;
+        entrances += 1;
+        try testing.expect(bounds.lowerBound(@intCast(i)) > penalty);
+    }
+    try testing.expect(entrances > 10);
+}
+
+/// Close some of the crossings to cars.
+fn withBollards(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    var out = town;
+    const nodes = try a.dupe(gurka.OsmNode, town.nodes);
+    for (nodes) |*node| if (rng.uintLessThan(u8, 7) == 0) {
+        node.tags = &.{.{ .key = "barrier", .value = "bollard" }};
+    };
+    out.nodes = nodes;
+    return out;
+}
+
+test "the bound knows where a car cannot pass" {
+    const costing = routing.costing;
+    const auto = costing.auto;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(99);
+    var built = try Built.assembleWithOptions(try withBollards(a, random.random(), try townDataset(a, random.random(), 12, 10)), .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var keys: [2]costing.compiled.MetricKey = undefined;
+    for ([_][]const u8{ "{}", "{\"ignore_access\":true}" }, &keys, 0..) |text, *key, ignored| {
+        var warnings: std.ArrayList(costing.base.Warning) = .empty;
+        const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, try routing.api.json.parse(a, text), &warnings, .none));
+        const classes = view.classes.?;
+        const tables = try costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+        const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+        const bounds: routing.accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+        key.* = tables.metric_key;
+        var closed: usize = 0;
+        for (view.edges, 0..) |*edge, i| {
+            if (!tables.allowed(.{ .hot = edge })) continue;
+            const start = try view.node(@fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head));
+            const passable = kernel.allowedNode(start) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
+            closed += @intFromBool(!passable);
+            try testing.expectEqual(!passable, bounds.lowerBound(@intCast(i)) == costing.compiled.forbidden_tick);
+        }
+        try testing.expect((closed > 10) == (ignored == 0));
+    }
+    try testing.expect(!std.mem.eql(u8, &keys[0], &keys[1]));
 }
 
 test "a metric cache builds a repeated option set once and keeps metrics in use" {
@@ -7363,6 +7467,18 @@ test "every matrix cell is the route between its pair" {
         const slim = try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{s},\"verbose\":false}}", .{head}), 200);
         try testing.expectEqualStrings("costmatrix", full.get("algorithm").?.string);
         try testing.expectEqualStrings("kilometers", full.get("units").?.string);
+        for ([_][]const u8{ "polyline5", "geojson" }) |style| {
+            const other = try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{s},\"shape_format\":\"{s}\"}}", .{ head, style }), 200);
+            for (full.get("sources_to_targets").?.array.items, other.get("sources_to_targets").?.array.items) |lines, others| for (lines.array.items, others.array.items) |line, same| {
+                const expected = try routing.geo.polyline.decodeAlloc(a, .polyline, 6, (line.object.get("shape") orelse continue).string);
+                const written = same.object.get("shape").?;
+                if (written == .string) {
+                    for (expected, try routing.geo.polyline.decodeAlloc(a, .polyline, 5, written.string)) |x, y| try testing.expect(@abs(x.lng - y.lng) < 1.1e-5 and @abs(x.lat - y.lat) < 1.1e-5);
+                } else for (expected, written.object.get("coordinates").?.array.items) |x, y| {
+                    try testing.expect(@abs(x.lng - number(y.array.items[0])) < 1.1e-6 and @abs(x.lat - number(y.array.items[1])) < 1.1e-6);
+                }
+            };
+        }
         try testing.expectEqualStrings("m", slim.get("id").?.string);
         try testing.expectEqual(sources.len, full.get("sources").?.array.items.len);
         try testing.expectEqual(targets.len, full.get("targets").?.array.items.len);
@@ -7395,6 +7511,53 @@ test "every matrix cell is the route between its pair" {
         };
     };
     try testing.expect(found > 200);
+}
+
+test "a matrix answers for the pairs that streets connect" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const map =
+        \\A----B
+        \\
+        \\
+        \\C----D
+        \\
+        \\
+        \\E----F
+    ;
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(map, 100), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "EF", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "oneway", .value = "yes" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    try testing.expect(built.bundle.view.components != null);
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view, .matrix_threads = 2 };
+    svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    svc.register(.route, routing.api.street_route.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    var places: std.ArrayList(u8) = .empty;
+    for ("ABCDEF", 0..) |name, i| {
+        const spot = fixture.findNode(&.{name}).?.location;
+        try places.print(a, "{s}{{\"lat\":{d},\"lon\":{d},\"minimum_reachability\":0}}", .{ if (i == 0) "" else ",", spot.lat, spot.lng });
+    }
+    const rows = (try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":[{s}],\"targets\":[{s}]}}", .{ places.items, places.items }), 200)).get("sources_to_targets").?.array.items;
+    for (rows, 0..) |row, i| for (row.array.items, 0..) |cell, j| {
+        // F to E would have to go against the one-way street.
+        const reachable = i / 2 == j / 2 and !(i == 5 and j == 4);
+        try testing.expectEqual(reachable, cell.object.get("time").? != .null);
+        try testing.expectEqual(reachable, cell.object.get("distance").? != .null);
+    };
+    // No pair at all is an answer too, but a route has none to give.
+    const ends = try placesJson(a, &.{ fixture.findNode("A").?.location, fixture.findNode("C").?.location });
+    const none = (try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":{s},\"targets\":{s}}}", .{
+        try placesJson(a, &.{fixture.findNode("A").?.location}), try placesJson(a, &.{fixture.findNode("C").?.location}),
+    }), 200)).get("sources_to_targets").?.array.items;
+    try testing.expect(none[0].array.items[0].object.get("time").? == .null);
+    try testing.expectEqual(170, (try endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{ends}), 400)).get("error_code").?.integer);
 }
 
 test "a matrix keeps to its limits and to the time of each source" {
@@ -7465,10 +7628,21 @@ fn covers(geometry: std.json.ObjectMap, point: routing.geo.PointLL) bool {
     return false;
 }
 
+/// Outlines run between the centres of cells, so a place on a lone road can
+/// lie up to one cell outside.
+fn coversCell(geometry: std.json.ObjectMap, point: routing.geo.PointLL, cell: f64) bool {
+    for ([_]f64{ 0, -cell, cell }) |lat| for ([_]f64{ 0, -cell, cell }) |lng| {
+        if (covers(geometry, .init(point.lng + lng, point.lat + lat))) return true;
+    };
+    return false;
+}
+
 fn coversRings(rings: []const std.json.Value, point: routing.geo.PointLL) bool {
     var inside = false;
     for (rings) |ring| {
         const points = ring.array.items;
+        const last = points[points.len - 1].array.items;
+        for (points[0].array.items, last) |first, end| std.debug.assert(number(first) == number(end));
         for (points[0 .. points.len - 1], points[1..]) |from, to| {
             const x1 = number(from.array.items[0]);
             const y1 = number(from.array.items[1]);
@@ -7536,10 +7710,12 @@ test "isochrones hold the places that a route reaches in time" {
                 }
                 const minutes = number(cell.get("time").?) / 60;
                 const km = number(cell.get("distance").?);
-                // A cell is some 100 m wide, so places near a line are left out.
+                // Places near a line are left out.
                 for (features, [_]f64{ km / 1.5, minutes / 5, minutes / 2 }) |feature, share| {
                     if (share > 0.7 and share < 1.4) continue;
-                    try testing.expectEqual(share < 1, covers(feature.object.get("geometry").?.object, point));
+                    errdefer std.debug.print("{s} from {d},{d} (reverse {}): {c} is at {d} of the contour\n", .{ mode, start.lat, start.lng, reverse, names[i], share });
+                    const outline = feature.object.get("geometry").?.object;
+                    try testing.expect(if (share < 1) coversCell(outline, point, 0.001) else !covers(outline, point));
                 }
             }
         }
@@ -7708,4 +7884,46 @@ test "a gap in a trace starts another route" {
     try testing.expectEqual(1, root.get("alternates").?.array.items.len);
     const second = root.get("alternates").?.array.items[0].object.get("trip").?.object;
     try testing.expectApproxEqAbs(0.23, number(second.get("summary").?.object.get("length").?), 0.04);
+}
+
+test "a trace with recorded times takes as long as it did" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: []const gurka.Tag = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "High Street" } };
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C----D", 40), &.{
+        .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road }, .{ .label = "CD", .tags = road },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.trace_route, routing.api.trace_route_action.handle);
+    svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    var points: [4]routing.geo.PointLL = undefined;
+    for ([_][]const u8{ "A", "B", "C", "D" }, &points) |label, *point| point.* = fixture.findNode(label).?.location;
+    const shape = try placesJson(a, &points);
+    var stamped: std.ArrayList(u8) = .empty;
+    for (points, [_]u32{ 1_700_000_000, 1_700_000_100, 1_700_000_150, 1_700_000_225 }) |point, time|
+        try stamped.print(a, "{s}{{\"lat\":{d},\"lon\":{d},\"time\":{d}}}", .{ if (stamped.items.len == 0) "" else ",", point.lat, point.lng, time });
+
+    for ([_][]const u8{ "edge_walk", "map_snap" }) |mode| for ([_][]const u8{
+        try std.fmt.allocPrint(a, "[{s}]", .{stamped.items}),
+        try std.fmt.allocPrint(a, "{s},\"begin_time\":1700000000,\"durations\":[100,50,75]", .{shape}),
+    }) |trace| {
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"{s}\",\"use_timestamps\":true,\"shape\":{s}}}", .{ mode, trace });
+        const trip = (try endpoint.post(a, "/trace_route", body, 200)).get("trip").?.object;
+        try testing.expectApproxEqAbs(225, number(trip.get("summary").?.object.get("time").?), 0.001);
+        const edges = (try endpoint.post(a, "/trace_attributes", body, 200)).get("edges").?.array.items;
+        try testing.expectEqual(3, edges.len);
+        for (edges, [_]f64{ 100, 150, 225 }) |edge, until|
+            try testing.expectApproxEqAbs(until, number(edge.object.get("end_node").?.object.get("elapsed_time").?), 0.001);
+    };
+    // Otherwise the times only help to match, and the roads tell how long
+    // it takes.
+    const plain = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":[{s}]}}", .{stamped.items});
+    try testing.expect(number((try endpoint.post(a, "/trace_route", plain, 200)).get("trip").?.object.get("summary").?.object.get("time").?) < 100);
+    const uneven = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"use_timestamps\":true,\"durations\":[100,50],\"shape\":{s}}}", .{shape});
+    try testing.expectEqual(136, (try endpoint.post(a, "/trace_route", uneven, 400)).get("error_code").?.integer);
 }

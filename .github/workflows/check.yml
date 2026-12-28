@@ -16,3 +16,4 @@ jobs:
           cache-key: check
       - run: zig build
       - run: zig build test --summary all
+      - run: zig build bench-dataset-pin

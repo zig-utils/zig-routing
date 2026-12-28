@@ -17,6 +17,7 @@ const matrix = @import("../search/matrix.zig");
 const service = @import("service.zig");
 const request = @import("request.zig");
 const errors = @import("errors.zig");
+const shape = @import("shape.zig");
 const street_route = @import("street_route.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
@@ -97,18 +98,20 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
     const options = call.options;
     const defaults: candidates.Defaults = .{};
     const all = try std.mem.concat(a, request.Location, &.{ options.sources, options.targets });
-    const correlated = switch (try snap.location.route(call.view, a, all, defaults, kernel, call.control.deadline)) {
+    const correlated = switch (try snap.location.each(call.view, a, all, defaults, kernel, call.control.deadline)) {
         .ok => |found| found,
         .failure => |failure| return .{ .failure = failure },
     };
     query.correlated.* = correlated;
     try street_route.noteIgnoredFilters(a, options, correlated);
+    const from = correlated[0..options.sources.len];
+    const to = correlated[options.sources.len..];
     return .{
         .matrix = try matrix.fill(call.arena.backing, call.arena.options, call.view, kernel, .{
             .sources = options.sources,
             .targets = options.targets,
-            .from = correlated[0..options.sources.len],
-            .to = correlated[options.sources.len..],
+            .from = from,
+            .to = to,
             .settings = .{
                 .search = .{
                     .costing = options.costing,
@@ -121,6 +124,7 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             },
             .guidance = settings,
             .metric = metric,
+            .apart = try snap.location.apart(call.view, a, from, to, call.control.deadline),
             .threads = query.threads,
             .shapes = options.shape_format != .no_shape,
         }, call.control),
@@ -256,7 +260,7 @@ fn json(a: Allocator, out: *std.ArrayList(u8), options: *const request.Options, 
                     }
                     if (shapes) {
                         try w.key("shape");
-                        try writeShape(a, w, cell.shape, options.shape_format, control);
+                        try shape.write(a, w, cell.shape, options.shape_format, control.deadline);
                         w.setPrecision(default_precision);
                     }
                 } else {
@@ -288,7 +292,7 @@ fn json(a: Allocator, out: *std.ArrayList(u8), options: *const request.Options, 
                         try w.uint(@intFromFloat(cell.secs));
                     } else if (comptime std.mem.eql(u8, part, "distances")) {
                         try w.float(@as(f64, @floatFromInt(cell.metres)) * scale);
-                    } else try writeShape(a, w, cell.shape, options.shape_format, control);
+                    } else try shape.write(a, w, cell.shape, options.shape_format, control.deadline);
                 }
                 try w.endArray();
             }
@@ -330,32 +334,4 @@ fn locations(w: *Writer, comptime name: []const u8, asked: []const request.Locat
         try w.endObject();
     }
     try w.endArray();
-}
-
-fn writeShape(a: Allocator, w: *Writer, shape: []const u8, format: request.ShapeFormat, control: search.Control) !void {
-    if (format == .polyline6 or format == .no_shape) return w.value(shape);
-    var points: std.ArrayList(geo.PointLL) = .empty;
-    defer points.deinit(a);
-    var decoder = geo.polyline.Decoder(.polyline).initPrecision(shape, 6);
-    while (try decoder.next()) |point| {
-        if (points.items.len % 1024 == 0) try control.check();
-        try points.append(a, .init(point.lng, point.lat));
-    }
-    if (format == .polyline5) {
-        const text = try a.alloc(u8, geo.polyline.maxEncodedLen(.polyline, points.items.len));
-        defer a.free(text);
-        return w.value(text[0..try geo.polyline.encodeWithDeadline(.polyline, 5, points.items, text, control.deadline)]);
-    }
-    w.setPrecision(coordinate_precision);
-    try w.beginObject();
-    try w.field("type", "LineString");
-    try w.beginArrayField("coordinates");
-    for (points.items) |point| {
-        try w.beginArray();
-        try w.float(point.lng);
-        try w.float(point.lat);
-        try w.endArray();
-    }
-    try w.endArray();
-    try w.endObject();
 }
