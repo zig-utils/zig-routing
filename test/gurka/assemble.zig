@@ -6829,7 +6829,33 @@ fn townDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usiz
 
 /// Route between random places with and without the hierarchy. The searches
 /// also check every step they take in a debug build.
+/// Labels that the same routes settled, by what led the search.
+const Settled = struct {
+    routes: usize = 0,
+    plain: usize = 0,
+    guided: usize = 0,
+    straight: usize = 0,
+
+    fn add(self: *Settled, other: Settled) void {
+        self.routes += other.routes;
+        self.plain += other.plain;
+        self.guided += other.guided;
+        self.straight += other.straight;
+    }
+};
+
 fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool) !void {
+    const settled = try compareGuided(model, Kernel, a, view, rng, options, mode, fold_turns, 120);
+    errdefer std.debug.print("{t}: {any}\n", .{ mode, settled });
+    try testing.expect(settled.routes > 40);
+    // Without the turns the bound misses most of what a drive through this
+    // town costs, so there it only has to help.
+    try testing.expect(if (fold_turns) settled.guided * 2 < settled.plain else settled.guided < settled.plain);
+    try testing.expect(settled.guided < settled.straight and settled.straight <= settled.plain + settled.routes);
+}
+
+/// Every route has to cost the same whatever leads the search.
+fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool, pairs: usize) !Settled {
     const accel = routing.accel;
     const endpoints = routing.search.endpoints;
     const Arena = routing.infra.arena.Arena;
@@ -6858,11 +6884,8 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     var straight_scratch = Arena.init(testing.allocator, .{});
     defer straight_scratch.deinit();
     var straight: accel.guide.Guide(Kernel) = .init(&straight_scratch, null, bounds);
-    var plain: usize = 0;
-    var guided: usize = 0;
-    var straightened: usize = 0;
-    var found: usize = 0;
-    for (0..120) |_| {
+    var settled: Settled = .{};
+    for (0..pairs) |_| {
         defer arena.reset();
         var places: [2][2]routing.snap.candidates.PathEdge = undefined;
         for (&places) |*place| for (place, 0..) |*edge, i| {
@@ -6890,18 +6913,10 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
             const line = try straight.aim(direction, if (direction == .forward) to.all else from.all, .{});
             const other = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, line, .{});
             try testing.expectEqual(expected.cost, other.cost);
-            straightened += other.settled;
-            plain += expected.settled;
-            guided += path.settled;
-            found += 1;
+            settled.add(.{ .routes = 1, .plain = expected.settled, .guided = path.settled, .straight = other.settled });
         }
     }
-    errdefer std.debug.print("{t}: {d} routes settled {d} labels, {d} unguided\n", .{ mode, found, guided, plain });
-    try testing.expect(found > 40);
-    // Without the turns the bound misses most of what a drive through this
-    // town costs, so there it only has to help.
-    try testing.expect(if (fold_turns) guided * 2 < plain else guided < plain);
-    try testing.expect(guided < straightened and straightened <= plain + found);
+    return settled;
 }
 
 test "a guided search costs the same as an unguided one and settles fewer labels" {
@@ -8064,6 +8079,51 @@ test "no option set that a client can send prices a road below its bound" {
     try checkBounds(costing.truck, kernels.Motor(costing.truck), view, rng, {});
     try checkBounds(costing.bicycle, kernels.Active(costing.bicycle), view, rng, {});
     try checkBounds(costing.pedestrian, kernels.Active(costing.pedestrian), view, rng, {});
+}
+
+/// Routes with random option sets, half of them with the turns in the bound.
+fn checkGuidedSets(comptime model: type, comptime Kernel: type, view: *const graph.reader.View, rng: std.Random, mode: anytype, costing: routing.api.request.Costing) !Settled {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var settled: Settled = .{};
+    for (0..guided_sets) |i| {
+        defer _ = arena.reset(.retain_capacity);
+        const a = arena.allocator();
+        const set: OptionSet(model) = .random(rng);
+        settled.add(compareGuided(model, Kernel, a, view, rng, try set.parse(a, mode), costing, i % 2 == 0, 6) catch |err| switch (err) {
+            error.InvalidClassFactor => continue,
+            else => {
+                std.debug.print("{t} with {s}\n", .{ costing, try set.json(a) });
+                return err;
+            },
+        });
+    }
+    return settled;
+}
+
+const guided_sets: usize = if (@import("builtin").mode == .debug) 40 else 400;
+
+test "routes cost the same guided and unguided with any option set" {
+    const costing = routing.costing;
+    const kernels = routing.match.kernel;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    var random = std.Random.DefaultPrng.init(101);
+    const rng = random.random();
+    var built = try Built.assembleWithOptions(try oddTownDataset(storage.allocator(), rng, 12, 10), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for ([_]Settled{
+        try checkGuidedSets(costing.auto, kernels.Motor(costing.auto), view, rng, costing.auto.Mode.auto, .auto),
+        try checkGuidedSets(costing.motorcycle, kernels.Motor(costing.motorcycle), view, rng, costing.motorcycle.Mode.motor_scooter, .motor_scooter),
+        try checkGuidedSets(costing.truck, kernels.Motor(costing.truck), view, rng, {}, .truck),
+        try checkGuidedSets(costing.bicycle, kernels.Active(costing.bicycle), view, rng, {}, .bicycle),
+        try checkGuidedSets(costing.pedestrian, kernels.Active(costing.pedestrian), view, rng, {}, .pedestrian),
+    }) |settled| {
+        errdefer std.debug.print("{any}\n", .{settled});
+        try testing.expect(settled.routes > guided_sets);
+        try testing.expect(settled.guided < settled.plain);
+    }
 }
 
 test "a bound that is too high is found and shrunk to the option at fault" {
