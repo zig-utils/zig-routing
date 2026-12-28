@@ -1,0 +1,41 @@
+name: Cause old and new
+on:
+  push:
+    branches: ['check/cause3']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  cause:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: tables
+      - run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          for v in old new; do
+            rev=origin/feat/cells; [ $v = old ] && rev=bd9e084
+            git worktree add -q w-$v $rev
+            (cd w-$v
+             sed -i 's/^    \.{ \.side = [0-9]*, .*$//' test/bench_matrix.zig
+             sed -i 's/^const shapes = .*$/const shapes = [_]Shape{\n    .{ .side = 200, .km = 100, .rounds = 2, .compare = false },\n    .{ .side = 1000, .km = 1000, .rounds = 1, .compare = false },/' test/bench_matrix.zig
+             sed -i '/addExecutable(.{ .name = "bench-matrix"/,/addRunArtifact(bench_matrix)/s/const run_bench_matrix/b.installArtifact(bench_matrix);\n    const run_bench_matrix/' build.zig
+             zig build install -Doptimize=ReleaseFast 2>&1 | grep -A8 "error:" | head -60 || true
+             cp zig-out/bin/bench-matrix ../bench-$v)
+          done
+          gh run download 52310024849 -n germany -D dl; mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; free -m; nproc
+          vmstat 5 > vm.txt &
+          for v in new old new; do echo "== $v"; timeout 2400 ./bench-$v d/graph 4 2>&1 || true; free -m; done
+          echo "== memory over time"; awk 'NR<3 || NR%6==0' vm.txt | tail -80
