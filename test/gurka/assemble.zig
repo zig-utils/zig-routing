@@ -8035,6 +8035,79 @@ test "a matrix keeps to its limits and to the time of each source" {
     try testing.expect(within.get("warnings") == null);
 }
 
+test "the status tells what the graph has data for" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C", 100), &.{
+        .{ .label = "ABC", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+    }, &.{}, &.{});
+    var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false, .dataset_id = 1001 });
+    defer built.deinit();
+    var plain = built.bundle.view;
+    plain.admin_index = null;
+    plain.tz_rules = null;
+    var svc: routing.api.service.Service = .{ .graph = &plain, .tileset_last_modified = 1_700_000_000 };
+    svc.register(.status, routing.api.status_action.handle);
+    svc.register(.route, routing.api.street_route.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+
+    // Only the three facts, unless the server allows more.
+    const verbose = "{\"verbose\":true}";
+    for ([_][]const u8{ "{}", verbose }) |body| {
+        const short = try endpoint.post(a, "/status", body, 200);
+        try testing.expectEqual(3, short.count());
+        try testing.expectEqualStrings(routing.version, short.get("version").?.string);
+        try testing.expectEqual(1_700_000_000, short.get("tileset_last_modified").?.integer);
+        try testing.expectEqual(2, short.get("available_actions").?.array.items.len);
+    }
+    svc.allow_status_verbose = true;
+    try testing.expectEqual(3, (try endpoint.post(a, "/status", "{}", 200)).count());
+
+    const flags = [_][]const u8{ "has_tiles", "has_admins", "has_timezones", "has_live_traffic", "has_transit_tiles" };
+    const bare = try endpoint.post(a, "/status", verbose, 200);
+    for (flags, 0..) |flag, i| try testing.expectEqual(i == 0, bare.get(flag).?.bool);
+    try testing.expectEqual(1001, bare.get("osm_changeset").?.integer);
+    try testing.expect(bare.get("attributions") == null);
+    const ring = bare.get("bbox").?.object.get("features").?.array.items[0].object.get("geometry").?.object.get("coordinates").?.array.items[0].array.items;
+    const first = fixture.findNode("A").?.location;
+    const last = fixture.findNode("C").?.location;
+    try testing.expectEqual(5, ring.len);
+    try testing.expectApproxEqAbs(first.lng, number(ring[0].array.items[0]), 1e-6);
+    try testing.expectApproxEqAbs(first.lat, number(ring[0].array.items[1]), 1e-6);
+    try testing.expectApproxEqAbs(last.lng, number(ring[2].array.items[0]), 1e-6);
+
+    // The same graph with the other data.
+    var rich = plain;
+    rich.dataset_id = null;
+    rich.coverage = null;
+    rich.tz_rules = try routing.graph.timezone.Rules.parse(&routing.graph.timezone.bundled_rules);
+    rich.live_traffic = @as(@typeInfo(@TypeOf(rich.live_traffic)).optional.child, undefined);
+    rich.transit_stops = &.{undefined};
+    svc.graph = &rich;
+    const full = try endpoint.post(a, "/status", verbose, 200);
+    for (flags) |flag| try testing.expectEqual(!std.mem.eql(u8, flag, "has_admins"), full.get(flag).?.bool);
+    for ([_][]const u8{ "osm_changeset", "bbox" }) |missing| try testing.expect(full.get(missing) == null);
+    try testing.expectEqualStrings(routing.graph.timezone.attribution, full.get("attributions").?.array.items[0].string);
+
+    // As protobuf, and without a graph.
+    svc.graph = &plain;
+    const none: io.Deadline = .none;
+    const res = try endpoint.send("/status", &.{}, "{\"verbose\":true,\"format\":\"pbf\"}", 200);
+    try testing.expectEqualStrings("application/x-protobuf", res.content_type);
+    const status = (try (try routing.api.proto.Api.decode(res.body.items, none)).get("status", none)).?;
+    try testing.expectEqualStrings(routing.version, try status.get("version", none));
+    try testing.expectEqual(@as(?bool, true), try status.get("has_tiles", none));
+    try testing.expectEqual(@as(?bool, false), try status.get("has_transit_tiles", none));
+    try testing.expectEqual(@as(?u64, 1001), try status.get("osm_changeset", none));
+    try testing.expect(std.mem.startsWith(u8, (try status.get("bbox", none)).?, "{\"type\":\"FeatureCollection\""));
+    svc.graph = null;
+    const empty = try endpoint.post(a, "/status", verbose, 200);
+    for (flags) |flag| try testing.expect(!empty.get(flag).?.bool);
+    try testing.expectEqual(3 + flags.len, empty.count());
+}
+
 test "an optimized route visits its places in the best order" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();
