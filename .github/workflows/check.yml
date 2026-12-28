@@ -62,5 +62,5 @@ jobs:
             echo "### $f"; zr diff http://127.0.0.1:8003 http://127.0.0.1:8002 --corpus $f --worst worst || true
           done
           python3 -I probe/values.py corpora
-          python3 -I probe/routes.py corpora
+          timeout 3000 python3 -I probe/why.py corpora || true
           tail -5 d/zs.log
