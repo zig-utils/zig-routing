@@ -73,6 +73,7 @@ test "lazy potentials equal the shortest distance to the nearest target" {
         try testing.expectEqual(0.5, estimator.estimateAt(@fromBackingInt(@as(u32, 0)), metric.exact_cost - 0.5));
         try testing.expectEqual(0, estimator.estimateAt(@fromBackingInt(@as(u32, 0)), metric.exact_cost * 2));
         // The way back is forbidden, whatever the label has cost.
+        arena.reset();
         var back = try potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{.{ .node = 0 }});
         try testing.expectEqual(std.math.inf(f32), back.estimator().estimateAt(@fromBackingInt(@as(u32, 1)), metric.exact_cost * 2));
     }
