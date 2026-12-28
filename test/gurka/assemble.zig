@@ -6871,8 +6871,16 @@ const Settled = struct {
     plain: usize = 0,
     guided: usize = 0,
     straight: usize = 0,
+    /// Routes led by the metric of other options, and what they settled.
+    scaled_routes: usize = 0,
+    scaled: usize = 0,
+    /// The straight line on the same routes.
+    scaled_straight: usize = 0,
 
     fn add(self: *Settled, other: Settled) void {
+        self.scaled_routes += other.scaled_routes;
+        self.scaled += other.scaled;
+        self.scaled_straight += other.scaled_straight;
         self.routes += other.routes;
         self.plain += other.plain;
         self.guided += other.guided;
@@ -6881,7 +6889,7 @@ const Settled = struct {
 };
 
 fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool) !void {
-    const settled = try compareGuided(model, Kernel, a, view, rng, options, mode, fold_turns, 120);
+    const settled = try compareGuided(model, Kernel, a, view, rng, options, null, mode, fold_turns, 120);
     errdefer std.debug.print("{t}: {any}\n", .{ mode, settled });
     try testing.expect(settled.routes > 40);
     // Without the turns the bound misses most of what a drive through this
@@ -6890,8 +6898,9 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     try testing.expect(settled.guided < settled.straight and settled.straight <= settled.plain + settled.routes);
 }
 
-/// Every route has to cost the same whatever leads the search.
-fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool, pairs: usize) !Settled {
+/// Every route has to cost the same whatever leads the search. The metric of
+/// the `known` options leads another one where it says anything.
+fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, known: ?model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool, pairs: usize) !Settled {
     const accel = routing.accel;
     const endpoints = routing.search.endpoints;
     const Arena = routing.infra.arena.Arena;
@@ -6920,6 +6929,29 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
     var straight_scratch = Arena.init(testing.allocator, .{});
     defer straight_scratch.deinit();
     var straight: accel.guide.Guide(Kernel) = .init(&straight_scratch, null, bounds);
+
+    var known_profile: model.Profile = undefined;
+    var known_tables: routing.costing.compiled.Compiled = undefined;
+    var known_small: ?accel.metric_file.Stored = null;
+    defer if (known_small) |*stored| stored.deinit();
+    var known_scratch = Arena.init(testing.allocator, .{});
+    defer known_scratch.deinit();
+    var scaled: ?accel.guide.Guide(Kernel) = null;
+    if (known) |other| {
+        known_profile = try model.Model.canonicalize(other);
+        known_tables = try routing.costing.compiled.compileInto(model.Model, known_profile, classes, try a.alloc(f32, classes.len), .none);
+        var neighbour = kernel;
+        neighbour.profile = &known_profile;
+        neighbour.tables = &known_tables;
+        const share = accel.guide.boundShare(view, kernel, neighbour, .{ bounds.settings, bounds.settings });
+        // Any share above zero has to be sound, however little it helps.
+        if (share > 0) {
+            var others = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, accel.guide.Bounds(Kernel){ .view = view, .kernel = neighbour, .settings = bounds.settings }, 4, .{});
+            defer others.deinit(testing.allocator);
+            known_small = try accel.metric_file.Stored.compress(testing.allocator, &others, accel.metric_file.keyOf(neighbour, bounds.settings), .none);
+            scaled = .init(&known_scratch, .{ .topology = topology, .view = known_small.?.view, .share = share }, bounds);
+        }
+    }
     var settled: Settled = .{};
     for (0..pairs) |_| {
         defer arena.reset();
@@ -6950,6 +6982,13 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
             const other = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, line, .{});
             try testing.expectEqual(expected.cost, other.cost);
             settled.add(.{ .routes = 1, .plain = expected.settled, .guided = path.settled, .straight = other.settled });
+            if (scaled) |*neighbour| {
+                const far = try neighbour.aim(direction, if (direction == .forward) to.all else from.all, .{});
+                const near = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, far, .{});
+                try testing.expectEqual(expected.cost, near.cost);
+                // The server leaves metrics with a smaller share alone.
+                if (neighbour.metric.?.share >= 0.25) settled.add(.{ .scaled_routes = 1, .scaled = near.settled, .scaled_straight = other.settled });
+            }
         }
     }
     return settled;
@@ -7191,11 +7230,15 @@ test "Gurka route endpoint costs the same with and without a metric" {
     defer workspace.deinit();
     var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = &workspace, .deadline = .none };
     var found: usize = 0;
-    for (0..60) |round| {
+    const unseen = 20;
+    for (0..60 + unseen) |round| {
         const mode = modes[round % modes.len];
+        // Once each, so that no metric is built for them.
+        const extra = if (round < 60) "" else try std.fmt.allocPrint(a, "\"costing_options\":{{\"{s}\":{{\"maneuver_penalty\":{d}}}}},", .{ mode, round });
         const stops = [3]gurka.OsmNode{ dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)], dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)], dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)] };
-        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",{s}\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{
             mode,
+            extra,
             stops[0].location.lat,
             stops[0].location.lng,
             stops[1].location.lat,
@@ -7228,8 +7271,10 @@ test "Gurka route endpoint costs the same with and without a metric" {
         try testing.expectEqual(costs[0], costs[1]);
     }
     try testing.expect(found > 40);
-    // Every guided request had its metric.
-    try testing.expectEqual(0, cache.counters.misses.load(.monotonic));
+    // Every guided request had its metric, or that of the default options.
+    try testing.expect(cache.counters.misses.load(.monotonic) <= unseen);
+    try testing.expect(cache.counters.scaled.load(.monotonic) > unseen / 2);
+    try testing.expectEqual(cache.counters.misses.load(.monotonic), cache.counters.scaled.load(.monotonic));
 }
 
 /// Cost and length of every edge of a route by its plain prices.
@@ -8209,6 +8254,14 @@ fn OptionSet(comptime model: type) type {
             return self;
         }
 
+        /// The same set but for one option.
+        fn neighbour(self: *const Self, pick: u32) Self {
+            var other = self.*;
+            const byte = &other.bytes[pick % count];
+            byte.* = if (absent(byte.*)) @truncate(128 | pick >> 8) else 0;
+            return other;
+        }
+
         /// The option keeps its default.
         fn absent(byte: u8) bool {
             return byte < 128;
@@ -8254,7 +8307,7 @@ fn OptionSet(comptime model: type) type {
 
 /// A price that lies below the bound it was promised to keep.
 const BrokenBound = struct {
-    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, shared_bound },
+    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, shared_bound, scaled_bound },
     edge: u32,
     /// The edge before, where a turn is part of the price.
     from: ?u32 = null,
@@ -8274,6 +8327,8 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
         cases: usize = 0,
         /// Option sets that differ but share a metric.
         shared: usize = 0,
+        /// Option sets that another one's metric could lead.
+        scaled: usize = 0,
 
         const Compiled = struct { profile: model.Profile, tables: compiled.Compiled };
 
@@ -8382,6 +8437,24 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                     }
                 }
             }
+            for ([_]Set{ .{ .bytes = @splat(0) }, set.neighbour(time) }) |known_set| {
+                const other = self.kernelOf((try self.compile(&known_set, mode)) orelse continue);
+                const known: guide.Bounds(Kernel) = .{ .view = view, .kernel = other };
+                for ([_][2]*const guide.Bounds(Kernel){ .{ &bounds, &known }, .{ &known, &bounds } }) |pair| {
+                    const share = guide.boundShare(view, pair[0].kernel, pair[1].kernel, .{ .{}, .{} });
+                    if (share == 0) continue;
+                    self.scaled += 1;
+                    for (0..view.edges.len) |index| {
+                        self.cases += 1;
+                        const slot: u32 = @intCast(index);
+                        const own = compiled.costUnits(pair[0].lowerBound(slot));
+                        const scaled = compiled.costUnits(pair[1].lowerBound(slot)) * share;
+                        // Both parts of a bound are rounded down to a tick.
+                        if (own != std.math.inf(f64) and scaled > own + 2.0 / @as(f64, compiled.ticks_per_cost))
+                            return .{ .rule = .scaled_bound, .edge = slot, .bound = scaled, .price = own };
+                    }
+                }
+            }
             return null;
         }
 
@@ -8430,6 +8503,7 @@ fn checkBounds(comptime model: type, comptime Kernel: type, view: *const graph.r
     try check.expectSound(.{ .bytes = @splat(0) }, mode, 0);
     while (check.cases < bound_cases) try check.expectSound(.random(rng), mode, rng.uintLessThan(u32, 7 * 86_400));
     try testing.expect(check.shared > 0);
+    try testing.expect(check.scaled > 0);
 
     // Seeds in the encoding of `Smith.slice`: no options, and the least and
     // the greatest value of all of them.
@@ -8469,7 +8543,8 @@ fn checkGuidedSets(comptime model: type, comptime Kernel: type, view: *const gra
         defer _ = arena.reset(.retain_capacity);
         const a = arena.allocator();
         const set: OptionSet(model) = .random(rng);
-        settled.add(compareGuided(model, Kernel, a, view, rng, try set.parse(a, mode), costing, i % 2 == 0, 6) catch |err| switch (err) {
+        const other = set.neighbour(rng.int(u32));
+        settled.add(compareGuided(model, Kernel, a, view, rng, try set.parse(a, mode), try other.parse(a, mode), costing, i % 2 == 0, 6) catch |err| switch (err) {
             error.InvalidClassFactor => continue,
             else => {
                 std.debug.print("{t} with {s}\n", .{ costing, try set.json(a) });
@@ -8502,6 +8577,8 @@ test "routes cost the same guided and unguided with any option set" {
         errdefer std.debug.print("{any}\n", .{settled});
         try testing.expect(settled.routes > guided_sets);
         try testing.expect(settled.guided < settled.plain);
+        try testing.expect(settled.scaled_routes > guided_sets);
+        try testing.expect(settled.scaled < settled.scaled_straight);
     }
 }
 
@@ -8511,6 +8588,7 @@ test "a bound that is too high is found and shrunk to the option at fault" {
     const Broken = struct {
         const Self = @This();
         const Sound = routing.match.kernel.Motor(auto);
+        pub const Model = auto;
         profile: *const auto.Profile,
         tables: *const routing.costing.compiled.Compiled,
         arena: std.mem.Allocator,

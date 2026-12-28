@@ -146,13 +146,21 @@ pub const Potential = struct {
     }
 
     /// The interface the search core expects of a potential.
-    pub fn estimator(self: *Potential) Estimator {
-        return .{ .potential = self };
+    /// `share` scales the distances down to a bound for other prices.
+    pub fn estimator(self: *Potential, share: f64) Estimator {
+        std.debug.assert(share > 0);
+        // Every weight leaves out what the label sums lose to rounding, but
+        // scaling shrinks that slack too. Smaller sums lose less, half as
+        // much for each halving, so the bound ends at a smaller sum.
+        const exponent = std.math.frexp(@min(1, share)).exponent - 1;
+        return .{ .potential = self, .share = share, .exact_cost = std.math.ldexp(@as(f64, metric.exact_cost), exponent) };
     }
 };
 
 pub const Estimator = struct {
     potential: *Potential,
+    share: f64,
+    exact_cost: f64,
 
     pub fn estimate(self: Estimator, node: NodeId) f32 {
         return self.estimateAt(node, 0);
@@ -165,8 +173,8 @@ pub const Estimator = struct {
         // Without memory for the memo, zero is still a valid estimate.
         const ticks = self.potential.get(@backingInt(node)) catch return 0;
         if (ticks == metric.no_path) return std.math.inf(f32);
-        const units = @as(f64, @floatFromInt(ticks)) / compiled.ticks_per_cost;
-        const bound = @min(units, @max(0, @as(f64, metric.exact_cost) - cost));
+        const units = @as(f64, @floatFromInt(ticks)) / compiled.ticks_per_cost * self.share;
+        const bound = @min(units, @max(0, self.exact_cost - cost));
         return search.roundedDown(bound);
     }
 
@@ -182,6 +190,7 @@ pub const Estimator = struct {
         const after = if (next) |node| self.potential.get(@backingInt(node)) catch return true else 0;
         // A weight that was capped can have lost any amount.
         if (after >= metric_file.greatest or before == metric.no_path) return true;
-        return @as(f64, before) * floor <= ticks + @as(f64, after) / metric_file.kept_share * floor;
+        const scale = floor * self.share;
+        return @as(f64, before) * scale <= ticks + @as(f64, after) / metric_file.kept_share * scale;
     }
 };

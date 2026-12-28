@@ -1,6 +1,7 @@
 // Ported from src/sif/bicyclecost.cc (Valhalla 3.9.3).
 const std = @import("std");
 const base = @import("base.zig");
+const Least = @import("share.zig").Least;
 const compiled = @import("compiled.zig");
 const graph = @import("../graph/root.zig");
 const json = @import("../api/json.zig");
@@ -343,6 +344,65 @@ pub const Kernel = struct {
         return if (cost.cost == inf) compiled.forbidden_tick else compiled.floorTicks(cost.cost);
     }
 
+    /// The least ratio between the bounds of two option sets for any edge and
+    /// the turn into it. Zero if one of the bounds says nothing of the other.
+    /// The known options must allow every class that the asked ones allow.
+    pub fn boundShare(asked: *const Profile, known: *const Profile, tables: [2]*const compiled.Compiled, classes: []const EdgeClass, turns: bool) f64 {
+        const shortest = asked.shared.shortest;
+        if (asked.bicycle_type != known.bicycle_type or shortest != known.shared.shortest) return 0;
+        // The price of a metre is its pace times a sum: one part of it comes
+        // from the surface and the slope, the other from the traffic.
+        const threshold = @backingInt(asked.surface_threshold);
+        var stress: Least = .{};
+        for (asked.speed_stress[1..], known.speed_stress[1..]) |first, second| stress.note(first, second);
+        var riding: [8]f64 = undefined;
+        var paces: [8]f64 = undefined;
+        var walking: [8]f64 = undefined;
+        for (0..8) |surface| {
+            var rides: Least = .{};
+            var pace: Least = .{};
+            var walks: Least = .{};
+            const bad: f64 = if (surface >= threshold) surface_penalty[surface - threshold] else 0;
+            for (asked.bike_speeds[surface], known.bike_speeds[surface], asked.hills, known.hills) |first, second, first_hill, second_hill| {
+                const price = 1 + first_hill + asked.avoid_bad_surfaces * bad;
+                const other = 1 + second_hill + known.avoid_bad_surfaces * bad;
+                rides.note(seconds_per_metre[first] * price, seconds_per_metre[second] * other);
+                pace.note(seconds_per_metre[first], seconds_per_metre[second]);
+                walks.note(price, other);
+            }
+            riding[surface] = rides.value;
+            paces[surface] = pace.value;
+            walking[surface] = walks.value;
+        }
+        const linear = @as(f64, asked.min_linear_factor) / known.min_linear_factor;
+        var least: Least = .{};
+        for (classes, tables[0].class_factor, tables[1].class_factor) |*class, first, second| {
+            if (first == inf) continue;
+            const use = class.category.use;
+            if (shortest) {
+                least.note(1, 1);
+            } else if (use == @backingInt(Use.steps) or use == @backingInt(Use.ferry)) {
+                least.note(first, second);
+            } else if (known.min_linear_factor != 0) {
+                const surface = class.category.surface;
+                const walks = class.flags.dismount;
+                least.note((if (walks) walking[surface] else riding[surface]) * linear, 1);
+                const traffic = if (usesRoadSpeed(use, asked.bicycle_type)) @min(1, stress.value) else 1;
+                least.note((if (walks) 1 else paces[surface]) * traffic * linear * first, second);
+            }
+        }
+        if (!turns or shortest) return least.value;
+        for (asked.shared.charges(), known.shared.charges()) |first, second| least.note(first, second);
+        // A turn costs its time, more of it towards busy streets.
+        least.note(1, 1);
+        for ([_]f32{0.1} ++ classification_stress) |class_factor| least.note(turnStress(asked, class_factor), turnStress(known, class_factor));
+        for ([_]f32{0.05} ++ turn_lane) |lane| least.note(
+            lane * (1 - asked.use_roads) + asked.use_roads,
+            lane * (1 - known.use_roads) + known.use_roads,
+        );
+        return least.value;
+    }
+
     pub fn turnLowerBound() compiled.Tick {
         // A name-consistent turn at a junction with no stop impact and no
         // upward class transition can be free.
@@ -378,6 +438,10 @@ pub const Kernel = struct {
         return cost;
     }
 };
+
+fn turnStress(profile: *const Profile, class_factor: f32) f32 {
+    return class_factor * (1 - profile.use_roads) + profile.use_roads + 1;
+}
 
 fn laneIndex(class: *const EdgeClass) u3 {
     return @as(u3, @intFromBool(class.flags.shoulder)) * 4 + class.category.cycle_lane;
