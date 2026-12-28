@@ -88,6 +88,8 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
     @memset(job.worst, std.math.inf(f32));
     job.live = try a.alloc(bool, from.len);
     @memset(job.live, true);
+    job.opened = try a.alloc(usize, to.len);
+    @memset(job.opened, 0);
     job.a = a;
 
     // Memory of the prices that one round finds for the next ones.
@@ -168,6 +170,8 @@ const Best = struct {
     begin: u32 = no_tag,
     end: u32 = no_tag,
     skip: bool = false,
+    /// Nothing further on can improve it.
+    closed: bool = false,
     unsure: bool = false,
 
     inline fn offer(self: *Best, way: Way, begin: u32, rest: Tagged) void {
@@ -273,6 +277,9 @@ const Job = struct {
     fronts: [][]const Front = &.{},
     worst: []f32 = &.{},
     live: []bool = &.{},
+    /// By target: the last level at which a way leads into the cell around
+    /// it. Past that only sources in the cell reach it, and theirs are known.
+    opened: []usize = &.{},
     /// Written between rounds only: the level that prices climb to, the
     /// targets in the cells below it, and the work of targets.
     a: std.mem.Allocator = undefined,
@@ -405,7 +412,7 @@ const Job = struct {
         var known = self.goals.iterator();
         while (known.next()) |entry| {
             const child = entry.key_ptr.*;
-            for (entry.value_ptr.*.targets, 0..) |target, column|
+            for (entry.value_ptr.*.targets, 0..) |target, column| if (self.opened[target] >= self.level)
                 try items.append(a, .{ .cell = parent[child], .target = target, .part = .{ .cell = child, .goals = entry.value_ptr.*, .column = @intCast(column) } });
         }
         std.mem.sortUnstable(Item, items.items, {}, Item.lessThan);
@@ -516,7 +523,10 @@ const Job = struct {
                         try queue.push(a, .{ .cost = way.cost, .at = arc.from });
                     }
                 }
-                for (places, 0..) |place, row| table[row * width + column] = ways[place];
+                for (places, 0..) |place, row| {
+                    table[row * width + column] = ways[place];
+                    if (row < inward.len and ways[place].way.found()) self.open(targets.items[column], 1);
+                }
                 column += 1;
                 begin = end;
             }
@@ -553,6 +563,7 @@ const Job = struct {
             self.live[source] = false;
             return;
         }
+        for (best, self.opened) |*one, level| one.closed = level < self.level;
         const below = self.level - 1;
         const border = &topology.borders[below];
         // Above the largest cells there is only the whole graph.
@@ -650,6 +661,11 @@ const Job = struct {
         return true;
     }
 
+    /// Several threads can find ways to one target, all at the same level.
+    fn open(self: *Job, target: u32, level: usize) void {
+        @atomicStore(usize, &self.opened[target], level, .monotonic);
+    }
+
     /// Carry the prices of a target back to the ports into a larger cell.
     fn climb(self: *Job, a: std.mem.Allocator, ports: *Ports, task: *const Climb, control: core.Control) !void {
         const topology = self.prices.topology;
@@ -681,12 +697,16 @@ const Job = struct {
             }
         }
         const width = task.goals.targets.len;
-        for (topology.borders[self.level].into(task.cell), 0..) |port, row| task.goals.ways[row * width + task.column] = ports.reached.get(port);
+        for (topology.borders[self.level].into(task.cell), 0..) |port, row| {
+            const way = ports.reached.get(port);
+            task.goals.ways[row * width + task.column] = way;
+            if (way.way.found()) self.open(task.goals.targets[task.column], self.level + 1);
+        }
     }
 
     fn worstOf(best: []const Best) f32 {
         var worst: f32 = 0;
-        for (best) |one| if (!one.skip) {
+        for (best) |one| if (!one.skip and !one.closed) {
             worst = @max(worst, one.cost);
         };
         return worst;
