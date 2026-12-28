@@ -18,7 +18,7 @@ jobs:
           cache-key: each
       - run: |
           bad=0
-          for b in feat/matrix feat/isochrone feat/trace-route feat/bound-fuzzer feat/hot-reload feat/tile-blocks feat/scaled-metric feat/exact-ends fix/place-memory perf/clock feat/cells; do
+          for b in feat/isochrone feat/trace-route feat/bound-fuzzer feat/hot-reload feat/tile-blocks feat/scaled-metric feat/exact-ends fix/place-memory perf/clock feat/cells feat/osrm feat/route-formats feat/isochrone-cells; do
             git checkout -q -f --detach origin/$b
             if zig build -Doptimize=ReleaseFast > log 2>&1 && zig build test --summary all > log 2>&1; then echo "OK $b $(grep 'Build Summary' log)"; else echo "BAD $b"; grep -E "error:|Build Summary|failed" log | head -20; bad=1; fi
           done

@@ -46,6 +46,7 @@ const Encoder = struct {
             if (start.edge) |arc| try self.edge(arc, end);
         }
         try w.endArray();
+        if (self.options.elevation_interval > 0) try @import("route_serializer.zig").writeHeights(w, leg.node, self.options, self.deadline);
         if (attrs.hasAny("matched.") and route.matched_points.len != 0) try self.matched(route.matched_points);
         if (attrs.hasAny("shape_attributes.")) try self.shapeAttributes(leg);
     }

@@ -15,19 +15,21 @@ const search = @import("../search/search.zig");
 const endpoints = @import("../search/endpoints.zig");
 const multi = @import("../search/multi.zig");
 const isochrone = @import("../search/isochrone.zig");
+const spread = @import("../search/spread.zig");
+const sweep = @import("../search/sweep.zig");
 const service = @import("service.zig");
 const request = @import("request.zig");
 const errors = @import("errors.zig");
 const street_route = @import("street_route.zig");
 const proto = @import("proto/isochrone.zig");
-const Api = @import("proto/api.zig").Api;
+const pbf = @import("pbf.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
 const Interval = isochrone.Interval;
 
-pub const Query = struct { intervals: []const Interval };
+pub const Query = struct { intervals: []const Interval, threads: usize = 1 };
 
 /// When and how far every cell around the locations is reached.
 pub const Reach = struct {
@@ -80,9 +82,9 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .scratch = scratch,
         .options = options,
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
-        .metrics = null,
+        .metrics = svc.metrics,
         .control = control,
-        .reach = .{ .intervals = intervals },
+        .reach = .{ .intervals = intervals, .threads = svc.matrix_threads },
     }, &clamped)) {
         .reach => |found| found,
         .failure => |failure| return failure,
@@ -98,13 +100,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     if (!svc.limits.allow_hard_exclusions and street_route.hardExclusion(options.costing_options orelse .null)) try options.warnings.append(a, 208);
     const warnings = try street_route.responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control);
     if (options.format == .pbf) {
-        const message: Api.Values = .{
-            .isochrone = try encode(a, contours.items, control),
-            .info = if (warnings.len != 0) .{ .warnings = warnings } else null,
-        };
-        const body = try a.alloc(u8, try Api.encodedSize(message, control.deadline));
-        res.body = .fromOwnedSlice(try Api.encode(body, message, control.deadline));
-        res.content_type = "application/x-protobuf";
+        try pbf.respond(a, res, options, .{ .isochrone = try encode(a, contours.items, control), .warnings = warnings }, control.deadline);
     } else try json(a, &res.body, options, contours.items, reach.correlated, warnings, control);
     return null;
 }
@@ -141,9 +137,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
         if (!timing.start.valid and location.date_time != null)
             timing = try multi.startTiming(view, usable[0].id, options.date_time_type, location.date_time, io.wallSeconds(), control);
     }
-    var engine = try isochrone.Isochrone(@TypeOf(kernel)).init(call.scratch.allocator(), view);
-    defer engine.deinit();
-    const result = try engine.run(call.arena, kernel, .{
+    const wanted: isochrone.Request = .{
         .origins = origins,
         .contours = query.intervals,
         .mode = switch (options.costing) {
@@ -154,7 +148,19 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
         .direction = direction,
         .timing = timing,
         .excluded = try snap.exclusions.resolve(view, a, options, &.{}, defaults, kernel, control.deadline),
-    }, control);
+    };
+    // On one thread the tables save nothing, and short trips take longer.
+    if (query.threads > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
+        if (street_route.holdTables(call, kernel)) |held| {
+            defer held.release();
+            const prices: sweep.Prices = .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() };
+            if (try spread.run(call.arena.backing, call.arena, view, kernel, prices, wanted, query.threads, control)) |result|
+                return .{ .reach = .{ .grid = result.grid, .correlated = correlated } };
+        }
+    }
+    var engine = try isochrone.Isochrone(@TypeOf(kernel)).init(call.scratch.allocator(), view);
+    defer engine.deinit();
+    const result = try engine.run(call.arena, kernel, wanted, control);
     return .{ .reach = .{ .grid = result.grid, .correlated = correlated } };
 }
 

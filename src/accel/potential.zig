@@ -166,16 +166,14 @@ pub const Estimator = struct {
         return self.estimateAt(node, 0);
     }
 
-    /// The metric bounds label sums only up to `exact_cost`. A path beyond
-    /// it still costs at least what is left up to there. Without a path the
-    /// estimate is infinite, and the search does not go there.
+    /// Without a path the estimate is infinite, and the search does not go
+    /// there.
     pub fn estimateAt(self: Estimator, node: NodeId, cost: f32) f32 {
         // Without memory for the memo, zero is still a valid estimate.
         const ticks = self.potential.get(@backingInt(node)) catch return 0;
         if (ticks == metric.no_path) return std.math.inf(f32);
         const units = @as(f64, @floatFromInt(ticks)) / compiled.ticks_per_cost * self.share;
-        const bound = @min(units, @max(0, self.exact_cost - cost));
-        return search.roundedDown(bound);
+        return search.roundedDown(metric.remaining(units, cost, self.exact_cost));
     }
 
     /// Whether the potential drops by no more than `ticks` over a step, which

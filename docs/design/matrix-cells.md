@@ -54,6 +54,16 @@ match the requested heading or side, and walks beyond half of the longest
 distance a walker accepts. Requests with a departure or arrival time,
 shapes, exclusions or linear costs use the search per pair for all cells.
 
+## Isochrones
+
+The same tables speed up `/isochrone`. The search climbs from the origins as
+above and then comes down again. A search over the tables of the cells
+within a larger one tells when each of them is entered, from the whole graph
+down to the lowest cells. In a lowest cell every street is searched and
+painted. Threads share the cells, each paints a grid of its own, and the
+minimum of the grids is the answer. `docs/experiments/isochrone.md` has the
+measurements and says which requests still search all streets.
+
 ## Numbers
 
 `zig build bench-matrix -- <bundle>` compares both ways to fill a matrix.

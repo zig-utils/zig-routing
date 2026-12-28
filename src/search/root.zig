@@ -4,6 +4,7 @@ pub const alternates = @import("alternates.zig");
 pub const paged = @import("paged.zig");
 pub const expand = @import("expand.zig");
 pub const endpoints = @import("endpoints.zig");
+pub const heights = @import("heights.zig");
 pub const isochrone = @import("isochrone.zig");
 pub const legs = @import("legs.zig");
 pub const matrix = @import("matrix.zig");
@@ -12,6 +13,7 @@ pub const multimodal = @import("multimodal.zig");
 pub const queue = @import("queue.zig");
 pub const search = @import("search.zig");
 pub const steps = @import("steps.zig");
+pub const spread = @import("spread.zig");
 pub const sweep = @import("sweep.zig");
 pub const tripleg = @import("tripleg.zig");
 
