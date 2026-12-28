@@ -8349,7 +8349,9 @@ test "an expansion shows the edges that a search looked at" {
             const found = feature.object.get("properties").?.object;
             const edge: u32 = @intCast(found.get("edge_id").?.integer);
             const before = found.get("pred_edge_id").?.integer;
-            if (!skip) try testing.expect(before == 0x3fffffffffff or known.contains(@intCast(before)));
+            // An edge that two searches of a matrix looked at is shown once,
+            // at its first place and as the later search left it.
+            if (!skip and !dedupe) try testing.expect(before == 0x3fffffffffff or known.contains(@intCast(before)));
             if (skip) try testing.expect(!known.contains(@backingInt(try view.oppEdge(@fromBackingInt(edge)))));
             if (dedupe) try testing.expect(!known.contains(edge));
             try known.put(a, edge, {});
