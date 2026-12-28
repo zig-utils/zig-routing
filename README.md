@@ -4,8 +4,8 @@ A faithful port of the [Valhalla](https://github.com/valhalla/valhalla) routing 
 to be much faster, with no dependencies beyond the Zig standard library and the
 [zig-utils](https://github.com/zig-utils) libraries.
 
-> Status: in development, tracked in issues. `/route` serves the street costings with
-> `directions_type: none`; turn-by-turn directions, matrices and isochrones are not served yet.
+> Status: in development, tracked in issues. `/route` serves the street costings
+> with turn-by-turn directions; alternates, matrices and isochrones are not served yet.
 
 ## Goals
 
