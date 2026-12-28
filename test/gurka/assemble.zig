@@ -7166,14 +7166,25 @@ test "the bound knows where a car cannot pass" {
         const bounds: routing.accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
         key.* = tables.metric_key;
         var closed: usize = 0;
+        var unentered: usize = 0;
         for (view.edges, 0..) |*edge, i| {
             if (!tables.allowed(.{ .hot = edge })) continue;
-            const start = try view.node(@fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head));
-            const passable = kernel.allowedNode(start) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
+            const at: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head);
+            const passable = kernel.allowedNode(try view.node(at)) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
             closed += @intFromBool(!passable);
-            try testing.expectEqual(!passable, bounds.lowerBound(@intCast(i)) == costing.compiled.forbidden_tick);
+            // A route can also only start on a street that no other leads to.
+            const range = try view.outEdgeRange(at);
+            var entered = false;
+            for (range.first..range.end) |back| {
+                const incoming = try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back)))));
+                if (!tables.allowed(.{ .hot = incoming })) continue;
+                entered = entered or back != i or range.count() == 1 or (try view.class(incoming.cls.class_id)).flags.dead_end;
+            }
+            unentered += @intFromBool(passable and !entered);
+            try testing.expectEqual(!passable or !entered, bounds.lowerBound(@intCast(i)) == costing.compiled.forbidden_tick);
         }
         try testing.expect((closed > 10) == (ignored == 0));
+        try testing.expect(ignored != 0 or unentered != 0);
     }
     try testing.expect(!std.mem.eql(u8, &keys[0], &keys[1]));
 }
