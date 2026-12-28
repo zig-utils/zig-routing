@@ -41,7 +41,8 @@ after each lookup, and counts backing allocator calls during the timed
 window. Timing includes matching, ranking and the typed result assembly.
 The benchmark reports p50 and p99 over all keystrokes, separate p99s for
 one- and two-character inputs, sustained requests per second, and
-allocation calls. The regional CI job compares these values with
+allocation calls. The regional CI job runs one thread per physical core,
+at most eight, and compares these values with
 `bench/budgets/autocomplete.json`.
 
 On the 2026-01-01 Luxembourg extract, 192 source queries produced 3,504
