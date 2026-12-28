@@ -12,7 +12,6 @@ const costing = routing.costing;
 const kernels = routing.match.kernel;
 const iso = routing.search.isochrone;
 const overlay = accel.overlay;
-const core = routing.search.search;
 const View = graph.reader.View;
 const Visit = routing.search.expand.Visit;
 const Candidate = routing.search.endpoints.Candidate;
@@ -111,6 +110,34 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
                 three.* = timer.read();
             }
 
+            const plain = blk: {
+                const result = try engine.run(&arena, kernel, query, .{});
+                break :blk try k.dupe(iso.Grid.Value, result.grid.data);
+            };
+            for ([_]usize{ 1, 2, 4 }) |threads| {
+                var spread: [rounds]u64 = undefined;
+                var gap: f32 = 0;
+                var apart: usize = 0;
+                var within: usize = 0;
+                for (&spread) |*one| {
+                    const spot = arena.mark();
+                    defer arena.rewind(spot);
+                    const timer = io.Timer.start();
+                    const result = (try routing.search.spread.run(gpa, &arena, view, kernel, .{ .topology = topology, .tables = &tables }, query, threads, .{})) orelse return error.NeedsSearch;
+                    one.* = timer.read();
+                    gap = 0;
+                    apart = 0;
+                    within = 0;
+                    for (plain, result.grid.data) |old, new| {
+                        if (@min(old[0], new[0]) > most) continue;
+                        within += 1;
+                        gap = @max(gap, @abs(old[0] - new[0]));
+                        apart += @intFromBool(@abs(old[0] - new[0]) > 1.0 / 60.0);
+                    }
+                }
+                std.debug.print("| {t} | {d} | from cells on {d} threads {d:.2} ms | {d} grid cells | {d} more than 1 s apart | largest gap {d:.4} min |\n", .{ mode, most, threads, ms(median(&spread)), within, apart, gap });
+            }
+
             const limit = (most + padding) * 60;
             var labels: std.AutoHashMapUnmanaged(u64, u32) = .empty;
             for (events.items, 0..) |event, i| {
@@ -179,53 +206,10 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
                 one.* = timer.read();
             }
             var inner: Same = .{};
-            var dearer: usize = 0;
-            var cheaper: usize = 0;
-            var tied: usize = 0;
-            var missing: usize = 0;
-            var shown: usize = 0;
-            for (regions.items) |*region| for (region.inside.states.items, region.ways, 0..) |state, way, index| {
+            for (regions.items) |*region| for (region.inside.states.items, region.ways) |state, way| {
                 const label = events.items[labels.get(state.key()) orelse continue].label;
-                if (!way.found()) {
-                    missing += 1;
-                    continue;
-                }
-                inner.add(way.cost, way.secs, label.cost, label.secs);
-                const apart = way.cost - label.cost;
-                if (@abs(apart) > 0.05 + label.cost * 2e-5) {
-                    if (apart > 0) dearer += 1 else cheaper += 1;
-                } else if (@abs(way.secs - label.secs) > 1) tied += 1;
-                if (shown < 4 and (@abs(apart) > 0.05 + label.cost * 2e-5 or @abs(way.secs - label.secs) > 60)) {
-                    shown += 1;
-                    std.debug.print("state {any} way {any} flags {x}\n", .{ state, way, label.flags });
-                    // Go back to the first arrival that the search has dearer.
-                    var to: usize = index;
-                    back: for (0..200) |_| {
-                        const arrival = region.ways[to];
-                        for (region.inside.states.items, region.ways, 0..) |other, from, one| {
-                            if (!from.found()) continue;
-                            for (region.inside.from(one)) |arc| {
-                                if (arc.to != to or from.cost + (arc.turn.cost + arc.edge.cost) != arrival.cost) continue;
-                                const place = labels.get(other.key());
-                                const native: f32 = if (place) |spot| events.items[spot].label.cost else -1;
-                                const same = @abs(native - from.cost) <= 0.05 + from.cost * 2e-5;
-                                std.debug.print("   {any} -> {any} turn {d} edge {d} | table {d} search {d}\n", .{ other, region.inside.states.items[to], arc.turn.cost, arc.edge.cost, from.cost, native });
-                                if (same) {
-                                    const next = labels.get(region.inside.states.items[to].key());
-                                    const target: core.Label = if (next) |spot| events.items[spot].label else .{};
-                                    const before: ?core.Label = if (next) |spot| events.items[spot].previous else null;
-                                    std.debug.print("   PART {any}\n   FROM {any} {any}\n   INTO {any} {any}\n   EDGE {any}\n   NEXT {any}\n", .{ events.items[place.?].label, view.edges[other.edge], (view.class(view.edges[other.edge].cls.class_id) catch unreachable).*, view.edges[region.inside.states.items[to].edge], (view.class(view.edges[region.inside.states.items[to].edge].cls.class_id) catch unreachable).*, target, before });
-                                    break :back;
-                                }
-                                to = one;
-                                continue :back;
-                            }
-                        }
-                        break;
-                    }
-                }
+                if (way.found()) inner.add(way.cost, way.secs, label.cost, label.secs);
             };
-            std.debug.print("|   inside | {d} dearer | {d} cheaper | {d} same price, other time | {d} not found |\n", .{ dearer, cheaper, tied, missing });
             std.debug.print("| {t} | {d} | {d} | {d:.2} | {d:.2} | {d:.2} | {d:.1}% | {d:.2} | {d:.1}% | {d:.1}% | {d:.4} s |\n", .{
                 mode,                 most,                             events.items.len,       ms(median(&full)),            ms(median(&searched)),
                 ms(median(&painted)), share(skipped, events.items.len), ms(median(&recovered)), share(inner.cost, inner.all), share(inner.secs, inner.all),
