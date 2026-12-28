@@ -25,7 +25,7 @@ const Alteration = struct {
 };
 
 /// `costs` has a row for each place with the costs to all places. Returns the
-/// places by their index in the order to visit them.
+/// places by their index in the order to visit them. `a` is an arena.
 pub fn solve(a: std.mem.Allocator, count: usize, costs: []const f32, control: Control) error{ OutOfMemory, Cancelled }![]u32 {
     std.debug.assert(costs.len == count * count);
     const tour = try a.alloc(u32, count);
@@ -139,8 +139,9 @@ test "eleven places" {
         3128, 2036, 2814, 3763, 3252, 2549, 3290, 3228, 1914, 0,    2010,
         2068, 1133, 1754, 2704, 2193, 1102, 2230, 2937, 854,  2000, 0,
     };
-    const order = try solve(testing.allocator, 11, &costs, .{});
-    defer testing.allocator.free(order);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const order = try solve(storage.allocator(), 11, &costs, .{});
     try testing.expectEqualSlices(u32, &.{ 0, 3, 7, 4, 6, 2, 8, 5, 9, 1, 10 }, order);
 }
 
