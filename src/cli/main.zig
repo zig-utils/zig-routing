@@ -325,6 +325,7 @@ const Runtime = struct {
     tiles: ?routing.elevation.hgt.Tiles = null,
     pack: ?routing.elevation.@"packed".Pack = null,
     source: routing.elevation.Source = undefined,
+    metrics: ?*routing.accel.cache.Cache = null,
 
     fn open(self: *Runtime, path: ?[]const u8) !void {
         self.svc.register(.status, routing.api.status_action.handle);
@@ -343,6 +344,10 @@ const Runtime = struct {
     fn close(self: *Runtime) void {
         self.stopping.store(true, .release);
         if (self.warmup) |worker| worker.join();
+        if (self.metrics) |cache| {
+            cache.deinit();
+            std.heap.c_allocator.destroy(cache);
+        }
         if (self.svc.transit_coverage) |coverage| std.heap.c_allocator.destroy(@constCast(coverage));
         if (self.bundle) |*bundle| bundle.close();
         if (self.pack) |*pack| pack.close();
@@ -366,6 +371,29 @@ const Runtime = struct {
         self.svc.register(.transit_available, routing.api.transit_available_action.handle);
         self.svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
         self.svc.register(.route, routing.api.street_route.handle);
+    }
+
+    fn openMetrics(self: *Runtime, settings: config.Config.ZigRouting) !void {
+        const bundle = if (self.bundle) |*bundle| bundle else return;
+        const topology = if (bundle.view.contraction) |*topology| topology else return;
+        if (settings.metric_cache_bytes == 0) return;
+        const defaults: routing.accel.cache.Settings = .{};
+        const cpus = std.Thread.getCpuCount() catch 2;
+        const cache = try std.heap.c_allocator.create(routing.accel.cache.Cache);
+        errdefer std.heap.c_allocator.destroy(cache);
+        cache.* = .{
+            .gpa = std.heap.c_allocator,
+            .topology = topology,
+            .settings = .{
+                .max_bytes = settings.metric_cache_bytes orelse defaults.max_bytes,
+                .threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, cpus / 2),
+            },
+            .directory = try io.Directory.open(settings.metric_dir orelse settings.bundle_path.?),
+        };
+        errdefer cache.directory.?.close();
+        try cache.start();
+        self.metrics = cache;
+        self.svc.metrics = cache;
     }
 
     fn startWarmup(self: *Runtime, lock_hot: bool) void {
@@ -397,6 +425,8 @@ fn serve(ctx: *Context) !u8 {
     const elevation = ctx.getOption("elevation") orelse loaded.config.additional_data.elevation;
     try runtime.open(elevation);
     try runtime.openGraph(ctx, loaded.config.zig_routing.bundle_path);
+    try runtime.openMetrics(loaded.config.zig_routing);
+    for (loaded.config.zig_routing.metric_preload) |body| try routing.api.street_route.prepare(&runtime.svc, std.heap.c_allocator, body);
     io.installTerminationHandler();
     var server = http.Server.init(std.heap.c_allocator, settings, runtime.svc.handler());
     try server.start();

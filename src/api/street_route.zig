@@ -13,6 +13,9 @@ const linear_snap = @import("../snap/linear.zig");
 const http = @import("../server/http.zig");
 const io = @import("../infra/io.zig");
 const Arena = @import("../infra/arena.zig").Arena;
+const guide = @import("../accel/guide.zig");
+const metric_file = @import("../accel/metric_file.zig");
+const Cache = @import("../accel/cache.zig").Cache;
 const traffic_live = @import("../traffic/live.zig");
 const search = @import("../search/search.zig");
 const queue = @import("../search/queue.zig");
@@ -53,22 +56,47 @@ const Call = struct {
     arena: *Arena,
     scratch: *Arena,
     options: *request.Options,
-    features: ?*const linear.Table,
-    control: search.Control,
+    features: ?*const linear.Table = null,
+    metrics: ?*Cache,
+    control: search.Control = .{},
+    /// Only have the metric for these options built.
+    prepare: bool = false,
 };
 
-const Outcome = union(enum) { route: model.TripRoute, failure: errors.Failure };
+const Outcome = union(enum) { route: model.TripRoute, failure: errors.Failure, prepared };
+
+/// Build the metric for a request's costing options ahead of the first
+/// request that uses them. `body` is request JSON without the locations.
+pub fn prepare(svc: *const service.Service, a: Allocator, body: []const u8) !void {
+    const view = svc.graph orelse return;
+    const cache = svc.metrics orelse return;
+    var arena = Arena.init(a, .{});
+    defer arena.deinit();
+    var scratch = Arena.init(a, .{});
+    defer scratch.deinit();
+    var options = switch (try request.parseHttpWithin(arena.allocator(), "/route", &.{}, body, false, .none)) {
+        .options => |options| options,
+        .failure => return error.InvalidPreloadOptions,
+    };
+    if (!served(options.costing)) return error.InvalidPreloadOptions;
+    var clamped: std.ArrayList(costing.base.Warning) = .empty;
+    _ = try dispatch(.{ .view = view, .arena = &arena, .scratch = &scratch, .options = &options, .metrics = cache, .prepare = true }, &clamped);
+}
+
+/// Bikeshare changes mode at stations and auto_pedestrian at parking.
+/// Scheduled routes need the transit narrative before they are served.
+fn served(mode: request.Costing) bool {
+    return switch (mode) {
+        .auto, .bus, .taxi, .truck, .motorcycle, .motor_scooter, .bicycle, .pedestrian => true,
+        .none, .bikeshare, .auto_pedestrian, .transit, .multimodal => false,
+    };
+}
 
 fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
     const a = ctx.arena.allocator();
     const control: search.Control = .{ .deadline = ctx.deadline };
     if (try validate(a, options, svc.limits.route, control)) |failure| return failure;
-    // Bikeshare changes mode at stations and auto_pedestrian at parking.
-    // Scheduled routes need the transit narrative before they are served.
-    switch (options.costing) {
-        .bikeshare, .auto_pedestrian, .transit, .multimodal => return .{ .code = 107, .extra = @tagName(options.costing) },
-        else => {},
-    }
+    if (!served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
     if (options.format != .json) return .{ .code = 107, .extra = @tagName(options.format) };
 
     var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
@@ -86,33 +114,15 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .scratch = scratch,
         .options = options,
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
+        .metrics = svc.metrics,
         .control = control,
     };
-    const values = options.costing_options orelse .null;
-    const object = if (values == .object) values.object.get(@tagName(options.costing)) orelse .null else .null;
     var clamped: std.ArrayList(costing.base.Warning) = .empty;
-    const outcome: Outcome = switch (options.costing) {
-        .auto, .bus, .taxi => |mode| try motor(costing.auto, call, try costing.auto.parse(a, switch (mode) {
-            .bus => .bus,
-            .taxi => .taxi,
-            else => .auto,
-        }, object, &clamped, control.deadline), if (mode == .bus) .kAutoBus else .kCar),
-        .truck => try motor(costing.truck, call, try costing.truck.parse(a, object, &clamped, control.deadline), .kTruck),
-        .motorcycle, .motor_scooter => |mode| try motor(
-            costing.motorcycle,
-            call,
-            try costing.motorcycle.parse(a, if (mode == .motorcycle) .motorcycle else .motor_scooter, object, &clamped, control.deadline),
-            if (mode == .motorcycle) .kMotorcycle else .kMotorScooter,
-        ),
-        .bicycle => try active(costing.bicycle, call, try costing.bicycle.parse(a, object, &clamped, control.deadline)),
-        .pedestrian => try active(costing.pedestrian, call, try costing.pedestrian.parse(a, object, &clamped, control.deadline)),
-        .none, .bikeshare, .auto_pedestrian, .transit, .multimodal => unreachable,
-    };
-    const route = switch (outcome) {
+    const route = switch (try dispatch(call, &clamped)) {
         .route => |route| route,
         .failure => |failure| return failure,
+        .prepared => unreachable,
     };
-
     const described = try a.alloc(directions.DirectionsLeg, route.legs.len);
     const guided = try a.alloc(model.TripLeg, route.legs.len);
     for (route.legs, guided, described) |*leg, *trip_leg, *out| {
@@ -128,6 +138,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     }
     // Upstream clears the flags on a copy of the options, so a hard
     // exclusion still applies and the response only carries the warning.
+    const values = options.costing_options orelse .null;
     if (!svc.limits.allow_hard_exclusions and hardExclusion(values)) try options.warnings.append(a, 208);
     try serializer.json(
         a,
@@ -139,6 +150,30 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         control.deadline,
     );
     return null;
+}
+
+fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outcome {
+    const a = call.arena.allocator();
+    const options = call.options;
+    const values = options.costing_options orelse .null;
+    const object = if (values == .object) values.object.get(@tagName(options.costing)) orelse .null else .null;
+    return switch (options.costing) {
+        .auto, .bus, .taxi => |mode| try motor(costing.auto, call, try costing.auto.parse(a, switch (mode) {
+            .bus => .bus,
+            .taxi => .taxi,
+            else => .auto,
+        }, object, clamped, call.control.deadline), if (mode == .bus) .kAutoBus else .kCar),
+        .truck => try motor(costing.truck, call, try costing.truck.parse(a, object, clamped, call.control.deadline), .kTruck),
+        .motorcycle, .motor_scooter => |mode| try motor(
+            costing.motorcycle,
+            call,
+            try costing.motorcycle.parse(a, if (mode == .motorcycle) .motorcycle else .motor_scooter, object, clamped, call.control.deadline),
+            if (mode == .motorcycle) .kMotorcycle else .kMotorScooter,
+        ),
+        .bicycle => try active(costing.bicycle, call, try costing.bicycle.parse(a, object, clamped, call.control.deadline)),
+        .pedestrian => try active(costing.pedestrian, call, try costing.pedestrian.parse(a, object, clamped, call.control.deadline)),
+        .none, .bikeshare, .auto_pedestrian, .transit, .multimodal => unreachable,
+    };
 }
 
 fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits, control: search.Control) !?errors.Failure {
@@ -237,6 +272,13 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     const view = call.view;
     const options = call.options;
     const control = call.control;
+    const K = @TypeOf(kernel);
+    const settings: guide.Settings = .{ .speeds = ceiling(kernel, options) };
+    const key = if (call.metrics != null) metric_file.keyOf(kernel, settings) else undefined;
+    if (call.prepare) {
+        try call.metrics.?.want(view, kernel, settings, key, true);
+        return .prepared;
+    }
     const defaults: candidates.Defaults = .{};
     const correlated = switch (try snap.location.route(view, a, options.locations, defaults, kernel, control.deadline)) {
         .ok => |found| found,
@@ -245,11 +287,22 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     const excluded = try snap.exclusions.resolve(view, a, options, &.{}, defaults, kernel, control.deadline);
     var engine = try search.Search(@TypeOf(kernel), queue.Heap).init(call.scratch.allocator(), view);
     defer engine.deinit();
-    const path = try multi.route(&engine, call.arena, kernel, options.locations, correlated, .{
+    const lease = if (call.metrics) |cache| cache.acquire(key) orelse blk: {
+        // This request goes without, and the next ones may not have to.
+        cache.want(view, kernel, settings, key, false) catch |err| std.log.warn("a metric was not queued ({t})", .{err});
+        break :blk null;
+    } else null;
+    defer if (lease) |held| held.release();
+    var aim: guide.Guide(K) = .init(
+        call.scratch,
+        if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights() } else null,
+        .{ .view = view, .kernel = kernel, .settings = settings },
+    );
+    const path = try multi.guidedRoute(&engine, call.arena, kernel, options.locations, correlated, .{
         .search = .{ .costing = options.costing, .excluded = excluded },
         .defaults = defaults,
         .date_time_type = options.date_time_type,
-    }, control);
+    }, &aim, control);
     const geometry = try legs.build(a, view, kernel, path, correlated, control);
     const attributes = try options.tripAttributes(true, control.deadline);
     const output = try a.alloc(model.TripLeg, path.legs.len);
@@ -271,4 +324,11 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         }, control);
     }
     return .{ .route = .{ .legs = output } };
+}
+
+/// The fastest speeds this request can see on an edge.
+fn ceiling(kernel: anytype, options: *const request.Options) graph.speed.Ceiling {
+    // Walking and cycling do not follow traffic.
+    if (!@hasField(@TypeOf(kernel), "traffic") or options.date_time_type == .no_time) return .untimed;
+    return if (kernel.traffic.observations.view != null or kernel.traffic.forecasts != null) .traffic else .timed;
 }
