@@ -181,6 +181,12 @@ pub const Tables = struct {
         self.* = undefined;
     }
 
+    pub fn size(self: *const Tables) u64 {
+        var sum: u64 = 0;
+        for (self.levels) |level| sum += level.cost.len * 3 * @sizeOf(f32);
+        return sum;
+    }
+
     pub const Row = struct { cost: []f32, secs: []f32, metres: []f32 };
 
     pub fn row(self: *const Tables, borders: *const Borders, level: usize, cell: u32, index: usize) Row {

@@ -54,6 +54,11 @@ pub const Query = struct {
     shapes: bool = false,
 };
 
+/// Whether tables can fill the cells of a request.
+pub fn fitsTables(kernel: anytype, settings: *const multi.Options, shapes: bool) bool {
+    return !shapes and settings.date_time_type == .no_time and settings.search.excluded.len == 0 and core.linearCosts(kernel) == null;
+}
+
 /// Cells by source, then by target.
 pub const Matrix = struct {
     cells: []Cell,
@@ -123,7 +128,7 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
 /// need a search of their own.
 fn sweepAll(gpa: std.mem.Allocator, arena: *memory.Arena, limits: memory.ArenaOptions, view: *const View, kernel: anytype, query: Query, prices: sweep.Prices, cells: []Cell, control: core.Control) !?[]const bool {
     const settings = &query.settings;
-    if (query.shapes or settings.date_time_type != .no_time or settings.search.excluded.len != 0 or core.linearCosts(kernel) != null) return null;
+    if (!fitsTables(kernel, settings, query.shapes)) return null;
     const a = arena.allocator();
     const from = try a.alloc(endpoints.Ranked, query.from.len);
     for (query.from, from) |place, *ranked| ranked.* = try endpoints.rank(a, place, settings.search.costing, control);

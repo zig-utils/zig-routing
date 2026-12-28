@@ -7354,7 +7354,8 @@ test "Gurka route endpoint costs the same with and without a metric" {
     const modes = [_][]const u8{ "auto", "truck", "motor_scooter", "bicycle", "pedestrian" };
     for (modes) |mode| try routing.api.street_route.prepare(&guided, testing.allocator, try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\"}}", .{mode}));
     cache.settle();
-    try testing.expectEqual(modes.len, cache.counters.built.load(.monotonic));
+    // A metric for routes and tables for matrices.
+    try testing.expectEqual(modes.len * 2, cache.counters.built.load(.monotonic));
     try testing.expectError(error.InvalidPreloadOptions, routing.api.street_route.prepare(&guided, testing.allocator, "{\"costing\":\"bikeshare\"}"));
 
     var arena = Arena.init(testing.allocator, .{});
@@ -7662,6 +7663,8 @@ test "every matrix cell is the route between its pair" {
         const head = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"id\":\"m\",\"sources\":{s},\"targets\":{s}", .{ mode, try placesJson(a, sources), try placesJson(a, targets) });
         const full = try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{s},\"shape_format\":\"polyline6\"}}", .{head}), 200);
         const slim = try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{s},\"verbose\":false}}", .{head}), 200);
+        // The second one asks for no shapes, so tables fill it.
+        if (with_metric) try testing.expect(cache.cells.?.ports.len != 0);
         try testing.expectEqualStrings("costmatrix", full.get("algorithm").?.string);
         try testing.expectEqualStrings("kilometers", full.get("units").?.string);
         try testing.expectEqualStrings("m", slim.get("id").?.string);

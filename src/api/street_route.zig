@@ -22,6 +22,7 @@ const queue = @import("../search/queue.zig");
 const multi = @import("../search/multi.zig");
 const alternates = @import("../search/alternates.zig");
 const matrix = @import("../search/matrix.zig");
+const sweep = @import("../search/sweep.zig");
 const matrix_action = @import("matrix_action.zig");
 const isochrone_action = @import("isochrone_action.zig");
 const legs = @import("../search/legs.zig");
@@ -294,13 +295,17 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     const key = if (call.metrics != null) metric_file.keyOf(kernel, settings) else undefined;
     if (call.prepare) {
         try call.metrics.?.want(view, kernel, settings, key, true);
+        try call.metrics.?.wantTables(view, kernel, metric_file.tablesKeyOf(kernel), true);
         return .prepared;
     }
     const defaults: candidates.Defaults = .{};
     if (call.matrix) |query| {
         const lease = hold(call, kernel, settings, key);
         defer if (lease) |held| held.release();
-        return matrix_action.fill(call, kernel, query, settings, if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights(), .share = held.share } else null);
+        const tables = if (options.date_time_type == .no_time and options.shape_format == .no_shape and call.features == null) holdTables(call, kernel) else null;
+        defer if (tables) |held| held.release();
+        const prices: ?sweep.Prices = if (tables) |held| .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() } else null;
+        return matrix_action.fill(call, kernel, query, settings, prices, if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights(), .share = held.share } else null);
     }
     const correlated = switch (try snap.location.route(view, a, options.locations, defaults, kernel, call.blocks, control.deadline)) {
         .ok => |found| found,
@@ -352,6 +357,14 @@ fn hold(call: Call, kernel: anytype, settings: guide.Settings, key: metric_file.
     // may not have to.
     cache.want(call.view, kernel, settings, key, false) catch |err| std.log.warn("a metric was not queued ({t})", .{err});
     return cache.nearest(call.view, kernel, settings);
+}
+
+fn holdTables(call: Call, kernel: anytype) ?Cache.Lease {
+    const cache = call.metrics orelse return null;
+    const key = metric_file.tablesKeyOf(kernel);
+    if (cache.acquire(key)) |lease| return lease;
+    cache.wantTables(call.view, kernel, key, false) catch |err| std.log.warn("tables were not queued ({t})", .{err});
+    return null;
 }
 
 fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Route, correlated: []const candidates.PathLocation) !model.TripRoute {
