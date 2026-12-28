@@ -4096,12 +4096,17 @@ test "location correlation counts one-way reach and reports unconnected and unsn
     try testing.expectEqual(end, correlated.edges[0].id);
     try testing.expectEqual(1, correlated.edges[0].reach.outbound);
 
-    const route = try snap.location.route(view, a, &.{ start_input, dead_end_input }, .{}, auto, .none);
+    const route = try snap.location.route(view, a, &.{ start_input, dead_end_input }, .{}, auto, null, .none);
     try testing.expectEqual(2, route.ok.len);
-    const disconnected = try snap.location.route(view, a, &.{ start_input, island_input }, .{}, auto, .none);
+    const disconnected = try snap.location.route(view, a, &.{ start_input, island_input }, .{}, auto, null, .none);
     try testing.expectEqual(170, disconnected.failure.code);
+    // Both streets lie in one tile, so there it is a route that was not found.
+    var blocks: graph.blocks.Blocks = .{ .gpa = testing.allocator };
+    defer blocks.deinit();
+    const unmatched = try snap.location.route(view, a, &.{ start_input, island_input }, .{}, auto, &blocks, .none);
+    try testing.expectEqual(442, unmatched.failure.code);
     try testing.expectEqualStrings("Locations are in unconnected regions. Go check/edit the map at osm.org", disconnected.failure.entry().message);
-    const no_edge = try snap.location.route(view, a, &.{ island_input, dead_end_input }, .{}, bike, .none);
+    const no_edge = try snap.location.route(view, a, &.{ island_input, dead_end_input }, .{}, bike, null, .none);
     try testing.expectEqual(171, no_edge.failure.code);
     try testing.expectEqualStrings("No suitable edges near location", no_edge.failure.entry().message);
     var nearby = island_input;
@@ -4119,8 +4124,28 @@ test "location correlation counts one-way reach and reports unconnected and unsn
     const one_direction = try snap.candidates.search(view, a, inbound_only, .{}, auto, .none);
     try testing.expectEqual(snap.reach.Counts{ .inbound = 2, .outbound = 1 }, one_direction.edges[0].reach);
 
-    const missing = try snap.location.route(view, a, &.{start_input}, .{}, auto, .none);
+    const missing = try snap.location.route(view, a, &.{start_input}, .{}, auto, null, .none);
     try testing.expectEqual(120, missing.failure.code);
+}
+
+test "places in blocks of tiles that do not touch are in unconnected regions" {
+    const snap = routing.snap;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    // A column is about 0.13 degrees, and a tile 0.25.
+    const layout = try gurka.mapToCoordinatesAt("AB    CD", 10_000, .{ .lng = 9.6, .lat = 47.1 });
+    const fixture = try gurka.Map.init(a, layout, &.{ .{ .label = "AB", .tags = road }, .{ .label = "CD", .tags = road } }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var blocks: graph.blocks.Blocks = .{ .gpa = testing.allocator };
+    defer blocks.deinit();
+    const auto: snap.candidates.Access = .{ .mask = .{ .auto = true } };
+    const from = fixture.findNode("A").?.location;
+    const to = fixture.findNode("D").?.location;
+    const result = try snap.location.route(&built.bundle.view, a, &.{ .{ .lat = from.lat, .lng = from.lng }, .{ .lat = to.lat, .lng = to.lng } }, .{}, auto, &blocks, .none);
+    try testing.expectEqual(170, result.failure.code);
 }
 
 test "leased compiled classes drive graph-based snapping and the cold permission hook" {
@@ -6827,9 +6852,46 @@ fn townDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usiz
     return .{ .nodes = nodes.items, .ways = ways.items, .relations = &.{} };
 }
 
+/// Let only traffic with a destination there into some of the streets.
+fn withDestinationStreets(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    var out = town;
+    const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
+    for (ways) |*way| if (rng.uintLessThan(u8, 9) == 0) {
+        way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "access", .value = "destination" }} });
+    };
+    out.ways = ways;
+    return out;
+}
+
 /// Route between random places with and without the hierarchy. The searches
 /// also check every step they take in a debug build.
+/// Labels that the same routes settled, by what led the search.
+const Settled = struct {
+    routes: usize = 0,
+    plain: usize = 0,
+    guided: usize = 0,
+    straight: usize = 0,
+
+    fn add(self: *Settled, other: Settled) void {
+        self.routes += other.routes;
+        self.plain += other.plain;
+        self.guided += other.guided;
+        self.straight += other.straight;
+    }
+};
+
 fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool) !void {
+    const settled = try compareGuided(model, Kernel, a, view, rng, options, mode, fold_turns, 120);
+    errdefer std.debug.print("{t}: {any}\n", .{ mode, settled });
+    try testing.expect(settled.routes > 40);
+    // Without the turns the bound misses most of what a drive through this
+    // town costs, so there it only has to help.
+    try testing.expect(if (fold_turns) settled.guided * 2 < settled.plain else settled.guided < settled.plain);
+    try testing.expect(settled.guided < settled.straight and settled.straight <= settled.plain + settled.routes);
+}
+
+/// Every route has to cost the same whatever leads the search.
+fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool, pairs: usize) !Settled {
     const accel = routing.accel;
     const endpoints = routing.search.endpoints;
     const Arena = routing.infra.arena.Arena;
@@ -6858,11 +6920,8 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     var straight_scratch = Arena.init(testing.allocator, .{});
     defer straight_scratch.deinit();
     var straight: accel.guide.Guide(Kernel) = .init(&straight_scratch, null, bounds);
-    var plain: usize = 0;
-    var guided: usize = 0;
-    var straightened: usize = 0;
-    var found: usize = 0;
-    for (0..120) |_| {
+    var settled: Settled = .{};
+    for (0..pairs) |_| {
         defer arena.reset();
         var places: [2][2]routing.snap.candidates.PathEdge = undefined;
         for (&places) |*place| for (place, 0..) |*edge, i| {
@@ -6890,18 +6949,10 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
             const line = try straight.aim(direction, if (direction == .forward) to.all else from.all, .{});
             const other = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, line, .{});
             try testing.expectEqual(expected.cost, other.cost);
-            straightened += other.settled;
-            plain += expected.settled;
-            guided += path.settled;
-            found += 1;
+            settled.add(.{ .routes = 1, .plain = expected.settled, .guided = path.settled, .straight = other.settled });
         }
     }
-    errdefer std.debug.print("{t}: {d} routes settled {d} labels, {d} unguided\n", .{ mode, found, guided, plain });
-    try testing.expect(found > 40);
-    // Without the turns the bound misses most of what a drive through this
-    // town costs, so there it only has to help.
-    try testing.expect(if (fold_turns) guided * 2 < plain else guided < plain);
-    try testing.expect(guided < straightened and straightened <= plain + found);
+    return settled;
 }
 
 test "a guided search costs the same as an unguided one and settles fewer labels" {
@@ -6912,7 +6963,7 @@ test "a guided search costs the same as an unguided one and settles fewer labels
     const a = storage.allocator();
     var random = std.Random.DefaultPrng.init(96);
     const rng = random.random();
-    var built = try Built.assembleWithOptions(try townDataset(a, rng, 18, 16), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    var built = try Built.assembleWithOptions(try withBollards(a, rng, try withDestinationStreets(a, rng, try townDataset(a, rng, 18, 16))), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
     defer built.deinit();
     const view = &built.bundle.view;
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
@@ -6925,6 +6976,90 @@ test "a guided search costs the same as an unguided one and settles fewer labels
     try checkGuided(costing.auto, kernels.Motor(costing.auto), a, view, rng, try costing.auto.parse(a, .auto, steady, &warnings, .none), .auto, true);
     try checkGuided(costing.truck, kernels.Motor(costing.truck), a, view, rng, try costing.truck.parse(a, .null, &warnings, .none), .truck, true);
     try checkGuided(costing.motorcycle, kernels.Motor(costing.motorcycle), a, view, rng, try costing.motorcycle.parse(a, .motor_scooter, .null, &warnings, .none), .motor_scooter, true);
+}
+
+test "the bound charges for the only ways into a destination street" {
+    const costing = routing.costing;
+    const auto = costing.auto;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(98);
+    var built = try Built.assembleWithOptions(try withDestinationStreets(a, random.random(), try townDataset(a, random.random(), 12, 10)), .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, .null, &warnings, .none));
+    const classes = view.classes.?;
+    const tables = try costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+    const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+    const bounds: routing.accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+    const penalty = 600 * costing.compiled.ticks_per_cost;
+    var entrances: usize = 0;
+    for (view.edges, 0..) |*edge, i| {
+        const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+        if (!tables.allowed(.{ .hot = edge }) or !(try view.class(edge.cls.class_id)).flags.destination_only) continue;
+        const start: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
+        const range = try view.outEdgeRange(start);
+        var ways_in: usize = 0;
+        const charged = for (range.first..range.end) |back| {
+            const incoming = try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back)))));
+            if (!tables.allowed(.{ .hot = incoming })) continue;
+            const flags = (try view.class(incoming.cls.class_id)).flags;
+            if (back == i and !flags.dead_end and range.count() > 1) continue;
+            if (flags.destination_only) break false;
+            ways_in += 1;
+        } else ways_in > 0;
+        if (!charged) continue;
+        entrances += 1;
+        try testing.expect(bounds.lowerBound(@intCast(i)) > penalty);
+    }
+    try testing.expect(entrances > 10);
+}
+
+/// Close some of the crossings to cars.
+fn withBollards(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    var out = town;
+    const nodes = try a.dupe(gurka.OsmNode, town.nodes);
+    for (nodes) |*node| if (rng.uintLessThan(u8, 7) == 0) {
+        node.tags = &.{.{ .key = "barrier", .value = "bollard" }};
+    };
+    out.nodes = nodes;
+    return out;
+}
+
+test "the bound knows where a car cannot pass" {
+    const costing = routing.costing;
+    const auto = costing.auto;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(99);
+    var built = try Built.assembleWithOptions(try withBollards(a, random.random(), try townDataset(a, random.random(), 12, 10)), .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var keys: [2]costing.compiled.MetricKey = undefined;
+    for ([_][]const u8{ "{}", "{\"ignore_access\":true}" }, &keys, 0..) |text, *key, ignored| {
+        var warnings: std.ArrayList(costing.base.Warning) = .empty;
+        const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, try routing.api.json.parse(a, text), &warnings, .none));
+        const classes = view.classes.?;
+        const tables = try costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+        const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+        const bounds: routing.accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+        key.* = tables.metric_key;
+        var closed: usize = 0;
+        for (view.edges, 0..) |*edge, i| {
+            if (!tables.allowed(.{ .hot = edge })) continue;
+            const start = try view.node(@fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head));
+            const passable = kernel.allowedNode(start) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
+            closed += @intFromBool(!passable);
+            try testing.expectEqual(!passable, bounds.lowerBound(@intCast(i)) == costing.compiled.forbidden_tick);
+        }
+        try testing.expect((closed > 10) == (ignored == 0));
+    }
+    try testing.expect(!std.mem.eql(u8, &keys[0], &keys[1]));
 }
 
 test "a metric cache builds a repeated option set once and keeps metrics in use" {
@@ -7385,6 +7520,241 @@ test "every matrix cell is the route between its pair" {
     try testing.expect(found > 200);
 }
 
+test "a new graph takes over without an error, and a broken one is refused" {
+    const Current = routing.api.dataset.Current;
+    const http = routing.server.http;
+    const Arena = routing.infra.arena.Arena;
+    const worker_count = 4;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(106);
+    const rng = random.random();
+    const towns = [2]gurka.Dataset{ try townDataset(a, rng, 12, 12), try townDataset(a, rng, 12, 12) };
+    const order: build.assemble.Options = .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } };
+    var first = try Built.assembleWithOptions(towns[0], order);
+    defer first.deinit();
+    var second = try Built.assembleWithOptions(towns[1], order);
+    defer second.deinit();
+    var broken = try Built.assembleWithOptions(towns[1], order);
+    defer broken.deinit();
+    const paths = [2][]const u8{ try std.fmt.allocPrint(a, "{s}/bundle", .{first.name}), try std.fmt.allocPrint(a, "{s}/bundle", .{second.name}) };
+
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const kept = try parent.temporaryChild();
+    defer parent.deleteDir(&kept.name) catch {};
+    defer kept.dir.close();
+    defer io.walkFiles(&kept.name, kept.dir, struct {
+        fn visit(dir: io.Directory, path: []const u8) void {
+            const name = testing.allocator.dupeSentinel(u8, std.fs.path.basename(path), 0) catch return;
+            defer testing.allocator.free(name);
+            dir.deleteFile(name) catch {};
+        }
+    }.visit);
+
+    var stopping: std.atomic.Value(bool) = .init(false);
+    var current = try Current.init(testing.allocator, .{
+        .path = paths[1],
+        .metric_bytes = 1 << 30,
+        .metric_dir = &kept.name,
+        .metric_threads = 2,
+        .metric_preload = &.{"{\"costing\":\"auto\"}"},
+    }, worker_count + 2, &stopping, null);
+    defer current.deinit();
+    var svc: routing.api.service.Service = .{ .datasets = &current };
+    svc.register(.route, routing.api.street_route.handle);
+    var report: routing.api.dataset.Report = .{};
+
+    const Client = struct {
+        svc: *routing.api.service.Service,
+        worker: usize,
+        body: []const u8,
+        expected: *const [2][]const u8,
+        done: *const std.atomic.Value(bool),
+        answers: *[2]std.atomic.Value(u64),
+        wrong: *std.atomic.Value(u64),
+
+        fn ask(service: *routing.api.service.Service, worker: usize, arena: *Arena, scratch: *Arena, body: []const u8) http.Response {
+            arena.reset();
+            scratch.reset();
+            var ctx: http.Ctx = .{ .worker_id = worker, .arena = arena, .scratch = scratch, .deadline = .none };
+            const req: http.Request = .{ .method = .POST, .target = "/route", .path = "/route", .query = &.{}, .headers = &.{}, .body = body, .keep_alive = false };
+            var res: http.Response = .{ .gpa = arena.allocator() };
+            service.handle(&ctx, &req, &res);
+            return res;
+        }
+
+        fn run(self: @This()) void {
+            var arena = Arena.init(testing.allocator, .{});
+            defer arena.deinit();
+            var scratch = Arena.init(testing.allocator, .{});
+            defer scratch.deinit();
+            while (!self.done.load(.acquire)) {
+                const res = ask(self.svc, self.worker, &arena, &scratch, self.body);
+                const which: ?usize = for (self.expected, 0..) |text, i| {
+                    if (res.status == 200 and std.mem.eql(u8, text, res.body.items)) break i;
+                } else null;
+                _ = (if (which) |i| &self.answers[i] else self.wrong).fetchAdd(1, .monotonic);
+            }
+        }
+    };
+
+    var arena = Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var scratch = Arena.init(testing.allocator, .{});
+    defer scratch.deinit();
+    // A drive that both towns allow, but not in the same way.
+    var expected: [2][]const u8 = undefined;
+    const body = for (0..40) |_| {
+        const ends = [2]routing.geo.PointLL{ towns[0].nodes[rng.uintLessThan(usize, 72)].location, towns[0].nodes[72 + rng.uintLessThan(usize, 72)].location };
+        const text = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{try placesJson(a, &ends)});
+        var statuses: [2]u16 = undefined;
+        for (paths, &expected, &statuses) |path, *answer, *status| {
+            current.settings.path = path;
+            try current.reload(&svc, &report);
+            // The metric was ready before the graph was.
+            try testing.expect(current.active.raw.metrics.?.idle());
+            try testing.expectEqual(0, current.active.raw.metrics.?.counters.failed.load(.monotonic));
+            const res = Client.ask(&svc, worker_count, &arena, &scratch, text);
+            status.* = res.status;
+            answer.* = try a.dupe(u8, res.body.items);
+        }
+        if (statuses[0] == 200 and statuses[1] == 200 and !std.mem.eql(u8, expected[0], expected[1])) break text;
+    } else return error.MissingTestRoute;
+
+    var done: std.atomic.Value(bool) = .init(false);
+    var answers: [2]std.atomic.Value(u64) = @splat(.init(0));
+    var wrong: std.atomic.Value(u64) = .init(0);
+    var threads: [worker_count]std.Thread = undefined;
+    for (&threads, 0..) |*thread, worker| thread.* = try std.Thread.spawn(.{}, Client.run, .{Client{
+        .svc = &svc,
+        .worker = worker,
+        .body = body,
+        .expected = &expected,
+        .done = &done,
+        .answers = &answers,
+        .wrong = &wrong,
+    }});
+    {
+        defer {
+            done.store(true, .release);
+            for (threads) |thread| thread.join();
+        }
+        const before = current.reloads.load(.monotonic);
+        for (0..50) |round| {
+            const which = round % 2;
+            current.settings.path = paths[which];
+            try current.reload(&svc, &report);
+            // Let some requests start on it before the next one.
+            const seen = answers[which].load(.monotonic);
+            const patience: io.Deadline = .fromNowMs(60_000);
+            while (answers[which].load(.monotonic) < seen + worker_count and !patience.expired()) io.sleepMs(1);
+        }
+        try testing.expectEqual(before + 50, current.reloads.load(.monotonic));
+
+        // A bundle that is cut short, then one with a section of another.
+        const file = try std.fmt.allocPrint(a, "{s}/bundle/{s}", .{ broken.name, format.SectionKind.edges.filename() });
+        const whole = try io.readFileAlloc(a, file, std.math.maxInt(u32));
+        const active = current.active.raw;
+        current.settings.path = try std.fmt.allocPrint(a, "{s}/bundle", .{broken.name});
+        // Files that are mapped are replaced, not written to.
+        const dir = try broken.root.child("bundle");
+        defer dir.close();
+        try dir.deleteFile(format.SectionKind.edges.filename());
+        try io.writeFile(file, whole[0 .. whole.len / 2]);
+        try testing.expect(std.meta.isError(current.reload(&svc, &report)));
+        try testing.expectEqualStrings(format.SectionKind.edges.filename(), report.section.?);
+        const foreign = try a.dupe(u8, whole);
+        foreign[@offsetOf(format.SectionHeader, "dataset_uuid")] ^= 0xff;
+        try io.writeFile(file, foreign);
+        try testing.expect(std.meta.isError(current.reload(&svc, &report)));
+        try io.writeFile(file, whole);
+        const good = current.settings.path;
+        current.settings.path = "missing-bundle";
+        try testing.expectError(error.FileNotFound, current.reload(&svc, &report));
+        try testing.expectEqual(null, report.section);
+        try testing.expectEqual(active, current.active.raw);
+
+        // The operator's side of the same.
+        var admin: routing.api.admin.Admin = .{ .datasets = &current, .svc = &svc, .worker = worker_count + 1 };
+        const handler = admin.handler();
+        const Call = struct { method: http.Method, path: []const u8, bundle: []const u8, status: u16 };
+        for ([_]Call{
+            .{ .method = .POST, .path = "/reload", .bundle = "missing-bundle", .status = 500 },
+            .{ .method = .GET, .path = "/reload", .bundle = good, .status = 405 },
+            .{ .method = .GET, .path = "/route", .bundle = good, .status = 404 },
+            .{ .method = .GET, .path = "/status", .bundle = good, .status = 200 },
+            .{ .method = .POST, .path = "/reload", .bundle = paths[0], .status = 200 },
+        }) |call| {
+            current.settings.path = call.bundle;
+            arena.reset();
+            var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = null, .deadline = .none };
+            const req: http.Request = .{ .method = call.method, .target = call.path, .path = call.path, .query = &.{}, .headers = &.{}, .body = "", .keep_alive = false };
+            var res: http.Response = .{ .gpa = arena.allocator() };
+            handler.handle(handler.context, &ctx, &req, &res);
+            errdefer std.debug.print("{t} {s}: {d} {s}\n", .{ call.method, call.path, res.status, res.body.items });
+            try testing.expectEqual(call.status, res.status);
+            if (res.body.items.len == 0) continue;
+            const root = (try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{ .allocate = .alloc_always })).object;
+            try testing.expectEqual(32, root.get("dataset").?.string.len);
+            if (call.status == 500) try testing.expectEqualStrings("FileNotFound", root.get("error").?.string) else try testing.expect(root.get("error") == null);
+        }
+    }
+    try testing.expectEqual(0, wrong.load(.monotonic));
+    for (&answers) |*count| try testing.expect(count.load(.monotonic) >= 25 * worker_count);
+
+    stopping.store(true, .release);
+    try testing.expectError(error.Cancelled, current.reload(&svc, &report));
+}
+
+test "a matrix answers for the pairs that streets connect" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const map =
+        \\A----B
+        \\
+        \\
+        \\C----D
+        \\
+        \\
+        \\E----F
+    ;
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(map, 100), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "EF", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "oneway", .value = "yes" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    try testing.expect(built.bundle.view.components != null);
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view, .matrix_threads = 2 };
+    svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    svc.register(.route, routing.api.street_route.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    var places: std.ArrayList(u8) = .empty;
+    for ("ABCDEF", 0..) |name, i| {
+        const spot = fixture.findNode(&.{name}).?.location;
+        try places.print(a, "{s}{{\"lat\":{d},\"lon\":{d},\"minimum_reachability\":0}}", .{ if (i == 0) "" else ",", spot.lat, spot.lng });
+    }
+    const rows = (try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":[{s}],\"targets\":[{s}]}}", .{ places.items, places.items }), 200)).get("sources_to_targets").?.array.items;
+    for (rows, 0..) |row, i| for (row.array.items, 0..) |cell, j| {
+        // F to E would have to go against the one-way street.
+        const reachable = i / 2 == j / 2 and !(i == 5 and j == 4);
+        try testing.expectEqual(reachable, cell.object.get("time").? != .null);
+        try testing.expectEqual(reachable, cell.object.get("distance").? != .null);
+    };
+    // No pair at all is an answer too, but a route has none to give.
+    const ends = try placesJson(a, &.{ fixture.findNode("A").?.location, fixture.findNode("C").?.location });
+    const none = (try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":{s},\"targets\":{s}}}", .{
+        try placesJson(a, &.{fixture.findNode("A").?.location}), try placesJson(a, &.{fixture.findNode("C").?.location}),
+    }), 200)).get("sources_to_targets").?.array.items;
+    try testing.expect(none[0].array.items[0].object.get("time").? == .null);
+    try testing.expectEqual(170, (try endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{ends}), 400)).get("error_code").?.integer);
+}
+
 test "a matrix keeps to its limits and to the time of each source" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();
@@ -7466,6 +7836,8 @@ fn coversRings(rings: []const std.json.Value, point: routing.geo.PointLL) bool {
     var inside = false;
     for (rings) |ring| {
         const points = ring.array.items;
+        const last = points[points.len - 1].array.items;
+        for (points[0].array.items, last) |first, end| std.debug.assert(number(first) == number(end));
         for (points[0 .. points.len - 1], points[1..]) |from, to| {
             const x1 = number(from.array.items[0]);
             const y1 = number(from.array.items[1]);
@@ -7972,11 +8344,28 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                 const node: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
                 const record = try view.node(node);
                 const range = try view.outEdgeRange(node);
+                const head = try view.node(@fromBackingInt(edge.head));
+                if (!kernel.tables.allowedNode(record) or !kernel.tables.allowedNode(head)) {
+                    // The bound leaves this edge out, so no route may lead
+                    // through it.
+                    if (@hasDecl(Kernel, "allowedNode") and kernel.allowedNode(record) and kernel.allowedNode(head))
+                        return .{ .rule = .turn_bound, .edge = slot, .bound = folded, .price = price };
+                    continue;
+                }
                 for (range.first..range.end) |back| {
                     const incoming = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back))));
                     const incoming_edge = try view.edge(incoming);
                     if (!kernel.tables.allowed(.{ .hot = incoming_edge })) continue;
                     const row = try view.turnRowAt(record, range.count(), incoming_edge.cls.opp_local);
+                    // The bound leaves out the way back where no kernel takes it.
+                    if (back == index and !try mayTurnBack(kernel, view, .{
+                        .node = node,
+                        .incoming = incoming,
+                        .incoming_edge = incoming_edge,
+                        .outgoing = id,
+                        .outgoing_edge = edge,
+                        .row = row[edge.cls.local],
+                    })) continue;
                     for ([_]bool{ false, true }) |measured| {
                         self.cases += 1;
                         const turn: f64 = (try kernel.turnCost(view, .{
@@ -7994,6 +8383,11 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                 }
             }
             return null;
+        }
+
+        fn mayTurnBack(kernel: Kernel, view: *const graph.reader.View, movement: search.Transition) !bool {
+            if (@hasDecl(Kernel, "allowedTurn")) return kernel.allowedTurn(view, movement, .{}, .forward);
+            return movement.predecessorAtDeadEnd(view, try movement.incomingClass(view));
         }
 
         /// Drop every option that the failure does not need.
@@ -8064,6 +8458,51 @@ test "no option set that a client can send prices a road below its bound" {
     try checkBounds(costing.truck, kernels.Motor(costing.truck), view, rng, {});
     try checkBounds(costing.bicycle, kernels.Active(costing.bicycle), view, rng, {});
     try checkBounds(costing.pedestrian, kernels.Active(costing.pedestrian), view, rng, {});
+}
+
+/// Routes with random option sets, half of them with the turns in the bound.
+fn checkGuidedSets(comptime model: type, comptime Kernel: type, view: *const graph.reader.View, rng: std.Random, mode: anytype, costing: routing.api.request.Costing) !Settled {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var settled: Settled = .{};
+    for (0..guided_sets) |i| {
+        defer _ = arena.reset(.retain_capacity);
+        const a = arena.allocator();
+        const set: OptionSet(model) = .random(rng);
+        settled.add(compareGuided(model, Kernel, a, view, rng, try set.parse(a, mode), costing, i % 2 == 0, 6) catch |err| switch (err) {
+            error.InvalidClassFactor => continue,
+            else => {
+                std.debug.print("{t} with {s}\n", .{ costing, try set.json(a) });
+                return err;
+            },
+        });
+    }
+    return settled;
+}
+
+const guided_sets: usize = if (@import("builtin").mode == .debug) 40 else 400;
+
+test "routes cost the same guided and unguided with any option set" {
+    const costing = routing.costing;
+    const kernels = routing.match.kernel;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    var random = std.Random.DefaultPrng.init(101);
+    const rng = random.random();
+    var built = try Built.assembleWithOptions(try oddTownDataset(storage.allocator(), rng, 12, 10), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for ([_]Settled{
+        try checkGuidedSets(costing.auto, kernels.Motor(costing.auto), view, rng, costing.auto.Mode.auto, .auto),
+        try checkGuidedSets(costing.motorcycle, kernels.Motor(costing.motorcycle), view, rng, costing.motorcycle.Mode.motor_scooter, .motor_scooter),
+        try checkGuidedSets(costing.truck, kernels.Motor(costing.truck), view, rng, {}, .truck),
+        try checkGuidedSets(costing.bicycle, kernels.Active(costing.bicycle), view, rng, {}, .bicycle),
+        try checkGuidedSets(costing.pedestrian, kernels.Active(costing.pedestrian), view, rng, {}, .pedestrian),
+    }) |settled| {
+        errdefer std.debug.print("{any}\n", .{settled});
+        try testing.expect(settled.routes > guided_sets);
+        try testing.expect(settled.guided < settled.plain);
+    }
 }
 
 test "a bound that is too high is found and shrunk to the option at fault" {

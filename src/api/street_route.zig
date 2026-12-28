@@ -62,6 +62,7 @@ pub const Call = struct {
     options: *request.Options,
     features: ?*const linear.Table = null,
     metrics: ?*Cache,
+    blocks: ?*graph.blocks.Blocks = null,
     control: search.Control = .{},
     /// Only have the metric for these options built.
     prepare: bool = false,
@@ -125,6 +126,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .options = options,
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
         .metrics = svc.metrics,
+        .blocks = svc.blocks,
         .control = control,
         .max_alternates = svc.limits.max_alternates,
     };
@@ -300,7 +302,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         defer if (lease) |held| held.release();
         return matrix_action.fill(call, kernel, query, settings, if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights() } else null);
     }
-    const correlated = switch (try snap.location.route(view, a, options.locations, defaults, kernel, control.deadline)) {
+    const correlated = switch (try snap.location.route(view, a, options.locations, defaults, kernel, call.blocks, control.deadline)) {
         .ok => |found| found,
         .failure => |failure| return .{ .failure = failure },
     };

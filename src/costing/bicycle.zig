@@ -241,7 +241,11 @@ pub const Model = struct {
         }
         var key: compiled.MetricKey = undefined;
         hash.final(&key);
-        return .{ .floors = .{ .edge_factor = profile.min_linear_factor }, .model_metric_key = key };
+        return .{
+            .floors = .{ .edge_factor = profile.min_linear_factor },
+            .node_access_mask = if (profile.permission.flags.contains(.ignore_access)) 0 else @bitCast(profile.permission.access_mask),
+            .model_metric_key = key,
+        };
     }
 
     /// The static part of BicycleCost::EdgeCost's roadway stress. The

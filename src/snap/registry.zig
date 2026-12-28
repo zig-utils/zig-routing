@@ -52,7 +52,7 @@ pub const Registry = struct {
             if (deadline.expired()) return error.DeadlineExceeded;
             if (!try coversAll(region.bounds, locations, deadline)) continue;
             const mark = arena.mark();
-            switch (try location.route(region.view, arena.allocator(), locations, defaults, costing, deadline)) {
+            switch (try location.route(region.view, arena.allocator(), locations, defaults, costing, null, deadline)) {
                 .ok => |snapped| return .{ .ok = .{ .region = region, .locations = snapped } },
                 .failure => |failure| {
                     if (failure.code == 170) disconnected = failure;

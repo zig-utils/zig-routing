@@ -16,12 +16,34 @@ pub const Result = union(enum) {
 
 /// Prepare route locations with a shared reach cache. Matching a weak
 /// component is a necessary condition. Directional routing still depends on
-/// costing, restrictions and the path search.
-pub fn route(view: *const graph.reader.View, arena: Allocator, locations: []const request.Location, defaults: candidates.Defaults, costing: anytype, deadline: Deadline) !Result {
+/// costing, restrictions and the path search. `blocks` tells apart the two
+/// errors for places that no street connects.
+pub fn route(view: *const graph.reader.View, arena: Allocator, locations: []const request.Location, defaults: candidates.Defaults, costing: anytype, blocks: ?*graph.blocks.Blocks, deadline: Deadline) !Result {
     const result = try correlate(view, arena, locations, defaults, costing, deadline);
     if (result == .ok and view.components != null and !try connected(view, arena, result.ok, deadline))
-        return .{ .failure = .{ .code = 170 } };
+        return .{ .failure = .{ .code = if (try neighbours(view, arena, result.ok, blocks, deadline)) 442 else 170 } };
     return result;
+}
+
+/// Whether one block of tiles with streets holds an edge of every location.
+fn neighbours(view: *const graph.reader.View, arena: Allocator, locations: []const candidates.PathLocation, blocks: ?*graph.blocks.Blocks, deadline: Deadline) !bool {
+    const known = blocks orelse return false;
+    const lookup = try known.of(view.coordinates orelse return false, deadline);
+    var shared: std.ArrayList(u32) = .empty;
+    for (locations, 0..) |location, index| {
+        var here: std.ArrayList(u32) = .empty;
+        for ([_][]const candidates.PathEdge{ location.edges, location.filtered_edges }) |edges| {
+            for (edges) |candidate| {
+                if (deadline.expired()) return error.DeadlineExceeded;
+                const block = lookup.at(candidate.projected.toFixed()) orelse continue;
+                if (index > 0 and std.mem.indexOfScalar(u32, shared.items, block) == null) continue;
+                if (std.mem.indexOfScalar(u32, here.items, block) == null) try here.append(arena, block);
+            }
+        }
+        if (here.items.len == 0) return false;
+        shared = here;
+    }
+    return true;
 }
 
 /// Correlate locations for searches that can reach a different street
@@ -50,6 +72,37 @@ pub fn each(view: *const graph.reader.View, arena: Allocator, locations: []const
             return .{ .failure = .{ .code = 171 } };
     }
     return .{ .ok = results };
+}
+
+/// Tell for every pair of a source and a target whether no street leads from
+/// one to the other, by source, then by target. Null when the graph does not
+/// say.
+pub fn apart(view: *const graph.reader.View, arena: Allocator, sources: []const candidates.PathLocation, targets: []const candidates.PathLocation, deadline: Deadline) !?[]const bool {
+    if (view.components == null) return null;
+    const out = try arena.alloc(bool, try std.math.mul(usize, sources.len, targets.len));
+    const ends = try arena.alloc([]const u32, targets.len);
+    for (targets, ends) |location, *end| end.* = try componentsOf(view, arena, location, deadline);
+    for (sources, 0..) |location, source| {
+        const start = try componentsOf(view, arena, location, deadline);
+        for (ends, out[source * targets.len ..][0..targets.len]) |end, *cell| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            cell.* = std.mem.indexOfAny(u32, start, end) == null;
+        }
+    }
+    return out;
+}
+
+/// The street components that a location was matched to, each once.
+fn componentsOf(view: *const graph.reader.View, arena: Allocator, location: candidates.PathLocation, deadline: Deadline) ![]const u32 {
+    var found: std.ArrayList(u32) = .empty;
+    for ([_][]const candidates.PathEdge{ location.edges, location.filtered_edges }) |edges| {
+        for (edges) |candidate| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            const component = try view.component(@fromBackingInt((try view.edge(candidate.id)).head));
+            if (std.mem.indexOfScalar(u32, found.items, component) == null) try found.append(arena, component);
+        }
+    }
+    return found.items;
 }
 
 fn connected(view: *const graph.reader.View, arena: Allocator, locations: []const candidates.PathLocation, deadline: Deadline) !bool {
