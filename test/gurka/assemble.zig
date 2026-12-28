@@ -8082,10 +8082,10 @@ test "an optimized route visits its places in the best order" {
         for (cases) |case| {
             errdefer std.debug.print("{s} {s}{s}\n", .{ case.names, case.costing, case.extra });
             const sorted = try a.alloc(u8, case.order.len);
-            for (case.order, sorted) |at, *name| name.* = case.names[@intCast(at)];
+            for (case.order, sorted) |visit, *name| name.* = case.names[@intCast(visit)];
             const form = "{{\"costing\":\"{s}\"{s},\"locations\":{s}}}";
             const trip = (try endpoint.post(a, "/optimized_route", try std.fmt.allocPrint(a, form, .{ case.costing, case.extra, try spots(a, fixture, case.names) }), 200)).get("trip").?.object;
-            for (trip.get("locations").?.array.items, case.order) |stop, at| try testing.expectEqual(at, stop.object.get("original_index").?.integer);
+            for (trip.get("locations").?.array.items, case.order) |stop, visit| try testing.expectEqual(visit, stop.object.get("original_index").?.integer);
             // It is the route through the places in that order.
             const plain = (try endpoint.post(a, "/route", try std.fmt.allocPrint(a, form, .{ case.costing, if (limit == 0) "" else case.extra, try spots(a, fixture, sorted) }), 200)).get("trip").?.object;
             for (trip.get("legs").?.array.items, plain.get("legs").?.array.items) |leg, same|
@@ -8101,8 +8101,8 @@ test "an optimized route visits its places in the best order" {
     const osrm = try endpoint.post(a, "/optimized_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"format\":\"osrm\",\"locations\":{s}}}", .{try spots(a, fixture, "AECBDF")}), 200);
     const waypoints = osrm.get("waypoints").?.array.items;
     try testing.expectEqual(6, waypoints.len);
-    for (waypoints, "AECBDF", [_]i64{ 0, 4, 2, 1, 3, 5 }) |waypoint, name, at| {
-        try testing.expectEqual(at, waypoint.object.get("waypoint_index").?.integer);
+    for (waypoints, "AECBDF", [_]i64{ 0, 4, 2, 1, 3, 5 }) |waypoint, name, visit| {
+        try testing.expectEqual(visit, waypoint.object.get("waypoint_index").?.integer);
         try testing.expectEqual(0, waypoint.object.get("trips_index").?.integer);
         try testing.expectApproxEqAbs(fixture.findNode(&.{name}).?.location.lng, number(waypoint.object.get("location").?.array.items[0]), 1e-5);
     }

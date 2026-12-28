@@ -8,8 +8,8 @@
 const std = @import("std");
 const Control = @import("search.zig").Control;
 
-/// What a pair without a route costs, as in Valhalla's matrix.
-pub const unreachable_cost: f32 = 99_999_999;
+/// What a pair without a route costs. Valhalla's 99,999,999 is no `f32` and becomes this.
+pub const unreachable_cost: f32 = 100_000_000;
 
 /// How fast the temperature falls between two steps.
 const cooling_rate: f32 = 0.93;
