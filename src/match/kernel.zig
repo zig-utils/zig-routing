@@ -4,6 +4,7 @@ const costing = @import("../costing/root.zig");
 const graph = @import("../graph/root.zig");
 const search = @import("../search/search.zig");
 const linear = @import("../costing/linear.zig");
+const speeds = @import("../costing/motor.zig").speed_factors;
 const snap = @import("../snap/search.zig");
 const traffic_live = @import("../traffic/live.zig");
 const traffic_predicted = @import("../traffic/predicted.zig");
@@ -186,6 +187,19 @@ pub fn Motor(comptime model: type) type {
             };
         }
 
+        /// The least price of a metre on any road, at any speed.
+        pub fn metreLowerBound(self: Self) f32 {
+            // A scooter pays for a ferry by its time, even on the shortest
+            // route, and gains speed downhill.
+            const ferries = model == costing.motorcycle;
+            if (self.profile.shared.shortest and !ferries) return 1 - 0x1p-20;
+            var factor = std.math.inf(f32);
+            for (self.tables.class_factor) |value| factor = @min(factor, value);
+            if (factor == std.math.inf(f32)) return 0;
+            const fastest = if (ferries) speeds[speeds.len - 1] else self.tables.seconds_per_metre[255];
+            return factor * self.tables.floors.edge_factor * fastest * (1 - 0x1p-20);
+        }
+
         /// The least price of an edge in ticks, for speeds up to the ceiling.
         pub fn edgeLowerBound(self: Self, view: *const View, id: EdgeId, ceiling: graph.speed.Ceiling) !costing.compiled.Tick {
             const edge = try view.edge(id);
@@ -286,6 +300,11 @@ pub fn Active(comptime model: type) type {
                 model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*), .{})
             else
                 model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, .{});
+        }
+
+        /// The least price of a metre on any road or ferry.
+        pub fn metreLowerBound(self: Self) f32 {
+            return self.profile.l2CostFactor(255);
         }
 
         /// The least price of an edge in ticks. These modes keep one speed.

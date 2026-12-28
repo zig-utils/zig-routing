@@ -7,9 +7,15 @@ const search = @import("../search/search.zig");
 const endpoints = @import("../search/endpoints.zig");
 const cch = @import("cch.zig");
 const metric = @import("metric.zig");
+const metric_file = @import("metric_file.zig");
 const potential = @import("potential.zig");
 const EdgeId = graph.format.EdgeId;
 const NodeId = graph.format.NodeId;
+
+pub const Weights = struct {
+    topology: *const cch.View,
+    view: metric_file.View,
+};
 
 pub const Settings = struct {
     /// The fastest speeds the metric has to allow for.
@@ -100,31 +106,61 @@ pub fn Bounds(comptime K: type) type {
     };
 }
 
+/// The bound without a metric: the straight line to the nearest place where
+/// the search may end, at the least price of a metre.
+const Straight = struct {
+    /// Every destination lies within `radius` metres of the first one.
+    line: ?search.L2 = null,
+    radius: f64 = 0,
+
+    fn init(view: *const graph.reader.View, seeds: []const potential.Seed, cost_per_metre: f32) !Straight {
+        if (seeds.len == 0 or view.coordinates == null) return .{};
+        const first: NodeId = @fromBackingInt(seeds[0].node);
+        const centre = (try view.coordinate(first)).toPoint();
+        var radius: f64 = 0;
+        for (seeds[1..]) |seed| {
+            const other = (try view.coordinate(@fromBackingInt(seed.node))).toPoint();
+            radius = @max(radius, centre.distance(other));
+        }
+        return .{ .line = try .init(view, first, cost_per_metre), .radius = radius };
+    }
+
+    fn estimateAt(self: Straight, node: NodeId, cost: f32) f32 {
+        const line = self.line orelse return 0;
+        const spare = self.radius * line.cost_per_metre;
+        return search.roundedDown(@max(0, line.estimateAt(node, cost) - spare) * (1 - 0x1p-20));
+    }
+};
+
 /// Potentials for one route after another. The memory of the last one is
 /// taken back when the next is aimed, so nothing else may stay in `arena`.
+/// Without a hierarchy or a metric the straight line is the bound, which
+/// makes the search slower and the routes no different.
 pub fn Guide(comptime K: type) type {
     return struct {
         const Self = @This();
 
         arena: *memory.Arena,
         start: memory.Arena.Mark,
-        topology: *const cch.View,
-        weights: *const metric.Metric,
+        metric: ?Weights,
         bounds: Bounds(K),
+        straight: Straight = .{},
         current: potential.Potential = undefined,
 
         /// The potential the search core runs with.
         pub const Aimed = struct {
-            estimator: potential.Estimator,
+            estimator: ?potential.Estimator,
+            straight: *const Straight,
             bounds: *const Bounds(K),
             direction: search.Direction,
 
             pub fn estimate(self: Aimed, node: NodeId) f32 {
-                return self.estimator.estimate(node);
+                return self.estimateAt(node, 0);
             }
 
             pub fn estimateAt(self: Aimed, node: NodeId, cost: f32) f32 {
-                return self.estimator.estimateAt(node, cost);
+                const estimator = self.estimator orelse return self.straight.estimateAt(node, cost);
+                return estimator.estimateAt(node, cost);
             }
 
             /// Debug searches check every step they take. A reverse search
@@ -132,13 +168,14 @@ pub fn Guide(comptime K: type) type {
             /// there the potential may drop by that much more. It is still
             /// admissible, and the search reopens a label where it has to.
             pub fn consistent(self: Aimed, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) bool {
+                const estimator = self.estimator orelse return true;
                 const turn: f64 = if (self.direction == .forward) 0 else @floatFromInt(self.bounds.turnBound(edge));
-                return self.estimator.consistent(from, next, cost * compiled.ticks_per_cost + turn, floor);
+                return estimator.consistent(from, next, cost * compiled.ticks_per_cost + turn, floor);
             }
         };
 
-        pub fn init(arena: *memory.Arena, topology: *const cch.View, weights: *const metric.Metric, bounds: Bounds(K)) Self {
-            return .{ .arena = arena, .start = arena.mark(), .topology = topology, .weights = weights, .bounds = bounds };
+        pub fn init(arena: *memory.Arena, weights: ?Weights, bounds: Bounds(K)) Self {
+            return .{ .arena = arena, .start = arena.mark(), .metric = weights, .bounds = bounds };
         }
 
         /// `goal` holds every place where a search in this direction may end.
@@ -150,8 +187,12 @@ pub fn Guide(comptime K: type) type {
                 try control.check();
                 if (try self.bounds.seed(candidate, direction)) |seed| seeds.appendAssumeCapacity(seed);
             }
-            self.current = try .init(self.arena, self.topology, self.weights, if (direction == .forward) .to_target else .from_source, seeds.items);
-            return .{ .estimator = self.current.estimator(), .bounds = &self.bounds, .direction = direction };
+            const exact = self.metric orelse {
+                self.straight = try .init(self.bounds.view, seeds.items, self.bounds.kernel.metreLowerBound());
+                return .{ .estimator = null, .straight = &self.straight, .bounds = &self.bounds, .direction = direction };
+            };
+            self.current = try .init(self.arena, exact.topology, exact.view, if (direction == .forward) .to_target else .from_source, seeds.items);
+            return .{ .estimator = self.current.estimator(), .straight = &self.straight, .bounds = &self.bounds, .direction = direction };
         }
     };
 }
