@@ -7040,7 +7040,7 @@ test "the bound knows where a car cannot pass" {
     var built = try Built.assembleWithOptions(try withBollards(a, random.random(), try townDataset(a, random.random(), 12, 10)), .{ .scratch_dir = "", .workers = 2 });
     defer built.deinit();
     const view = &built.bundle.view;
-    var keys: [2]costing.MetricKey = undefined;
+    var keys: [2]costing.compiled.MetricKey = undefined;
     for ([_][]const u8{ "{}", "{\"ignore_access\":true}" }, &keys, 0..) |text, *key, ignored| {
         var warnings: std.ArrayList(costing.base.Warning) = .empty;
         const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, try routing.api.json.parse(a, text), &warnings, .none));
