@@ -15,10 +15,14 @@ says where it ended up in the trip.
 
 ## How the order is found
 
-Every pair is searched once, as in `/sources_to_targets`, and simulated
-annealing picks the order from those times. It starts from the order given
-and never answers with a tour that takes longer than it. Four places have at
-most one better order, so that one is checked outright.
+The travel times between all places come from the same search as
+`/sources_to_targets`, and simulated annealing picks the order from them. It
+starts from the order given and never picks one that takes longer by those
+times. The order is not proven to be the best one. With two or three places
+there is nothing to choose, and with four there is only one other order.
+
+With a `date_time`, only the first leg has a known departure, or the last one a
+known arrival. That leg uses the traffic of its time, and the others do not.
 
 ## Differences from Valhalla
 
@@ -31,3 +35,5 @@ most one better order, so that one is checked outright.
 - The limits on pairs and distance are those of `/sources_to_targets`, since
   that is what orders the trip, with `max_matrix_location_pairs` and
   `max_matrix_distance`.
+- A place that no route reaches gives error 442, or 170 when the places are on
+  roads that do not connect. Valhalla has error 441 for this.
