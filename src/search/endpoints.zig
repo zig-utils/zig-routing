@@ -251,7 +251,10 @@ pub fn routeRanked(engine: anytype, arena: *Arena, kernel: anytype, from: Ranked
         retried = true;
         break :blk try attempt(engine, arena, kernel, start, goal, options, potential, true, control);
     };
-    if (result.settled > 30000) diagnose(engine.view, result, potential, options.direction);
+    if (result.settled > 30000) {
+        diagnose(engine.view, result, potential, options.direction);
+        if (options.direction == .forward) flood(a, engine.view, kernel, goal, result) catch |err| std.debug.print("GAP flood {t}\n", .{err});
+    }
     const segments = try unpack(a, result, options.direction, control);
     const last = result.best();
     return .{
@@ -331,4 +334,67 @@ fn unpack(arena: std.mem.Allocator, result: core.Result, direction: core.Directi
         index = label.pred;
     }
     return segments;
+}
+
+fn flood(a: std.mem.Allocator, view: anytype, kernel: anytype, goal: Ranked, result: core.Result) !void {
+    if (comptime !@hasDecl(@TypeOf(kernel), "allowedTurn")) return;
+    if (view.classes == null) return;
+    const last = result.best().edge;
+    var final: f32 = 0;
+    for (goal.all) |candidate| if (@backingInt(candidate.edge) == last) {
+        final = candidate.score;
+    };
+    for (goal.all, 0..) |candidate, i| {
+        if (candidate.score >= final) continue;
+        var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
+        var list: std.ArrayList(EdgeId) = .empty;
+        try list.append(a, candidate.edge);
+        try seen.put(a, @backingInt(candidate.edge), {});
+        var barred: usize = 0;
+        var back: usize = 0;
+        var row_ban: usize = 0;
+        var private: usize = 0;
+        var other: usize = 0;
+        var closed: usize = 0;
+        var k: usize = 0;
+        var example: ?graph.format.NodeId = null;
+        while (k < list.items.len and k < 5000) : (k += 1) {
+            const out = list.items[k];
+            const out_edge = try view.edge(out);
+            const at: graph.format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(out))).head);
+            const node = try view.node(at);
+            const range = try view.outEdgeRange(at);
+            for (range.first..range.end) |b| {
+                const in = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(b))));
+                const in_edge = try view.edge(in);
+                if (!kernel.tables.allowed(.{ .hot = in_edge })) {
+                    closed += 1;
+                    continue;
+                }
+                const row = (try view.turnRowAt(node, range.count(), in_edge.cls.opp_local))[out_edge.cls.local];
+                const ok = try kernel.allowedTurn(view, .{ .node = at, .incoming = in, .incoming_edge = in_edge, .outgoing = out, .outgoing_edge = out_edge, .row = row }, .{}, .forward);
+                if (ok) {
+                    if (!seen.contains(@backingInt(in))) {
+                        try seen.put(a, @backingInt(in), {});
+                        try list.append(a, in);
+                    }
+                    continue;
+                }
+                if (b == @backingInt(out)) {
+                    back += 1;
+                } else if (!kernel.allowedNode(node)) {
+                    barred += 1;
+                    example = at;
+                } else if (row & 0x80 != 0) {
+                    row_ban += 1;
+                } else if ((try view.class(out_edge.cls.class_id)).flags.destination_only) {
+                    private += 1;
+                    if (example == null) example = at;
+                } else other += 1;
+            }
+        }
+        const point = (view.coordinate(example orelse @fromBackingInt((try view.edge(candidate.edge)).head)) catch return).toPoint();
+        const class = try view.class((try view.edge(candidate.edge)).cls.class_id);
+        std.debug.print("GAP goal {d} preferred {} score {d:.0} of {d:.0} reach {d}/{d} use {d} dest {} flood {d} barred {d} rowban {d} private {d} other {d} back {d} closed {d} near {d:.5},{d:.5}\n", .{ i, i < goal.preferred_count, candidate.score, final, candidate.reach.inbound, candidate.reach.outbound, class.category.use, class.flags.destination_only, list.items.len, barred, row_ban, private, other, back, closed, point.lat, point.lng });
+    }
 }

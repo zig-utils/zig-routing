@@ -16,12 +16,34 @@ pub const Result = union(enum) {
 
 /// Prepare route locations with a shared reach cache. Matching a weak
 /// component is a necessary condition. Directional routing still depends on
-/// costing, restrictions and the path search.
-pub fn route(view: *const graph.reader.View, arena: Allocator, locations: []const request.Location, defaults: candidates.Defaults, costing: anytype, deadline: Deadline) !Result {
+/// costing, restrictions and the path search. `blocks` tells apart the two
+/// errors for places that no street connects.
+pub fn route(view: *const graph.reader.View, arena: Allocator, locations: []const request.Location, defaults: candidates.Defaults, costing: anytype, blocks: ?*graph.blocks.Blocks, deadline: Deadline) !Result {
     const result = try correlate(view, arena, locations, defaults, costing, deadline);
     if (result == .ok and view.components != null and !try connected(view, arena, result.ok, deadline))
-        return .{ .failure = .{ .code = 170 } };
+        return .{ .failure = .{ .code = if (try neighbours(view, arena, result.ok, blocks, deadline)) 442 else 170 } };
     return result;
+}
+
+/// Whether one block of tiles with streets holds an edge of every location.
+fn neighbours(view: *const graph.reader.View, arena: Allocator, locations: []const candidates.PathLocation, blocks: ?*graph.blocks.Blocks, deadline: Deadline) !bool {
+    const known = blocks orelse return false;
+    const lookup = try known.of(view.coordinates orelse return false, deadline);
+    var shared: std.ArrayList(u32) = .empty;
+    for (locations, 0..) |location, index| {
+        var here: std.ArrayList(u32) = .empty;
+        for ([_][]const candidates.PathEdge{ location.edges, location.filtered_edges }) |edges| {
+            for (edges) |candidate| {
+                if (deadline.expired()) return error.DeadlineExceeded;
+                const block = lookup.at(candidate.projected.toFixed()) orelse continue;
+                if (index > 0 and std.mem.indexOfScalar(u32, shared.items, block) == null) continue;
+                if (std.mem.indexOfScalar(u32, here.items, block) == null) try here.append(arena, block);
+            }
+        }
+        if (here.items.len == 0) return false;
+        shared = here;
+    }
+    return true;
 }
 
 /// Correlate locations for searches that can reach a different street

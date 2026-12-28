@@ -68,7 +68,7 @@ fn scheduled(view: *const graph.reader.View, arena: *Arena, options: *const requ
     const defaults: snap.candidates.Defaults = .{};
     const correlated = supplied orelse blk: {
         const snapped = if (view.transit_index == null)
-            try snap.location.route(view, a, options.locations, defaults, &kernel.walking, control.deadline)
+            try snap.location.route(view, a, options.locations, defaults, &kernel.walking, null, control.deadline)
         else
             try snap.location.correlate(view, a, options.locations, defaults, &kernel.walking, control.deadline);
         switch (snapped) {
