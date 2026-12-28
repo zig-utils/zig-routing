@@ -23,7 +23,7 @@ jobs:
       - run: |
           set -euo pipefail
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          zig build bench-matrix || true
+          zig build bench-matrix 2>&1 | grep -A6 "error:" | head -60 || true
           id=$(gh run list -b check/profgraph -s success -L 1 --json databaseId -q '.[0].databaseId'); gh run download $id -n denmark -D dl
           mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; ls d; nproc
           for sizes in 128,1024,8192,65536,524288,4194304 256,4096,65536,1048576 64,512,4096,32768,262144,2097152; do

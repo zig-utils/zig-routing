@@ -96,7 +96,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
             .prices = .{ .topology = topology, .tables = &tables },
             .threads = threads,
         };
-        const limits: routing.infra.arena.ArenaOptions = .{ .max_bytes = 4 << 30 };
+        const limits: routing.infra.arena.ArenaOptions = .{ .cap_bytes = 4 << 30 };
         const swept_in = io.Timer.start();
         var swept = try matrix.fill(gpa, limits, view, kernel, query, .{});
         defer swept.deinit();
@@ -130,7 +130,7 @@ fn ms(ns: u64) f64 {
 /// Places on streets of the costing around an edge, both directions of each.
 fn near(a: std.mem.Allocator, view: *const View, compiled: *const costing.compiled.Compiled, rng: std.Random, centre: u32, km: f64, count: usize) ![]Place {
     const coordinates = view.coordinates orelse return error.MissingCoordinates;
-    const middle = coordinates[view.edges[centre].head].toPoint();
+    const middle = coordinates[view.edges[centre].head].toOsmPoint();
     const places = try a.alloc(Place, count);
     for (places) |*place| {
         const id = for (0..50_000_000) |_| {
@@ -140,7 +140,7 @@ fn near(a: std.mem.Allocator, view: *const View, compiled: *const costing.compil
             // Dead ends in a car park are no places to compare speed with.
             if (!std.math.isFinite(factor) or edge.geom.len_m < 20) continue;
             if (view.components) |of| if (of[edge.head] != of[view.edges[centre].head]) continue;
-            if (coordinates[edge.head].toPoint().distance(middle) <= km * 1000) break id;
+            if (coordinates[edge.head].toOsmPoint().distance(middle) <= km * 1000) break id;
         } else return error.NoStreetsNear;
         const share = rng.float(f32);
         const there = try snapped(view, @fromBackingInt(id), share);
@@ -152,5 +152,5 @@ fn near(a: std.mem.Allocator, view: *const View, compiled: *const costing.compil
 }
 
 fn snapped(view: *const View, id: graph.format.EdgeId, share: f32) !PathEdge {
-    return .{ .id = id, .percent_along = share, .projected = view.coordinates.?[view.edges[@backingInt(id)].head].toPoint(), .distance = 0, .heading = 0 };
+    return .{ .id = id, .percent_along = share, .projected = view.coordinates.?[view.edges[@backingInt(id)].head].toOsmPoint(), .distance = 0, .heading = 0 };
 }
