@@ -1,0 +1,42 @@
+name: Load
+on:
+  push:
+    branches: ['check/sched']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: speed
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast --prefix out 2>&1 | grep -A8 "error:" | head -40 || true
+          id=$(gh run list -b check/profgraph -s success -L 1 --json databaseId -q '.[0].databaseId'); gh run download $id -n denmark -D dl
+          mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; nproc
+          python3 - <<'P'
+          import json
+          base={"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"service_limits":{"auto":{"max_matrix_location_pairs":1000000,"max_matrix_distance":1000000}},"zig_routing":{"bundle_path":"d/graph","admin_listen":"tcp://127.0.0.1:8003","metric_dir":"m","metric_preload":["{\"costing\":\"auto\"}"]}}
+          for name,extra in {"without":{"heavy_threads":0},"with":{},"short":{"heavy_queue":1}}.items():
+              c=json.loads(json.dumps(base)); c["zig_routing"].update(extra); json.dump(c,open(name+".json","w"))
+          P
+          mkdir -p m
+          for run in "without 2" "with 2" "with 8" "short 8"; do set -- $run
+            taskset -c 0-2 out/bin/zr --config $1.json serve > server-$1.log 2>&1 & pid=$!
+            for i in $(seq 1 120); do curl -s http://127.0.0.1:8003/metrics | grep -qE "zr_metric_cache_(built|opened)_total [1-9]" && break; sleep 2; done; sleep 5
+            head -3 server-$1.log; echo "RUN $1, $2 clients with matrices"
+            taskset -c 3 timeout 900 python3 probe/load.py $1 $2 || true
+            curl -s http://127.0.0.1:8003/metrics | grep -E "^zr_heavy|memory_peak|requests_total.*503|phase=\"wait\"" || true
+            grep VmHWM /proc/$pid/status; kill -TERM $pid; wait $pid || echo "exit $?"
+          done
