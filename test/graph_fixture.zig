@@ -105,6 +105,8 @@ pub fn records(comptime kind: format.SectionKind) []const kind.Record() {
         // One leaf over both nodes and the single cold record. Written only
         // into nested-dissection variants, since this fixture is Hilbert ordered.
         .dissection_cells => &.{.{ .begin = 0, .separator_begin = 2, .end = 2, .subtree_end = 1, .cold_separator = 1, .cold_end = 1 }},
+        // Rejected here, since only a nested-dissection bundle may have it.
+        .cch_topology => &.{},
         .snap_bins => &([_]u32{ 1, 818660 } ++ (@as([25]u32, @splat(1))) ++ [_]u32{ 0, @bitCast(routing.graph.snap_bins.Circle.absent) }),
         .components => &.{ 0, 0 },
         .turn_sides => &.{ 3, 0, 0 },
@@ -212,7 +214,7 @@ fn writeFixture(path: []const u8, index: ?transit.Indexed) !void {
     var writer = try format.BundleWriter.init(path, uuid, .none);
     defer writer.deinit();
     inline for (std.enums.values(format.SectionKind)) |kind| {
-        if (kind == .dissection_cells) continue;
+        if (kind == .dissection_cells or kind == .cch_topology) continue;
         if (comptime std.mem.indexOfScalar(format.SectionKind, &format.transit_sections, kind) != null) {
             if (index) |table| try writer.write(kind, switch (kind) {
                 .transit_lines => table.lines,

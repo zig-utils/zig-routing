@@ -143,12 +143,13 @@ pub const SectionKind = enum(u32) {
     dataset_id = 44,
     snap_bins = 45,
     dissection_cells = 46,
+    cch_topology = 47,
 
     pub fn placement(kind: SectionKind) Placement {
         return switch (kind) {
             .nodes, .edges, .first_edge, .turns, .classes, .turn_sides, .headings => .hot,
             .coordinates, .spatial, .components, .metadata, .coverage, .admins, .node_admins, .node_timezones, .timezone_rules, .lb_speeds => .warm,
-            .turn_restrictions, .restriction_automaton, .restriction_conditions, .dataset_id, .snap_bins, .dissection_cells => .warm,
+            .turn_restrictions, .restriction_automaton, .restriction_conditions, .dataset_id, .snap_bins, .dissection_cells, .cch_topology => .warm,
             .transit_metadata, .transit_stops, .transit_stations, .transit_egresses, .transit_routes, .transit_lines, .transit_departures, .transit_occurrences, .transit_schedules, .transit_days, .transit_exceptions, .transit_transfers => .warm,
             .cold_idx, .cold, .slopes, .signs, .turnlanes, .lane_connectivity => .cold,
             .edge_keys, .edge_key_inverse, .edge_key_hash_header, .edge_key_hash_buckets, .edge_key_hash_slots => .cold,
@@ -203,6 +204,7 @@ pub const SectionKind = enum(u32) {
             .dataset_id => "dataset_id.bin",
             .snap_bins => "snap_bins.bin",
             .dissection_cells => "dissection_cells.bin",
+            .cch_topology => "cch.topo.bin",
         };
     }
 
@@ -220,7 +222,7 @@ pub const SectionKind = enum(u32) {
             .spatial => u8,
             .metadata => Metadata,
             .dataset_id => u64,
-            .snap_bins => u32,
+            .snap_bins, .cch_topology => u32,
             .dissection_cells => @import("dissection_cells.zig").Cell,
             .coverage => Bounds,
             .admins, .timezone_rules => u8,
