@@ -9761,3 +9761,88 @@ fn expectSlower(a: std.mem.Allocator, part: std.json.ObjectMap, own: []const u8,
         least = number(value);
     }
 }
+
+// Ported from ElevationCompareToSkadi in test/gurka/test_elevation.cc
+// (Valhalla 3.9.3).
+test "the heights along a route are those that /height gives for its line" {
+    const hgt = routing.elevation.hgt;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var dir_buf: [128]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&dir_buf, "/tmp/zig-routing-heights-{d}", .{std.c.getpid()});
+    hgt.mkdir(dir);
+    defer hgt.rmTree(dir);
+    // A slope to the south-east.
+    try hgt.writeTile(testing.allocator, dir, "N47E008.hgt", .raw);
+    var tiles = try hgt.Tiles.init(testing.allocator, dir);
+    defer tiles.deinit();
+    var source: routing.elevation.Source = .{ .tiles = &tiles };
+
+    var town: OsrmTown = undefined;
+    const street: []const gurka.Tag = &.{.{ .key = "highway", .value = "secondary" }};
+    try town.start(a, try gurka.mapToCoordinatesAt(
+        \\A---B----E-----F
+        \\    |          |
+        \\    C----D     |
+        \\         |     |
+        \\         H-----G
+    , 97, .{ .lng = 8.2, .lat = 47.5 }), &.{
+        .{ .label = "ABEF", .tags = street },
+        .{ .label = "BCD", .tags = street },
+        .{ .label = "DH", .tags = street },
+        .{ .label = "FGH", .tags = &.{ .{ .key = "highway", .value = "secondary" }, .{ .key = "bridge", .value = "yes" } } },
+    }, &.{}, &.{});
+    defer town.deinit();
+    town.svc.register(.height, routing.api.height_action.handle);
+
+    const Case = struct { stops: []const []const u8, middle: []const u8 = "break", legs: usize = 1 };
+    for ([_]Case{
+        .{ .stops = &.{ "A", "E" } },
+        .{ .stops = &.{ "A", "D" } },
+        .{ .stops = &.{ "E", "H" }, .legs = 1 },
+        .{ .stops = &.{ "D", "A" } },
+        .{ .stops = &.{ "A", "C", "H" }, .legs = 2 },
+        .{ .stops = &.{ "A", "C", "H" }, .middle = "through" },
+    }) |case| {
+        var places: std.ArrayList(u8) = .empty;
+        for (case.stops, 0..) |label, i| {
+            const point = town.fixture.findNode(label).?.location;
+            try places.print(a, "{s}{{\"lat\":{d},\"lon\":{d},\"type\":\"{s}\"}}", .{ if (i == 0) "" else ",", point.lat, point.lng, if (i == 0 or i + 1 == case.stops.len) "break" else case.middle });
+        }
+        const request = try std.fmt.allocPrint(a, "{{\"costing\":\"bicycle\",\"elevation_interval\":30,\"locations\":[{s}]}}", .{places.items});
+        town.svc.state = null;
+        const blind: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", request, 200) };
+        for ((try dig(blind, .{ "trip", "legs", 0, "elevation" })).array.items) |height| try testing.expectEqual(-500, number(height));
+        town.svc.state = &source;
+        const root: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", request, 200) };
+        const legs = (try dig(root, .{ "trip", "legs" })).array.items;
+        try testing.expectEqual(case.legs, legs.len);
+        for (legs) |leg| {
+            try testing.expectEqual(30, number((try dig(leg, .{"elevation_interval"}))));
+            const found = (try dig(leg, .{"elevation"})).array.items;
+            const line = try std.json.Stringify.valueAlloc(a, .{
+                .encoded_polyline = (try dig(leg, .{"shape"})).string,
+                .resample_distance = 30,
+                .height_precision = 1,
+            }, .{});
+            const heights = (try town.endpoint.post(a, "/height", line, 200)).get("height").?.array.items;
+            try testing.expectEqual(heights.len, found.len);
+            try testing.expect(found.len > 5);
+            for (found, heights) |height, expected| try testing.expectApproxEqAbs(number(expected), number(height), 0.5);
+        }
+    }
+
+    // The bridge has a bend, but goes evenly from one end to the other.
+    const ends = [_]routing.geo.PointLL{ town.fixture.findNode("F").?.location, town.fixture.findNode("H").?.location };
+    const over: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"bicycle\",\"units\":\"miles\",\"elevation_interval\":30,\"locations\":{s}}}", .{try placesJson(a, &ends)}), 200) };
+    const leg = try dig(over, .{ "trip", "legs", 0 });
+    try testing.expectApproxEqAbs(30 * 3.28084, number(try dig(leg, .{"elevation_interval"})), 0.06);
+    const heights = (try dig(leg, .{"elevation"})).array.items;
+    try testing.expect(heights.len > 10);
+    try testing.expectApproxEqAbs(source.get(ends[0]) * 3.28084, number(heights[0]), 0.5);
+    try testing.expectApproxEqAbs(source.get(ends[1]) * 3.28084, number(heights[heights.len - 1]), 0.5);
+    const step = number(heights[1]) - number(heights[0]);
+    // The last step is a shorter one.
+    for (heights[0 .. heights.len - 2], heights[1 .. heights.len - 1]) |from, to| try testing.expectApproxEqAbs(step, number(to) - number(from), 0.21);
+}

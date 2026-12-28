@@ -152,7 +152,7 @@ fn rulesOf(comptime Message: type, comptime fields: []const Spelling) [fields.le
             },
             .explicit = field.presence == .optional,
             .key = spelling[1],
-            .names = if (field.kind == .enumeration) namesOf(spelling[2] orelse field.enum_type.?) else &.{},
+            .names = if (field.kind == .enumeration) namesOf(spelling[2] orelse field.enum_type) else &.{},
         };
     }
     return result;

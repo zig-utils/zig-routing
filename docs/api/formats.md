@@ -48,3 +48,15 @@ may not take the way gets null.
   start of the maneuver from the first vehicle for all of them.
 - After a place that a leg passes (`through`, `via`), every vehicle goes on
   with its own clock.
+
+## Heights along a route
+
+`elevation_interval` asks for the height of the ground at every so many
+metres (up to 1000): `elevation_interval` and `elevation` in every leg of
+`/route` and `/trace_route`, and beside the edges of `/trace_attributes`. With
+`"units": "miles"` both are in feet.
+
+The heights come from the same tiles as those of `/height`, and are read when
+the route is made. Valhalla reads them from its graph, which has them rounded
+to a quarter of a metre. Bridges, tunnels and ferries go straight from one end
+to the other. A height that the server does not know is -500.

@@ -4,6 +4,7 @@ pub const alternates = @import("alternates.zig");
 pub const paged = @import("paged.zig");
 pub const expand = @import("expand.zig");
 pub const endpoints = @import("endpoints.zig");
+pub const heights = @import("heights.zig");
 pub const isochrone = @import("isochrone.zig");
 pub const legs = @import("legs.zig");
 pub const matrix = @import("matrix.zig");
