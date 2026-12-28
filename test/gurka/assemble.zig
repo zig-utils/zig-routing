@@ -8092,6 +8092,15 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                     const incoming_edge = try view.edge(incoming);
                     if (!kernel.tables.allowed(.{ .hot = incoming_edge })) continue;
                     const row = try view.turnRowAt(record, range.count(), incoming_edge.cls.opp_local);
+                    // The bound leaves out the way back where no kernel takes it.
+                    if (back == index and !try mayTurnBack(kernel, view, .{
+                        .node = node,
+                        .incoming = incoming,
+                        .incoming_edge = incoming_edge,
+                        .outgoing = id,
+                        .outgoing_edge = edge,
+                        .row = row[edge.cls.local],
+                    })) continue;
                     for ([_]bool{ false, true }) |measured| {
                         self.cases += 1;
                         const turn: f64 = (try kernel.turnCost(view, .{
@@ -8109,6 +8118,11 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                 }
             }
             return null;
+        }
+
+        fn mayTurnBack(kernel: Kernel, view: *const graph.reader.View, movement: search.Transition) !bool {
+            if (@hasDecl(Kernel, "allowedTurn")) return kernel.allowedTurn(view, movement, .{}, .forward);
+            return movement.predecessorAtDeadEnd(view, try movement.incomingClass(view));
         }
 
         /// Drop every option that the failure does not need.
