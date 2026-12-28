@@ -28,14 +28,14 @@ test "lazy potentials equal the shortest distance to the nearest target" {
         defer small.deinit();
         const distance = try fixture.distances(a);
 
-        const seeds = try a.alloc(potential.Seed, rng.intRangeAtMost(usize, 1, 3));
+        const seeds = try a.alloc(potential.Seed, rng.intRangeAtMost(usize, 1, 8));
         for (seeds) |*seed| seed.* = .{ .node = rng.uintLessThan(u32, @intCast(n)), .ticks = rng.uintLessThan(u32, 3000) };
         for ([_]potential.Direction{ .to_target, .from_source }) |direction| {
             arena.reset();
             var guide = try potential.Potential.init(&arena, &topology.view, small.view, direction, seeds);
             for (0..n * 2) |_| {
                 const node = rng.uintLessThan(u32, @intCast(n));
-                var expected: u64 = metric.no_path - 1;
+                var expected: u64 = metric.no_path;
                 for (seeds) |seed| {
                     const way = if (direction == .to_target) distance[node * n + seed.node] else distance[seed.node * n + node];
                     expected = @min(expected, way + seed.ticks);
@@ -66,12 +66,16 @@ test "lazy potentials equal the shortest distance to the nearest target" {
     for (0..4) |_| {
         arena.reset();
         var guide = try potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{.{ .node = 1 }});
-        const estimator = guide.estimator();
+        const estimator = guide.estimator(1);
         try testing.expectEqual(1, estimator.estimate(@fromBackingInt(@as(u32, 0))));
         try testing.expectEqual(0, estimator.estimate(@fromBackingInt(@as(u32, 1))));
         // Nothing past the last exact label sum may be promised.
         try testing.expectEqual(0.5, estimator.estimateAt(@fromBackingInt(@as(u32, 0)), metric.exact_cost - 0.5));
         try testing.expectEqual(0, estimator.estimateAt(@fromBackingInt(@as(u32, 0)), metric.exact_cost * 2));
+        // The way back is forbidden, whatever the label has cost.
+        arena.reset();
+        var back = try potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{.{ .node = 0 }});
+        try testing.expectEqual(std.math.inf(f32), back.estimator(1).estimateAt(@fromBackingInt(@as(u32, 1)), metric.exact_cost * 2));
     }
     try testing.expectEqual(0, counting.calls());
 }

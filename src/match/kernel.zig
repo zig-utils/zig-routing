@@ -31,6 +31,7 @@ pub const Traffic = struct {
 pub fn Motor(comptime model: type) type {
     return struct {
         const Self = @This();
+        pub const Model = model;
         pub const UntimedEdge = struct {
             cost: Cost,
             flags: packed struct(u32) {
@@ -258,6 +259,7 @@ pub fn Motor(comptime model: type) type {
 pub fn Active(comptime model: type) type {
     return struct {
         const Self = @This();
+        pub const Model = model;
         profile: *const model.Profile,
         tables: *const costing.compiled.Compiled,
         bikeshare: bool = false,

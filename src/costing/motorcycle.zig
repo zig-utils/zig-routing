@@ -3,6 +3,7 @@ const std = @import("std");
 const base = @import("base.zig");
 const compiled = @import("compiled.zig");
 const motor = @import("motor.zig");
+const Least = @import("share.zig").Least;
 const graph = @import("../graph/root.zig");
 const json = @import("../api/json.zig");
 const Deadline = @import("../infra/io.zig").Deadline;
@@ -123,6 +124,31 @@ pub const Profile = struct {
         const capped: f32 = @floatFromInt(@min(self.top_speed, kph));
         const effective: u16 = @intFromFloat(@max(1, capped * scooter_surface_speed[class.category.surface] * scooter_grade_speed[edge.geom.grade]));
         return motor.speed_factors[effective];
+    }
+
+    /// The least ratio between the prices of a metre on each surface, at any
+    /// speed and slope.
+    fn paceShares(self: *const Profile, known: *const Profile) [8]f64 {
+        if (self.top_speed == known.top_speed and self.shared.time_weight == known.shared.time_weight and
+            self.shared.distance_weight == known.shared.distance_weight) return @splat(1);
+        var shares: [8]f64 = undefined;
+        const fastest = @max(self.top_speed, known.top_speed);
+        for (&shares, 0..) |*value, surface| {
+            const class: EdgeClass = .{ .category = .{ .surface = @intCast(surface) } };
+            var least: Least = .{};
+            for (0..scooter_grade_speed.len) |grade| {
+                var edge: EdgeHot = undefined;
+                edge.geom.grade = @intCast(grade);
+                // Every higher speed is capped to the same.
+                for (0..@as(usize, fastest) + 1) |kph| least.note(
+                    motor.metrePrice(&self.shared, self.secondsPerMetre(&class, edge, @intCast(kph))),
+                    motor.metrePrice(&known.shared, known.secondsPerMetre(&class, edge, @intCast(kph))),
+                );
+                if (self.mode == .motorcycle) break;
+            }
+            value.* = least.value;
+        }
+        return shares;
     }
 
     fn motorcycleWeight(self: *const Profile, class: *const EdgeClass, penalty: f32) f32 {
@@ -307,6 +333,32 @@ pub const Kernel = struct {
         const units = secs * profile.shared.time_weight + length * profile.shared.distance_weight;
         const factor = @as(f64, weight) * motor.roadUseFactor(&profile.shared, class.category.use) * profile.min_linear_factor;
         return compiled.floorTicks(@min(units * factor, std.math.floatMax(f32)));
+    }
+
+    /// The least ratio between the bounds of two option sets for any edge and
+    /// the turn into it. Zero if one of the bounds says nothing of the other.
+    /// The known options must allow every class that the asked ones allow.
+    pub fn boundShare(asked: *const Profile, known: *const Profile, tables: [2]*const compiled.Compiled, classes: []const EdgeClass, turns: bool) f64 {
+        const shortest = asked.shared.shortest;
+        const scooter = asked.mode == .motor_scooter;
+        if (asked.mode != known.mode or shortest != known.shared.shortest or !motor.sameSpeeds(asked, known)) return 0;
+        const pace: [8]f64 = if (shortest) @splat(1) else asked.paceShares(known);
+        // A ferry is paid by its time alone.
+        const sailing: f64 = if (scooter or asked.top_speed <= known.top_speed) 1 else @as(f64, motor.speed_factors[asked.top_speed]) / motor.speed_factors[known.top_speed];
+        var least: Least = .{};
+        for (classes, tables[0].class_factor, tables[1].class_factor) |*class, first, second| {
+            if (first == std.math.inf(f32)) continue;
+            const use = class.category.use;
+            if (use == ferry and (scooter or !shortest)) {
+                least.note(@as(f64, first) * sailing, second);
+            } else if (shortest) {
+                least.note(1, 1);
+            } else least.note(
+                pace[class.category.surface] * first * motor.roadUseFactor(&asked.shared, use) * asked.min_linear_factor,
+                @as(f64, second) * motor.roadUseFactor(&known.shared, use) * known.min_linear_factor,
+            );
+        }
+        return if (turns) @min(least.value, motor.turnShare(&asked.shared, &known.shared).value) else least.value;
     }
 
     pub fn turnLowerBound() compiled.Tick {

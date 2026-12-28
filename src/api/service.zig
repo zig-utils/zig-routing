@@ -152,8 +152,12 @@ pub const Service = struct {
     graph: ?*const @import("../graph/reader.zig").View = null,
     /// Metrics that guide searches, for graphs with a hierarchy.
     metrics: ?*@import("../accel/cache.zig").Cache = null,
+    blocks: ?*@import("../graph/blocks.zig").Blocks = null,
     transit_coverage: ?*const @import("../graph/transit_coverage.zig").Index = null,
     tileset_last_modified: u32 = 0,
+    /// Set for a graph that can be replaced. The four fields above are then
+    /// filled in for each request.
+    datasets: ?*@import("dataset.zig").Current = null,
     allow_status_verbose: bool = false,
     trace: TraceSettings = .{},
     /// Threads that one matrix request may use.
@@ -174,6 +178,15 @@ pub const Service = struct {
 
     /// Dispatch the same request and error handling for HTTP and the one-shot CLI.
     pub fn handle(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) void {
+        const datasets = self.datasets orelse return self.answer(ctx, req, res);
+        const pinned = datasets.pin(ctx.worker_id);
+        defer pinned.release();
+        var bound = self.*;
+        pinned.dataset.apply(&bound);
+        bound.answer(ctx, req, res);
+    }
+
+    fn answer(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) void {
         self.dispatch(ctx, req, res) catch {
             // Out of request memory: a plain 413 (the arena cap was hit).
             res.status = 413;

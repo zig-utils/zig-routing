@@ -1270,12 +1270,14 @@ const Layout = struct {
         const workers = if (options.workers == 0) std.Thread.getCpuCount() catch 1 else options.workers;
         const order = try partition.buildInput(gpa, .{ .offsets = offsets, .arcs = arcs, .coordinates = coordinates }, .{
             .leaf_edges = options.ordering.leaf_edges,
+            .fine_edges = options.ordering.fine_edges,
             .max_side_percent = options.ordering.max_side_percent,
             .max_link_gap = options.ordering.max_link_gap,
             .threads = @max(1, @min(workers, max_workers)),
             .deadline = deadline,
         });
         defer gpa.free(order.nodes);
+        defer gpa.free(order.ranges);
         errdefer gpa.free(order.cells);
 
         const second: []const u32 = @ptrCast(order.nodes);
