@@ -106,8 +106,9 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
     job.query.settings = multi.settled(query.settings);
     // Without times a pair costs the same from either end.
     job.backwards = if (query.settings.date_time_type == .no_time) from.len > to.len else job.reverse();
+    if (std.c.getenv("ZR_LABELS")) |text| job.query.labels_per_place = try std.fmt.parseUnsigned(usize, std.mem.span(text), 10);
     const ends = if (job.backwards) from else to;
-    const collects = ends.len > 1 and query.labels_per_place != 0;
+    const collects = ends.len > 1 and job.query.labels_per_place != 0;
     if (collects) {
         const candidates = try a.alloc([]const endpoints.Candidate, ends.len);
         for (ends, candidates) |place, *out| out.* = place.candidates(false);
@@ -275,6 +276,11 @@ fn Job(comptime K: type) type {
                     if (@as(anyerror, err) == error.SeparateGoals) return;
                     return err;
                 };
+                {
+                    var arrived: usize = 0;
+                    for (0..ends.len) |goal| arrived += @intFromBool(wanted.arrival(goal) != null);
+                    std.debug.print("GAP collect labels {d} found {d} of {d}\n", .{ found.settled, arrived, ends.len });
+                }
                 const point = arena.mark();
                 for (0..ends.len) |goal| {
                     const index = self.at(self.backwards, start, goal);
@@ -307,6 +313,7 @@ fn Job(comptime K: type) type {
                 error.NoPath => return .{},
                 else => return err,
             };
+            if (index % 16 == 0) std.debug.print("GAP single labels {d}\n", .{engine.last_settled});
             return self.price(arena, results, kernel, index, route, control);
         }
 
