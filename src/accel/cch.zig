@@ -67,7 +67,7 @@ pub const View = struct {
 
     pub fn parse(words: []const u32) error{InvalidContraction}!View {
         if (words.len < header_words) return error.InvalidContraction;
-        const header: Header = @bitCast(words[0..header_words].*);
+        const header = std.mem.bytesToValue(Header, std.mem.sliceAsBytes(words[0..header_words]));
         if (header.version != version or header.reserved != 0 or header.arc_count == no_arc or
             header.node_count == no_arc or header.level_count > header.node_count) return error.InvalidContraction;
         var result: View = undefined;
@@ -104,15 +104,15 @@ pub const View = struct {
 
     /// Emit the section. `out` appends u32 words.
     pub fn write(self: *const View, out: anytype) !void {
-        const words: [header_words]u32 = @bitCast(self.header);
-        try out.append(&words);
+        const words: *const [header_words]u32 = @ptrCast(&self.header);
+        try out.append(words);
         inline for (arrays) |name| try out.append(@field(self, name));
     }
 
     fn hash(self: *const View, deadline: io.Deadline) !u64 {
         var state = std.hash.XxHash3.init(0);
         inline for (arrays) |name| {
-            var bytes = std.mem.sliceAsBytes(@field(self, name));
+            var bytes: []const u8 = std.mem.sliceAsBytes(@field(self, name));
             while (bytes.len != 0) {
                 if (deadline.expired()) return error.DeadlineExceeded;
                 const chunk = bytes[0..@min(bytes.len, 1024 * 1024)];
