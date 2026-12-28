@@ -7741,6 +7741,7 @@ test "a search for many places finds each pair's own route" {
             .threads = threads,
             .shapes = true,
             .labels_per_place = labels,
+            .labels_per_arrival = labels / 2,
         }, .{});
         const expected = reference orelse {
             reference = matrix;

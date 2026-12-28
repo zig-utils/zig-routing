@@ -52,9 +52,11 @@ pub const Query = struct {
     threads: usize = 1,
     shapes: bool = false,
     /// How many labels a search for several places may settle for each of
-    /// them. That is about what a search for one pair in a city costs, so
-    /// places far from each other cost at most twice as much this way.
-    labels_per_place: usize = 8192,
+    /// them, and for each one that it reached. The second is about what a
+    /// search for one pair in a city costs. So the search goes on for as long
+    /// as it is worth it, and little is lost where places are far apart.
+    labels_per_place: usize = 512,
+    labels_per_arrival: usize = 2048,
 };
 
 /// Cells by source, then by target.
@@ -269,6 +271,7 @@ fn Job(comptime K: type) type {
                 for (0..ends.len) |goal| if (self.states[self.at(self.backwards, start, goal)] != .open) wanted.skip(goal);
                 if (wanted.open < 2) continue;
                 wanted.limit = std.math.mul(usize, query.labels_per_place, wanted.open) catch std.math.maxInt(usize);
+                wanted.earned = query.labels_per_arrival;
                 options.timing = try multi.clockAt(self.view, starts[start], places[start].date_time, query.settings, control);
                 const found = endpoints.collect(engine, arena, kernel, starts[start], &self.targets, &wanted, options, potential, control) catch |err| {
                     // Costings without closures never give this error.
