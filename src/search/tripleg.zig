@@ -11,6 +11,7 @@ const Control = @import("search.zig").Control;
 const Segment = @import("endpoints.zig").Segment;
 const multi = @import("multi.zig");
 const legs = @import("legs.zig");
+const heights = @import("heights.zig");
 const transit = @import("transit_leg.zig");
 const Ride = @import("multimodal.zig").Ride;
 const Cost = @import("../costing/compiled.zig").Cost;
@@ -31,6 +32,10 @@ pub const Input = struct {
     algorithms: []const []const u8 = &.{},
     trace: bool = false,
     leg_id: u32 = 0,
+    /// What other vehicles need up to every node.
+    recosts: []const []const model.PathCost = &.{},
+    /// Where the heights along the edges come from.
+    elevation: ?@import("../elevation/root.zig").Source = null,
     leg_count: u32 = 1,
 };
 
@@ -49,6 +54,7 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
     const geometry = input.geometry;
     if (input.segments.len == 0 or input.segments.len != geometry.edges.len or geometry.shape.len == 0)
         return error.InvalidRoute;
+    if (input.recosts.len != 0 and input.recosts.len != input.segments.len + 1) return error.InvalidRoute;
 
     const attrs = input.attributes;
     const include_dataset_id = attrs.has(.osm_changeset) and view.dataset_id != null;
@@ -130,11 +136,16 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
     last.* = .{ .cost = nodeCost(attrs, elapsed, .{}) };
     if (attrs.has(.@"node.admin_index"))
         last.admin_index = try adminIndex(a, &admins, try view.nodeAdmin(end_node), control);
+    if (attrs.has(.@"edge.elevation")) try heights.annotate(a, view, input.elevation, input.segments, geometry, nodes, control);
+    if (input.recosts.len != 0) for (nodes, input.recosts, 0..) |*node, costs, i| {
+        if (i % 256 == 0) try control.check();
+        node.recosts = costs;
+    };
     const bbox: model.BoundingBox = .{
         .min_ll = latLng(geometry.summary.bounds.minpt()),
         .max_ll = latLng(geometry.summary.bounds.maxpt()),
     };
-    const locations = if (input.locations) |source| try projectLocations(a, input, source, control) else &.{};
+    const locations = if (input.locations) |source| try projectLocations(a, view, input, source, control) else &.{};
     return .{
         .osm_changeset = dataset_id,
         .leg_id = input.leg_id,
@@ -184,7 +195,7 @@ fn latLng(point: geo.PointLL) model.LatLng {
     return .{ .lat = point.lat, .lng = point.lng };
 }
 
-pub fn traceEndpoints(a: std.mem.Allocator, geometry: *const legs.Leg, requested: []const request.Location, path: []const Segment, origin_distance: f32, destination_distance: f32) ![]const model.Location {
+pub fn traceEndpoints(a: std.mem.Allocator, view: *const View, geometry: *const legs.Leg, requested: []const request.Location, path: []const Segment, origin_distance: f32, destination_distance: f32, control: Control) ![]const model.Location {
     const locations = try a.alloc(model.Location, 2);
     const chosen = try a.alloc(model.PathEdge, 2);
     const last = path.len - 1;
@@ -194,6 +205,7 @@ pub fn traceEndpoints(a: std.mem.Allocator, geometry: *const legs.Leg, requested
             .percent_along = fraction,
             .ll = latLng(point),
             .distance = distance,
+            .names = try plainNames(a, view, path[part].edge, control),
         };
         out.* = copyLocation(requested[index]);
         out.correlation = .{
@@ -205,7 +217,15 @@ pub fn traceEndpoints(a: std.mem.Allocator, geometry: *const legs.Leg, requested
     return locations;
 }
 
-fn projectLocations(a: std.mem.Allocator, input: Input, source: Locations, control: Control) ![]const model.Location {
+/// The names of a road without anything else that is known about them.
+fn plainNames(a: std.mem.Allocator, view: *const View, id: format.EdgeId, control: Control) ![]const []const u8 {
+    const names = try view.namesWithOptions(id, .{ .deadline = control.deadline });
+    const out = try a.alloc([]const u8, names.count());
+    for (out, 0..) |*name, i| name.* = (try names.valueAt(i)).text;
+    return out;
+}
+
+fn projectLocations(a: std.mem.Allocator, view: *const View, input: Input, source: Locations, control: Control) ![]const model.Location {
     const origin = input.geometry.origin;
     const dest = input.geometry.destination;
     if (origin >= dest or dest >= source.requested.len or dest >= source.correlations.len or dest >= source.waypoints.len or
@@ -244,6 +264,7 @@ fn projectLocations(a: std.mem.Allocator, input: Input, source: Locations, contr
             .outbound_reach = @intCast(@min(candidate.reach.outbound, std.math.maxInt(i32))),
             .inbound_reach = @intCast(@min(candidate.reach.inbound, std.math.maxInt(i32))),
             .heading = candidate.heading,
+            .names = try plainNames(a, view, segment.edge, control),
         };
         const waypoint = source.waypoints[location];
         out.* = copyLocation(source.requested[location]);

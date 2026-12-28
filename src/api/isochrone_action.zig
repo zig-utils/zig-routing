@@ -20,7 +20,7 @@ const request = @import("request.zig");
 const errors = @import("errors.zig");
 const street_route = @import("street_route.zig");
 const proto = @import("proto/isochrone.zig");
-const Api = @import("proto/api.zig").Api;
+const pbf = @import("pbf.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 const Allocator = std.mem.Allocator;
@@ -98,13 +98,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     if (!svc.limits.allow_hard_exclusions and street_route.hardExclusion(options.costing_options orelse .null)) try options.warnings.append(a, 208);
     const warnings = try street_route.responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control);
     if (options.format == .pbf) {
-        const message: Api.Values = .{
-            .isochrone = try encode(a, contours.items, control),
-            .info = if (warnings.len != 0) .{ .warnings = warnings } else null,
-        };
-        const body = try a.alloc(u8, try Api.encodedSize(message, control.deadline));
-        res.body = .fromOwnedSlice(try Api.encode(body, message, control.deadline));
-        res.content_type = "application/x-protobuf";
+        try pbf.respond(a, res, options, .{ .isochrone = try encode(a, contours.items, control), .warnings = warnings }, control.deadline);
     } else try json(a, &res.body, options, contours.items, reach.correlated, warnings, control);
     return null;
 }

@@ -5,7 +5,8 @@
 //!   zig build fuzz -Dfuzz-target=lz4 --fuzz=50M     ... for a number of runs
 //!
 //! Targets: `motor-costing` (admissible edge and turn bounds),
-//! `request` (the API request parser), `http` (request head, query
+//! `request` (the API request parser), `api-message` (the same request as a
+//! protobuf message), `http` (request head, query
 //! string, percent decoding), `polyline` (polyline 5/6/7 and varint
 //! decoders), `lz4` (block and frame decoders, plus a compress round trip),
 //! `dem` (the packed elevation block decoder), and `protobuf` (wire records
@@ -2049,6 +2050,67 @@ const request_seeds = [_][]const u8{
     "\x00{\"exclude_polygons\":[[[179,5],[-179,6],[179,6]]]}",
     "\x82{\"costing\":\"auto\",\"costing_options\":{\"auto\":{\"ignore_closures\":false}},\"locations\":[{\"lat\":2,\"lon\":1,\"search_filter\":{\"exclude_closures\":false}}]}",
 };
+
+// ---------------------------------------------------------------------------
+// api-message: the first byte picks the action path, the rest is the body of
+// a protobuf request.
+
+pub fn fuzzApiMessage(_: void, s: *Smith) !void {
+    var buf: [max_input]u8 = undefined;
+    const in = draw(s, &buf, 0x6170_696d);
+    if (in.len == 0) return;
+    var state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const parsed = try request.parseProtobuf(a, paths[in[0] % paths.len], in[1..], .none);
+    if (parsed != .ok) return;
+    const options = parsed.ok;
+    _ = try options.tripAttributes(options.action == .trace_attributes, .none);
+    _ = try routing.api.exclusions.validate(a, .{}, options.exclude_polygons, options.exclude_locations.len, .none);
+    // The options that go back are the ones that came.
+    _ = try routing.api.proto.options.Options.decode(options.pbf_options, protobuf.no_deadline);
+}
+
+fn apiMessageSeed(a: std.mem.Allocator, action: u8, options: routing.api.proto.options.Options.Values) ![]const u8 {
+    const Api = routing.api.proto.Api;
+    const message: Api.Values = .{ .options = options };
+    const bytes = try a.alloc(u8, 1 + try Api.encodedSize(message, protobuf.no_deadline));
+    bytes[0] = action;
+    _ = try Api.encode(bytes[1..], message, protobuf.no_deadline);
+    return bytes;
+}
+
+test "fuzz api-message" {
+    var state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    try std.testing.fuzz({}, fuzzApiMessage, .{ .corpus = try seeds(a, &.{
+        "\x00",
+        "\x00\x0a\x02\x72",
+        try apiMessageSeed(a, 0, .{
+            .units = .miles,
+            .format = .pbf,
+            .costing_type = .auto_,
+            .date_time_type = .depart_at,
+            .date_time = "2026-12-28T08:00",
+            .filter_action = .include,
+            .filter_attributes = &.{"edge.names"},
+            .locations = &.{ .{ .ll = .{ .lat = 52, .lng = 5 }, .heading = 90 }, .{ .ll = .{ .lat = 52.1, .lng = 5.1 }, .search_filter = .{ .max_road_class = .kPrimary } } },
+            .costings = &.{.{ .key = 10, .value = .{ .type = .auto_, .options = .{ .use_tolls = 0, .hierarchy_limits = &.{.{ .key = 1, .value = .{ .max_up_transitions = 8 } }} } } }},
+            .pbf_field_selector = .{ .options = true },
+        }),
+        try apiMessageSeed(a, 6, .{
+            .costing_type = .pedestrian,
+            .shape = &.{ .{ .ll = .{ .lat = 1, .lng = 2 } }, .{ .ll = .{ .lat = 1, .lng = 3 }, .time = 5 } },
+            .exclude_polygons = &.{.{ .coords = &.{ .{ .lng = 1, .lat = 2 }, .{ .lng = 3, .lat = 4 } } }},
+            .exclude_levels = &.{.{ .levels = &.{1.5} }},
+            .cost_factor_lines = &.{.{ .shape = &.{.{ .ll = .{ .lng = 1, .lat = 2 } }}, .cost_factor = 0.5, .allow_types = 1 }},
+            .recostings = &.{.{ .type = .truck, .name = "slow", .options = .{ .height = 4 } }},
+        }),
+        try apiMessageSeed(a, 5, .{ .contours = &.{.{ .time = std.math.inf(f32), .color = "ff0000" }}, .denoise = 0.5 }),
+        try apiMessageSeed(a, 11, .{ .tile_xyz = .{ .x = 1, .y = 1, .z = 2 }, .tile_options = .{ .exclude_layers = &.{"nodes"} } }),
+    }) });
+}
 
 test "fuzz request" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);

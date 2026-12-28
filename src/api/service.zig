@@ -12,6 +12,7 @@ const request = @import("request.zig");
 const errors = @import("errors.zig");
 const json_writer = @import("json_writer.zig");
 const mvt = @import("../tiles/mvt.zig");
+const pbf = @import("pbf.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Action = request.Action;
@@ -147,7 +148,7 @@ pub const Service = struct {
     limits: Limits = .{},
     actions: []const Action = &action_order,
     handlers: [14]?ActionFn = @splat(null),
-    /// Opaque per-service state handlers can reach (elevation tiles, graph, ...).
+    /// The source of heights, an `elevation.Source`.
     state: ?*anyopaque = null,
     graph: ?*const @import("../graph/reader.zig").View = null,
     /// Metrics that guide searches, for graphs with a hierarchy.
@@ -162,6 +163,12 @@ pub const Service = struct {
     trace: TraceSettings = .{},
     /// Threads that one matrix request may use.
     matrix_threads: usize = 1,
+
+    /// The heights that `state` leads to, if the server has any.
+    pub fn elevation(self: *const Service) ?@import("../elevation/root.zig").Source {
+        const source: *const @import("../elevation/root.zig").Source = @ptrCast(@alignCast(self.state orelse return null));
+        return source.*;
+    }
 
     pub fn register(self: *Service, action: Action, f: ActionFn) void {
         self.handlers[@backingInt(action)] = f;
@@ -198,13 +205,15 @@ pub const Service = struct {
         const a = res.gpa;
         if (req.method != .GET and req.method != .POST) return writeError(a, res, .{ .code = 101 }, .json);
 
-        const pbf = if (req.header("Content-Type")) |ct| std.mem.eql(u8, ct, "application/x-protobuf") else false;
-        if (pbf) return writeError(a, res, .{ .code = 107, .extra = "protobuf requests" }, .json);
-
+        const encoded = if (req.header("Content-Type")) |ct| std.mem.eql(u8, ct, pbf.mime_type) else false;
         var query: std.ArrayList(request.QueryParam) = .empty;
         for (req.query) |q| try query.append(a, .{ .key = q.key, .value = q.value });
         const native_height = self.handlers[@backingInt(Action.height)] == &@import("height_action.zig").handle;
-        const parsed = request.parseHttpWithin(a, req.path, query.items, req.body, native_height, ctx.deadline) catch |err| switch (err) {
+        const attempt = if (encoded)
+            request.parseProtobuf(a, req.path, req.body, ctx.deadline)
+        else
+            request.parseHttpWithin(a, req.path, query.items, req.body, native_height, ctx.deadline);
+        const parsed = attempt catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.DeadlineExceeded => {
                 res.status = 504;
@@ -212,10 +221,10 @@ pub const Service = struct {
             },
         };
         var options = switch (parsed) {
-            .failure => |f| return switch (f.trace_format) {
+            .failure => |f| return switch (f.format) {
                 .json => writeError(a, res, f, .json),
                 .osrm => writeError(a, res, f, .osrm),
-                .pbf => writeTracePbfError(a, res, f),
+                .pbf => writePbfError(a, res, f, request.Action.fromPath(req.path) orelse .no_action),
             },
             .ok => |o| o,
         };
@@ -229,15 +238,14 @@ pub const Service = struct {
                     return;
                 },
             };
-            if (failure) |f| return writeError(a, res, f, options.format);
+            if (failure) |f| return writeFailure(a, res, f, &options);
         }
         const f = self.handlers[@backingInt(options.action)] orelse
-            return writeError(a, res, .{ .code = 107, .extra = @tagName(options.action) }, options.format);
+            return writeFailure(a, res, .{ .code = 107, .extra = @tagName(options.action) }, &options);
         if (try f(self, ctx, &options, res)) |failure| {
             res.body.clearRetainingCapacity();
             res.extra_headers.clearRetainingCapacity();
-            if (options.action == .trace_attributes and options.format == .pbf) return writeTracePbfError(a, res, failure);
-            return writeError(a, res, failure, options.format);
+            return writeFailure(a, res, failure, &options);
         }
         if (options.action == .tile and res.status == 200 and std.mem.eql(u8, res.content_type, mvt.mime_type)) {
             try res.addHeader("Vary: Accept-Encoding");
@@ -311,7 +319,12 @@ pub fn writeError(a: Allocator, res: *http.Response, failure: errors.Failure, fo
     try w.endObject();
 }
 
-fn writeTracePbfError(a: Allocator, res: *http.Response, failure: errors.Failure) Allocator.Error!void {
+fn writeFailure(a: Allocator, res: *http.Response, failure: errors.Failure, options: *const request.Options) Allocator.Error!void {
+    if (options.format == .pbf) return writePbfError(a, res, failure, options.action);
+    return writeError(a, res, failure, options.format);
+}
+
+fn writePbfError(a: Allocator, res: *http.Response, failure: errors.Failure, action: Action) Allocator.Error!void {
     const api = @import("proto/api.zig").Api;
     const e = failure.entry();
     const message = if (failure.extra.len > 0) try std.fmt.allocPrint(a, "{s}: {s}", .{ e.message, failure.extra }) else e.message;
@@ -321,7 +334,7 @@ fn writeTracePbfError(a: Allocator, res: *http.Response, failure: errors.Failure
         400...500 => "thor",
         else => "odin",
     };
-    const key = try std.fmt.allocPrint(a, "trace_attributes.{s}.{s}.{s}", .{ level, worker, e.statsd_key });
+    const key = try std.fmt.allocPrint(a, "{t}.{s}.{s}.{s}", .{ action, level, worker, e.statsd_key });
     const wire: api.Values = .{ .info = .{
         .errors = &.{.{ .code = e.code, .description = message }},
         .statistics = &.{.{ .key = key, .value = 1 }},
@@ -330,7 +343,7 @@ fn writeTracePbfError(a: Allocator, res: *http.Response, failure: errors.Failure
     const buffer = try a.alloc(u8, need);
     res.body = .fromOwnedSlice(api.encode(buffer, wire, io.Deadline.none) catch unreachable);
     res.status = e.http_code;
-    res.content_type = "application/x-protobuf";
+    res.content_type = pbf.mime_type;
 }
 
 // ---------------------------------------------------------------------------
