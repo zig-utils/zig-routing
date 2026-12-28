@@ -47,6 +47,37 @@ pub fn correlate(view: *const graph.reader.View, arena: Allocator, locations: []
     return .{ .ok = results };
 }
 
+/// Tell for every pair of a source and a target whether no street leads from
+/// one to the other, by source, then by target. Null when the graph does not
+/// say.
+pub fn apart(view: *const graph.reader.View, arena: Allocator, sources: []const candidates.PathLocation, targets: []const candidates.PathLocation, deadline: Deadline) !?[]const bool {
+    if (view.components == null) return null;
+    const out = try arena.alloc(bool, try std.math.mul(usize, sources.len, targets.len));
+    const ends = try arena.alloc([]const u32, targets.len);
+    for (targets, ends) |location, *end| end.* = try componentsOf(view, arena, location, deadline);
+    for (sources, 0..) |location, source| {
+        const start = try componentsOf(view, arena, location, deadline);
+        for (ends, out[source * targets.len ..][0..targets.len]) |end, *cell| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            cell.* = std.mem.indexOfAny(u32, start, end) == null;
+        }
+    }
+    return out;
+}
+
+/// The street components that a location was matched to, each once.
+fn componentsOf(view: *const graph.reader.View, arena: Allocator, location: candidates.PathLocation, deadline: Deadline) ![]const u32 {
+    var found: std.ArrayList(u32) = .empty;
+    for ([_][]const candidates.PathEdge{ location.edges, location.filtered_edges }) |edges| {
+        for (edges) |candidate| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            const component = try view.component(@fromBackingInt((try view.edge(candidate.id)).head));
+            if (std.mem.indexOfScalar(u32, found.items, component) == null) try found.append(arena, component);
+        }
+    }
+    return found.items;
+}
+
 fn connected(view: *const graph.reader.View, arena: Allocator, locations: []const candidates.PathLocation, deadline: Deadline) !bool {
     var marks: paged.Array(usize, 0) = .{};
     for (locations, 0..) |location, index| {
