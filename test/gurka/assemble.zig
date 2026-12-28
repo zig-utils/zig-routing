@@ -7021,3 +7021,76 @@ fn checksum(weights: routing.accel.metric_file.View) u64 {
     hash.update(std.mem.sliceAsBytes(weights.down));
     return hash.final();
 }
+
+test "Gurka route endpoint costs the same with and without a metric" {
+    const http = routing.server.http;
+    const Arena = routing.infra.arena.Arena;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(98);
+    const rng = random.random();
+    const dataset = try townDataset(a, rng, 12, 12);
+    var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var cache: routing.accel.cache.Cache = .{ .gpa = testing.allocator, .topology = &view.contraction.?, .settings = .{ .threads = 2 }, .directory = null };
+    try cache.start();
+    defer cache.deinit();
+    var plain: routing.api.service.Service = .{ .graph = view };
+    plain.register(.route, routing.api.street_route.handle);
+    var guided: routing.api.service.Service = .{ .graph = view, .metrics = &cache };
+    guided.register(.route, routing.api.street_route.handle);
+
+    const modes = [_][]const u8{ "auto", "truck", "motor_scooter", "bicycle", "pedestrian" };
+    for (modes) |mode| try routing.api.street_route.prepare(&guided, testing.allocator, try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\"}}", .{mode}));
+    cache.settle();
+    try testing.expectEqual(modes.len, cache.counters.built.load(.monotonic));
+    try testing.expectError(error.InvalidPreloadOptions, routing.api.street_route.prepare(&guided, testing.allocator, "{\"costing\":\"bikeshare\"}"));
+
+    var arena = Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var workspace = Arena.init(testing.allocator, .{});
+    defer workspace.deinit();
+    var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = &workspace, .deadline = .none };
+    var found: usize = 0;
+    for (0..60) |round| {
+        const mode = modes[round % modes.len];
+        const stops = [3]gurka.OsmNode{ dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)], dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)], dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)] };
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{
+            mode,
+            stops[0].location.lat,
+            stops[0].location.lng,
+            stops[1].location.lat,
+            stops[1].location.lng,
+            stops[2].location.lat,
+            stops[2].location.lng,
+        });
+        const req: http.Request = .{ .method = .POST, .target = "/route", .path = "/route", .query = &.{}, .headers = &.{}, .body = body, .keep_alive = false };
+        var costs: [2]?f64 = undefined;
+        for ([_]*routing.api.service.Service{ &plain, &guided }, &costs) |svc, *cost| {
+            arena.reset();
+            workspace.reset();
+            var res: http.Response = .{ .gpa = arena.allocator() };
+            svc.handle(&ctx, &req, &res);
+            if (res.status != 200) {
+                try testing.expectEqual(400, res.status);
+                cost.* = null;
+                continue;
+            }
+            const root = (try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{})).object;
+            const summary = root.get("trip").?.object.get("summary").?.object;
+            cost.* = switch (summary.get("cost").?) {
+                .float => |value| value,
+                .integer => |value| @floatFromInt(value),
+                else => return error.UnexpectedCost,
+            };
+            found += 1;
+        }
+        errdefer std.debug.print("{s}\n", .{body});
+        try testing.expectEqual(costs[0], costs[1]);
+    }
+    try testing.expect(found > 40);
+    // Every guided request had its metric.
+    try testing.expectEqual(0, cache.counters.misses.load(.monotonic));
+}

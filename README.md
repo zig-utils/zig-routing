@@ -101,7 +101,14 @@ URI form. `timeout_seconds` sets the processing deadline (`-1` disables it), and
 
 `zig_routing.threads` defaults to one worker per CPU when set to zero.
 `request_memory_bytes`, `max_header_bytes` and `max_body_bytes` set the corresponding
-server limits. The schema includes `bundle_path` and `metric_cache_bytes` for the graph and metric cache.
+server limits. `bundle_path` names the graph.
+
+A bundle built with `--order nested_dissection` has a hierarchy that guides the search. A set of
+costing options needs a metric for it, which is built in the background once the options repeat
+within a minute and is kept in `metric_dir` (the bundle by default). `metric_preload` lists request
+JSON without locations, such as `{"costing":"auto"}`, to have metrics for from the start.
+`metric_cache_bytes` bounds their memory (8 GiB by default, zero turns them off) and
+`metric_threads` sets how many threads build one. Routes cost the same with and without a metric.
 
 In a build configuration, `zig_routing.build` accepts `inputs`, `dem_dir`,
 `work_dir`, `bundle_path` and `threads`. Command-line values override configuration.
