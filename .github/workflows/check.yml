@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        region: ["europe/denmark","europe/austria"]
+        region: ["europe/germany","north-america/us/california","europe/denmark"]
     env:
       REGION: ${{ matrix.region }}
     steps:
@@ -37,7 +37,7 @@ jobs:
           echo "| $N | bytes | pbf $(stat -c %s r.osm.pbf) | graph $(du -sb graph | cut -f1) |"; ls -l graph
           rm -rf work r.osm.pbf; sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
           cat > c.json <<J
-          {"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"zig_routing":{"bundle_path":"$PWD/graph","metric_preload":["{\"costing\":\"auto\"}","{\"costing\":\"bicycle\"}","{\"costing\":\"pedestrian\"}"]}}
+          {"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"service_limits":{"auto":{"max_matrix_location_pairs":50000}},"zig_routing":{"bundle_path":"$PWD/graph","metric_preload":["{\"costing\":\"auto\"}","{\"costing\":\"bicycle\"}","{\"costing\":\"pedestrian\"}"]}}
           J
           zr config check c.json | tail -5
           sudo systemd-run --unit zr -p MemoryMax=8G -p MemorySwapMax=0 -p CPUQuota=200% -p User=$USER -p WorkingDirectory=$PWD /usr/local/bin/zr --config c.json serve --threads 2

@@ -109,6 +109,8 @@ within a minute and is kept in `metric_dir` (the bundle by default). `metric_pre
 JSON without locations, such as `{"costing":"auto"}`, to have metrics for from the start.
 `metric_cache_bytes` bounds their memory (8 GiB by default, zero turns them off) and
 `metric_threads` sets how many threads build one. Routes cost the same with and without a metric.
+Until then the metric of similar options leads the search, scaled down to what the new options pay
+at least, or else the straight line to the destination.
 `matrix_threads` bounds the threads of one matrix (half of the CPUs by default).
 
 A running server changes to a newer bundle on SIGHUP, or on `POST /reload` to the listener that

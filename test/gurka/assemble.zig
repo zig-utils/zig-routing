@@ -6871,8 +6871,16 @@ const Settled = struct {
     plain: usize = 0,
     guided: usize = 0,
     straight: usize = 0,
+    /// Routes led by the metric of other options, and what they settled.
+    scaled_routes: usize = 0,
+    scaled: usize = 0,
+    /// The straight line on the same routes.
+    scaled_straight: usize = 0,
 
     fn add(self: *Settled, other: Settled) void {
+        self.scaled_routes += other.scaled_routes;
+        self.scaled += other.scaled;
+        self.scaled_straight += other.scaled_straight;
         self.routes += other.routes;
         self.plain += other.plain;
         self.guided += other.guided;
@@ -6881,7 +6889,7 @@ const Settled = struct {
 };
 
 fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool) !void {
-    const settled = try compareGuided(model, Kernel, a, view, rng, options, mode, fold_turns, 120);
+    const settled = try compareGuided(model, Kernel, a, view, rng, options, null, mode, fold_turns, 120);
     errdefer std.debug.print("{t}: {any}\n", .{ mode, settled });
     try testing.expect(settled.routes > 40);
     // Without the turns the bound misses most of what a drive through this
@@ -6890,8 +6898,9 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     try testing.expect(settled.guided < settled.straight and settled.straight <= settled.plain + settled.routes);
 }
 
-/// Every route has to cost the same whatever leads the search.
-fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool, pairs: usize) !Settled {
+/// Every route has to cost the same whatever leads the search. The metric of
+/// the `known` options leads another one where it says anything.
+fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, known: ?model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool, pairs: usize) !Settled {
     const accel = routing.accel;
     const endpoints = routing.search.endpoints;
     const Arena = routing.infra.arena.Arena;
@@ -6920,6 +6929,29 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
     var straight_scratch = Arena.init(testing.allocator, .{});
     defer straight_scratch.deinit();
     var straight: accel.guide.Guide(Kernel) = .init(&straight_scratch, null, bounds);
+
+    var known_profile: model.Profile = undefined;
+    var known_tables: routing.costing.compiled.Compiled = undefined;
+    var known_small: ?accel.metric_file.Stored = null;
+    defer if (known_small) |*stored| stored.deinit();
+    var known_scratch = Arena.init(testing.allocator, .{});
+    defer known_scratch.deinit();
+    var scaled: ?accel.guide.Guide(Kernel) = null;
+    if (known) |other| {
+        known_profile = try model.Model.canonicalize(other);
+        known_tables = try routing.costing.compiled.compileInto(model.Model, known_profile, classes, try a.alloc(f32, classes.len), .none);
+        var neighbour = kernel;
+        neighbour.profile = &known_profile;
+        neighbour.tables = &known_tables;
+        const share = accel.guide.boundShare(view, kernel, neighbour, .{ bounds.settings, bounds.settings });
+        // Any share above zero has to be sound, however little it helps.
+        if (share > 0) {
+            var others = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, accel.guide.Bounds(Kernel){ .view = view, .kernel = neighbour, .settings = bounds.settings }, 4, .{});
+            defer others.deinit(testing.allocator);
+            known_small = try accel.metric_file.Stored.compress(testing.allocator, &others, accel.metric_file.keyOf(neighbour, bounds.settings), .none);
+            scaled = .init(&known_scratch, .{ .topology = topology, .view = known_small.?.view, .share = share }, bounds);
+        }
+    }
     var settled: Settled = .{};
     for (0..pairs) |_| {
         defer arena.reset();
@@ -6936,6 +6968,9 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
         const to = try endpoints.rank(arena.allocator(), snapLocation(&places[1], &.{}), mode, .{});
         for ([_]search.Direction{ .forward, .reverse }) |direction| {
             const settings: endpoints.Options = .{ .costing = mode, .direction = direction };
+            // With a small reach the rim runs through the town, with a large
+            // one there is no rim.
+            guide.reach = ([_]usize{ 0, 1, 4, 20, 100, 1024 })[rng.uintLessThan(usize, 6)];
             const aimed = try guide.aim(direction, if (direction == .forward) to.all else from.all, .{});
             const actual = endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, aimed, .{});
             const expected = endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, search.Zero{}, .{}) catch |err| {
@@ -6950,6 +6985,14 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
             const other = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, line, .{});
             try testing.expectEqual(expected.cost, other.cost);
             settled.add(.{ .routes = 1, .plain = expected.settled, .guided = path.settled, .straight = other.settled });
+            if (scaled) |*neighbour| {
+                neighbour.reach = guide.reach;
+                const far = try neighbour.aim(direction, if (direction == .forward) to.all else from.all, .{});
+                const near = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, far, .{});
+                try testing.expectEqual(expected.cost, near.cost);
+                // The server leaves metrics with a smaller share alone.
+                if (neighbour.metric.?.share >= 0.25) settled.add(.{ .scaled_routes = 1, .scaled = near.settled, .scaled_straight = other.settled });
+            }
         }
     }
     return settled;
@@ -7018,6 +7061,79 @@ test "the bound charges for the only ways into a destination street" {
     try testing.expect(entrances > 10);
 }
 
+test "pricing the ends exactly charges for private streets with several ways in" {
+    const costing = routing.costing;
+    const auto = costing.auto;
+    const accel = routing.accel;
+    const endpoints = routing.search.endpoints;
+    const Arena = routing.infra.arena.Arena;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(159);
+    const rng = random.random();
+    var built = try Built.assembleWithOptions(try withDestinationStreets(a, rng, try townDataset(a, rng, 24, 20)), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, .null, &warnings, .none));
+    const classes = view.classes.?;
+    const tables = try costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+    const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+    const bounds: accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+    const topology = &view.contraction.?;
+    var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 2, .{});
+    defer weights.deinit(testing.allocator);
+    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), .none);
+    defer small.deinit();
+    var arena = Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var scratch = Arena.init(testing.allocator, .{});
+    defer scratch.deinit();
+    var engine = try search.Search(Kernel, routing.search.queue.Heap).init(testing.allocator, view);
+    defer engine.deinit();
+    var guide: accel.guide.Guide(Kernel) = .init(&scratch, .{ .topology = topology, .view = small.view }, bounds);
+
+    var private: std.ArrayList(format.EdgeId) = .empty;
+    for (view.edges, 0..) |*edge, i| {
+        if (tables.allowed(.{ .hot = edge }) and (try view.class(edge.cls.class_id)).flags.destination_only)
+            try private.append(a, @fromBackingInt(@as(u32, @intCast(i))));
+    }
+    // Labels settled and the part of the cost that the bound knew at the
+    // start, without and with exact ends.
+    var settled: [2]usize = @splat(0);
+    var known: [2]f64 = @splat(0);
+    var total: f64 = 0;
+    for (0..150) |_| {
+        defer arena.reset();
+        const start: format.EdgeId = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len)));
+        const from = try endpoints.rank(arena.allocator(), snapLocation(&.{snapEdge(start, 0.5, 0)}, &.{}), .auto, .{});
+        const to = try endpoints.rank(arena.allocator(), snapLocation(&.{snapEdge(private.items[rng.uintLessThan(usize, private.items.len)], 0.5, 0)}, &.{}), .auto, .{});
+        var costs: [2]f32 = undefined;
+        for (&costs, [_]usize{ 0, 1024 }, 0..) |*cost, reach, i| {
+            guide.reach = reach;
+            const aimed = try guide.aim(.forward, to.all, .{});
+            const path = endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .auto }, aimed, .{}) catch |err| {
+                try testing.expectEqual(error.NoPath, err);
+                cost.* = -1;
+                continue;
+            };
+            cost.* = path.cost;
+            settled[i] += path.settled;
+            const head: format.NodeId = @fromBackingInt((try view.edge(start)).head);
+            const estimate = aimed.estimateOn(start, head, 0);
+            try testing.expect(start == to.all[0].edge or estimate <= path.cost);
+            known[i] += @min(estimate, path.cost);
+            if (i == 0) total += path.cost;
+        }
+        try testing.expectEqual(costs[0], costs[1]);
+    }
+    try testing.expect(total > 0);
+    try testing.expect(settled[1] * 4 < settled[0] * 3);
+    try testing.expect(known[1] > known[0] and known[1] > total * 0.8);
+}
+
 /// Close some of the crossings to cars.
 fn withBollards(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
     var out = town;
@@ -7050,14 +7166,25 @@ test "the bound knows where a car cannot pass" {
         const bounds: routing.accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
         key.* = tables.metric_key;
         var closed: usize = 0;
+        var unentered: usize = 0;
         for (view.edges, 0..) |*edge, i| {
             if (!tables.allowed(.{ .hot = edge })) continue;
-            const start = try view.node(@fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head));
-            const passable = kernel.allowedNode(start) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
+            const start: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head);
+            const passable = kernel.allowedNode(try view.node(start)) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
             closed += @intFromBool(!passable);
-            try testing.expectEqual(!passable, bounds.lowerBound(@intCast(i)) == costing.compiled.forbidden_tick);
+            // A route can also only start on a street that no other leads to.
+            const range = try view.outEdgeRange(start);
+            var entered = false;
+            for (range.first..range.end) |back| {
+                const incoming = try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back)))));
+                if (!tables.allowed(.{ .hot = incoming })) continue;
+                entered = entered or back != i or range.count() == 1 or (try view.class(incoming.cls.class_id)).flags.dead_end;
+            }
+            unentered += @intFromBool(passable and !entered);
+            try testing.expectEqual(!passable or !entered, bounds.lowerBound(@intCast(i)) == costing.compiled.forbidden_tick);
         }
         try testing.expect((closed > 10) == (ignored == 0));
+        try testing.expect(ignored != 0 or unentered != 0);
     }
     try testing.expect(!std.mem.eql(u8, &keys[0], &keys[1]));
 }
@@ -7191,11 +7318,15 @@ test "Gurka route endpoint costs the same with and without a metric" {
     defer workspace.deinit();
     var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = &workspace, .deadline = .none };
     var found: usize = 0;
-    for (0..60) |round| {
+    const unseen = 20;
+    for (0..60 + unseen) |round| {
         const mode = modes[round % modes.len];
+        // Once each, so that no metric is built for them.
+        const extra = if (round < 60) "" else try std.fmt.allocPrint(a, "\"costing_options\":{{\"{s}\":{{\"maneuver_penalty\":{d}}}}},", .{ mode, round });
         const stops = [3]gurka.OsmNode{ dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)], dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)], dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)] };
-        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",{s}\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{
             mode,
+            extra,
             stops[0].location.lat,
             stops[0].location.lng,
             stops[1].location.lat,
@@ -7228,8 +7359,10 @@ test "Gurka route endpoint costs the same with and without a metric" {
         try testing.expectEqual(costs[0], costs[1]);
     }
     try testing.expect(found > 40);
-    // Every guided request had its metric.
-    try testing.expectEqual(0, cache.counters.misses.load(.monotonic));
+    // Every guided request had its metric, or that of the default options.
+    try testing.expect(cache.counters.misses.load(.monotonic) <= unseen);
+    try testing.expect(cache.counters.scaled.load(.monotonic) > unseen / 2);
+    try testing.expectEqual(cache.counters.misses.load(.monotonic), cache.counters.scaled.load(.monotonic));
 }
 
 /// Cost and length of every edge of a route by its plain prices.
@@ -8209,6 +8342,14 @@ fn OptionSet(comptime model: type) type {
             return self;
         }
 
+        /// The same set but for one option.
+        fn neighbour(self: *const Self, pick: u32) Self {
+            var other = self.*;
+            const byte = &other.bytes[pick % count];
+            byte.* = if (absent(byte.*)) @truncate(128 | pick >> 8) else 0;
+            return other;
+        }
+
         /// The option keeps its default.
         fn absent(byte: u8) bool {
             return byte < 128;
@@ -8254,7 +8395,7 @@ fn OptionSet(comptime model: type) type {
 
 /// A price that lies below the bound it was promised to keep.
 const BrokenBound = struct {
-    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, shared_bound },
+    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, shared_bound, scaled_bound },
     edge: u32,
     /// The edge before, where a turn is part of the price.
     from: ?u32 = null,
@@ -8274,6 +8415,8 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
         cases: usize = 0,
         /// Option sets that differ but share a metric.
         shared: usize = 0,
+        /// Option sets that another one's metric could lead.
+        scaled: usize = 0,
 
         const Compiled = struct { profile: model.Profile, tables: compiled.Compiled };
 
@@ -8382,6 +8525,24 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                     }
                 }
             }
+            for ([_]Set{ .{ .bytes = @splat(0) }, set.neighbour(time) }) |known_set| {
+                const other = self.kernelOf((try self.compile(&known_set, mode)) orelse continue);
+                const known: guide.Bounds(Kernel) = .{ .view = view, .kernel = other };
+                for ([_][2]*const guide.Bounds(Kernel){ .{ &bounds, &known }, .{ &known, &bounds } }) |pair| {
+                    const share = guide.boundShare(view, pair[0].kernel, pair[1].kernel, .{ .{}, .{} });
+                    if (share == 0) continue;
+                    self.scaled += 1;
+                    for (0..view.edges.len) |index| {
+                        self.cases += 1;
+                        const slot: u32 = @intCast(index);
+                        const own = compiled.costUnits(pair[0].lowerBound(slot));
+                        const scaled = compiled.costUnits(pair[1].lowerBound(slot)) * share;
+                        // Both parts of a bound are rounded down to a tick.
+                        if (own != std.math.inf(f64) and scaled > own + 2.0 / @as(f64, compiled.ticks_per_cost))
+                            return .{ .rule = .scaled_bound, .edge = slot, .bound = scaled, .price = own };
+                    }
+                }
+            }
             return null;
         }
 
@@ -8430,6 +8591,7 @@ fn checkBounds(comptime model: type, comptime Kernel: type, view: *const graph.r
     try check.expectSound(.{ .bytes = @splat(0) }, mode, 0);
     while (check.cases < bound_cases) try check.expectSound(.random(rng), mode, rng.uintLessThan(u32, 7 * 86_400));
     try testing.expect(check.shared > 0);
+    try testing.expect(check.scaled > 0);
 
     // Seeds in the encoding of `Smith.slice`: no options, and the least and
     // the greatest value of all of them.
@@ -8469,7 +8631,8 @@ fn checkGuidedSets(comptime model: type, comptime Kernel: type, view: *const gra
         defer _ = arena.reset(.retain_capacity);
         const a = arena.allocator();
         const set: OptionSet(model) = .random(rng);
-        settled.add(compareGuided(model, Kernel, a, view, rng, try set.parse(a, mode), costing, i % 2 == 0, 6) catch |err| switch (err) {
+        const other = set.neighbour(rng.int(u32));
+        settled.add(compareGuided(model, Kernel, a, view, rng, try set.parse(a, mode), try other.parse(a, mode), costing, i % 2 == 0, 6) catch |err| switch (err) {
             error.InvalidClassFactor => continue,
             else => {
                 std.debug.print("{t} with {s}\n", .{ costing, try set.json(a) });
@@ -8502,6 +8665,8 @@ test "routes cost the same guided and unguided with any option set" {
         errdefer std.debug.print("{any}\n", .{settled});
         try testing.expect(settled.routes > guided_sets);
         try testing.expect(settled.guided < settled.plain);
+        try testing.expect(settled.scaled_routes > guided_sets);
+        try testing.expect(settled.scaled < settled.scaled_straight);
     }
 }
 
@@ -8511,6 +8676,7 @@ test "a bound that is too high is found and shrunk to the option at fault" {
     const Broken = struct {
         const Self = @This();
         const Sound = routing.match.kernel.Motor(auto);
+        pub const Model = auto;
         profile: *const auto.Profile,
         tables: *const routing.costing.compiled.Compiled,
         arena: std.mem.Allocator,

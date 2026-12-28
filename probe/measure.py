@@ -15,11 +15,11 @@ def km(a, b):
     return 6371*math.acos(min(1, math.sin(p1)*math.sin(p2)+math.cos(p1)*math.cos(p2)*math.cos(d)))
 def near(c, r=0.15): return (c[0]+random.uniform(-r, r), c[1]+random.uniform(-r, r))
 def loc(p): return {'lat': round(p[0], 5), 'lon': round(p[1], 5), 'radius': 2000}
-def ask(path, body):
+def ask(path, body, timeout=120):
     q = urllib.request.Request('http://localhost:8002/'+path, json.dumps(body).encode(), {'Content-Type': 'application/json'})
     t = time.time()
     try:
-        r = json.loads(urllib.request.urlopen(q, timeout=120).read()); return (time.time()-t)*1000, r
+        r = json.loads(urllib.request.urlopen(q, timeout=timeout).read()); return (time.time()-t)*1000, r
     except Exception as e:
         why = str(e) + ' ' + (e.read()[:120].decode() if hasattr(e, 'read') else '')
         if why not in seen: seen.add(why); print('| failed |', path, why, '|', flush=True)
@@ -58,4 +58,13 @@ print('| region | what | n | failed | p50 ms | p95 ms | |', flush=True)
 v, d, b = routes(40); line('route, cold', v, b, f'{pct(d,.5):.0f} km'); print('| memory after cold |', memory(), '|')
 v, d, b = routes(300); line('route, warm', v, b, f'{pct(d,.5):.0f} km, {min(d):.0f} to {max(d):.0f}')
 v, b = matrix(60); line('matrix 25x25', v, b)
+def big(name, size, n, radius, costing):
+    out, bad = [], 0
+    for _ in range(n):
+        c = random.choice(C[:6]); s = [loc(near(c, radius)) for _ in range(size)]; t = [loc(near(c, radius)) for _ in range(size)]
+        ms, r = ask('sources_to_targets', {'sources': s, 'targets': t, 'costing': costing}, 900)
+        if ms is None: bad += 1
+        else: out.append(ms)
+    line(name, out, bad)
+big('matrix 50x50 urban, car', 50, 8, 0.05, 'auto'); big('matrix 50x50 urban, foot', 50, 4, 0.03, 'pedestrian'); big('matrix 200x200 regional, car', 200, 2, 0.6, 'auto')
 v, b = iso(100); line('isochrone 30 min', v, b); print('| memory after all |', memory(), '|')
