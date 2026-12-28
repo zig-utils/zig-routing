@@ -1,0 +1,24 @@
+name: Goldens
+on:
+  push:
+    branches: ['check/goldens']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  goldens:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: check
+      - run: |
+          zig build test-goldens -Dupdate-goldens
+          wc test/gurka/goldens.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goldens
+          path: test/gurka/goldens.jsonl
+          retention-days: 2
