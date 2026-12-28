@@ -6641,6 +6641,7 @@ fn townDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usiz
         if (rng.boolean()) try tags.append(a, .{ .key = "name", .value = names[(if (step[0] == 1) y else x) % names.len] });
         if (rng.uintLessThan(u8, 6) == 0) try tags.append(a, .{ .key = "oneway", .value = "yes" });
         if (rng.uintLessThan(u8, 9) == 0) try tags.append(a, .{ .key = "toll", .value = "yes" });
+        if (rng.uintLessThan(u8, 9) == 0) try tags.append(a, .{ .key = "access", .value = "destination" });
         try ways.append(a, .{
             .id = @intCast(ways.items.len + 1),
             .label = "",
@@ -6749,6 +6750,44 @@ test "a guided search costs the same as an unguided one and settles fewer labels
     try checkGuided(costing.auto, kernels.Motor(costing.auto), a, view, rng, try costing.auto.parse(a, .auto, steady, &warnings, .none), .auto, true);
     try checkGuided(costing.truck, kernels.Motor(costing.truck), a, view, rng, try costing.truck.parse(a, .null, &warnings, .none), .truck, true);
     try checkGuided(costing.motorcycle, kernels.Motor(costing.motorcycle), a, view, rng, try costing.motorcycle.parse(a, .motor_scooter, .null, &warnings, .none), .motor_scooter, true);
+}
+
+test "the bound charges for the only ways into a destination street" {
+    const costing = routing.costing;
+    const auto = costing.auto;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(98);
+    var built = try Built.assembleWithOptions(try townDataset(a, random.random(), 12, 10), .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, .null, &warnings, .none));
+    const classes = view.classes.?;
+    const tables = try costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+    const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+    const bounds: routing.accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+    const penalty = 600 * costing.compiled.ticks_per_cost;
+    var entrances: usize = 0;
+    for (view.edges, 0..) |*edge, i| {
+        const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+        if (!tables.allowed(.{ .hot = edge }) or !(try view.class(edge.cls.class_id)).flags.destination_only) continue;
+        const start: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
+        const range = try view.outEdgeRange(start);
+        const charged = for (range.first..range.end) |back| {
+            const incoming = try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back)))));
+            if (!tables.allowed(.{ .hot = incoming })) continue;
+            const flags = (try view.class(incoming.cls.class_id)).flags;
+            if (back == i and !flags.dead_end and range.count() > 1) continue;
+            if (flags.destination_only) break false;
+        } else range.count() > 1;
+        if (!charged) continue;
+        entrances += 1;
+        try testing.expect(bounds.lowerBound(@intCast(i)) > penalty);
+    }
+    try testing.expect(entrances > 10);
 }
 
 test "a metric cache builds a repeated option set once and keeps metrics in use" {
