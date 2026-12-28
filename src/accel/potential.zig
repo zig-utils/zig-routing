@@ -12,6 +12,7 @@ const metric = @import("metric.zig");
 const compiled = @import("../costing/compiled.zig");
 const memory = @import("../infra/arena.zig");
 const paged = @import("../search/paged.zig");
+const search = @import("../search/search.zig");
 const NodeId = @import("../graph/format.zig").NodeId;
 
 pub const Direction = enum {
@@ -147,7 +148,6 @@ pub const Estimator = struct {
         const ticks = self.potential.get(@backingInt(node)) catch return 0;
         const units = @as(f64, @floatFromInt(ticks)) / compiled.ticks_per_cost;
         const bound = @min(units, @max(0, @as(f64, metric.exact_cost) - cost));
-        const rounded: f32 = @floatCast(bound);
-        return if (rounded <= bound) rounded else std.math.nextAfter(f32, rounded, 0);
+        return search.roundedDown(bound);
     }
 };
