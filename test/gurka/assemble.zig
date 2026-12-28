@@ -7028,7 +7028,7 @@ test "the bound knows where a car cannot pass" {
         for (view.edges, 0..) |*edge, i| {
             if (!tables.allowed(.{ .hot = edge })) continue;
             const start = try view.node(@fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head));
-            const passable = kernel.allowedNode(start);
+            const passable = kernel.allowedNode(start) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
             closed += @intFromBool(!passable);
             try testing.expectEqual(!passable, bounds.lowerBound(@intCast(i)) == costing.compiled.forbidden_tick);
         }
