@@ -205,7 +205,7 @@ const Fields = struct {
         return self;
     }
 
-    noinline fn next(self: *Fields, deadline: anytype) Error!?wire.FieldView {
+    pub noinline fn next(self: *Fields, deadline: anytype) Error!?wire.FieldView {
         while (true) : (self.visited += 1) {
             try wire.checkAt(deadline, self.visited);
             if (try self.readers[self.level].next(deadline)) |field| {
@@ -449,6 +449,12 @@ pub fn Message(comptime description: []const Field) type {
                     .required => error.MissingRequired,
                     .repeated => unreachable,
                 };
+            }
+
+            /// Every field in wire order, for callers that pick them by number.
+            /// Of a field that is not repeated, the last one counts.
+            pub fn records(self: View) Fields {
+                return .init(self.source);
             }
 
             /// Read the explicit value, or the schema default when absent.

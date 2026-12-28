@@ -63,6 +63,8 @@ const App = struct {
     }
 };
 
+pub const std_options: std.Options = .{ .logFn = routing.server.log.write };
+
 pub fn main(init: std.process.Init) !u8 {
     const a = init.arena.allocator();
     var args: std.ArrayList([]const u8) = .empty;
@@ -280,6 +282,7 @@ fn command(parent: *Command, name: []const u8, description: []const u8, comptime
             if (ctx.getOption("log-level")) |level| {
                 App.from(ctx).log_level = if (std.mem.eql(u8, level, "error")) .err else std.meta.stringToEnum(std.log.Level, level) orelse
                     return badOption(ctx, "--log-level expects error, warn, info or debug");
+                routing.server.log.threshold = App.from(ctx).log_level;
             }
             return execute(ctx);
         }
@@ -365,6 +368,7 @@ const Runtime = struct {
         self.datasets = routing.api.dataset.Current.init(std.heap.c_allocator, .{
             .path = settings.bundle_path orelse return,
             .metric_bytes = if (with_metrics) settings.metric_cache_bytes orelse defaults.max_bytes else 0,
+            .response_bytes = if (with_metrics) settings.response_cache_bytes else 0,
             .metric_dir = settings.metric_dir,
             .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, cpus / 2),
             .metric_preload = settings.metric_preload,
@@ -385,7 +389,10 @@ const Runtime = struct {
         self.svc.register(.trace_route, routing.api.trace_route_action.handle);
         self.svc.register(.route, routing.api.street_route.handle);
         self.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        self.svc.register(.optimized_route, routing.api.optimized_route_action.handle);
         self.svc.register(.isochrone, routing.api.isochrone_action.handle);
+        self.svc.register(.expansion, routing.api.expansion_action.handle);
+        self.svc.register(.centroid, routing.api.centroid_action.handle);
     }
 
     /// Ask for the configured metrics. They are built while the server runs.
@@ -443,34 +450,54 @@ fn serve(ctx: *Context) !u8 {
     const elevation = ctx.getOption("elevation") orelse loaded.config.additional_data.elevation;
     try runtime.open(elevation);
     if (settings.threads == 0) settings.threads = std.Thread.getCpuCount() catch 1;
+    const workers = settings.threads + settings.heavy_threads;
     // Two more than the workers: one for the warm-up, one for the operator.
-    try runtime.openGraph(ctx, loaded.config.zig_routing, settings.threads + 2, true);
+    try runtime.openGraph(ctx, loaded.config.zig_routing, workers + 2, true);
     try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
     if (runtime.datasets != null) io.installReloadHandler();
+    var counters = try routing.server.metrics.Counters.init(std.heap.c_allocator, workers, &service.action_names);
+    defer counters.deinit(std.heap.c_allocator);
+    var log: routing.server.log.Log = try .init(std.heap.c_allocator, workers, .{
+        .destination = loaded.config.zig_routing.log_destination,
+        .level = app.log_level,
+        .requests = loaded.config.zig_routing.log_requests,
+    });
+    defer log.deinit();
+    try log.start();
+    routing.server.log.active.store(&log, .release);
+    defer routing.server.log.active.store(null, .release);
     var server = http.Server.init(std.heap.c_allocator, settings, runtime.svc.handler());
+    server.observer = .{ .counters = &counters, .log = &log };
     try server.start();
     defer server.stop();
+    if (server.heavy) |*heavy| counters.load = &heavy.load;
     const ip = settings.address.ip;
     if (ctx.wantsJson()) {
-        try ctx.writeJson(.{ .host = ip, .port = server.port, .workers = server.threads.items.len });
+        try ctx.writeJson(.{ .host = ip, .port = server.port, .workers = server.threads.items.len, .heavy_workers = server.heavy_threads.items.len });
         try ctx.out.?.flush();
     } else if (@backingInt(app.log_level) >= @backingInt(std.log.Level.info)) {
         if (runtime.pack) |pack| std.debug.print("elevation: {d} tiles in {s}\n", .{ pack.header.tile_count, elevation.? });
         if (runtime.tiles) |tiles| std.debug.print("elevation: {d} tiles under {s}\n", .{ tiles.count, elevation.? });
-        std.debug.print("zr {s} listening on {d}.{d}.{d}.{d}:{d} with {d} workers\n", .{
-            routing.version, ip[0], ip[1], ip[2], ip[3], server.port, server.threads.items.len,
+        std.debug.print("zr {s} listening on {d}.{d}.{d}.{d}:{d} with {d} workers and {d} for heavy requests\n", .{
+            routing.version, ip[0], ip[1], ip[2], ip[3], server.port, server.threads.items.len, server.heavy_threads.items.len,
         });
     }
-    runtime.startWarmup(settings.threads, loaded.config.zig_routing.mlock_hot);
+    runtime.startWarmup(workers, loaded.config.zig_routing.mlock_hot);
     var admin: routing.api.admin.Admin = undefined;
     var operator: ?http.Server = null;
     defer if (operator) |*listener| listener.stop();
-    if (try loaded.config.adminConfig()) |admin_settings| if (runtime.datasets) |*datasets| {
-        admin = .{ .datasets = datasets, .svc = &runtime.svc, .worker = settings.threads + 1 };
+    if (try loaded.config.adminConfig()) |admin_settings| {
+        admin = .{
+            .datasets = if (runtime.datasets) |*datasets| datasets else null,
+            .svc = &runtime.svc,
+            .worker = workers + 1,
+            .counters = &counters,
+            .log = &log,
+        };
         operator = http.Server.init(std.heap.c_allocator, admin_settings, admin.handler());
         try operator.?.start();
-    } else std.log.warn("admin_listen is ignored without a bundle_path", .{});
+    }
     while (!io.termination_requested.load(.acquire)) {
         runtime.reload();
         io.sleepMs(200);
@@ -499,7 +526,7 @@ fn route(ctx: *Context) !u8 {
     defer runtime.close();
     try runtime.open(loaded.config.additional_data.elevation);
     const open_graph = switch (action) {
-        .locate, .route, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
+        .locate, .route, .optimized_route, .centroid, .expansion, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
         .status => runtime.svc.allow_status_verbose,
         else => false,
     };

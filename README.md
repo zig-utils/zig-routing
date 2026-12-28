@@ -113,6 +113,22 @@ Until then the metric of similar options leads the search, scaled down to what t
 at least, or else the straight line to the destination.
 `matrix_threads` bounds the threads of one matrix (half of the CPUs by default).
 
+Heavy requests have threads of their own, so that a large matrix keeps no route waiting.
+`heavy_threads` sets how many (three quarters of the CPUs by default), and the helpers of a matrix
+are among them. Matrices of more than `heavy.matrix_pairs` pairs (100) and traces of more than
+`heavy.trace_points` points (1000) are heavy, as are all isochrones, centroids and expansions. Up to
+`heavy_queue` of them (64) wait for a thread. Others, and those that would wait past their deadline,
+get status 503 with error 198 and `Retry-After`. Light requests are refused the same way once their
+worker has been busy for a second without a break and they waited half as long as the slowest
+hundredth of the requests takes. `max_wait_ms` sets a fixed limit instead, and zero lets them wait.
+Work for a client that closed its connection is given up. With `heavy_threads` at zero every worker runs what
+it gets.
+
+`response_cache_bytes` is memory for answers to requests that come again (none by default). An
+answer is kept with its request and is sent again only if the path, the query, the body and the live
+traffic are the same, so it has the very bytes that were computed for it. Requests for the current
+time are never answered that way.
+
 A running server changes to a newer bundle on SIGHUP, or on `POST /reload` to the listener that
 `zig_routing.admin_listen` names (off by default, in the form of `httpd.service.listen`; keep it
 away from the public). `GET /status` there tells which dataset is served. The new bundle is checked
@@ -120,10 +136,11 @@ and its `metric_preload` metrics are built beside the old one, then new requests
 the old one is closed after its last request. If the new bundle is refused, the old one goes on
 serving and the reason is logged and returned. Put the new bundle in a directory of its own and make
 `bundle_path` a symbolic link that you replace: files that are being served must never be written
-to. During a change both bundles are open, and each has its own `metric_cache_bytes`.
+to. During a change both bundles are open, and each has its own `metric_cache_bytes`
+and `response_cache_bytes`.
 
-`zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
-their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
+`GET /metrics` on that listener has the server's counters for Prometheus, and
+`zig_routing.log_requests` turns on a log of requests. [Monitoring](docs/runbooks/monitoring.md)
 
 `zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
 their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.

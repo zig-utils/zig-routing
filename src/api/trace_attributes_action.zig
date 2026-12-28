@@ -23,9 +23,10 @@ const request = @import("request.zig");
 const serializer = @import("trace_serializer.zig");
 const errors = @import("errors.zig");
 const Attributes = @import("attributes.zig").Controller;
-const Api = @import("proto/api.zig").Api;
+const pbf = @import("pbf.zig");
+const recosts = @import("recosts.zig");
 const Warning = @import("proto/info.zig").CodedDescription.Values;
-const mirror = @import("model_schema.zig");
+const Tracepoint = @import("osrm.zig").Tracepoint;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
 
@@ -51,15 +52,29 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
 
 /// A trace on the network, with the warnings that belong in the answer.
 pub const Matched = union(enum) {
-    trip: struct { trip: model.Trip, warnings: []const Warning },
+    trip: struct { trip: model.Trip, warnings: []const Warning, points: ?[]const ?Tracepoint = null },
     failure: errors.Failure,
+};
+
+/// What an answer has beside the way itself.
+const Extras = struct {
+    vehicles: []const recosts.Vehicle,
+    elevation: ?@import("../elevation/root.zig").Source,
+};
+
+const Matching = struct {
+    trip: model.Trip,
+    /// Every point of the trace, for the format that lists them.
+    points: ?[]const ?Tracepoint = null,
+    /// From the options of the vehicles that price the trace again.
+    warnings: []const costing.base.Warning = &.{},
 };
 
 /// Match the trace of a request. /trace_attributes gets one leg for every
 /// path, with its gaps, and /trace_route gets routes with their legs.
 pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options) !Matched {
     const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     if (try validate(a, options, svc.limits.trace, svc.trace.default.breakage_distance, control)) |failure| return .{ .failure = failure };
     const resolved: linear_snap.Resolved = if (options.linear_cost_factors.len == 0)
         .{}
@@ -77,14 +92,14 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
     const values = options.costing_options orelse .null;
     const object = if (values == .object) values.object.get(@tagName(options.costing)) orelse .null else .null;
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
-    const trip = switch (options.costing) {
+    const matching = switch (options.costing) {
         .auto, .bus, .taxi, .auto_pedestrian => |mode| try motorTrip(
             costing.auto,
             view,
             ctx,
             options,
             attrs,
-            svc.trace,
+            svc,
             try costing.auto.parse(a, switch (mode) {
                 .bus => .bus,
                 .taxi => .taxi,
@@ -94,8 +109,8 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
             features,
             control,
         ),
-        .truck => try motorTrip(costing.truck, view, ctx, options, attrs, svc.trace, try costing.truck.parse(a, object, &warnings, control.deadline), .kTruck, features, control),
-        .motorcycle, .motor_scooter => |mode| try motorTrip(costing.motorcycle, view, ctx, options, attrs, svc.trace, try costing.motorcycle.parse(a, if (mode == .motorcycle) .motorcycle else .motor_scooter, object, &warnings, control.deadline), if (mode == .motorcycle) .kMotorcycle else .kMotorScooter, features, control),
+        .truck => try motorTrip(costing.truck, view, ctx, options, attrs, svc, try costing.truck.parse(a, object, &warnings, control.deadline), .kTruck, features, control),
+        .motorcycle, .motor_scooter => |mode| try motorTrip(costing.motorcycle, view, ctx, options, attrs, svc, try costing.motorcycle.parse(a, if (mode == .motorcycle) .motorcycle else .motor_scooter, object, &warnings, control.deadline), if (mode == .motorcycle) .kMotorcycle else .kMotorScooter, features, control),
         .bicycle => blk: {
             var raw = try costing.bicycle.parse(a, object, &warnings, control.deadline);
             if (features) |costs| raw.may_allow_edges = costs.has_allow;
@@ -103,7 +118,7 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
             const tables = try compile(costing.bicycle, view, a, profile, control);
             const kernel: kernels.Active(costing.bicycle) = .{ .profile = &profile, .tables = &tables, .features = features };
             const travel: model.BicycleType = @fromBackingInt(@backingInt(profile.bicycle_type));
-            break :blk try matchTrip(view, ctx, options, attrs, svc.trace, kernel, .{ .bicycle = travel }, control);
+            break :blk try matchTrip(view, ctx, options, attrs, svc, kernel, .{ .bicycle = travel }, control);
         },
         .pedestrian, .bikeshare, .transit => |mode| blk: {
             const walk_opts = if (values == .object) values.object.get("pedestrian") orelse .null else .null;
@@ -113,11 +128,13 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
             const tables = try compile(costing.pedestrian, view, a, profile, control);
             const kernel: kernels.Active(costing.pedestrian) = .{ .profile = &profile, .tables = &tables, .bikeshare = mode == .bikeshare, .features = features };
             const travel: model.PedestrianType = @fromBackingInt(@backingInt(profile.transport));
-            break :blk try matchTrip(view, ctx, options, attrs, svc.trace, kernel, .{ .pedestrian = travel }, control);
+            break :blk try matchTrip(view, ctx, options, attrs, svc, kernel, .{ .pedestrian = travel }, control);
         },
         .multimodal => return .{ .failure = .{ .code = 140, .extra = @tagName(options.action) } },
         .none => unreachable,
     };
+    ctx.record.mark(.search);
+    try warnings.appendSlice(a, matching.warnings);
     const standard_warnings = options.warnings.items.len + warnings.items.len;
     const failed_lines = resolved.failed.len != 0;
     const response_warnings = try a.alloc(Warning, standard_warnings + @intFromBool(failed_lines));
@@ -133,33 +150,26 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
         .code = 216,
         .description = try std.fmt.allocPrint(a, "{s}{s}", .{ errors.warningText(216).?, resolved.failed }),
     };
-    return .{ .trip = .{ .trip = trip, .warnings = response_warnings } };
+    return .{ .trip = .{ .trip = matching.trip, .warnings = response_warnings, .points = matching.points } };
 }
 
 fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
     const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     const trip, const response_warnings = switch (try matched(svc, view, ctx, options)) {
         .trip => |found| .{ found.trip, found.warnings },
         .failure => |failure| return failure,
     };
     const attrs = try options.tripAttributes(true, control.deadline);
     if (options.format == .pbf) {
-        const wire: Api.Values = .{
-            .trip = try mirror.values(a, trip, control.deadline),
-            .info = if (response_warnings.len != 0) .{ .warnings = response_warnings } else null,
-        };
-        const body = try a.alloc(u8, try Api.encodedSize(wire, control.deadline));
-        const encoded = try Api.encode(body, wire, control.deadline);
-        res.body = .fromOwnedSlice(encoded);
-        res.content_type = "application/x-protobuf";
+        try pbf.respond(a, res, options, .{ .trip = trip, .warnings = response_warnings }, control.deadline);
     } else {
         try serializer.json(a, &res.body, trip, options, attrs, response_warnings, control.deadline);
     }
     return null;
 }
 
-fn motorTrip(comptime m: type, view: *const View, ctx: *http.Ctx, options: *const request.Options, attrs: Attributes, settings: service.TraceSettings, options_raw: m.Model.Options, vehicle: model.VehicleType, features: ?*const linear.Table, control: search.Control) !model.Trip {
+fn motorTrip(comptime m: type, view: *const View, ctx: *http.Ctx, options: *const request.Options, attrs: Attributes, svc: *const service.Service, options_raw: m.Model.Options, vehicle: model.VehicleType, features: ?*const linear.Table, control: search.Control) !Matching {
     const a = ctx.arena.allocator();
     var raw = options_raw;
     if (features) |costs| raw.may_allow_edges = costs.has_allow;
@@ -176,7 +186,7 @@ fn motorTrip(comptime m: type, view: *const View, ctx: *http.Ctx, options: *cons
             .forecasts = view.predicted_traffic,
         },
     };
-    return matchTrip(view, ctx, options, attrs, settings, kernel, .{ .drive = vehicle }, control);
+    return matchTrip(view, ctx, options, attrs, svc, kernel, .{ .drive = vehicle }, control);
 }
 
 fn compile(comptime m: type, view: *const View, a: Allocator, profile: m.Profile, control: search.Control) !costing.compiled.Compiled {
@@ -220,8 +230,9 @@ fn validate(a: Allocator, options: *request.Options, limits: service.TraceLimits
     return null;
 }
 
-fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options, attrs: Attributes, settings: service.TraceSettings, kernel: anytype, travel: tripleg.Travel, control: search.Control) !model.Trip {
+fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options, attrs: Attributes, svc: *const service.Service, kernel: anytype, travel: tripleg.Travel, control: search.Control) !Matching {
     const a = ctx.arena.allocator();
+    const settings = svc.trace;
     const trace = options.trace;
     const len = options.shape.len;
     const measurements = try a.alloc(match.candidates.Measurement, len);
@@ -283,20 +294,76 @@ fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options,
         return err;
     };
     if (results.len == 0 or results[0].segments.len == 0) return error.NoMatch;
-    if (options.action == .trace_route) return .{ .routes = try splitRoutes(a, view, results[0], attrs, travel, options, control) };
+    var recost_warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const extras: Extras = .{
+        .vehicles = try recosts.prepare(a, view, options.recostings, &recost_warnings, control),
+        .elevation = svc.elevation(),
+    };
+    if (options.action == .trace_route) return .{
+        .warnings = recost_warnings.items,
+        .trip = .{ .routes = try splitRoutes(a, view, results[0], attrs, travel, extras, options, control) },
+        .points = if (options.format == .osrm) try tracepoints(a, view, results[0], options.shape, control) else null,
+    };
     const routes = try a.alloc(model.TripRoute, results.len);
     const best: f32 = @floatCast(results[0].score);
     for (results, routes, 0..) |result, *out, index| {
         try control.check();
         if (result.segments.len == 0) return error.NoMatch;
-        out.* = try project(a, view, result, attrs, travel, if (index == 0) 1 else best / @as(f32, @floatCast(result.score)), options, control);
+        out.* = try project(a, view, result, attrs, travel, if (index == 0) 1 else best / @as(f32, @floatCast(result.score)), extras, options, control);
     }
-    return .{ .routes = routes };
+    return .{ .trip = .{ .routes = routes }, .warnings = recost_warnings.items };
+}
+
+/// Where every point of a trace is on the routes made of it. A leg starts
+/// at a stop and ends at the next one.
+fn tracepoints(a: Allocator, view: *const View, result: match.route.Result, shape: []const request.Location, control: search.Control) ![]const ?Tracepoint {
+    if (result.matches.len != shape.len or result.segments.len == 0) return error.InvalidTraceRoute;
+    const points = try a.alloc(?Tracepoint, shape.len);
+    var named: ?graph.format.EdgeId = null;
+    var name: []const u8 = "";
+    for (result.matches, shape, points, 0..) |found, given, *out, i| {
+        if (i % 256 == 0) try control.check();
+        out.* = null;
+        const edge = found.edge orelse continue;
+        if (named != edge) {
+            const names = try view.namesWithOptions(edge, .{ .deadline = control.deadline });
+            name = if (names.count() == 0) "" else (try names.valueAt(0)).text;
+            named = edge;
+        }
+        out.* = .{
+            .snapped = found.point,
+            .name = name,
+            .distance = geo.PointLL.init(given.lng, given.lat).distance(found.point),
+            .alternatives = found.choices -| 1,
+        };
+    }
+    const walked = result.segments[0].shape_end != null;
+    var matching: u32 = 0;
+    var waypoint: u32 = 0;
+    var last_segment: usize = 0;
+    for (result.legs) |leg| {
+        try control.check();
+        if (leg.last_match >= points.len or leg.first_match > leg.last_match) return error.InvalidTraceRoute;
+        for (points[leg.first_match .. leg.last_match + 1]) |*point| if (point.*) |*found| {
+            found.matching = matching;
+            found.waypoint = null;
+        };
+        if (points[leg.first_match]) |*found| found.waypoint = waypoint;
+        waypoint += 1;
+        if (points[leg.last_match]) |*found| found.waypoint = waypoint;
+        last_segment += leg.segments.len;
+        if (last_segment > result.segments.len or leg.segments.len == 0) return error.InvalidTraceRoute;
+        if (walked or result.segments[last_segment - 1].discontinuity) {
+            matching += 1;
+            waypoint = 0;
+        }
+    }
+    return points;
 }
 
 /// One leg between any two stops. A gap in the trace starts another route,
 /// and so does every leg of an exact walk, as in Valhalla.
-fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, options: *const request.Options, control: search.Control) ![]const model.TripRoute {
+fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, extras: Extras, options: *const request.Options, control: search.Control) ![]const model.TripRoute {
     if (result.legs.len == 0) return error.InvalidTraceRoute;
     const walked = result.segments[0].shape_end != null;
     const built = try a.alloc(model.TripLeg, result.legs.len);
@@ -331,8 +398,10 @@ fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attr
             .travel = travel,
             .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
             .leg_id = @intCast(index - first_leg),
+            .recosts = try recosts.price(a, view, extras.vehicles, .{ .segments = leg.segments, .timing = leg.timing }, control),
+            .elevation = extras.elevation,
         }, control);
-        out.location = try tripleg.traceEndpoints(a, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance);
+        out.location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance, control);
         if (walked or segments[n - 1].discontinuity or index + 1 == result.legs.len) {
             try routes.append(a, .{ .legs = built[first_leg .. index + 1] });
             first_leg = index + 1;
@@ -341,7 +410,7 @@ fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attr
     return routes.items;
 }
 
-fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, confidence: f32, options: *const request.Options, control: search.Control) !model.TripRoute {
+fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, confidence: f32, extras: Extras, options: *const request.Options, control: search.Control) !model.TripRoute {
     if (result.legs.len == 0) return error.InvalidTraceRoute;
     const n = result.segments.len;
     const walked = result.segments[0].shape_end != null;
@@ -380,10 +449,13 @@ fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: A
             };
     }
 
+    const starts = try a.alloc(bool, n);
+    @memset(starts, false);
     var offset: usize = 0;
     for (result.legs) |leg| {
         try control.check();
-        if (leg.steps.len > n - offset) return error.InvalidTraceRoute;
+        if (leg.steps.len == 0 or leg.steps.len > n - offset) return error.InvalidTraceRoute;
+        starts[offset] = true;
         @memcpy(steps[offset..][0..leg.steps.len], leg.steps);
         offset += leg.steps.len;
     }
@@ -398,9 +470,11 @@ fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: A
         .attributes = attrs,
         .travel = travel,
         .trace = true,
+        .recosts = try recosts.price(a, view, extras.vehicles, .{ .segments = path, .starts = starts, .timing = result.legs[0].timing }, control),
+        .elevation = extras.elevation,
         .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
     }, control);
-    built[0].location = try tripleg.traceEndpoints(a, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance);
+    built[0].location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance, control);
     return .{
         .legs = built,
         .matched_points = points,

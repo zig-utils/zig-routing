@@ -5,6 +5,9 @@ on:
 concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
+permissions:
+  actions: read
+  contents: read
 jobs:
   measure:
     runs-on: ubuntu-latest
@@ -12,9 +15,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        region: ["north-america/us/california"]
+        region: ["europe/germany"]
     env:
       REGION: ${{ matrix.region }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
       - uses: mlugg/setup-zig@v2
@@ -27,14 +31,7 @@ jobs:
           zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr; zr version
           df -h / | tail -1; nproc; free -g | head -2; lscpu | grep 'Model name'
           mkdir -p d; cd d; N=${REGION##*/}
-          curl -sfL --retry 8 --retry-all-errors --retry-delay 20 --connect-timeout 20 --speed-limit 500000 --speed-time 40 -o r.osm.pbf "https://download.geofabrik.de/$REGION-latest.osm.pbf"
-          ls -l r.osm.pbf; s=$SECONDS
-          zr build r.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection || { tail -c 2000 work/build-stats.json; exit 1; }
-          echo "| $N | build | $((SECONDS-s)) s |"
-          python3 -I -c "
-          import json
-          d=json.load(open('work/build-stats.json')); print(json.dumps(d)[:6000])"
-          echo "| $N | bytes | pbf $(stat -c %s r.osm.pbf) | graph $(du -sb graph | cut -f1) |"; ls -l graph
+          s=$SECONDS; gh run download 52310024849 -n germany -D ../dl; tar xf <(zstd -dc ../dl/graph.tar.zst); rm -rf ../dl graph/metric-*; du -sb graph
           rm -rf work r.osm.pbf; sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
           cat > c.json <<J
           {"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"service_limits":{"auto":{"max_matrix_location_pairs":50000}},"zig_routing":{"bundle_path":"$PWD/graph","metric_preload":["{\"costing\":\"auto\"}","{\"costing\":\"bicycle\"}","{\"costing\":\"pedestrian\"}"]}}

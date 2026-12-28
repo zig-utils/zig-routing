@@ -215,6 +215,9 @@ const Straight = struct {
     }
 };
 
+const nowhere: Straight = .{};
+const no_prices: near.Prices = .empty;
+
 /// Potentials for one route after another. The memory of the last one is
 /// taken back when the next is aimed, so nothing else may stay in `arena`.
 /// Without a hierarchy or a metric the straight line is the bound, which
@@ -255,7 +258,7 @@ pub fn Guide(comptime K: type) type {
                 const known = self.prices.get(@backingInt(edge)) orelse return self.estimateAt(node, cost);
                 // One limit for both bounds keeps them comparable.
                 const limit = if (self.estimator) |estimator| estimator.exact_cost else metric.exact_cost;
-                const exact = search.roundedDown(@min(compiled.costUnits(known.ticks), @max(0, limit - cost)));
+                const exact = search.roundedDown(metric.remaining(compiled.costUnits(known.ticks), cost, limit));
                 return if (known.settled) exact else @min(exact, self.estimateAt(node, cost));
             }
 
@@ -290,6 +293,11 @@ pub fn Guide(comptime K: type) type {
 
         pub fn init(arena: *memory.Arena, weights: ?Weights, bounds: Bounds(K)) Self {
             return .{ .arena = arena, .start = arena.mark(), .metric = weights, .bounds = bounds };
+        }
+
+        /// For a search that ends nowhere in particular.
+        pub fn unaimed(self: *const Self) Aimed {
+            return .{ .estimator = null, .straight = &nowhere, .bounds = &self.bounds, .direction = .forward, .prices = &no_prices };
         }
 
         /// `goal` holds every place where a search in this direction may end.

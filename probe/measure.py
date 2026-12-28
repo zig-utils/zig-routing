@@ -14,7 +14,8 @@ def km(a, b):
     p1, p2 = math.radians(a[0]), math.radians(b[0]); d = math.radians(b[1]-a[1])
     return 6371*math.acos(min(1, math.sin(p1)*math.sin(p2)+math.cos(p1)*math.cos(p2)*math.cos(d)))
 def near(c, r=0.15): return (c[0]+random.uniform(-r, r), c[1]+random.uniform(-r, r))
-def loc(p): return {'lat': round(p[0], 5), 'lon': round(p[1], 5), 'radius': 2000}
+RADIUS = 2000
+def loc(p): return dict({'lat': round(p[0], 5), 'lon': round(p[1], 5)}, **({'radius': RADIUS} if RADIUS else {}))
 def ask(path, body, timeout=120):
     q = urllib.request.Request('http://localhost:8002/'+path, json.dumps(body).encode(), {'Content-Type': 'application/json'})
     t = time.time()
@@ -35,11 +36,25 @@ def routes(n):
         if ms is None: bad += 1
         else: out.append(ms); dist.append(r['trip']['summary']['length'])
     return out, dist, bad
+told = []
+def explain(body, why):
+    # which source and which pairs a refused or slow matrix owes it to
+    if len(told) >= 4: return
+    told.append(1); rows = []
+    for s in body['sources']:
+        ms, r = ask('sources_to_targets', dict(body, sources=[s])); rows.append((ms if ms is not None else 1e9, s))
+    rows.sort(key=lambda x: -x[0]); print('| explain |', why, [(round(a), b['lat'], b['lon']) for a, b in rows[:3]], '|', flush=True)
+    for ms, s in rows[:2]:
+        cells = []
+        for t in body['targets']:
+            a, r = ask('route', {'locations': [s, t], 'costing': body['costing'], 'directions_type': 'none'}); cells.append((round(a) if a is not None else -1, (t['lat'], t['lon']), r['trip']['summary']['cost'] if a is not None else r[:60]))
+        cells.sort(key=lambda c: -c[0] if c[0] >= 0 else -1e9); print('|   pairs |', cells[:4], '... median', cells[len(cells)//2], '|', flush=True)
 def matrix(n):
     out, bad = [], 0
     for _ in range(n):
         c = random.choice(C); s = [loc(near(c)) for _ in range(25)]; t = [loc(near(c)) for _ in range(25)]
         ms, r = ask('sources_to_targets', {'sources': s, 'targets': t, 'costing': 'auto'})
+        if ms is None or ms > 3000: explain({'sources': s, 'targets': t, 'costing': 'auto'}, 'refused' if ms is None else round(ms))
         if ms is None: bad += 1
         else: out.append(ms)
     return out, bad
@@ -68,3 +83,9 @@ def big(name, size, n, radius, costing):
     line(name, out, bad)
 big('matrix 50x50 urban, car', 50, 8, 0.05, 'auto'); big('matrix 50x50 urban, foot', 50, 4, 0.03, 'pedestrian'); big('matrix 200x200 regional, car', 200, 2, 0.6, 'auto')
 v, b = iso(100); line('isochrone 30 min', v, b); print('| memory after all |', memory(), '|')
+# As MapsHQ asks: no radius, so a place is matched to the street next to it.
+RADIUS = 0; told = [1] * 4
+v, d, b = routes(300); line('no radius: route', v, b, f'{pct(d,.5):.0f} km')
+v, b = matrix(60); line('no radius: matrix 25x25', v, b)
+big('no radius: matrix 50x50 urban, car', 50, 12, 0.05, 'auto'); big('no radius: matrix 50x50 urban, foot', 50, 12, 0.03, 'pedestrian'); big('no radius: matrix 200x200 regional, car', 200, 3, 0.6, 'auto')
+v, b = iso(100); line('no radius: isochrone 30 min', v, b); print('| memory at the end |', memory(), '|')
