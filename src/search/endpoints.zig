@@ -19,6 +19,8 @@ pub const Candidate = struct {
     end_node: bool,
     reach: Reach = .{},
     exclude_closures: ?bool = null,
+    /// Which of several places a search for all of them finds here.
+    goal: u32 = 0,
 
     pub fn valid(self: Candidate) bool {
         return self.fraction >= 0 and self.fraction <= 1 and
@@ -118,31 +120,40 @@ pub const Targets = struct {
     /// SetDestination discards zero-traversal candidates at a node when an
     /// incoming candidate exists. Edges are indexed in physical travel order.
     pub fn init(arena: std.mem.Allocator, candidates: []const Candidate, direction: core.Direction, control: core.Control) !Targets {
-        var has_arrival = false;
-        for (candidates, 0..) |candidate, i| {
-            if (i % 64 == 0) try control.check();
-            if (!departureOnly(candidate, direction)) {
-                has_arrival = true;
-                break;
-            }
-        }
+        return initAll(arena, &.{candidates}, direction, control);
+    }
+
+    /// The targets of several places, for a search with `core.Goals`.
+    pub fn initAll(arena: std.mem.Allocator, places: []const []const Candidate, direction: core.Direction, control: core.Control) !Targets {
+        var total: usize = 0;
+        for (places) |candidates| total = try std.math.add(usize, total, candidates.len);
         var targets: Targets = .{};
-        const entries = try arena.alloc(Entry, candidates.len);
+        const entries = try arena.alloc(Entry, total);
         var count: usize = 0;
-        // Insert in reverse order so equal-cost candidates retain snap order.
-        var i = candidates.len;
-        while (i != 0) {
-            i -= 1;
-            if (i % 64 == 0) try control.check();
-            const candidate = candidates[i];
-            if (!candidate.valid()) return error.InvalidCandidate;
-            if (has_arrival and departureOnly(candidate, direction)) continue;
-            const id = @backingInt(candidate.edge);
-            const slot = try targets.heads.at(arena, id);
-            const next = std.math.cast(u32, count + 1) orelse return error.TooManyCandidates;
-            entries[count] = .{ .candidate = candidate, .next = slot.* };
-            slot.* = next;
-            count += 1;
+        for (places, 0..) |candidates, place| {
+            var has_arrival = false;
+            for (candidates, 0..) |candidate, i| {
+                if (i % 64 == 0) try control.check();
+                if (!departureOnly(candidate, direction)) {
+                    has_arrival = true;
+                    break;
+                }
+            }
+            // Insert in reverse order so equal-cost candidates retain snap order.
+            var i = candidates.len;
+            while (i != 0) {
+                i -= 1;
+                if (i % 64 == 0) try control.check();
+                var candidate = candidates[i];
+                if (!candidate.valid()) return error.InvalidCandidate;
+                if (has_arrival and departureOnly(candidate, direction)) continue;
+                candidate.goal = std.math.cast(u32, place) orelse return error.TooManyCandidates;
+                const slot = try targets.heads.at(arena, @backingInt(candidate.edge));
+                const next = std.math.cast(u32, count + 1) orelse return error.TooManyCandidates;
+                entries[count] = .{ .candidate = candidate, .next = slot.* };
+                slot.* = next;
+                count += 1;
+            }
         }
         targets.entries = entries[0..count];
         return targets;
@@ -199,6 +210,60 @@ pub fn starts(arena: std.mem.Allocator, candidates: []const Candidate, targets: 
     return accepted[0..count];
 }
 
+/// The starts that count for every place. A place at the very spot of a
+/// start that only arrives there needs a search of its own, see `starts`.
+fn commonStarts(arena: std.mem.Allocator, candidates: []const Candidate, targets: *const Targets, goals: *core.Goals, direction: core.Direction, control: core.Control) ![]const Candidate {
+    const accepted = try arena.alloc(Candidate, candidates.len);
+    var count: usize = 0;
+    for (candidates, 0..) |candidate, i| {
+        if (i % 64 == 0) try control.check();
+        if (arrivalOnly(candidate, direction)) continue;
+        accepted[count] = candidate;
+        count += 1;
+    }
+    if (count == 0) return candidates;
+    for (candidates) |candidate| {
+        if (!arrivalOnly(candidate, direction)) continue;
+        var dest = targets.on(candidate.edge);
+        while (dest.next()) |target| {
+            try control.check();
+            if (target.fraction == candidate.fraction) goals.skip(target.goal);
+        }
+    }
+    return accepted[0..count];
+}
+
+/// One search from a place to all goals that are not skipped. `targets` holds
+/// their preferred candidates. The goals it leaves open are either beyond its
+/// limit or, once exhausted, out of reach of the preferred candidates.
+pub fn collect(engine: anytype, arena: *Arena, kernel: anytype, start: Ranked, targets: *const Targets, goals: *core.Goals, options: Options, potential: anytype, control: core.Control) !core.Result {
+    std.debug.assert(options.penalties == null and !options.forbid_initial_uturn);
+    const chosen = try commonStarts(arena.allocator(), start.candidates(false), targets, goals, options.direction, control);
+    if (goals.open == 0) return .{ .labels = &.{}, .index = core.no_index, .popped = 0, .settled = 0 };
+    return engine.runPartial(arena, kernel, .{
+        .starts = chosen,
+        .targets = targets,
+        .direction = options.direction,
+        .timing = options.timing,
+        .excluded = options.excluded,
+        .goals = goals,
+    }, potential, control);
+}
+
+/// The path to one of the goals of `collect`.
+pub fn pathTo(a: std.mem.Allocator, found: core.Result, label: u32, from: Ranked, to: Ranked, direction: core.Direction, control: core.Control) !Path {
+    var result = found;
+    result.index = label;
+    return finish(a, result, from, to, direction, false, control);
+}
+
+/// Whether a pair without a way gets a second search with the candidates that
+/// failed the filters.
+pub fn retries(options: Options, start: Ranked, goal: Ranked) bool {
+    const allowed = options.allow_filtered_retry orelse (options.costing == .pedestrian);
+    return allowed and (start.preferred_count < start.all.len or goal.preferred_count < goal.all.len);
+}
+
 pub const Segment = struct {
     edge: EdgeId,
     begin: f32,
@@ -244,14 +309,16 @@ pub fn routeRanked(engine: anytype, arena: *Arena, kernel: anytype, from: Ranked
     const point = arena.mark();
     var retried = false;
     const result = attempt(engine, arena, kernel, start, goal, options, potential, false, control) catch |err| blk: {
-        const allow_retry = options.allow_filtered_retry orelse (options.costing == .pedestrian);
-        const has_filtered = start.preferred_count < start.all.len or goal.preferred_count < goal.all.len;
-        if (err != error.NoPath or !allow_retry or !has_filtered) return err;
+        if (err != error.NoPath or !retries(options, start, goal)) return err;
         arena.rewind(point);
         retried = true;
         break :blk try attempt(engine, arena, kernel, start, goal, options, potential, true, control);
     };
-    const segments = try unpack(a, result, options.direction, control);
+    return finish(a, result, from, to, options.direction, retried, control);
+}
+
+fn finish(a: std.mem.Allocator, result: core.Result, from: Ranked, to: Ranked, direction: core.Direction, retried: bool, control: core.Control) !Path {
+    const segments = try unpack(a, result, direction, control);
     const last = result.best();
     return .{
         .segments = segments,

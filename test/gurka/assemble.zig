@@ -7629,10 +7629,11 @@ test "every matrix cell is the route between its pair" {
 
     var points: [13]routing.geo.PointLL = undefined;
     for (&points) |*point| point.* = dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)].location;
-    const sources = points[0..6];
-    const targets = points[6..];
     var found: usize = 0;
-    for ([_][]const u8{ "auto", "truck", "motor_scooter", "bicycle", "pedestrian" }) |mode| for ([_]bool{ false, true }) |with_metric| {
+    // With more sources than targets the searches run backwards.
+    for ([_]usize{ 6, 9 }) |split| for ([_][]const u8{ "auto", "truck", "motor_scooter", "bicycle", "pedestrian" }) |mode| for ([_]bool{ false, true }) |with_metric| {
+        const sources = points[0..split];
+        const targets = points[split..];
         svc.metrics = if (with_metric) &cache else null;
         if (with_metric) {
             try routing.api.street_route.prepare(&svc, testing.allocator, try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\"}}", .{mode}));
@@ -7674,7 +7675,64 @@ test "every matrix cell is the route between its pair" {
             found += 1;
         };
     };
-    try testing.expect(found > 200);
+    try testing.expect(found > 400);
+}
+
+test "a search for many places finds each pair's own route" {
+    const auto = routing.costing.auto;
+    const matrices = routing.search.matrix;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(161);
+    const rng = random.random();
+    const dataset = try townDataset(a, rng, 12, 12);
+    var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
+    const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, .null, &warnings, .none));
+    const tables = try routing.costing.compiled.compileInto(auto.Model, profile, view.classes.?, try a.alloc(f32, view.classes.?.len), .none);
+    const kernel: routing.match.kernel.Motor(auto) = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+    var points: [16]routing.api.request.Location = undefined;
+    for (&points, 0..) |*point, i| {
+        // Some places are the same, and some lie on the same node.
+        const spot = dataset.nodes[if (i % 5 == 4) i else rng.uintLessThan(usize, dataset.nodes.len)].location;
+        point.* = .{ .lat = spot.lat, .lng = spot.lng, .radius = 60 };
+    }
+    points[9] = points[2];
+    const places = switch (try routing.snap.location.each(view, a, &points, .{}, routing.snap.candidates.Access{ .mask = .{ .auto = true } }, .none)) {
+        .ok => |found| found,
+        .failure => return error.NoCandidates,
+    };
+    var reference: ?matrices.Matrix = null;
+    defer if (reference) |*matrix| matrix.deinit();
+    // Without the collecting search, with one that soon gives up, and with
+    // one that finds everything.
+    for ([_]usize{ 0, 3, 40, 1 << 20 }) |labels| for ([_]usize{ 1, 3 }) |threads| {
+        var matrix = try matrices.fill(testing.allocator, .{}, view, kernel, .{
+            .sources = points[0..7],
+            .targets = points[7..],
+            .from = places[0..7],
+            .to = places[7..],
+            .settings = .{ .search = .{ .costing = .auto } },
+            .guidance = .{},
+            .threads = threads,
+            .shapes = true,
+            .labels_per_place = labels,
+        }, .{});
+        const expected = reference orelse {
+            reference = matrix;
+            continue;
+        };
+        defer matrix.deinit();
+        for (expected.cells, matrix.cells) |first, second| {
+            try testing.expectEqual(first.found, second.found);
+            try testing.expectEqual(first.cost, second.cost);
+            try testing.expectEqual(first.metres, second.metres);
+            try testing.expectEqualStrings(first.shape, second.shape);
+        }
+    };
 }
 
 test "a new graph takes over without an error, and a broken one is refused" {
