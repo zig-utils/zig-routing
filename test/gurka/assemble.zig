@@ -8847,7 +8847,7 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
     const from = places[0..16];
     const to = places[10..];
     const locations = try a.alloc(routing.api.request.Location, places.len);
-    @memset(locations, .{ .lat = 0, .lon = 0 });
+    @memset(locations, .{ .lat = 0, .lng = 0 });
     var query: matrix.Query = .{
         .sources = locations[0..from.len],
         .targets = locations[0..to.len],
