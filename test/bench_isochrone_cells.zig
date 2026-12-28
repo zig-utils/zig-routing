@@ -201,7 +201,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
                     for (0..6) |_| {
                         const hot = view.edges[step.edge];
                         const class = view.class(hot.cls.class_id) catch unreachable;
-                        std.debug.print("   edge {d} {d} m {t} cost {d} secs {d} dist {d} tcost {d} flags {x} cell {d}\n", .{ step.edge, hot.geom.len_m, class.use, step.cost, step.secs, step.dist_m, step.tcost, step.flags, partition.of_node[hot.head] });
+                        std.debug.print("   edge {d} {d} m {any} cost {d} secs {d} dist {d} tcost {d} flags {x} cell {d}\n", .{ step.edge, hot.geom.len_m, class.flags, step.cost, step.secs, step.dist_m, step.tcost, step.flags, partition.of_node[hot.head] });
                         const prior = events.items[labels.get(key(step)) orelse break].previous orelse break;
                         step = prior;
                     }
