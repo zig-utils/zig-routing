@@ -15,6 +15,7 @@ pub const isochrone_action = @import("isochrone_action.zig");
 pub const matrix_action = @import("matrix_action.zig");
 pub const street_route = @import("street_route.zig");
 pub const service = @import("service.zig");
+pub const shape = @import("shape.zig");
 pub const height_action = @import("height_action.zig");
 pub const locate_action = @import("locate_action.zig");
 pub const tile_action = @import("tile_action.zig");
