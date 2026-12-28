@@ -8826,7 +8826,7 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
     var tables = try accel.overlay.customise(testing.allocator, &topology, view, kernel, 3, .{});
     defer tables.deinit(testing.allocator);
 
-    var places: [30]routing.snap.search.PathLocation = undefined;
+    var places: [30]routing.snap.candidates.PathLocation = undefined;
     for (&places) |*place| {
         const near = try a.alloc(routing.snap.candidates.PathEdge, rng.intRangeAtMost(usize, 1, 3));
         for (near, 0..) |*edge, i| {
