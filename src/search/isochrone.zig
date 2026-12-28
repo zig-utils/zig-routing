@@ -371,9 +371,9 @@ const Rasterizer = struct {
         const previous = event.previous orelse core.Label{};
         const start_metres: f32 = @floatFromInt(previous.dist_m);
         if (self.bounds.prunes(previous)) return .prune;
-        // Valhalla marks forward seeds as origin edges and reverse seeds
-        // as ordinary opposing edges.
-        const origin = self.direction == .forward and event.previous == null;
+        // Valhalla leaves out the origin mark in reverse, and paints the whole
+        // edge as if it were as near as the part that is travelled.
+        const origin = event.previous == null;
         if (reverse_settled and !origin) return .expand;
         const hot = try self.view.edge(outward);
         if (!geometry.paints((try self.view.class(hot.cls.class_id)).category.use)) return .expand;
@@ -382,7 +382,8 @@ const Rasterizer = struct {
         const traversed: f32 = @floatFromInt(if (origin) event.label.dist_m else hot.geom.len_m);
         const end_metres: f32 = @floatFromInt(event.label.dist_m);
         if (traversed < self.shape_interval * 1.5) {
-            const start = if (origin and event.cut.begin != 0) blk: {
+            const cut = if (self.direction == .forward) event.cut.begin != 0 else event.cut.end != 1;
+            const start = if (origin and cut) blk: {
                 if (profiled) observer.rasterStage(.decode);
                 const points = try self.decodeShape(try self.view.coldRecordWithDeadline(outward, self.control.deadline), false);
                 if (profiled) observer.rasterStage(.paint);
