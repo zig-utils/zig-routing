@@ -395,6 +395,7 @@ const Worker = struct {
                 if (self.live == 0 or shutdown.?.expired()) return;
             }
             const ready = self.poller.wait(&events, sweep_ms) catch continue;
+            var now = io.monotonicNs();
             for (ready) |ev| {
                 if (ev.token == listener_token) {
                     self.acceptAll();
@@ -403,8 +404,10 @@ const Worker = struct {
                 const slot: usize = @intCast(ev.token);
                 const conn = (if (slot < self.conns.items.len) self.conns.items[slot] else null) orelse continue;
                 self.service(slot, conn, ev);
+                const began = now;
+                now = io.monotonicNs();
+                if (now - began > sweep_ns) self.excuse(now - began, now);
             }
-            const now = io.monotonicNs();
             if (now >= next_sweep) {
                 next_sweep = now +| sweep_ns;
                 self.sweepConnections(now);
@@ -466,6 +469,15 @@ const Worker = struct {
         for (self.conns.items, 0..) |slot_conn, slot| if (slot_conn) |c| {
             c.close_after_flush = true;
             if (c.pending.count == 0) self.drop(slot, c);
+        };
+    }
+
+    /// While this worker answered a request it read and wrote nothing else.
+    /// That time does not count against its connections.
+    fn excuse(self: *Worker, busy_ns: u64, now: u64) void {
+        for (self.conns.items) |slot_conn| if (slot_conn) |c| {
+            c.last_active_ns = @min(now, c.last_active_ns +| busy_ns);
+            c.read_deadline.at_ns +|= busy_ns;
         };
     }
 
@@ -607,8 +619,11 @@ const Worker = struct {
         };
         self.server.handler.handle(self.server.handler.context, &ctx, &req, &res);
         if (self.arena.cap_exceeded) {
-            res = .{ .gpa = a, .status = 413 };
-            self.arena.cap_exceeded = false;
+            // The refusal needs memory as well, so give back what the request
+            // filled. Nothing below reads it.
+            self.arena.reset();
+            res = .{ .gpa = a, .status = 413, .content_type = "text/plain" };
+            try res.writeBody(reason(413));
         }
         const keep = head.keep_alive and !self.server.stopping.load(.acquire);
         const head_bytes = try writeHead(a, &res, keep);
@@ -679,6 +694,16 @@ const Echo = struct {
     fn handle(_: *anyopaque, ctx: *Ctx, req: *const Request, res: *Response) void {
         _ = ctx;
         if (std.mem.eql(u8, req.path, "/big")) {
+            res.body.appendNTimes(res.gpa, 'x', 4 * 1024 * 1024) catch {};
+            return;
+        }
+        if (std.mem.eql(u8, req.path, "/fill")) {
+            while (res.gpa.alloc(u8, 64)) |_| {} else |_| {}
+            while (res.gpa.alloc(u8, 1)) |_| {} else |_| {}
+            return;
+        }
+        if (std.mem.eql(u8, req.path, "/slow")) {
+            io.sleepMs(600);
             res.body.appendNTimes(res.gpa, 'x', 4 * 1024 * 1024) catch {};
             return;
         }
@@ -836,6 +861,61 @@ test "server gives incomplete bodies a read deadline even before idle timeout" {
     const response = try readResponse(stream, &buf);
     try testing.expect(std.mem.startsWith(u8, response, "HTTP/1.1 408"));
     try testing.expect(std.mem.indexOf(u8, response, "Connection: close") != null);
+}
+
+test "a request that fills its memory is told so" {
+    var server: Server = undefined;
+    server = Server.init(testing.allocator, .{
+        .threads = 1,
+        .address = .loopback_any_port,
+        .arena_cap_bytes = 256 * 1024,
+    }, .{ .context = &server, .handle = Echo.handle });
+    try server.start();
+    defer server.stop();
+    const stream = try io.Stream.connect(.loopback(server.port));
+    defer stream.close();
+    var buf: [512]u8 = undefined;
+    for (0..3) |_| {
+        try stream.writeAll("GET /fill HTTP/1.1\r\n\r\n");
+        try testing.expect(std.mem.startsWith(u8, try readResponse(stream, &buf), "HTTP/1.1 413"));
+        try stream.writeAll("GET /echo HTTP/1.1\r\n\r\n");
+        try testing.expect(std.mem.endsWith(u8, try readResponse(stream, &buf), "GET /echo q=0"));
+    }
+}
+
+test "a slow answer counts as idle time for no connection" {
+    var server: Server = undefined;
+    server = Server.init(testing.allocator, .{
+        .threads = 1,
+        .address = .loopback_any_port,
+        .idle_timeout_ms = 300,
+        .read_timeout_ms = 300,
+    }, .{ .context = &server, .handle = Echo.handle });
+    try server.start();
+    defer server.stop();
+    const address = io.Address.loopback(server.port);
+    const slow = try io.Stream.connect(address);
+    defer slow.close();
+    const waiting = try io.Stream.connect(address);
+    defer waiting.close();
+    const partial = try io.Stream.connect(address);
+    defer partial.close();
+    // The worker has half of this request when the slow one comes in.
+    try partial.writeAll("POST /echo HTTP/1.1\r\nContent-Length: 4\r\n\r\nbo");
+    io.sleepMs(50);
+    try slow.writeAll("GET /slow HTTP/1.1\r\n\r\n");
+    io.sleepMs(50);
+    try waiting.writeAll("GET /echo HTTP/1.1\r\n\r\n");
+    try partial.writeAll("dy");
+
+    const storage = try testing.allocator.alloc(u8, 5 << 20);
+    defer testing.allocator.free(storage);
+    const response = try readResponse(slow, storage);
+    const header_end = std.mem.indexOf(u8, response, "\r\n\r\n").? + 4;
+    try testing.expectEqual(4 << 20, response.len - header_end);
+    var buf: [512]u8 = undefined;
+    try testing.expect(std.mem.endsWith(u8, try readResponse(waiting, &buf), "GET /echo q=0"));
+    try testing.expect(std.mem.endsWith(u8, try readResponse(partial, &buf), "body=body"));
 }
 
 test "backpressure preserves arena bytes while the same worker serves another connection" {
