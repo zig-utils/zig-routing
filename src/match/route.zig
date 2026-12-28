@@ -51,6 +51,8 @@ pub const Match = struct {
     epoch_time: f64,
     state: viterbi.StateId = .{},
     kind: enum { matched, interpolated, unmatched } = .unmatched,
+    /// How many directed edges the point could have been on.
+    choices: u32 = 0,
     break_point: bool,
     begins_discontinuity: bool = false,
     ends_discontinuity: bool = false,
@@ -420,6 +422,7 @@ fn stitch(arena: *memory.Arena, view: *const View, trace: []const Measurement, c
         match.distance = @floatCast(@sqrt(candidate.squared_distance));
         match.edge = direction.edge;
         match.fraction = direction.percent_along;
+        match.choices = @intCast(candidate.arcs().len);
         match.kind = .matched;
         match.begins_discontinuity = t < pair_paths.len and !path.states[t + 1].valid();
         match.ends_discontinuity = t != 0 and !path.states[t - 1].valid();

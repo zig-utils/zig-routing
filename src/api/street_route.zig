@@ -34,6 +34,7 @@ const model = @import("trip.zig");
 const request = @import("request.zig");
 const json = @import("json.zig");
 const serializer = @import("route_serializer.zig");
+const osrm = @import("osrm.zig");
 const errors = @import("errors.zig");
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 const Allocator = std.mem.Allocator;
@@ -109,7 +110,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     const control: search.Control = .{ .deadline = ctx.deadline };
     if (try validate(a, options, svc.limits.route, control)) |failure| return failure;
     if (!served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
-    if (options.format != .json) return .{ .code = 107, .extra = @tagName(options.format) };
+    if (options.format != .json and options.format != .osrm) return .{ .code = 107, .extra = @tagName(options.format) };
 
     var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
     defer local_scratch.deinit();
@@ -141,12 +142,13 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     // exclusion still applies and the response only carries the warning.
     const values = options.costing_options orelse .null;
     if (!svc.limits.allow_hard_exclusions and hardExclusion(values)) try options.warnings.append(a, 208);
-    try respond(a, res, routes, options, try responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control), control);
+    try respond(a, res, routes, options, try responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control), null, control);
     return null;
 }
 
-/// Add the maneuvers to routes and write them.
-pub fn respond(a: Allocator, res: *http.Response, routes: []const model.TripRoute, options: *const request.Options, warnings: []const Warning, control: search.Control) !void {
+/// Add the maneuvers to routes and write them. The OSRM format lists the
+/// points of a trace too.
+pub fn respond(a: Allocator, res: *http.Response, routes: []const model.TripRoute, options: *const request.Options, warnings: []const Warning, traced: ?[]const ?osrm.Tracepoint, control: search.Control) !void {
     const trips = try a.alloc(model.TripRoute, routes.len);
     const guidance = try a.alloc(directions.DirectionsRoute, routes.len);
     for (routes, trips, guidance) |route, *trip, *described_route| {
@@ -166,7 +168,12 @@ pub fn respond(a: Allocator, res: *http.Response, routes: []const model.TripRout
         trip.* = .{ .legs = guided };
         described_route.* = .{ .legs = described };
     }
-    try serializer.json(a, &res.body, .{ .routes = trips }, .{ .routes = guidance }, options, warnings, control.deadline);
+    const trip: model.Trip = .{ .routes = trips };
+    const result: directions.Directions = .{ .routes = guidance };
+    if (options.format == .osrm)
+        try osrm.json(a, &res.body, trip, result, options, warnings, traced, control.deadline)
+    else
+        try serializer.json(a, &res.body, trip, result, options, warnings, control.deadline);
 }
 
 pub fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outcome {

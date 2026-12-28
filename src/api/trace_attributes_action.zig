@@ -26,6 +26,7 @@ const Attributes = @import("attributes.zig").Controller;
 const Api = @import("proto/api.zig").Api;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 const mirror = @import("model_schema.zig");
+const Tracepoint = @import("osrm.zig").Tracepoint;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
 
@@ -51,8 +52,14 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
 
 /// A trace on the network, with the warnings that belong in the answer.
 pub const Matched = union(enum) {
-    trip: struct { trip: model.Trip, warnings: []const Warning },
+    trip: struct { trip: model.Trip, warnings: []const Warning, points: ?[]const ?Tracepoint = null },
     failure: errors.Failure,
+};
+
+const Matching = struct {
+    trip: model.Trip,
+    /// Every point of the trace, for the format that lists them.
+    points: ?[]const ?Tracepoint = null,
 };
 
 /// Match the trace of a request. /trace_attributes gets one leg for every
@@ -77,7 +84,7 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
     const values = options.costing_options orelse .null;
     const object = if (values == .object) values.object.get(@tagName(options.costing)) orelse .null else .null;
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
-    const trip = switch (options.costing) {
+    const matching = switch (options.costing) {
         .auto, .bus, .taxi, .auto_pedestrian => |mode| try motorTrip(
             costing.auto,
             view,
@@ -133,7 +140,7 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
         .code = 216,
         .description = try std.fmt.allocPrint(a, "{s}{s}", .{ errors.warningText(216).?, resolved.failed }),
     };
-    return .{ .trip = .{ .trip = trip, .warnings = response_warnings } };
+    return .{ .trip = .{ .trip = matching.trip, .warnings = response_warnings, .points = matching.points } };
 }
 
 fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
@@ -159,7 +166,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     return null;
 }
 
-fn motorTrip(comptime m: type, view: *const View, ctx: *http.Ctx, options: *const request.Options, attrs: Attributes, settings: service.TraceSettings, options_raw: m.Model.Options, vehicle: model.VehicleType, features: ?*const linear.Table, control: search.Control) !model.Trip {
+fn motorTrip(comptime m: type, view: *const View, ctx: *http.Ctx, options: *const request.Options, attrs: Attributes, settings: service.TraceSettings, options_raw: m.Model.Options, vehicle: model.VehicleType, features: ?*const linear.Table, control: search.Control) !Matching {
     const a = ctx.arena.allocator();
     var raw = options_raw;
     if (features) |costs| raw.may_allow_edges = costs.has_allow;
@@ -220,7 +227,7 @@ fn validate(a: Allocator, options: *request.Options, limits: service.TraceLimits
     return null;
 }
 
-fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options, attrs: Attributes, settings: service.TraceSettings, kernel: anytype, travel: tripleg.Travel, control: search.Control) !model.Trip {
+fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options, attrs: Attributes, settings: service.TraceSettings, kernel: anytype, travel: tripleg.Travel, control: search.Control) !Matching {
     const a = ctx.arena.allocator();
     const trace = options.trace;
     const len = options.shape.len;
@@ -283,7 +290,10 @@ fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options,
         return err;
     };
     if (results.len == 0 or results[0].segments.len == 0) return error.NoMatch;
-    if (options.action == .trace_route) return .{ .routes = try splitRoutes(a, view, results[0], attrs, travel, options, control) };
+    if (options.action == .trace_route) return .{
+        .trip = .{ .routes = try splitRoutes(a, view, results[0], attrs, travel, options, control) },
+        .points = if (options.format == .osrm) try tracepoints(a, view, results[0], options.shape, control) else null,
+    };
     const routes = try a.alloc(model.TripRoute, results.len);
     const best: f32 = @floatCast(results[0].score);
     for (results, routes, 0..) |result, *out, index| {
@@ -291,7 +301,54 @@ fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options,
         if (result.segments.len == 0) return error.NoMatch;
         out.* = try project(a, view, result, attrs, travel, if (index == 0) 1 else best / @as(f32, @floatCast(result.score)), options, control);
     }
-    return .{ .routes = routes };
+    return .{ .trip = .{ .routes = routes } };
+}
+
+/// Where every point of a trace is on the routes made of it. A leg starts
+/// at a stop and ends at the next one.
+fn tracepoints(a: Allocator, view: *const View, result: match.route.Result, shape: []const request.Location, control: search.Control) ![]const ?Tracepoint {
+    if (result.matches.len != shape.len or result.segments.len == 0) return error.InvalidTraceRoute;
+    const points = try a.alloc(?Tracepoint, shape.len);
+    var named: ?graph.format.EdgeId = null;
+    var name: []const u8 = "";
+    for (result.matches, shape, points, 0..) |found, given, *out, i| {
+        if (i % 256 == 0) try control.check();
+        out.* = null;
+        const edge = found.edge orelse continue;
+        if (named != edge) {
+            const names = try view.namesWithOptions(edge, .{ .deadline = control.deadline });
+            name = if (names.count() == 0) "" else (try names.valueAt(0)).text;
+            named = edge;
+        }
+        out.* = .{
+            .snapped = found.point,
+            .name = name,
+            .distance = geo.PointLL.init(given.lng, given.lat).distance(found.point),
+            .alternatives = found.choices -| 1,
+        };
+    }
+    const walked = result.segments[0].shape_end != null;
+    var matching: u32 = 0;
+    var waypoint: u32 = 0;
+    var last_segment: usize = 0;
+    for (result.legs) |leg| {
+        try control.check();
+        if (leg.last_match >= points.len or leg.first_match > leg.last_match) return error.InvalidTraceRoute;
+        for (points[leg.first_match .. leg.last_match + 1]) |*point| if (point.*) |*found| {
+            found.matching = matching;
+            found.waypoint = null;
+        };
+        if (points[leg.first_match]) |*found| found.waypoint = waypoint;
+        waypoint += 1;
+        if (points[leg.last_match]) |*found| found.waypoint = waypoint;
+        last_segment += leg.segments.len;
+        if (last_segment > result.segments.len or leg.segments.len == 0) return error.InvalidTraceRoute;
+        if (walked or result.segments[last_segment - 1].discontinuity) {
+            matching += 1;
+            waypoint = 0;
+        }
+    }
+    return points;
 }
 
 /// One leg between any two stops. A gap in the trace starts another route,
@@ -332,7 +389,7 @@ fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attr
             .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
             .leg_id = @intCast(index - first_leg),
         }, control);
-        out.location = try tripleg.traceEndpoints(a, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance);
+        out.location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance, control);
         if (walked or segments[n - 1].discontinuity or index + 1 == result.legs.len) {
             try routes.append(a, .{ .legs = built[first_leg .. index + 1] });
             first_leg = index + 1;
@@ -400,7 +457,7 @@ fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: A
         .trace = true,
         .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
     }, control);
-    built[0].location = try tripleg.traceEndpoints(a, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance);
+    built[0].location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance, control);
     return .{
         .legs = built,
         .matched_points = points,

@@ -148,6 +148,14 @@ pub const Writer = struct {
         try self.out.appendSlice(self.gpa, dtoa(v, &buf, self.max_decimals));
     }
 
+    /// A number with exactly `decimals` places, rounded as `baldr::json`
+    /// writes its fixed-precision values.
+    pub fn fixed(self: *Writer, v: f64, comptime decimals: u8) Allocator.Error!void {
+        try self.prefix();
+        if (!std.math.isFinite(v)) return self.out.appendSlice(self.gpa, "null");
+        try self.out.print(self.gpa, std.fmt.comptimePrint("{{d:.{d}}}", .{decimals}), .{v});
+    }
+
     /// Splices pre-encoded JSON (for example a quoted polyline) as a value.
     pub fn raw(self: *Writer, fragment: []const u8) Allocator.Error!void {
         try self.prefix();

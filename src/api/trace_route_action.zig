@@ -33,11 +33,11 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
 }
 
 fn run(svc: *const service.Service, view: *const graph.reader.View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
-    if (options.format != .json) return .{ .code = 107, .extra = @tagName(options.format) };
+    if (options.format != .json and options.format != .osrm) return .{ .code = 107, .extra = @tagName(options.format) };
     const found = switch (try trace.matched(svc, view, ctx, options)) {
         .trip => |found| found,
         .failure => |failure| return failure,
     };
-    try street_route.respond(ctx.arena.allocator(), res, found.trip.routes, options, found.warnings, .{ .deadline = ctx.deadline });
+    try street_route.respond(ctx.arena.allocator(), res, found.trip.routes, options, found.warnings, found.points, .{ .deadline = ctx.deadline });
     return null;
 }

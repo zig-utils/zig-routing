@@ -8943,3 +8943,544 @@ test "a matrix from tables between cells has the same cells as a search per pair
         }
     }
 }
+
+/// Follow object names and array indices into parsed JSON.
+fn dig(value: std.json.Value, comptime path: anytype) !std.json.Value {
+    var here = value;
+    inline for (path) |part| {
+        if (@typeInfo(@TypeOf(part)) == .comptime_int) {
+            if (here != .array or part >= here.array.items.len) return error.TestUnexpectedResult;
+            here = here.array.items[part];
+        } else {
+            if (here != .object) return error.TestUnexpectedResult;
+            here = here.object.get(part) orelse return error.TestUnexpectedResult;
+        }
+    }
+    return here;
+}
+
+/// A town that answers in the OSRM format.
+const OsrmTown = struct {
+    fixture: gurka.Map,
+    built: Built,
+    svc: routing.api.service.Service,
+    endpoint: Endpoint,
+
+    fn start(self: *OsrmTown, a: std.mem.Allocator, layout: gurka.NodeLayout, ways: []const gurka.Way, nodes: []const gurka.Node, relations: []const gurka.Relation) !void {
+        self.fixture = try gurka.Map.init(a, layout, ways, nodes, relations);
+        self.built = try Built.assemble(self.fixture.osm, 1);
+        self.svc = .{ .graph = &self.built.bundle.view };
+        self.svc.register(.route, routing.api.street_route.handle);
+        self.svc.register(.trace_route, routing.api.trace_route_action.handle);
+        self.endpoint = .init(&self.svc);
+    }
+
+    fn deinit(self: *OsrmTown) void {
+        self.endpoint.deinit();
+        self.built.deinit();
+    }
+
+    /// `extra` is more of the request, such as `,"id":"x"`.
+    fn route(self: *OsrmTown, a: std.mem.Allocator, stops: []const []const u8, costing: []const u8, extra: []const u8) !std.json.Value {
+        const points = try a.alloc(routing.geo.PointLL, stops.len);
+        for (stops, points) |label, *point| point.* = self.fixture.findNode(label).?.location;
+        const body = try std.fmt.allocPrint(a, "{{\"format\":\"osrm\",\"costing\":\"{s}\",\"locations\":{s}{s}}}", .{ costing, try placesJson(a, points), extra });
+        const root = try self.endpoint.post(a, "/route", body, 200);
+        try testing.expectEqualStrings("Ok", root.get("code").?.string);
+        return .{ .object = root };
+    }
+
+    fn steps(self: *OsrmTown, a: std.mem.Allocator, from: []const u8, to: []const u8, extra: []const u8) !std.json.Value {
+        return dig(try self.route(a, &.{ from, to }, "auto", extra), .{ "routes", 0, "legs", 0, "steps" });
+    }
+};
+
+// Ported from test/gurka/test_osrm_serializer.cc (Valhalla 3.9.3).
+test "OSRM routes give the whole line or an overview of it" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "primary" }};
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinatesAt(
+        \\B---C---D
+        \\|
+        \\A
+    , 10, .{ .lng = 40.7351162, .lat = -73.985719 }), &.{ .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road }, .{ .label = "CD", .tags = road } }, &.{}, &.{});
+    defer town.deinit();
+    const whole = try town.route(a, &.{ "A", "D" }, "auto", ",\"shape_format\":\"geojson\"");
+    try testing.expectEqual(4, (try dig(whole, .{ "routes", 0, "geometry", "coordinates" })).array.items.len);
+    try testing.expectEqualStrings("auto", (try dig(whole, .{ "routes", 0, "weight_name" })).string);
+    try testing.expectEqual(2, (try dig(whole, .{"waypoints"})).array.items.len);
+    try testing.expectEqualStrings("AB", (try dig(whole, .{ "waypoints", 0, "name" })).string);
+    try testing.expectEqualStrings("CD", (try dig(whole, .{ "waypoints", 1, "name" })).string);
+    // The overview leaves out C and keeps the turn at B.
+    const overview = try town.route(a, &.{ "A", "D" }, "auto", ",\"generalize\":0,\"shape_format\":\"geojson\"");
+    try testing.expectEqual(3, (try dig(overview, .{ "routes", 0, "geometry", "coordinates" })).array.items.len);
+    const without = try town.route(a, &.{ "A", "D" }, "auto", ",\"shape_format\":\"no_shape\"");
+    try testing.expect((try dig(without, .{ "routes", 0 })).object.get("geometry") == null);
+
+    // Every leg adds its line once and its stop to the waypoints.
+    const stops = try town.route(a, &.{ "A", "C", "D" }, "auto", ",\"shape_format\":\"geojson\"");
+    try testing.expectEqual(3, (try dig(stops, .{"waypoints"})).array.items.len);
+    try testing.expectEqual(2, (try dig(stops, .{ "routes", 0, "legs" })).array.items.len);
+    try testing.expectEqual(4, (try dig(stops, .{ "routes", 0, "geometry", "coordinates" })).array.items.len);
+    try testing.expectApproxEqAbs(number(try dig(whole, .{ "routes", 0, "distance" })), number(try dig(stops, .{ "routes", 0, "distance" })), 2);
+
+    const refused = try town.endpoint.post(a, "/route", "{\"format\":\"osrm\",\"costing\":\"auto\",\"locations\":[]}", 400);
+    try testing.expect(refused.get("message") != null);
+    try testing.expect(!std.mem.eql(u8, "Ok", refused.get("code").?.string));
+}
+
+test "OSRM intersections list the roads that meet" {
+    // Per intersection of the route, in travel order: how many roads, and
+    // which of them the route leaves by and comes in by.
+    const Meeting = struct { roads: usize, out: ?usize = null, in: ?usize = null };
+    const Journey = struct { from: []const u8, to: []const u8, costing: []const u8 = "pedestrian", meetings: []const Meeting };
+    const Case = struct { map: []const u8, ways: []const []const u8, side: []const []const u8 = &.{}, journeys: []const Journey };
+    for ([_]Case{
+        .{ .map =
+        \\B---D
+        \\|
+        \\A
+        , .ways = &.{ "AB", "BD" }, .journeys = &.{.{ .from = "A", .to = "D", .meetings = &.{ .{ .roads = 1 }, .{ .roads = 2 }, .{ .roads = 1 } } }} },
+        .{ .map =
+        \\C----B---F
+        \\     |
+        \\     A
+        , .ways = &.{ "AB", "BC", "BF" }, .journeys = &.{.{ .from = "A", .to = "F", .meetings = &.{ .{ .roads = 1 }, .{ .roads = 3 }, .{ .roads = 1 } } }} },
+        .{ .map =
+        \\A---B----------C-----D
+        \\     \        /
+        \\      E------F
+        , .ways = &.{ "ABCD", "BE", "FC", "EF" }, .journeys = &.{.{ .from = "A", .to = "D", .meetings = &.{ .{ .roads = 1 }, .{ .roads = 3 }, .{ .roads = 3 }, .{ .roads = 1 } } }} },
+        .{ .map =
+        \\     E
+        \\     |
+        \\C----B---F
+        \\     |
+        \\     A
+        , .ways = &.{ "AB", "BC", "BF", "BE" }, .journeys = &.{.{ .from = "A", .to = "F", .meetings = &.{ .{ .roads = 1 }, .{ .roads = 4 }, .{ .roads = 1 } } }} },
+        .{ .map =
+        \\     E   I
+        \\     |   |
+        \\C----B---F----G
+        \\     |   |
+        \\     A   D
+        , .ways = &.{ "AB", "BE", "BC", "BF", "FG" }, .side = &.{ "FI", "FD" }, .journeys = &.{
+            .{ .from = "C", .to = "G", .meetings = &.{ .{ .roads = 1 }, .{ .roads = 4 }, .{ .roads = 4 }, .{ .roads = 1 } } },
+            .{ .from = "A", .to = "G", .meetings = &.{ .{ .roads = 1 }, .{ .roads = 4 }, .{ .roads = 4 }, .{ .roads = 1 } } },
+            .{ .from = "C", .to = "G", .costing = "auto", .meetings = &.{ .{ .roads = 1, .out = 0 }, .{ .roads = 4, .out = 1, .in = 3 }, .{ .roads = 4, .out = 1, .in = 3 }, .{ .roads = 1, .in = 0 } } },
+            .{ .from = "A", .to = "G", .costing = "auto", .meetings = &.{ .{ .roads = 1, .out = 0 }, .{ .roads = 4, .out = 1, .in = 2 }, .{ .roads = 4, .out = 1, .in = 3 }, .{ .roads = 1, .in = 0 } } },
+        } },
+    }) |case| {
+        var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer storage.deinit();
+        const a = storage.allocator();
+        var ways: std.ArrayList(gurka.Way) = .empty;
+        for (case.ways) |label| try ways.append(a, .{ .label = label, .tags = &.{.{ .key = "highway", .value = "primary" }} });
+        for (case.side) |label| try ways.append(a, .{ .label = label, .tags = &.{.{ .key = "highway", .value = "service" }} });
+        var town: OsrmTown = undefined;
+        try town.start(a, try gurka.mapToCoordinates(case.map, 100), ways.items, &.{}, &.{});
+        defer town.deinit();
+        for (case.journeys) |journey| {
+            errdefer std.debug.print("{s} from {s} to {s}\n", .{ journey.costing, journey.from, journey.to });
+            const answer = try town.route(a, &.{ journey.from, journey.to }, journey.costing, "");
+            var passed: usize = 0;
+            for ((try dig(answer, .{ "routes", 0, "legs", 0, "steps" })).array.items) |step| {
+                for ((try dig(step, .{"intersections"})).array.items) |place| {
+                    try testing.expect(passed < journey.meetings.len);
+                    const wanted = journey.meetings[passed];
+                    const bearings = (try dig(place, .{"bearings"})).array.items;
+                    try testing.expectEqual(wanted.roads, bearings.len);
+                    try testing.expectEqual(wanted.roads, (try dig(place, .{"entry"})).array.items.len);
+                    try testing.expectEqual(passed == 0, place.object.get("in") == null);
+                    try testing.expectEqual(passed + 1 == journey.meetings.len, place.object.get("out") == null);
+                    if (wanted.out) |out| try testing.expectEqual(@as(i64, @intCast(out)), (try dig(place, .{"out"})).integer);
+                    if (wanted.in) |in| try testing.expectEqual(@as(i64, @intCast(in)), (try dig(place, .{"in"})).integer);
+                    passed += 1;
+                }
+            }
+            try testing.expectEqual(journey.meetings.len, passed);
+        }
+    }
+}
+
+test "OSRM steps along ramps and restrictions" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const primary: gurka.Tags = &.{.{ .key = "highway", .value = "primary" }};
+    const secondary: gurka.Tags = &.{.{ .key = "highway", .value = "secondary" }};
+    const ramp: gurka.Tags = &.{.{ .key = "highway", .value = "motorway_link" }};
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\      I                    L
+        \\      |                   /
+        \\      |                  /
+        \\E-----F-----------------G-----K
+        \\      |                /
+        \\      |               /
+        \\      |              /
+        \\ A----B-------------C
+        \\ |    |
+        \\ J    D
+    , 100), &.{
+        .{ .label = "AB", .tags = primary },   .{ .label = "BC", .tags = primary },
+        .{ .label = "EF", .tags = secondary }, .{ .label = "FG", .tags = secondary },
+        .{ .label = "GK", .tags = secondary }, .{ .label = "JA", .tags = secondary },
+        .{ .label = "DB", .tags = secondary }, .{ .label = "BF", .tags = secondary },
+        .{ .label = "FI", .tags = secondary }, .{ .label = "CG", .tags = ramp },
+        .{ .label = "GL", .tags = ramp },
+    }, &.{}, &.{
+        .{ .members = &.{ .{ .kind = .way, .ref = "AB", .role = "from" }, .{ .kind = .way, .ref = "BC", .role = "to" }, .{ .kind = .node, .ref = "C", .role = "via" } }, .tags = &.{ .{ .key = "type", .value = "restriction" }, .{ .key = "restriction", .value = "only_straight_on" } } },
+        .{ .members = &.{ .{ .kind = .way, .ref = "CG", .role = "from" }, .{ .kind = .way, .ref = "GK", .role = "to" }, .{ .kind = .node, .ref = "G", .role = "via" } }, .tags = &.{ .{ .key = "type", .value = "restriction" }, .{ .key = "restriction", .value = "only_right_turn" } } },
+    });
+    defer town.deinit();
+    const steps = try town.steps(a, "J", "K", "");
+    const names = [_][]const u8{ "JA", "AB", "CG", "GK", "GK" };
+    try testing.expectEqual(names.len, steps.array.items.len);
+    const Meeting = struct { roads: usize, out: ?i64 = null, leaves: i64 = 0, in: ?i64 = null, comes: i64 = 0 };
+    const meetings = [_]Meeting{
+        .{ .roads = 1, .out = 0, .leaves = 0 },
+        .{ .roads = 2, .out = 0, .leaves = 90, .in = 1, .comes = 180 },
+        .{ .roads = 4, .out = 1, .leaves = 90, .in = 3, .comes = 270 },
+        .{ .roads = 2, .out = 0, .leaves = 45, .in = 1, .comes = 270 },
+        .{ .roads = 4, .out = 1, .leaves = 90, .in = 2, .comes = 225 },
+        .{ .roads = 1, .in = 0, .comes = 270 },
+    };
+    var passed: usize = 0;
+    for (steps.array.items, names) |step, name| {
+        try testing.expectEqualStrings(name, (try dig(step, .{"name"})).string);
+        for ((try dig(step, .{"intersections"})).array.items) |place| {
+            errdefer std.debug.print("intersection {d}\n", .{passed});
+            const wanted = meetings[passed];
+            const bearings = (try dig(place, .{"bearings"})).array.items;
+            try testing.expectEqual(wanted.roads, bearings.len);
+            inline for (.{ .{ "out", wanted.out, wanted.leaves }, .{ "in", wanted.in, wanted.comes } }) |end| {
+                const index = place.object.get(end[0]);
+                try testing.expectEqual(end[1], if (index) |found| found.integer else null);
+                if (index) |found| try testing.expectEqual(end[2], @mod(bearings[@intCast(found.integer)].integer, 360));
+            }
+            passed += 1;
+        }
+    }
+    try testing.expectEqual(meetings.len, passed);
+}
+
+test "OSRM voice instructions come some seconds ahead" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const street = struct {
+        fn street(name: []const u8, comptime speed: []const u8) [3]gurka.Tag {
+            return .{ .{ .key = "highway", .value = "primary" }, .{ .key = "maxspeed", .value = speed }, .{ .key = "name", .value = name } };
+        }
+    }.street;
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\         X   Y
+        \\          \  |           --M--N
+        \\           \ |     --
+        \\A----------BCD
+        \\             |     --
+        \\             |           --E--F
+        \\             Z
+    , 50), &.{
+        .{ .label = "AB", .tags = &street("10th Avenue SE", "80") },
+        .{ .label = "BC", .tags = &street("10th Avenue SE", "50") },
+        .{ .label = "CD", .tags = &street("10th Avenue SE", "30") },
+        .{ .label = "CX", .tags = &street("Sidestreet", "30") },
+        .{ .label = "DMN", .tags = &street("Heinrich Street", "30") },
+        .{ .label = "DEF", .tags = &street("Alfred Street", "30") },
+        .{ .label = "YDZ", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "Market Street" }, .{ .key = "oneway", .value = "yes" } } },
+    }, &.{}, &.{});
+    defer town.deinit();
+    const Cue = struct { text: []const u8, distance: f64, tolerance: f64 = 0.55 };
+    const Case = struct { from: []const u8, to: []const u8, step: usize, cues: []const Cue };
+    const extra = ",\"voice_instructions\":true";
+    for ([_]Case{
+        .{ .from = "A", .to = "D", .step = 0, .cues = &.{
+            .{ .text = "Drive east on 10th Avenue SE. Then, in 700 meters, You will arrive at your destination.", .distance = 650 },
+            .{ .text = "You have arrived at your destination.", .distance = 109 },
+        } },
+        .{ .from = "C", .to = "F", .step = 0, .cues = &.{
+            .{ .text = "Drive east on 10th Avenue SE. Then Bear right onto Alfred Street.", .distance = 50 },
+            .{ .text = "Bear right onto Alfred Street.", .distance = 12.5 },
+        } },
+        .{ .from = "X", .to = "Z", .step = 1, .cues = &.{
+            .{ .text = "Turn right onto Market Street. Then You will arrive at your destination.", .distance = 50 },
+        } },
+        .{ .from = "A", .to = "F", .step = 0, .cues = &.{
+            .{ .text = "Drive east on 10th Avenue SE. Then Bear right onto Alfred Street.", .distance = 650 },
+            .{ .text = "Bear right onto Alfred Street.", .distance = 109 },
+        } },
+        .{ .from = "A", .to = "F", .step = 1, .cues = &.{
+            .{ .text = "Continue for 900 meters.", .distance = 847, .tolerance = 1.05 },
+            .{ .text = "In 300 meters, You will arrive at your destination.", .distance = 291.5 },
+            .{ .text = "You have arrived at your destination.", .distance = 83.5 },
+        } },
+        .{ .from = "A", .to = "F", .step = 2, .cues = &.{} },
+    }) |case| {
+        errdefer std.debug.print("step {d} from {s} to {s}\n", .{ case.step, case.from, case.to });
+        const steps = (try town.steps(a, case.from, case.to, extra)).array.items;
+        const spoken = (try dig(steps[case.step], .{"voiceInstructions"})).array.items;
+        for (spoken) |cue| std.log.debug("{s} at {d}", .{ (try dig(cue, .{"announcement"})).string, number(try dig(cue, .{"distanceAlongGeometry"})) });
+        try testing.expectEqual(case.cues.len, spoken.len);
+        for (case.cues, spoken) |wanted, cue| {
+            try testing.expectEqualStrings(wanted.text, (try dig(cue, .{"announcement"})).string);
+            try testing.expectEqualStrings(try std.fmt.allocPrint(a, "<speak>{s}</speak>", .{wanted.text}), (try dig(cue, .{"ssmlAnnouncement"})).string);
+            try testing.expectApproxEqAbs(wanted.distance, number(try dig(cue, .{"distanceAlongGeometry"})), wanted.tolerance);
+        }
+    }
+    try testing.expectEqualStrings("en-US", (try dig(try town.route(a, &.{ "A", "F" }, "auto", extra), .{ "routes", 0, "voiceLocale" })).string);
+    try testing.expectEqualStrings("de-DE", (try dig(try town.route(a, &.{ "A", "F" }, "auto", extra ++ ",\"language\":\"de-DE\""), .{ "routes", 0, "voiceLocale" })).string);
+    // Without the option there is nothing to say, and distances read out in
+    // miles are miles.
+    try testing.expect((try dig(try town.steps(a, "A", "F", ""), .{0})).object.get("voiceInstructions") == null);
+    const miles = try town.steps(a, "A", "F", extra ++ ",\"units\":\"miles\"");
+    try testing.expectApproxEqAbs(650, number(try dig(miles, .{ 0, "distance" })), 2);
+    try testing.expect(std.mem.indexOf(u8, (try dig(miles, .{ 1, "voiceInstructions", 1, "announcement" })).string, "feet") != null);
+}
+
+fn expectTexts(value: std.json.Value, comptime key: []const u8, expected: []const []const u8) !void {
+    try testing.expectEqual(expected.len, value.array.items.len);
+    for (value.array.items, expected) |item, text| try testing.expectEqualStrings(text, (try dig(item, .{key})).string);
+}
+
+test "OSRM banners name the exit, the road and the lanes" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const Tag = gurka.Tag;
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A-------------1-B---X
+        \\                 \
+        \\                  \-2
+        \\                    |
+        \\Y-------------------C---D
+        \\                    Z
+    , 50), &.{
+        .{ .label = "A1", .tags = &.{ .{ .key = "name", .value = "Alley Broadway" }, .{ .key = "highway", .value = "motorway" } } },
+        .{ .label = "1B", .tags = &.{ .{ .key = "name", .value = "Alley Broadway" }, .{ .key = "highway", .value = "motorway" }, .{ .key = "lanes", .value = "2" }, .{ .key = "turn:lanes", .value = "through|through;slight_right" } } },
+        .{ .label = "B2", .tags = &.{ .{ .key = "name", .value = "Broadway Course" }, .{ .key = "highway", .value = "motorway_link" }, .{ .key = "destination", .value = "Destiny Town" } } },
+        .{ .label = "2C", .tags = &.{ .{ .key = "name", .value = "Broadway Course" }, .{ .key = "highway", .value = "motorway_link" }, .{ .key = "destination", .value = "Destiny Town" }, .{ .key = "lanes", .value = "2" }, .{ .key = "turn:lanes", .value = "left|right" } } },
+        .{ .label = "CD", .tags = &.{ .{ .key = "name", .value = "Course Drive" }, .{ .key = "highway", .value = "primary" }, .{ .key = "ref", .value = "R2" } } },
+        .{ .label = "BX", .tags = &.{Tag{ .key = "highway", .value = "motorway" }} },
+        .{ .label = "CY", .tags = &.{Tag{ .key = "highway", .value = "primary" }} },
+        .{ .label = "CZ", .tags = &.{Tag{ .key = "highway", .value = "primary" }} },
+    }, &.{.{ .label = "B", .tags = &.{ .{ .key = "highway", .value = "motorway_junction" }, .{ .key = "ref", .value = "10" } } }}, &.{});
+    defer town.deinit();
+    const steps = try town.steps(a, "A", "D", ",\"banner_instructions\":true");
+    try testing.expectEqual(4, steps.array.items.len);
+    try testing.expectEqual(0, (try dig(steps, .{ 3, "bannerInstructions" })).array.items.len);
+    try testing.expectEqualStrings("10", (try dig(steps, .{ 1, "exits" })).string);
+    try testing.expectEqualStrings("Destiny Town", (try dig(steps, .{ 1, "destinations" })).string);
+
+    // The lanes come with a second banner, 400 metres before the exit.
+    const first = try dig(steps, .{ 0, "bannerInstructions" });
+    try testing.expectEqual(2, first.array.items.len);
+    try testing.expectApproxEqAbs(800, number(try dig(first, .{ 0, "distanceAlongGeometry" })), 0.6);
+    try testing.expectEqual(400, number(try dig(first, .{ 1, "distanceAlongGeometry" })));
+    try testing.expect((try dig(first, .{0})).object.get("sub") == null);
+    for (first.array.items) |banner| {
+        try testing.expectEqualStrings("off ramp", (try dig(banner, .{ "primary", "type" })).string);
+        try testing.expectEqualStrings("slight right", (try dig(banner, .{ "primary", "modifier" })).string);
+        try testing.expectEqualStrings("Broadway Course", (try dig(banner, .{ "primary", "text" })).string);
+        const parts = try dig(banner, .{ "primary", "components" });
+        try expectTexts(parts, "type", &.{ "exit", "exit-number", "text" });
+        try expectTexts(parts, "text", &.{ "Exit", "10", "Broadway Course" });
+        try testing.expectEqualStrings("Destiny Town", (try dig(banner, .{ "secondary", "text" })).string);
+        try expectTexts(try dig(banner, .{ "secondary", "components" }), "text", &.{"Destiny Town"});
+    }
+    const Lane = struct { active: bool, direction: ?[]const u8, arrows: []const []const u8 };
+    const expectLanes = struct {
+        fn expectLanes(value: std.json.Value, expected: []const Lane) !void {
+            try testing.expectEqual(expected.len, value.array.items.len);
+            for (value.array.items, expected) |lane, wanted| {
+                try testing.expectEqualStrings("lane", (try dig(lane, .{"type"})).string);
+                try testing.expectEqual(wanted.active, (try dig(lane, .{"active"})).bool);
+                if (wanted.direction) |direction| try testing.expectEqualStrings(direction, (try dig(lane, .{"active_direction"})).string);
+                const arrows = (try dig(lane, .{"directions"})).array.items;
+                try testing.expectEqual(wanted.arrows.len, arrows.len);
+                for (arrows, wanted.arrows) |arrow, text| try testing.expectEqualStrings(text, arrow.string);
+            }
+        }
+    }.expectLanes;
+    try expectLanes(try dig(first, .{ 1, "sub", "components" }), &.{
+        .{ .active = false, .direction = null, .arrows = &.{"straight"} },
+        .{ .active = true, .direction = "slight right", .arrows = &.{ "straight", "slight right" } },
+    });
+
+    const second = try dig(steps, .{ 1, "bannerInstructions" });
+    try testing.expectEqual(1, second.array.items.len);
+    try testing.expectApproxEqAbs(325, number(try dig(second, .{ 0, "distanceAlongGeometry" })), 15);
+    try testing.expectEqualStrings("turn", (try dig(second, .{ 0, "primary", "type" })).string);
+    try testing.expectEqualStrings("left", (try dig(second, .{ 0, "primary", "modifier" })).string);
+    const road = try dig(second, .{ 0, "primary", "components" });
+    try expectTexts(road, "type", &.{ "text", "delimiter", "text" });
+    try expectTexts(road, "text", &.{ "Course Drive", "/", "R2" });
+    try expectLanes(try dig(second, .{ 0, "sub", "components" }), &.{
+        .{ .active = true, .direction = "left", .arrows = &.{"left"} },
+        .{ .active = false, .direction = null, .arrows = &.{"right"} },
+    });
+    // The same lanes are at the intersection where the step begins.
+    try testing.expectEqual(2, (try dig(steps, .{ 2, "intersections", 0, "lanes" })).array.items.len);
+    try testing.expectEqual(true, (try dig(steps, .{ 2, "intersections", 0, "lanes", 0, "valid" })).bool);
+    try testing.expectEqual(false, (try dig(steps, .{ 2, "intersections", 0, "lanes", 1, "valid" })).bool);
+
+    try testing.expectEqualStrings("arrive", (try dig(steps, .{ 2, "bannerInstructions", 0, "primary", "type" })).string);
+    try testing.expectEqualStrings("You have arrived at your destination.", (try dig(steps, .{ 2, "bannerInstructions", 0, "primary", "text" })).string);
+}
+
+test "OSRM banners show how far to go around" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road = struct {
+        fn road(comptime name: []const u8, comptime oneway: bool, comptime junction: []const u8) gurka.Tags {
+            return comptime (&[_]gurka.Tag{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = name } } ++
+                (if (oneway) &[_]gurka.Tag{.{ .key = "oneway", .value = "yes" }} else &[_]gurka.Tag{}) ++
+                (if (junction.len != 0) &[_]gurka.Tag{.{ .key = "junction", .value = junction }} else &[_]gurka.Tag{}));
+        }
+    }.road;
+    const yields: gurka.Tags = &.{ .{ .key = "highway", .value = "give_way" }, .{ .key = "direction", .value = "forward" } };
+    const signs: []const gurka.Node = &.{ .{ .label = "1", .tags = yields }, .{ .label = "2", .tags = yields }, .{ .label = "3", .tags = yields } };
+    const extra = ",\"banner_instructions\":true";
+    {
+        var town: OsrmTown = undefined;
+        try town.start(a, try gurka.mapToCoordinates(
+            \\       B
+            \\      3|
+            \\     J-I-H
+            \\    /K   |
+            \\A---1D   |
+            \\     |   |
+            \\     E-F-G
+            \\      \2
+            \\       L
+        , 20), &.{
+            .{ .label = "A1D", .tags = road("Road Name", true, "") },
+            .{ .label = "DEFGHIJKD", .tags = road("Small Roundabout", false, "roundabout") },
+            .{ .label = "B3J", .tags = road("Other", true, "") },
+            .{ .label = "IB", .tags = road("Other", true, "") },
+            .{ .label = "L2F", .tags = road("Other", true, "") },
+            .{ .label = "EL", .tags = road("Other", true, "") },
+        }, signs, &.{});
+        defer town.deinit();
+        const steps = try town.steps(a, "A", "B", extra);
+        const shown = try dig(steps, .{ 0, "bannerInstructions", 0, "primary" });
+        try testing.expectEqualStrings("rotary", (try dig(shown, .{"type"})).string);
+        try testing.expectEqual(270, (try dig(shown, .{"degrees"})).integer);
+        try testing.expectEqualStrings("Other", (try dig(shown, .{"text"})).string);
+        try testing.expectEqualStrings("Small Roundabout", (try dig(steps, .{ 1, "rotary_name" })).string);
+    }
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinatesAt(
+        \\                        V
+        \\                        |
+        \\                        |
+        \\                        |
+        \\                        U
+        \\                       / \
+        \\                      3   |
+        \\                      K---J
+        \\                 L---/     \---I
+        \\              --/               \--
+        \\             /                     \
+        \\            M                       H
+        \\            |                       |
+        \\      /----N                         G-2--\
+        \\Q----R     |                         |     S------T
+        \\      \--1-A                         F----/
+        \\            |                       |
+        \\            B                       E
+        \\             \                     /
+        \\              --\               /--
+        \\                 C---\     /---D
+        \\                      Y---Z
+    , 10, .{ .lng = 13.34792, .lat = 52.51585 }), &.{
+        .{ .label = "ABCYZDEFG", .tags = road("Grand Rotary", false, "circular") },
+        .{ .label = "GHIJK", .tags = road("Grand Rotary", false, "circular") },
+        .{ .label = "KLMNA", .tags = road("Grand Rotary", false, "circular") },
+        .{ .label = "QR", .tags = road("Western Road", false, "") },
+        .{ .label = "R1A", .tags = road("Western Road", true, "") },
+        .{ .label = "NR", .tags = road("Western Road", true, "") },
+        .{ .label = "TS", .tags = road("Eastern Road", false, "") },
+        .{ .label = "S2G", .tags = road("Eastern Road", true, "") },
+        .{ .label = "FS", .tags = road("Eastern Road", true, "") },
+        .{ .label = "UV", .tags = road("Northern Road", false, "") },
+        .{ .label = "U3K", .tags = road("Northern Road", true, "") },
+        .{ .label = "JU", .tags = road("Northern Road", true, "") },
+    }, signs, &.{});
+    defer town.deinit();
+    const Case = struct { from: []const u8, to: []const u8, road: []const u8, degrees: i64 };
+    for ([_]Case{
+        .{ .from = "Q", .to = "V", .road = "Northern Road", .degrees = 270 },
+        .{ .from = "T", .to = "V", .road = "Northern Road", .degrees = 90 },
+        .{ .from = "Q", .to = "T", .road = "Eastern Road", .degrees = 180 },
+    }) |case| {
+        errdefer std.debug.print("from {s} to {s}\n", .{ case.from, case.to });
+        const steps = try town.steps(a, case.from, case.to, extra);
+        inline for (.{ "rotary", "exit rotary" }, 0..) |kind, i| {
+            const shown = try dig(steps, .{ i, "bannerInstructions", 0, "primary" });
+            try testing.expectEqualStrings(kind, (try dig(shown, .{"type"})).string);
+            try testing.expect(@abs((try dig(shown, .{"degrees"})).integer - case.degrees) < 45);
+            try testing.expectEqualStrings("right", (try dig(shown, .{"driving_side"})).string);
+            try testing.expectEqualStrings(case.road, (try dig(shown, .{"text"})).string);
+        }
+    }
+    const inside = try dig(try town.steps(a, "A", "V", extra), .{ 0, "bannerInstructions", 0, "primary" });
+    try testing.expectEqualStrings("exit roundabout", (try dig(inside, .{"type"})).string);
+    try testing.expectEqualStrings("Northern Road", (try dig(inside, .{"text"})).string);
+    try testing.expect(inside.object.get("degrees") != null);
+    const ends = try dig(try town.steps(a, "Q", "F", extra), .{ 0, "bannerInstructions", 0, "primary" });
+    try testing.expectEqualStrings("rotary", (try dig(ends, .{"type"})).string);
+    try testing.expect(ends.object.get("degrees") != null);
+}
+
+test "OSRM matchings list every point of the trace" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const residential: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates("A------B      C------D", 40), &.{
+        .{ .label = "AB", .tags = residential }, .{ .label = "CD", .tags = residential },
+    }, &.{}, &.{});
+    defer town.deinit();
+    var trace: std.ArrayList(u8) = .empty;
+    for ([_][2][]const u8{ .{ "A", "B" }, .{ "C", "D" } }) |street| {
+        const from = town.fixture.findNode(street[0]).?.location;
+        const to = town.fixture.findNode(street[1]).?.location;
+        for (0..5) |i| {
+            const share = (@as(f64, @floatFromInt(i)) + 0.5) / 5;
+            try trace.print(a, "{s}{{\"lat\":{d},\"lon\":{d}}}", .{ if (trace.items.len == 0) "" else ",", from.lat + (to.lat - from.lat) * share + 0.00002, from.lng + (to.lng - from.lng) * share });
+        }
+    }
+    const root: std.json.Value = .{ .object = try town.endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"format\":\"osrm\",\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":[{s}]}}", .{trace.items}), 200) };
+    try testing.expectEqualStrings("Ok", (try dig(root, .{"code"})).string);
+    try testing.expect(root.object.get("routes") == null and root.object.get("waypoints") == null);
+    const matchings = (try dig(root, .{"matchings"})).array.items;
+    try testing.expectEqual(2, matchings.len);
+    for (matchings) |matching| {
+        try testing.expectEqual(1, number(try dig(matching, .{"confidence"})));
+        try testing.expectEqual(1, (try dig(matching, .{"legs"})).array.items.len);
+    }
+    const points = (try dig(root, .{"tracepoints"})).array.items;
+    try testing.expectEqual(10, points.len);
+    for (points, 0..) |point, i| {
+        errdefer std.debug.print("point {d}\n", .{i});
+        const second = i >= 5;
+        try testing.expectEqualStrings(if (second) "CD" else "AB", (try dig(point, .{"name"})).string);
+        try testing.expectEqual(@intFromBool(second), (try dig(point, .{"matchings_index"})).integer);
+        try testing.expectApproxEqAbs(2.2, number(try dig(point, .{"distance"})), 0.2);
+        const waypoint = try dig(point, .{"waypoint_index"});
+        switch (i % 5) {
+            0 => try testing.expectEqual(0, waypoint.integer),
+            4 => try testing.expectEqual(1, waypoint.integer),
+            else => try testing.expect(waypoint == .null),
+        }
+    }
+}
