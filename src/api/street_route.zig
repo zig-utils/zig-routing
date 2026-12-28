@@ -300,7 +300,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     if (call.matrix) |query| {
         const lease = hold(call, kernel, settings, key);
         defer if (lease) |held| held.release();
-        return matrix_action.fill(call, kernel, query, settings, if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights() } else null);
+        return matrix_action.fill(call, kernel, query, settings, if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights(), .share = held.share } else null);
     }
     const correlated = switch (try snap.location.route(view, a, options.locations, defaults, kernel, call.blocks, control.deadline)) {
         .ok => |found| found,
@@ -314,7 +314,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     defer if (lease) |held| held.release();
     var aim: guide.Guide(K) = .init(
         call.scratch,
-        if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights() } else null,
+        if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights(), .share = held.share } else null,
         .{ .view = view, .kernel = kernel, .settings = settings },
     );
     const path_options: multi.Options = .{
@@ -348,9 +348,10 @@ pub fn noteIgnoredFilters(a: Allocator, options: *request.Options, correlated: [
 fn hold(call: Call, kernel: anytype, settings: guide.Settings, key: metric_file.Key) ?Cache.Lease {
     const cache = call.metrics orelse return null;
     if (cache.acquire(key)) |lease| return lease;
-    // This request goes without, and the next ones may not have to.
+    // This request makes do with another metric or none, and the next ones
+    // may not have to.
     cache.want(call.view, kernel, settings, key, false) catch |err| std.log.warn("a metric was not queued ({t})", .{err});
-    return null;
+    return cache.nearest(call.view, kernel, settings);
 }
 
 fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Route, correlated: []const candidates.PathLocation) !model.TripRoute {
