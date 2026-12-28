@@ -1,4 +1,4 @@
-//! Whole answers to routes of every costing in many languages.
+//! Whole answers to routes of eight costings in 14 languages.
 //!
 //! After a change that is meant to change them, write them again with
 //! `zig build test-goldens -Dupdate-goldens` and read the difference.
