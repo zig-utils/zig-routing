@@ -28,9 +28,9 @@ pub const Settings = struct {
     fold_turns: bool = true,
 };
 
-/// Enough for the private streets around most doors. Settling this many edges
-/// takes well under a millisecond.
-pub const default_reach = 1024;
+/// Enough for the private streets around most doors. In Danish cities larger
+/// ones saved too few labels to pay for themselves.
+pub const default_reach = 256;
 
 /// A share says no more than this, however much dearer the asked options are.
 const greatest_share = 1024;
