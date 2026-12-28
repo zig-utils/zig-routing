@@ -35,11 +35,25 @@ def routes(n):
         if ms is None: bad += 1
         else: out.append(ms); dist.append(r['trip']['summary']['length'])
     return out, dist, bad
+told = []
+def explain(body, why):
+    # which source and which pairs a refused or slow matrix owes it to
+    if len(told) >= 4: return
+    told.append(1); rows = []
+    for s in body['sources']:
+        ms, r = ask('sources_to_targets', dict(body, sources=[s])); rows.append((ms if ms is not None else 1e9, s))
+    rows.sort(key=lambda x: -x[0]); print('| explain |', why, [(round(a), b['lat'], b['lon']) for a, b in rows[:3]], '|', flush=True)
+    for ms, s in rows[:2]:
+        cells = []
+        for t in body['targets']:
+            a, r = ask('route', {'locations': [s, t], 'costing': body['costing'], 'directions_type': 'none'}); cells.append((round(a) if a is not None else -1, (t['lat'], t['lon']), r['trip']['summary']['cost'] if a is not None else r[:60]))
+        cells.sort(key=lambda c: -c[0] if c[0] >= 0 else -1e9); print('|   pairs |', cells[:4], '... median', cells[len(cells)//2], '|', flush=True)
 def matrix(n):
     out, bad = [], 0
     for _ in range(n):
         c = random.choice(C); s = [loc(near(c)) for _ in range(25)]; t = [loc(near(c)) for _ in range(25)]
         ms, r = ask('sources_to_targets', {'sources': s, 'targets': t, 'costing': 'auto'})
+        if ms is None or ms > 3000: explain({'sources': s, 'targets': t, 'costing': 'auto'}, 'refused' if ms is None else round(ms))
         if ms is None: bad += 1
         else: out.append(ms)
     return out, bad

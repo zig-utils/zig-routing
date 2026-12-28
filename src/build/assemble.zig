@@ -207,11 +207,13 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     defer restriction_program.deinit(gpa);
     var lane_output: lane_build.Output = .{ .a = gpa };
     defer lane_output.deinit();
+    const marks = try Scratch(turns.Before).init(topology.output.data.len, options.scratch_dir);
+    defer marks.deinit();
     var table = blk: {
         var base = try populate(gpa, &shared, &plan, options);
         defer base.deinit();
         try validate(topology.first_edge, topology.output.data, topology.coordinates, base.classes, options.deadline);
-        break :blk try enhanceGraph(gpa, &shared, &plan, base.classes, options, restrictions.source(), &restriction_program, &lane_output);
+        break :blk try enhanceGraph(gpa, &shared, &plan, base.classes, options, restrictions.source(), &restriction_program, &lane_output, marks.data);
     };
     defer table.deinit();
     var terrain = if (options.dem_source) |source_dem|
@@ -225,7 +227,7 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     defer resolved.deinit(gpa);
     const headings = try Scratch(u8).init(topology.output.data.len, options.scratch_dir);
     defer headings.deinit();
-    const turn_sides = try buildTurns(&shared, table.classes, &metadata, resolved.hard.items, &turn_pool, headings.data, gpa);
+    const turn_sides = try buildTurns(&shared, table.classes, marks.data, &metadata, resolved.hard.items, &turn_pool, headings.data, gpa);
     defer gpa.free(turn_sides);
 
     try writeTopology(writer, options.scratch_dir, &topology, table.classes, turn_pool.bytes.items, if (terrain) |present| present.slopes.data else null);
@@ -371,11 +373,14 @@ pub fn buildStaged(
         defer restriction_program.deinit(gpa);
         var lane_output: lane_build.Output = .{ .a = gpa };
         defer lane_output.deinit();
-        const enhanced = try enhanceGraph(gpa, &shared, &plan, edge_classes.?, options, restrictions, &restriction_program, &lane_output);
+        const marks = try Scratch(turns.Before).init(topology.output.data.len, options.scratch_dir);
+        defer marks.deinit();
+        const enhanced = try enhanceGraph(gpa, &shared, &plan, edge_classes.?, options, restrictions, &restriction_program, &lane_output, marks.data);
         gpa.free(enhanced.remap);
         gpa.free(edge_classes.?);
         edge_classes = enhanced.classes;
         try saveAttributes(&topology, enhanced.classes, &tx);
+        try tx.writeArray(marks.data, .turn_marks);
         if (restriction_program.states.len != 0) try tx.writeArray(restriction_program.states, .restriction_states);
         if (restriction_program.conditions.len != 0) try tx.writeArray(restriction_program.conditions, .restriction_conditions);
         if (lane_output.entries.items.len != 0 or lane_output.connections.items.len != 0) {
@@ -416,7 +421,13 @@ pub fn buildStaged(
         defer resolved.deinit(gpa);
         const headings = try Scratch(u8).init(topology.output.data.len, options.scratch_dir);
         defer headings.deinit();
-        const turn_sides = try buildTurns(&shared, edge_classes.?, metadata, resolved.hard.items, &turn_pool, headings.data, gpa);
+        const enhanced = try session.open(.enhance);
+        defer enhanced.close();
+        const saved_marks = try enhanced.map(.turn_marks, options.deadline);
+        defer saved_marks.unmap();
+        const marks = try checkpoint.array(turns.Before, saved_marks);
+        if (marks.len != topology.output.data.len) return error.InvalidCheckpoint;
+        const turn_sides = try buildTurns(&shared, edge_classes.?, marks, metadata, resolved.hard.items, &turn_pool, headings.data, gpa);
         defer gpa.free(turn_sides);
         try tx.writeArray(topology.nodes, .nodes);
         try tx.writeArray(turn_pool.bytes.items, .turn_pool);
@@ -1890,6 +1901,9 @@ const Job = struct {
                     const motorroad = way.attr.motorroad and (!is_ferry or way.attr.ferry_duration);
                     country_access.apply(&class, from_country.rules, access_tags, motorroad);
                 }
+                // As upstream's enhancer: past the country rules, a pedestrian street is a footway.
+                if (class.category.use == @backingInt(graph.constants.Use.pedestrian))
+                    class.category.use = @backingInt(graph.constants.Use.footway);
                 if (class.access.forward == 0) class.detail.access_restriction = 0;
                 const encoded_len = try encodeLength(segment.length_m);
                 const curvature = try computeCurvature(try segmentShape(shared.shape_points, segment), shared.deadline);
@@ -2150,7 +2164,7 @@ const EdgeEnhanceJob = struct {
     }
 };
 
-noinline fn enhanceGraph(gpa: Allocator, shared: *const Shared, plan: *const Layout, base: []const classes.EdgeClass, options: Options, restrictions: turn_restrictions.Source, program: *automaton_builder.Program, lane_output: *lane_build.Output) !classes.Table {
+noinline fn enhanceGraph(gpa: Allocator, shared: *const Shared, plan: *const Layout, base: []const classes.EdgeClass, options: Options, restrictions: turn_restrictions.Source, program: *automaton_builder.Program, lane_output: *lane_build.Output, marks: []turns.Before) !classes.Table {
     const topo = shared.topology;
     const deadline = options.deadline;
     const aliases = try Scratch(u32).init(if (plan.split_nodes == 0) 0 else topo.nodes.len, options.scratch_dir);
@@ -2177,6 +2191,16 @@ noinline fn enhanceGraph(gpa: Allocator, shared: *const Shared, plan: *const Lay
     const derived = try Scratch(u16).init(topo.output.data.len, options.scratch_dir);
     defer derived.deinit();
     try orderWalks(shared, plan, base, order.data, derived.data);
+    for (plan.nodes.items, 0..) |node, i| {
+        try checkDeadline(deadline, i);
+        const first = topo.first_edge[node.first_alias];
+        const end = topo.first_edge[node.first_alias + aliasCount(node.degree)];
+        for (order.data[first..end], 0..) |slot, rank| {
+            try checkDeadline(deadline, rank);
+            const class = &base[topo.output.data[slot].cls.class_id];
+            marks[slot] = if (class.flags.node_connector) .{} else .init(rank, class);
+        }
+    }
     const network: enhance.Network = .{
         .nodes = topo.nodes,
         .coordinates = topo.coordinates,
@@ -2250,6 +2274,7 @@ noinline fn enhanceGraph(gpa: Allocator, shared: *const Shared, plan: *const Lay
             if (!class.flags.node_connector) {
                 class.flags.not_thru = result & not_thru_flag != 0;
                 class.flags.internal = class.flags.internal or result & internal_flag != 0;
+                marks[slot].inferred = result & internal_flag != 0;
                 class.flags.stop_sign = result & stop_flag != 0;
                 class.flags.yield_sign = result & yield_flag != 0;
                 class.flags.traffic_signal = result & signal_flag != 0;
@@ -2865,7 +2890,7 @@ noinline fn resolveTurns(a: Allocator, shared: *const Shared, plan: *const Layou
     return result;
 }
 
-fn buildTurns(shared: *const Shared, edge_classes: []const classes.EdgeClass, metadata: *Metadata, restrictions: []const TurnMask, pool: *turns.Pool, headings: []u8, gpa: Allocator) ![]u32 {
+fn buildTurns(shared: *const Shared, edge_classes: []const classes.EdgeClass, marks: []const turns.Before, metadata: *Metadata, restrictions: []const TurnMask, pool: *turns.Pool, headings: []u8, gpa: Allocator) ![]u32 {
     const topo = shared.topology;
     var side_pool = try turns.SidePool.init(gpa, topo.nodes.len);
     defer side_pool.deinit();
@@ -2882,7 +2907,7 @@ fn buildTurns(shared: *const Shared, edge_classes: []const classes.EdgeClass, me
         const use_us_names = shared.country(@intCast(i)).iso == std.mem.readInt(u16, "US", .little);
         for (approaches[0..degree], topo.output.data[first..][0..degree], headings[first..][0..degree], 0..) |*approach, edge, *code, local| {
             const class = &edge_classes[edge.cls.class_id];
-            approach.* = .{ .bearing = 0, .length = edge.geom.len_m, .class = class, .names = &.{} };
+            approach.* = .{ .bearing = 0, .length = edge.geom.len_m, .class = class, .names = &.{}, .before = marks[first + local] };
             code.* = 0;
             if (class.flags.node_connector) continue;
             const ref = topo.slot_refs.data[first + local];

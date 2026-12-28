@@ -143,7 +143,7 @@ pub const Recost = struct {
         if (steps) |out| if (out.len != path.len) return error.InvalidRoute;
         var recost: Recost = .{};
         for (0..path.len) |i| {
-            try options.control.check();
+            if (i % 64 == 0) try options.control.check();
             const index = if (direction == .forward) i else path.len - 1 - i;
             const segment = path[index];
             const step = try recost.addDirected(view, kernel, segment, try view.edge(segment.edge), false, i + 1 == path.len, direction, options);

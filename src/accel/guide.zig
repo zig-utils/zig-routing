@@ -255,7 +255,7 @@ pub fn Guide(comptime K: type) type {
                 const known = self.prices.get(@backingInt(edge)) orelse return self.estimateAt(node, cost);
                 // One limit for both bounds keeps them comparable.
                 const limit = if (self.estimator) |estimator| estimator.exact_cost else metric.exact_cost;
-                const exact = search.roundedDown(@min(compiled.costUnits(known.ticks), @max(0, limit - cost)));
+                const exact = search.roundedDown(metric.remaining(compiled.costUnits(known.ticks), cost, limit));
                 return if (known.settled) exact else @min(exact, self.estimateAt(node, cost));
             }
 
