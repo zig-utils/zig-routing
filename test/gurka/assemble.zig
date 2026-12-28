@@ -4137,7 +4137,7 @@ test "matching many places does not keep the memory of each search" {
     const fixture = try gurka.Map.init(arena.allocator(), layout, &.{ .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road } }, &.{}, &.{});
     var built = try Built.assemble(fixture.osm, 1);
     defer built.deinit();
-    const auto: snap.Access = .{ .mask = .{ .auto = true } };
+    const auto: snap.candidates.Access = .{ .mask = .{ .auto = true } };
     const at_a = fixture.findNode("A").?.location;
     // Together the searches for so many places take more than this request
     // may use.
