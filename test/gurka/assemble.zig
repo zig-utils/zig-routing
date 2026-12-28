@@ -7467,6 +7467,18 @@ test "every matrix cell is the route between its pair" {
         const slim = try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{s},\"verbose\":false}}", .{head}), 200);
         try testing.expectEqualStrings("costmatrix", full.get("algorithm").?.string);
         try testing.expectEqualStrings("kilometers", full.get("units").?.string);
+        for ([_][]const u8{ "polyline5", "geojson" }) |style| {
+            const other = try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{s},\"shape_format\":\"{s}\"}}", .{ head, style }), 200);
+            for (full.get("sources_to_targets").?.array.items, other.get("sources_to_targets").?.array.items) |lines, others| for (lines.array.items, others.array.items) |line, same| {
+                const expected = try routing.geo.polyline.decodeAlloc(a, .polyline, 6, (line.object.get("shape") orelse continue).string);
+                const written = same.object.get("shape").?;
+                if (written == .string) {
+                    for (expected, try routing.geo.polyline.decodeAlloc(a, .polyline, 5, written.string)) |x, y| try testing.expect(@abs(x.lng - y.lng) < 1.1e-5 and @abs(x.lat - y.lat) < 1.1e-5);
+                } else for (expected, written.object.get("coordinates").?.array.items) |x, y| {
+                    try testing.expect(@abs(x.lng - number(y.array.items[0])) < 1.1e-6 and @abs(x.lat - number(y.array.items[1])) < 1.1e-6);
+                }
+            };
+        }
         try testing.expectEqualStrings("m", slim.get("id").?.string);
         try testing.expectEqual(sources.len, full.get("sources").?.array.items.len);
         try testing.expectEqual(targets.len, full.get("targets").?.array.items.len);
