@@ -37,7 +37,7 @@ pub const Key = struct {
 /// One answer, in one piece of memory together with its request.
 const Entry = struct {
     gpa: Allocator,
-    memory: []align(@alignOf(Entry)) u8,
+    memory: []align(alignment.toByteUnits()) u8,
     key: Key,
     hash: u64,
     status: u16,
@@ -48,6 +48,7 @@ const Entry = struct {
     holders: std.atomic.Value(usize) = .init(1),
     node: std.DoublyLinkedList.Node = .{},
 
+    const alignment: std.mem.Alignment = .@"8";
     /// About what a place in the table takes.
     const overhead = 64;
 
@@ -58,7 +59,7 @@ const Entry = struct {
     }
 
     fn init(gpa: Allocator, key: Key, hash: u64, res: *const http.Response) Allocator.Error!*Entry {
-        const memory = try gpa.alignedAlloc(u8, .of(Entry), size(key, res));
+        const memory = try gpa.alignedAlloc(u8, alignment, size(key, res));
         errdefer gpa.free(memory);
         var room: std.heap.FixedBufferAllocator = .init(memory);
         const a = room.allocator();
@@ -212,6 +213,7 @@ fn writeExpected(a: Allocator, res: *http.Response, body: []const u8) !void {
 }
 
 test "an answer is only found by its whole request" {
+    comptime std.debug.assert(@alignOf(Entry) == Entry.alignment.toByteUnits());
     var cache: Cache = .{ .gpa = testing.allocator, .max_bytes = 1 << 20 };
     defer cache.deinit();
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
