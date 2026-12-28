@@ -895,7 +895,7 @@ const Worker = struct {
                 // It may have waited to be accepted with its request sent. If
                 // the poller had to tell of that, it would wait once more.
                 conn.waiting_ns = self.queue.arrived_ns;
-                self.serviceTimed(slot, conn, .{ .token = slot, .readable = true, .writable = false, .hangup = stream.peerClosed() });
+                self.serviceTimed(slot, conn, .{ .token = slot, .readable = true, .writable = false, .hangup = false });
             } else self.poller.arm(stream.fd, slot, .read) catch self.drop(slot, conn);
         }
         self.poller.arm(l.fd, listener_token, .read) catch {};
@@ -981,7 +981,8 @@ const Worker = struct {
             if (!self.readAvailable(conn)) {
                 // Peer closed: still answer what is already buffered, then close.
                 conn.close_after_flush = true;
-            } else if (ev.hangup) {
+            } else if (ev.hangup or (conn.waiting_ns != 0 and conn.stream.peerClosed())) {
+                // The poller has told, or was not asked: see `acceptAll`.
                 conn.half_closed = true;
             }
             // It had sent nothing yet, so it has not waited.
