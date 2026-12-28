@@ -103,6 +103,9 @@ URI form. `timeout_seconds` sets the processing deadline (`-1` disables it), and
 `request_memory_bytes`, `max_header_bytes` and `max_body_bytes` set the corresponding
 server limits. The schema includes `bundle_path` and `metric_cache_bytes` for the graph and metric cache.
 
+`zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
+their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
+
 In a build configuration, `zig_routing.build` accepts `inputs`, `dem_dir`,
 `work_dir`, `bundle_path` and `threads`. Command-line values override configuration.
 

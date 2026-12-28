@@ -74,6 +74,8 @@ pub const View = struct {
     records: []const EdgeData,
     profiles: []const codec.StoredProfile,
     decoder: codec.Codec,
+    /// Identifies the speeds, for metrics that depend on them.
+    payload_hash: u64 = 0,
 
     pub fn parse(bytes: []const u8, uuid: format.DatasetUuid, edge_count: usize, deadline: io.Deadline) !View {
         if (deadline.expired()) return error.DeadlineExceeded;
@@ -93,7 +95,7 @@ pub const View = struct {
         const records = try io.typedSlice(EdgeData, bytes, layout.records_offset, header.record_count);
         const profiles = try io.typedSlice(codec.StoredProfile, bytes, layout.profiles_offset, header.profile_count);
         try validate(blocks, records, profiles, header.edge_count, deadline);
-        return .{ .blocks = blocks, .records = records, .profiles = profiles, .decoder = try codec.Codec.init(deadline) };
+        return .{ .blocks = blocks, .records = records, .profiles = profiles, .decoder = try codec.Codec.init(deadline), .payload_hash = header.payload_hash };
     }
 
     pub inline fn entry(self: View, edge: format.EdgeId) ?EdgeData {

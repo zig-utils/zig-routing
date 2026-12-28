@@ -6827,6 +6827,17 @@ fn townDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usiz
     return .{ .nodes = nodes.items, .ways = ways.items, .relations = &.{} };
 }
 
+/// Let only traffic with a destination there into some of the streets.
+fn withDestinationStreets(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    var out = town;
+    const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
+    for (ways) |*way| if (rng.uintLessThan(u8, 9) == 0) {
+        way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "access", .value = "destination" }} });
+    };
+    out.ways = ways;
+    return out;
+}
+
 /// Route between random places with and without the hierarchy. The searches
 /// also check every step they take in a debug build.
 fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool) !void {
@@ -6843,8 +6854,10 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
         kernel = .{ .profile = &profile, .tables = &tables };
     const bounds: accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel, .settings = .{ .fold_turns = fold_turns } };
     const topology = &view.contraction.?;
-    var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 4, .none);
+    var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 4, .{});
     defer weights.deinit(testing.allocator);
+    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), .none);
+    defer small.deinit();
 
     var arena = Arena.init(testing.allocator, .{});
     defer arena.deinit();
@@ -6852,9 +6865,13 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     defer scratch.deinit();
     var engine = try search.Search(Kernel, routing.search.queue.Heap).init(testing.allocator, view);
     defer engine.deinit();
-    var guide: accel.guide.Guide(Kernel) = .init(&scratch, topology, &weights, bounds);
+    var guide: accel.guide.Guide(Kernel) = .init(&scratch, .{ .topology = topology, .view = small.view }, bounds);
+    var straight_scratch = Arena.init(testing.allocator, .{});
+    defer straight_scratch.deinit();
+    var straight: accel.guide.Guide(Kernel) = .init(&straight_scratch, null, bounds);
     var plain: usize = 0;
     var guided: usize = 0;
+    var straightened: usize = 0;
     var found: usize = 0;
     for (0..120) |_| {
         defer arena.reset();
@@ -6880,6 +6897,11 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
             };
             const path = try actual;
             try testing.expectEqual(expected.cost, path.cost);
+            // Without a metric the straight line leads to the same route.
+            const line = try straight.aim(direction, if (direction == .forward) to.all else from.all, .{});
+            const other = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, line, .{});
+            try testing.expectEqual(expected.cost, other.cost);
+            straightened += other.settled;
             plain += expected.settled;
             guided += path.settled;
             found += 1;
@@ -6890,6 +6912,7 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     // Without the turns the bound misses most of what a drive through this
     // town costs, so there it only has to help.
     try testing.expect(if (fold_turns) guided * 2 < plain else guided < plain);
+    try testing.expect(guided < straightened and straightened <= plain + found);
 }
 
 test "a guided search costs the same as an unguided one and settles fewer labels" {
@@ -6900,7 +6923,7 @@ test "a guided search costs the same as an unguided one and settles fewer labels
     const a = storage.allocator();
     var random = std.Random.DefaultPrng.init(96);
     const rng = random.random();
-    var built = try Built.assembleWithOptions(try townDataset(a, rng, 18, 16), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    var built = try Built.assembleWithOptions(try withBollards(a, rng, try withDestinationStreets(a, rng, try townDataset(a, rng, 18, 16))), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
     defer built.deinit();
     const view = &built.bundle.view;
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
@@ -6913,4 +6936,185 @@ test "a guided search costs the same as an unguided one and settles fewer labels
     try checkGuided(costing.auto, kernels.Motor(costing.auto), a, view, rng, try costing.auto.parse(a, .auto, steady, &warnings, .none), .auto, true);
     try checkGuided(costing.truck, kernels.Motor(costing.truck), a, view, rng, try costing.truck.parse(a, .null, &warnings, .none), .truck, true);
     try checkGuided(costing.motorcycle, kernels.Motor(costing.motorcycle), a, view, rng, try costing.motorcycle.parse(a, .motor_scooter, .null, &warnings, .none), .motor_scooter, true);
+}
+
+test "the bound charges for the only ways into a destination street" {
+    const costing = routing.costing;
+    const auto = costing.auto;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(98);
+    var built = try Built.assembleWithOptions(try withDestinationStreets(a, random.random(), try townDataset(a, random.random(), 12, 10)), .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, .null, &warnings, .none));
+    const classes = view.classes.?;
+    const tables = try costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+    const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+    const bounds: routing.accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+    const penalty = 600 * costing.compiled.ticks_per_cost;
+    var entrances: usize = 0;
+    for (view.edges, 0..) |*edge, i| {
+        const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+        if (!tables.allowed(.{ .hot = edge }) or !(try view.class(edge.cls.class_id)).flags.destination_only) continue;
+        const start: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
+        const range = try view.outEdgeRange(start);
+        var ways_in: usize = 0;
+        const charged = for (range.first..range.end) |back| {
+            const incoming = try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back)))));
+            if (!tables.allowed(.{ .hot = incoming })) continue;
+            const flags = (try view.class(incoming.cls.class_id)).flags;
+            if (back == i and !flags.dead_end and range.count() > 1) continue;
+            if (flags.destination_only) break false;
+            ways_in += 1;
+        } else ways_in > 0;
+        if (!charged) continue;
+        entrances += 1;
+        try testing.expect(bounds.lowerBound(@intCast(i)) > penalty);
+    }
+    try testing.expect(entrances > 10);
+}
+
+/// Close some of the crossings to cars.
+fn withBollards(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    var out = town;
+    const nodes = try a.dupe(gurka.OsmNode, town.nodes);
+    for (nodes) |*node| if (rng.uintLessThan(u8, 7) == 0) {
+        node.tags = &.{.{ .key = "barrier", .value = "bollard" }};
+    };
+    out.nodes = nodes;
+    return out;
+}
+
+test "the bound knows where a car cannot pass" {
+    const costing = routing.costing;
+    const auto = costing.auto;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(99);
+    var built = try Built.assembleWithOptions(try withBollards(a, random.random(), try townDataset(a, random.random(), 12, 10)), .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var keys: [2]costing.compiled.MetricKey = undefined;
+    for ([_][]const u8{ "{}", "{\"ignore_access\":true}" }, &keys, 0..) |text, *key, ignored| {
+        var warnings: std.ArrayList(costing.base.Warning) = .empty;
+        const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, try routing.api.json.parse(a, text), &warnings, .none));
+        const classes = view.classes.?;
+        const tables = try costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+        const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+        const bounds: routing.accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+        key.* = tables.metric_key;
+        var closed: usize = 0;
+        for (view.edges, 0..) |*edge, i| {
+            if (!tables.allowed(.{ .hot = edge })) continue;
+            const start = try view.node(@fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head));
+            const passable = kernel.allowedNode(start) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
+            closed += @intFromBool(!passable);
+            try testing.expectEqual(!passable, bounds.lowerBound(@intCast(i)) == costing.compiled.forbidden_tick);
+        }
+        try testing.expect((closed > 10) == (ignored == 0));
+    }
+    try testing.expect(!std.mem.eql(u8, &keys[0], &keys[1]));
+}
+
+test "a metric cache builds a repeated option set once and keeps metrics in use" {
+    const accel = routing.accel;
+    const auto = routing.costing.auto;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(97);
+    var built = try Built.assembleWithOptions(try townDataset(a, random.random(), 9, 8), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const topology = &view.contraction.?;
+
+    const Setup = struct {
+        profile: auto.Profile,
+        tables: routing.costing.compiled.Compiled,
+        key: accel.metric_file.Key,
+
+        fn kernel(self: *const @This(), alloc: std.mem.Allocator) Kernel {
+            return .{ .profile = &self.profile, .tables = &self.tables, .arena = alloc, .control = .{} };
+        }
+    };
+    var setups: [4]Setup = undefined;
+    for (&setups, 0..) |*setup, i| {
+        var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
+        const text = try std.fmt.allocPrint(a, "{{\"maneuver_penalty\":{d}}}", .{i + 1});
+        setup.profile = try auto.Model.canonicalize(try auto.parse(a, .auto, try routing.api.json.parse(a, text), &warnings, .none));
+        setup.tables = try routing.costing.compiled.compileInto(auto.Model, setup.profile, view.classes.?, try a.alloc(f32, view.classes.?.len), .none);
+        setup.key = accel.metric_file.keyOf(setup.kernel(a), .{});
+    }
+    const size = @sizeOf(accel.metric_file.Header) + topology.heads.len * 4;
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const scratch = try parent.temporaryChild();
+    defer parent.deleteDir(&scratch.name) catch {};
+    defer scratch.dir.close();
+    defer for (setups) |setup| scratch.dir.deleteFile(&accel.metric_file.filename(setup.key)) catch {};
+    {
+        // Room for two of these metrics.
+        var cache: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{ .max_bytes = size * 2, .threads = 2 }, .directory = try io.Directory.open(&scratch.name) };
+        try cache.start();
+        defer cache.deinit();
+        const first = &setups[0];
+        try testing.expect(cache.acquire(first.key) == null);
+        try cache.want(view, first.kernel(a), .{}, first.key, false);
+        cache.settle();
+        // Seen once, so nothing was built for it.
+        try testing.expectEqual(0, cache.counters.built.load(.monotonic));
+        const Client = struct {
+            fn run(shared: *accel.cache.Cache, graph_view: *const graph.reader.View, setup: *const Setup) void {
+                for (0..50) |_| {
+                    const lease = shared.acquire(setup.key) orelse {
+                        shared.want(graph_view, setup.kernel(testing.allocator), .{}, setup.key, false) catch unreachable;
+                        continue;
+                    };
+                    std.debug.assert(std.mem.eql(u8, &lease.weights().key, &setup.key));
+                    lease.release();
+                }
+            }
+        };
+        var threads: [8]std.Thread = undefined;
+        for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, Client.run, .{ &cache, view, first });
+        for (threads) |thread| thread.join();
+        cache.settle();
+        try testing.expectEqual(1, cache.counters.built.load(.monotonic));
+
+        // A metric in use survives while others come and go.
+        const lease = cache.acquire(first.key).?;
+        const sum = checksum(lease.weights());
+        for (setups[1..]) |*setup| {
+            try cache.want(view, setup.kernel(a), .{}, setup.key, true);
+            cache.settle();
+            try testing.expect(cache.bytes <= size * 2);
+        }
+        try testing.expectEqual(2, cache.counters.evicted.load(.monotonic));
+        try testing.expectEqual(sum, checksum(lease.weights()));
+        lease.release();
+        try testing.expect(cache.acquire(setups[1].key) == null);
+    }
+    // After a restart the files are read and nothing is built.
+    var again: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{}, .directory = try io.Directory.open(&scratch.name) };
+    try again.start();
+    defer again.deinit();
+    for (&setups) |*setup| try again.want(view, setup.kernel(a), .{}, setup.key, true);
+    again.settle();
+    try testing.expectEqual(0, again.counters.built.load(.monotonic));
+    try testing.expectEqual(setups.len, again.counters.opened.load(.monotonic));
+    for (setups) |setup| again.acquire(setup.key).?.release();
+}
+
+fn checksum(weights: routing.accel.metric_file.View) u64 {
+    var hash = std.hash.XxHash3.init(0);
+    hash.update(std.mem.sliceAsBytes(weights.up));
+    hash.update(std.mem.sliceAsBytes(weights.down));
+    return hash.final();
 }
