@@ -91,24 +91,48 @@ for mode in ('pedestrian', 'bicycle'):
                 m = ours.get(key, {}); seen[key] = (round(A['cost']/B['cost'], 2), m.get('use'), e.get('use'), m.get('bicycle_network'), e.get('bicycle_network'), m.get('surface') == e.get('surface'), m.get('density') == e.get('density'), key)
     print('EDGES', mode, len(seen), Counter(x[0] for x in seen.values()).most_common(8))
     for x in sorted((x for x in seen.values() if abs(x[0]-1) > .011), key=lambda x: -abs(x[0]-1))[:25]: print('   EDGE', mode, x)
-# 5. The node where only their moped passes
+# 5. Where only their moped passes: how far does ours get from either end?
+def seen(at, mode):
+    for name, p in (('ours', 8003), ('theirs', 8002)):
+        r = ask(p, '/locate', {'locations': [dict(zip(('lat', 'lon'), at))], 'costing': mode, 'verbose': True})
+        if isinstance(r, list): print('     ', name, [(x['edge_info']['way_id'], round(x['percent_along'], 2), round(x['distance'], 1), x['outbound_reach'], x['inbound_reach'], x['edge'].get('access'), x['edge'].get('access_restriction')) for x in r[0].get('edges', [])])
 for kind, path, body in lines(('directions',)):
     if body['costing'] != 'motor_scooter': continue
     z, v = ask(8003, path, body), ask(8002, path, body)
     if 'trip' in z or 'trip' not in v: continue
+    start, end = ([(x['lat'], x['lon']) for x in body['locations']][k] for k in (0, -1))
     for leg in v['trip']['legs']:
         shape = decode(leg['shape']); E = edges(8002, leg['shape'], 'motor_scooter'); mids = []
         for e in E:
             p, q = shape[e['begin_shape_index']], shape[min(e['begin_shape_index']+1, len(shape)-1)]; mids.append(((p[0]+q[0])/2, (p[1]+q[1])/2))
-        for j in range(1, len(mids)):
-            s = [summary(p, mids[j-1], mids[j], 'motor_scooter') for p in (8003, 8002)]
-            if (s[0] is None) != (s[1] is None) or (s[0] and s[1] and abs(s[0]['length']-s[1]['length']) > .05):
-                print('MOPED at', j, 'ours', s[0] and s[0]['length'], 'theirs', s[1] and s[1]['length'], brief(E[j-1]), brief(E[j]))
-                for name, p in (('ours', 8003), ('theirs', 8002)):
-                    for at in (mids[j-1], mids[j]):
-                        r = ask(p, '/locate', {'locations': [dict(zip(('lat', 'lon'), at))], 'costing': 'motor_scooter', 'verbose': True})
-                        if isinstance(r, list): print('     ', name, [(x['edge_info']['way_id'], round(x['percent_along'], 2), x['outbound_reach'], x['inbound_reach'], x['edge'].get('access'), x['edge'].get('restrictions'), x['edge'].get('end_restriction'), x['edge'].get('start_restriction'), x['edge'].get('access_restriction')) for x in r[0].get('edges', [])])
-        break
+        out = [bool(summary(8003, start, m, 'motor_scooter')) for m in mids]; back = [bool(summary(8003, m, end, 'motor_scooter')) for m in mids]
+        print('MOPED', json.dumps(body['locations']), 'edges', len(E), 'reached from the start', ''.join('.x'[not k] for k in out), 'reaching the end', ''.join('.x'[not k] for k in back))
+        for j in [k for k in range(1, len(out)) if out[k] != out[k-1]][:3] + [k for k in range(1, len(back)) if back[k] != back[k-1]][:3]: print('   turns at', j, brief(E[j-1]), brief(E[j])); seen(mids[j-1], 'motor_scooter'); seen(mids[j], 'motor_scooter')
+        print('   start'); seen(start, 'motor_scooter'); print('   end'); seen(end, 'motor_scooter')
+
+# 6. Every attribute of every edge on their routes
+def flat(e):
+    out = {k: v for k, v in e.items() if k not in ('end_node', 'begin_shape_index', 'end_shape_index', 'source_percent_along', 'target_percent_along')}
+    n = e.get('end_node', {}); out |= {'node.' + k: v for k, v in n.items() if k not in ('intersecting_edges', 'admin_index', 'elapsed_time', 'elapsed_cost', 'transition_time')}
+    out['node.cross'] = sorted(json.dumps(x, sort_keys=True) for x in n.get('intersecting_edges', []))
+    return out
+ATTR = {}; total = Counter(); wrong = {}; done = set()
+for kind, path, body in lines(('directions',)):
+    mode = body['costing']
+    for leg in legs(8002, path, body):
+        A, B = (edges(p, leg['shape'], mode) for p in (8003, 8002))
+        if len(A) != len(B): total[('edge count', mode)] += 1; continue
+        for x, y in zip(A[:-1], B[:-1]):
+            x, y = flat(x), flat(y); key = (mode, y.get('id'), y.get('way_id'), y.get('begin_heading'), y.get('length'))
+            if key in done: continue
+            done.add(key); total[('edges', mode)] += 1
+            for k in sorted(set(x) | set(y)):
+                if k in ('id', 'names', 'sign') and k == 'id': continue
+                if x.get(k) != y.get(k): wrong.setdefault(k, Counter())[mode] += 1;ATTR.setdefault(k, []).append((mode, y.get('way_id'), y.get('length'), x.get(k), y.get(k))) if len(ATTR.get(k, [])) < 6 else None
+print('ATTRIBUTES', sorted(total.items(), key=str))
+for k, c in sorted(wrong.items(), key=lambda t: -sum(t[1].values())):
+    print('ATTR', k, sum(c.values()), dict(c))
+    for x in ATTR[k]: print('    ', str(x)[:420])
 
 # 4. What do the instructions of the same leg say differently?
 diff = Counter(); example = {}
