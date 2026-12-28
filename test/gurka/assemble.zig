@@ -9682,7 +9682,8 @@ test "a matrix as an OSRM table and as protobuf" {
         try testing.expectEqual(number(cell.object.get("time").?), number(duration));
         try testing.expectEqual(number(duration), @trunc(secs));
         try testing.expectEqual(number(distance), @as(f64, @floatFromInt(metres)));
-        try testing.expectApproxEqAbs(number(cell.object.get("distance").?), number(distance) * 0.000621371, 0.0006);
+        // JSON cuts numbers off after three decimals, as RapidJSON does.
+        try testing.expectApproxEqAbs(number(cell.object.get("distance").?), number(distance) * 0.000621371, 0.001);
         try testing.expectApproxEqAbs(number(cell.object.get("cost").?), cost, 0.001);
         try testing.expectApproxEqAbs(number(cell.object.get("begin_heading").?), start, 0.1);
         try testing.expectApproxEqAbs(number(cell.object.get("end_lat").?), end, 2e-6);
