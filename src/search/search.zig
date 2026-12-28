@@ -153,6 +153,51 @@ pub const PartialRequest = struct {
     forbid_initial_uturn: bool = false,
     timing: Timing = .{},
     excluded: []const ExcludedEdge = &.{},
+    /// Without goals the search ends at the first target it reaches.
+    goals: ?*Goals = null,
+};
+
+/// Lets one search find the best way to each of several places. A target
+/// says in `goal` which place it belongs to. The potential has to bound the
+/// way to the nearest of them.
+pub const Goals = struct {
+    /// The label of the best arrival by place, `no_index` while it is open.
+    arrivals: []u32,
+    open: usize,
+    /// Leave the places that are still open after this many labels.
+    limit: usize = std.math.maxInt(usize),
+    /// Every way was tried, so nothing leads to the places still open.
+    exhausted: bool = false,
+
+    const skipped = no_index - 1;
+
+    pub fn init(allocator: std.mem.Allocator, count: usize) !Goals {
+        const arrivals = try allocator.alloc(u32, count);
+        @memset(arrivals, no_index);
+        return .{ .arrivals = arrivals, .open = count };
+    }
+
+    /// Do not look for this place.
+    pub fn skip(self: *Goals, goal: usize) void {
+        if (self.arrivals[goal] != no_index) return;
+        self.arrivals[goal] = skipped;
+        self.open -= 1;
+    }
+
+    pub fn arrival(self: Goals, goal: usize) ?u32 {
+        const label = self.arrivals[goal];
+        return if (label >= skipped) null else label;
+    }
+
+    pub fn isSkipped(self: Goals, goal: usize) bool {
+        return self.arrivals[goal] == skipped;
+    }
+
+    fn arrive(self: *Goals, goal: u32, label: u32) void {
+        if (self.arrivals[goal] != no_index) return;
+        self.arrivals[goal] = label;
+        self.open -= 1;
+    }
 };
 
 pub const ExpansionBounds = struct {
@@ -213,6 +258,8 @@ const NodeQuery = struct {
 pub const Cut = struct {
     begin: f32 = 0,
     end: f32 = 1,
+    /// The place that a label at a target arrives at.
+    goal: u32 = 0,
 };
 
 pub const Control = struct {
@@ -864,6 +911,9 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 try self.terminalClosures(a, kernel, direction, query.targets, permission, control)
             else
                 null;
+            const goals: ?*Goals = if (partial) query.goals else null;
+            // Which closed edges lead to a place depends on the place.
+            if (goals != null and terminal_closures != null) return error.SeparateGoals;
             var pool: Pool = .init(arena);
             var labels: std.ArrayList(Label) = .empty;
             if (!partial_starts and target != null and query.start == target.?) {
@@ -962,8 +1012,16 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 settled += 1;
                 if (!expanding and (last.flags & Label.target != 0 or settled == limit)) {
                     try control.check();
+                    if (goals) |places| {
+                        places.arrive(cuts.items[last.ctx - 1].goal, top.label);
+                        if (places.open != 0) continue;
+                    }
                     return .{ .labels = labels.items, .index = top.label, .popped = popped, .settled = settled, .cuts = cuts.items };
                 }
+
+                if (goals) |places| if (settled >= places.limit) {
+                    return .{ .labels = labels.items, .index = no_index, .popped = popped, .settled = settled, .cuts = cuts.items };
+                };
 
                 const previous_id = last.edgeId();
                 const previous_edge = &self.view.edges[last.edge];
@@ -1168,7 +1226,10 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                             if (closed and !candidate.allowsClosure(permission.filter_closures)) continue;
                             if (fractions != null and prior.label_plus_one == Status.exclusion and
                                 cutsExcluded(fractions.?.get(@backingInt(next_id)).?.fraction, candidate.fraction, direction == .reverse)) continue;
-                            const cut: Cut = if (direction == .forward) .{ .end = candidate.fraction } else .{ .begin = candidate.fraction };
+                            const cut: Cut = if (direction == .forward)
+                                .{ .end = candidate.fraction, .goal = candidate.goal }
+                            else
+                                .{ .begin = candidate.fraction, .goal = candidate.goal };
                             var step = try priceCut(full, feature, cut, cut.end - cut.begin, distance_only, control);
                             if (query.penalties) |penalties| step.cost += penalties.charge(last.edge, @backingInt(next_id), step.cost);
                             const ending = previous.add(delay).add(step).add(.{ .cost = candidate.score });
@@ -1210,7 +1271,8 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 }
             }
             try control.check();
-            if (!partial and target == null) return .{ .labels = labels.items, .index = no_index, .popped = popped, .settled = settled, .cuts = cuts.items };
+            if (goals) |places| places.exhausted = true;
+            if (goals != null or (!partial and target == null)) return .{ .labels = labels.items, .index = no_index, .popped = popped, .settled = settled, .cuts = cuts.items };
             return error.NoPath;
         }
 
@@ -1386,9 +1448,9 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     if (closed and !match.allowsClosure(permission.filter_closures)) continue;
                     if (excluded) |entry| if (cutsExcluded(entry.fraction, match.fraction, direction == .reverse)) continue;
                     const cut: Cut = if (direction == .forward)
-                        .{ .begin = candidate.fraction, .end = match.fraction }
+                        .{ .begin = candidate.fraction, .end = match.fraction, .goal = match.goal }
                     else
-                        .{ .begin = match.fraction, .end = candidate.fraction };
+                        .{ .begin = match.fraction, .end = candidate.fraction, .goal = match.goal };
                     if (cut.end < cut.begin) continue;
                     var partial_cost = try priceCut(full, feature, cut, @max(cut.end - cut.begin, std.math.floatEps(f32)), distance_only, control);
                     if (query.penalties) |penalties| partial_cost.cost += penalties.charge(null, @backingInt(id), partial_cost.cost);

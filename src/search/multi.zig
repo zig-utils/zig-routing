@@ -79,13 +79,7 @@ pub fn guidedRoute(engine: anytype, arena: *scratch.Arena, kernel: anytype, loca
     for (correlations, ranked) |location, *out| {
         out.* = try endpoints.rank(a, location, settings.search.costing, control);
     }
-    var options = settings;
-    if (options.date_time_type != .no_time) {
-        options.search.direction = if (options.date_time_type == .arrive_by) .reverse else .forward;
-        options.search.timing.invariant = options.date_time_type == .invariant;
-        // Freeze the request clock for the whole search and a reachability retry.
-        if (options.now == null) options.now = io.wallSeconds();
-    }
+    const options = settled(settings);
     const point = arena.mark();
     var retried = false;
     const paths = findPairs(engine, arena, kernel, locations, ranked, options, true, guide, control) catch |err| blk: {
@@ -101,6 +95,55 @@ pub fn guidedRoute(engine: anytype, arena: *scratch.Arena, kernel: anytype, loca
         break :blk try findPairs(engine, arena, kernel, locations, reachable, options, false, guide, control);
     };
     return assemble(a, engine.view, locations, ranked, paths, retried, options.search.timing.invariant, control);
+}
+
+/// Freeze the request clock for the whole search and a reachability retry.
+pub fn settled(settings: Options) Options {
+    var options = settings;
+    if (options.date_time_type != .no_time) {
+        options.search.direction = if (options.date_time_type == .arrive_by) .reverse else .forward;
+        options.search.timing.invariant = options.date_time_type == .invariant;
+        if (options.now == null) options.now = io.wallSeconds();
+    }
+    return options;
+}
+
+/// The clock of a search that starts at this place.
+pub fn clockAt(view: *const graph.reader.View, place: endpoints.Ranked, date: ?[]const u8, options: Options, control: search.Control) !search.Timing {
+    const clock = options.search.timing;
+    if (clock.start.valid or options.date_time_type == .no_time or place.all.len == 0) return clock;
+    return startTiming(view, place.all[0].edge, options.date_time_type, date, options.now.?, control);
+}
+
+/// The route along a path that a search has already found between two places.
+/// `clock` belongs to the place where that search started.
+pub fn alongPath(a: std.mem.Allocator, view: *const graph.reader.View, locations: *const [2]api.Location, ranked: *const [2]endpoints.Ranked, path: endpoints.Path, clock: search.Timing, direction: search.Direction, control: search.Control) !Route {
+    const times: []TimeInfo = if (clock.start.valid) try a.alloc(TimeInfo, 2) else &.{};
+    if (clock.start.valid) {
+        var running = clock;
+        try advance(view, locations, path, 0, true, direction, &running, times);
+    }
+    return assemble(a, view, locations, ranked, .{ .paths = &.{path}, .times = times }, false, clock.invariant, control);
+}
+
+/// Set the time at the far end of a path, and at its start if it is the first
+/// one, and move the clock to where the next search starts.
+fn advance(view: *const graph.reader.View, locations: []const api.Location, path: endpoints.Path, pair: usize, first: bool, direction: search.Direction, clock: *search.Timing, times: []TimeInfo) !void {
+    const reverse = direction == .reverse;
+    const segments = path.segments;
+    const start_edge = segments[if (reverse) segments.len - 1 else 0].edge;
+    const end_edge = segments[if (reverse) 0 else segments.len - 1].edge;
+    if (first)
+        times[if (reverse) pair + 1 else pair] = try clock.at(view, try edgeHead(view, start_edge), 0, direction);
+    const next_waypoint = if (reverse) pair else pair + 1;
+    const waiting = waypointWait(locations, next_waypoint);
+    const offset = if (reverse) @ceil(path.secs - 0.5) else @floor(path.secs + waiting + 0.5);
+    const node = try edgeHead(view, end_edge);
+    const next = try clock.at(view, node, offset, direction);
+    times[next_waypoint] = next;
+    clock.start = next;
+    if (reverse and waiting != 0)
+        clock.start = try clock.at(view, node, @ceil(waiting - 0.5), .reverse);
 }
 
 fn isThrough(kind: api.LocationType) bool {
@@ -143,10 +186,7 @@ fn findPairs(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations:
     const paths = try a.alloc(endpoints.Path, candidates.len - 1);
     const reverse = options.search.direction == .reverse;
     const anchor = if (reverse) locations.len - 1 else 0;
-    var clock = options.search.timing;
-    if (!clock.start.valid and options.date_time_type != .no_time and candidates[anchor].all.len != 0) {
-        clock = try startTiming(engine.view, candidates[anchor].all[0].edge, options.date_time_type, locations[anchor].date_time, options.now.?, control);
-    }
+    var clock = try clockAt(engine.view, candidates[anchor], locations[anchor].date_time, options, control);
     const times: []TimeInfo = if (clock.start.valid) try a.alloc(TimeInfo, locations.len) else &.{};
     var carried: ?EdgeId = null;
     for (0..paths.len) |step| {
@@ -179,20 +219,7 @@ fn findPairs(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations:
         };
         paths[pair] = path;
         carried = if (reverse) path.segments[0].edge else path.segments[path.segments.len - 1].edge;
-        if (clock.start.valid) {
-            const start_edge = if (reverse) path.segments[path.segments.len - 1].edge else path.segments[0].edge;
-            if (step == 0)
-                times[anchor] = try clock.at(engine.view, try edgeHead(engine.view, start_edge), 0, options.search.direction);
-            const next_waypoint = if (reverse) pair else pair + 1;
-            const waiting = waypointWait(locations, next_waypoint);
-            const offset = if (reverse) @ceil(path.secs - 0.5) else @floor(path.secs + waiting + 0.5);
-            const node = try edgeHead(engine.view, carried.?);
-            const next = try clock.at(engine.view, node, offset, options.search.direction);
-            times[next_waypoint] = next;
-            clock.start = next;
-            if (reverse and waiting != 0)
-                clock.start = try clock.at(engine.view, node, @ceil(waiting - 0.5), .reverse);
-        }
+        if (clock.start.valid) try advance(engine.view, locations, path, pair, step == 0, options.search.direction, &clock, times);
     }
     return .{ .paths = paths, .times = times };
 }
