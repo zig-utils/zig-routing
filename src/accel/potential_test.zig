@@ -28,7 +28,7 @@ test "lazy potentials equal the shortest distance to the nearest target" {
         defer small.deinit();
         const distance = try fixture.distances(a);
 
-        const seeds = try a.alloc(potential.Seed, rng.intRangeAtMost(usize, 1, 3));
+        const seeds = try a.alloc(potential.Seed, rng.intRangeAtMost(usize, 1, 8));
         for (seeds) |*seed| seed.* = .{ .node = rng.uintLessThan(u32, @intCast(n)), .ticks = rng.uintLessThan(u32, 3000) };
         for ([_]potential.Direction{ .to_target, .from_source }) |direction| {
             arena.reset();
