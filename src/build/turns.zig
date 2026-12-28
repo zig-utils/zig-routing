@@ -28,11 +28,51 @@ pub fn storedHeading(rounded: u16) u16 {
     return headings.decode(headings.encode(rounded));
 }
 
+/// What a turn has to know about an edge from before the graph was enhanced.
+/// Valhalla prices the turns onto an edge while it is still rewriting the
+/// edges of the node in order, so a turn sees the finished flags of the edges
+/// before its exit and the original flags of the rest. That decides whether a
+/// signal on the far side of a one-way road and an internal road count.
+pub const Before = packed struct(u8) {
+    /// The edge's place in Valhalla's order at the node.
+    rank: u5 = 0,
+    internal: bool = false,
+    signal: bool = false,
+    stop: bool = false,
+
+    pub fn init(rank: usize, class: *const EdgeClass) Before {
+        return .{
+            .rank = @intCast(@min(rank, std.math.maxInt(u5))),
+            .internal = class.flags.internal,
+            .signal = class.flags.traffic_signal,
+            .stop = class.flags.stop_sign,
+        };
+    }
+};
+
 pub const Approach = struct {
     bearing: u16,
     length: u24,
     class: *const EdgeClass,
     names: []const names.Id,
+    before: Before = .{},
+};
+
+/// Whether the edge a turn comes from is internal, and whether a signal or a
+/// stop sign controls it, as Valhalla sees it when it prices the turn.
+const Entry = struct {
+    internal: bool,
+    controlled: bool,
+
+    fn init(from: Approach, to: Approach, same: bool) Entry {
+        const finished = from.class.flags;
+        if (!same and from.before.rank < to.before.rank) return .{
+            .internal = finished.internal,
+            .controlled = finished.traffic_signal or finished.stop_sign,
+        };
+        const signal = if (same) finished.traffic_signal else from.before.signal;
+        return .{ .internal = from.before.internal, .controlled = signal or from.before.stop };
+    }
 };
 
 pub const max_degree = 32;
@@ -151,7 +191,8 @@ fn stopImpact(approaches: []const Approach, from: usize, to: usize, kind: Type, 
     var stop: u8 = @intCast(@max(0, @as(i16, from_class) - @as(i16, best) + 3));
     const sharp = kind == .sharp_left or kind == .sharp_right or kind == .reverse;
     const slight = kind == .straight or kind == .slight_left or kind == .slight_right;
-    const controlled = signal or entry.flags.traffic_signal or entry.flags.stop_sign;
+    const seen: Entry = .init(approaches[from], approaches[to], from == to);
+    const controlled = signal or seen.controlled;
     if (all_links) {
         stop = if (sharp) stop + 2 else if (slight) stop / 2 else stop -| 1;
     } else if (isUse(entry, .ramp) and isUse(exit, .ramp) and best < unclassified) {
@@ -160,7 +201,7 @@ fn stopImpact(approaches: []const Approach, from: usize, to: usize, kind: Type, 
         } else if (physical_count > 3) {
             stop += 2;
         }
-    } else if (isUse(entry, .ramp) and !isUse(exit, .ramp) and !entry.flags.internal and !exit.flags.internal) {
+    } else if (isUse(entry, .ramp) and !isUse(exit, .ramp) and !seen.internal and !approaches[to].before.internal) {
         stop += if (sharp) @as(u8, 3) else if (slight) 1 else 2;
     } else if (isUse(entry, .turn_channel)) {
         stop = if (sharp) stop + 2 else if (isUse(exit, .ramp)) stop + 1 else if (slight) stop / 2 else stop -| 1;
@@ -209,6 +250,49 @@ test "Valhalla pencil-point and cycleway U-turn stop impacts" {
     var cycle_sides: [16]u2 = undefined;
     try matrix(&cycleways, false, .right, &cycle_entries, &cycle_sides, .none);
     try testing.expectEqual(7, (cycle_entries[1] >> 3) & 7);
+}
+
+test "a turn sees the edges of its node as the enhancer has left them so far" {
+    const testing = std.testing;
+    const inbound: @FieldType(EdgeClass, "access") = .{ .reverse = @bitCast(constants.AccessMask{ .auto = true }) };
+    const outbound: @FieldType(EdgeClass, "access") = .{ .forward = @bitCast(constants.AccessMask{ .auto = true }) };
+    const secondary = @backingInt(constants.RoadClass.secondary);
+    const tertiary = @backingInt(constants.RoadClass.tertiary);
+
+    // A one-way road ends at the node. The signal on it belongs to the other
+    // direction, and the enhancer removes it when it reaches the edge.
+    const entry: EdgeClass = .{ .access = inbound, .category = .{ .road_class = secondary } };
+    const left: EdgeClass = .{ .access = outbound, .category = .{ .road_class = tertiary } };
+    const other: EdgeClass = .{ .access = inbound, .category = .{ .road_class = tertiary } };
+    var approaches = [_]Approach{
+        .{ .bearing = 180, .length = 100, .class = &entry, .names = &.{}, .before = .{ .rank = 2, .signal = true } },
+        .{ .bearing = 270, .length = 100, .class = &left, .names = &.{}, .before = .{ .rank = 0 } },
+        .{ .bearing = 90, .length = 100, .class = &other, .names = &.{}, .before = .{ .rank = 1 } },
+    };
+    var entries: [9]u8 = undefined;
+    var sides: [9]u2 = undefined;
+    try matrix(&approaches, false, .right, &entries, &sides, .none);
+    const signalled = (entries[1] >> 3) & 7;
+    approaches[0].before.rank = 0;
+    approaches[1].before.rank = 2;
+    try matrix(&approaches, false, .right, &entries, &sides, .none);
+    try testing.expectEqual(signalled - 2, (entries[1] >> 3) & 7);
+
+    // The road a ramp meets is not known to be internal yet, a ramp before
+    // it is.
+    const ramp: EdgeClass = .{ .access = inbound, .category = .{ .road_class = secondary, .use = @backingInt(constants.Use.ramp) }, .flags = .{ .link = true, .internal = true } };
+    const middle: EdgeClass = .{ .access = outbound, .category = .{ .road_class = secondary }, .flags = .{ .internal = true } };
+    var merge = [_]Approach{
+        .{ .bearing = 180, .length = 100, .class = &ramp, .names = &.{}, .before = .{ .rank = 2 } },
+        .{ .bearing = 0, .length = 20, .class = &middle, .names = &.{}, .before = .{ .rank = 0 } },
+        .{ .bearing = 90, .length = 100, .class = &other, .names = &.{}, .before = .{ .rank = 1 } },
+    };
+    try matrix(&merge, false, .right, &entries, &sides, .none);
+    const merging = (entries[1] >> 3) & 7;
+    merge[0].before.rank = 0;
+    merge[1].before.rank = 2;
+    try matrix(&merge, false, .right, &entries, &sides, .none);
+    try testing.expectEqual(merging - 1, (entries[1] >> 3) & 7);
 }
 
 pub const Pool = struct {
