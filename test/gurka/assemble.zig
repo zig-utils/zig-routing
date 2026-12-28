@@ -8778,7 +8778,7 @@ test "a bound that is too high is found and shrunk to the option at fault" {
 /// to every mode.
 fn restrictPaths(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, count: usize) !graph.reader.View {
     if (count == 0) return view.*;
-    const modes = 0xfff;
+    const modes = 0x7ff;
     var out = view.*;
     const edges = try a.dupe(format.EdgeHot, view.edges);
     const classes = try a.alloc(graph.class_table.EdgeClass, edges.len);
