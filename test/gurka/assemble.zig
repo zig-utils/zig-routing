@@ -7695,3 +7695,418 @@ test "a gap in a trace starts another route" {
     const second = root.get("alternates").?.array.items[0].object.get("trip").?.object;
     try testing.expectApproxEqAbs(0.23, number(second.get("summary").?.object.get("length").?), 0.04);
 }
+
+/// Streets with every tag that a costing model gives a price below or above
+/// the ordinary one, so that few option sets leave the bounds untested.
+fn oddTownDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usize) !gurka.Dataset {
+    const Tag = gurka.Tag;
+    const kinds = [_][]const Tag{
+        &.{.{ .key = "highway", .value = "motorway" }},
+        &.{.{ .key = "highway", .value = "motorway_link" }},
+        &.{.{ .key = "highway", .value = "trunk" }},
+        &.{.{ .key = "highway", .value = "primary" }},
+        &.{.{ .key = "highway", .value = "secondary" }},
+        &.{.{ .key = "highway", .value = "tertiary" }},
+        &.{.{ .key = "highway", .value = "residential" }},
+        &.{.{ .key = "highway", .value = "living_street" }},
+        &.{.{ .key = "highway", .value = "service" }},
+        &.{ .{ .key = "highway", .value = "service" }, .{ .key = "service", .value = "alley" } },
+        &.{ .{ .key = "highway", .value = "service" }, .{ .key = "service", .value = "driveway" } },
+        &.{.{ .key = "highway", .value = "track" }},
+        &.{ .{ .key = "highway", .value = "path" }, .{ .key = "sac_scale", .value = "mountain_hiking" } },
+        &.{.{ .key = "highway", .value = "cycleway" }},
+        &.{.{ .key = "highway", .value = "footway" }},
+        &.{ .{ .key = "highway", .value = "footway" }, .{ .key = "footway", .value = "sidewalk" } },
+        &.{.{ .key = "highway", .value = "steps" }},
+        &.{ .{ .key = "route", .value = "ferry" }, .{ .key = "motor_vehicle", .value = "yes" }, .{ .key = "foot", .value = "yes" }, .{ .key = "bicycle", .value = "yes" } },
+    };
+    const extras = [_]Tag{
+        .{ .key = "name", .value = "Mill Lane" },
+        .{ .key = "name", .value = "High Street" },
+        .{ .key = "oneway", .value = "yes" },
+        .{ .key = "toll", .value = "yes" },
+        .{ .key = "surface", .value = "gravel" },
+        .{ .key = "surface", .value = "asphalt" },
+        .{ .key = "maxspeed", .value = "30" },
+        .{ .key = "maxspeed", .value = "100" },
+        .{ .key = "bridge", .value = "yes" },
+        .{ .key = "tunnel", .value = "yes" },
+        .{ .key = "lit", .value = "yes" },
+        .{ .key = "access", .value = "destination" },
+        .{ .key = "access", .value = "private" },
+        .{ .key = "sidewalk", .value = "both" },
+        .{ .key = "shoulder", .value = "yes" },
+        .{ .key = "cycleway", .value = "lane" },
+        .{ .key = "cycleway", .value = "track" },
+        .{ .key = "hgv", .value = "designated" },
+        .{ .key = "hgv", .value = "no" },
+        .{ .key = "maxweight", .value = "7.5" },
+        .{ .key = "junction", .value = "roundabout" },
+        .{ .key = "hov", .value = "designated" },
+    };
+    const spots = [_][]const Tag{
+        &.{.{ .key = "highway", .value = "traffic_signals" }},
+        &.{.{ .key = "highway", .value = "crossing" }},
+        &.{.{ .key = "highway", .value = "elevator" }},
+        &.{.{ .key = "barrier", .value = "gate" }},
+        &.{.{ .key = "barrier", .value = "toll_booth" }},
+        &.{.{ .key = "barrier", .value = "bollard" }},
+        &.{.{ .key = "barrier", .value = "border_control" }},
+    };
+    var nodes: std.ArrayList(gurka.OsmNode) = .empty;
+    var ways: std.ArrayList(gurka.OsmWay) = .empty;
+    for (0..height) |y| for (0..width) |x| {
+        const jitter = rng.float(f64) * 0.0006;
+        try nodes.append(a, .{
+            .id = @intCast(1 + y * width + x),
+            .label = "",
+            .location = .{ .lat = 47.1 + @as(f64, @floatFromInt(y)) * 0.0017 + jitter, .lng = 9.6 + @as(f64, @floatFromInt(x)) * 0.002 + jitter / 2 },
+            .tags = if (rng.uintLessThan(u8, 3) == 0) spots[rng.uintLessThan(usize, spots.len)] else &.{},
+        });
+    };
+    for (0..height) |y| for (0..width) |x| for ([_][2]usize{ .{ 1, 0 }, .{ 0, 1 } }) |step| {
+        if (x + step[0] >= width or y + step[1] >= height) continue;
+        const from: i64 = @intCast(1 + y * width + x);
+        const to: i64 = @intCast(1 + (y + step[1]) * width + x + step[0]);
+        var tags: std.ArrayList(Tag) = .empty;
+        // Half of the streets are ordinary, which keeps the town connected.
+        try tags.appendSlice(a, if (rng.boolean()) &.{.{ .key = "highway", .value = "residential" }} else kinds[rng.uintLessThan(usize, kinds.len)]);
+        for (0..rng.uintLessThan(usize, 4)) |_| {
+            const extra = extras[rng.uintLessThan(usize, extras.len)];
+            for (tags.items) |tag| {
+                if (std.mem.eql(u8, tag.key, extra.key)) break;
+            } else try tags.append(a, extra);
+        }
+        try ways.append(a, .{
+            .id = @intCast(ways.items.len + 1),
+            .label = "",
+            .refs = try a.dupe(i64, if (rng.boolean()) &.{ from, to } else &.{ to, from }),
+            .tags = tags.items,
+        });
+    };
+    return .{ .nodes = nodes.items, .ways = ways.items, .relations = &.{} };
+}
+
+/// Costing options as a client sends them, one byte for each. The parser
+/// puts any value outside an option's range back to its default, so every
+/// set is legal.
+fn OptionSet(comptime model: type) type {
+    return struct {
+        const Self = @This();
+        const base = routing.costing.base;
+        const Kind = enum { number, flag, pedestrian, bicycle };
+        const Name = struct { text: []const u8, kind: Kind };
+
+        const names: []const Name = blk: {
+            @setEvalBranchQuota(20_000);
+            var list: []const Name = &.{.{ .text = "fixed_speed", .kind = .number }};
+            for (std.enums.values(base.FloatOption)) |option| list = list ++ [_]Name{.{ .text = @tagName(option), .kind = .number }};
+            for (std.enums.values(base.Flag)) |flag| list = list ++ [_]Name{.{ .text = @tagName(flag), .kind = .flag }};
+            if (model == routing.costing.pedestrian) list = list ++ [_]Name{.{ .text = "type", .kind = .pedestrian }};
+            if (model == routing.costing.bicycle) list = list ++ [_]Name{.{ .text = "bicycle_type", .kind = .bicycle }};
+            const fields = @typeInfo(model.Options).@"struct";
+            for (fields.field_names, fields.field_types) |name, Field| switch (@typeInfo(Field)) {
+                .float, .int => list = list ++ [_]Name{.{ .text = name, .kind = .number }},
+                .bool => list = list ++ [_]Name{.{ .text = name, .kind = .flag }},
+                else => {},
+            };
+            break :blk list;
+        };
+        const count = names.len;
+        /// Limits of the ranges, and values that a model treats specially.
+        const special = [_]f32{ 0, 0.1, 0.5, 1, 5, 10, 20, 50, 100, 120, 252, 600, 43_200, 100_000 };
+
+        bytes: [count]u8,
+
+        fn random(rng: std.Random) Self {
+            var self: Self = undefined;
+            rng.bytes(&self.bytes);
+            return self;
+        }
+
+        /// The option keeps its default.
+        fn absent(byte: u8) bool {
+            return byte < 128;
+        }
+
+        fn valueOf(byte: u8) f32 {
+            const step = byte - 128;
+            if (step < special.len) return special[step];
+            const rest = step - special.len;
+            // Half of the others lie between zero and one, the rest above.
+            const share = @as(f32, @floatFromInt(rest)) / 57;
+            return if (rest < 57) share else std.math.pow(f32, 10, (share - 1) * 4);
+        }
+
+        fn json(self: *const Self, a: std.mem.Allocator) ![]const u8 {
+            var out: std.ArrayList(u8) = .empty;
+            try out.append(a, '{');
+            for (names, self.bytes) |name, byte| {
+                if (absent(byte)) continue;
+                if (out.items.len > 1) try out.append(a, ',');
+                try out.print(a, "\"{s}\":", .{name.text});
+                switch (name.kind) {
+                    .number => try out.print(a, "{d}", .{valueOf(byte)}),
+                    .flag => try out.appendSlice(a, if (byte & 1 == 0) "true" else "false"),
+                    .pedestrian => try out.print(a, "\"{s}\"", .{([_][]const u8{ "foot", "wheelchair", "blind" })[byte % 3]}),
+                    .bicycle => try out.print(a, "\"{s}\"", .{([_][]const u8{ "road", "cross", "hybrid", "mountain" })[byte % 4]}),
+                }
+            }
+            try out.append(a, '}');
+            return out.items;
+        }
+
+        fn parse(self: *const Self, a: std.mem.Allocator, mode: anytype) !model.Options {
+            var warnings: std.ArrayList(base.Warning) = .empty;
+            const input = try routing.api.json.parse(a, try self.json(a));
+            return if (@TypeOf(mode) == void)
+                model.parse(a, input, &warnings, .none)
+            else
+                model.parse(a, mode, input, &warnings, .none);
+        }
+    };
+}
+
+/// A price that lies below the bound it was promised to keep.
+const BrokenBound = struct {
+    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, shared_bound },
+    edge: u32,
+    /// The edge before, where a turn is part of the price.
+    from: ?u32 = null,
+    bound: f64,
+    price: f64,
+};
+
+fn BoundCheck(comptime model: type, comptime Kernel: type) type {
+    return struct {
+        const Self = @This();
+        const Set = OptionSet(model);
+        const compiled = routing.costing.compiled;
+        const guide = routing.accel.guide;
+
+        view: *const graph.reader.View,
+        arena: *std.heap.ArenaAllocator,
+        cases: usize = 0,
+        /// Option sets that differ but share a metric.
+        shared: usize = 0,
+
+        const Compiled = struct { profile: model.Profile, tables: compiled.Compiled };
+
+        fn compile(self: *Self, set: *const Set, mode: anytype) !?*Compiled {
+            const a = self.arena.allocator();
+            const classes = self.view.classes.?;
+            const out = try a.create(Compiled);
+            out.profile = try model.Model.canonicalize(try set.parse(a, mode));
+            out.tables = compiled.compileInto(model.Model, out.profile, classes, try a.alloc(f32, classes.len), .none) catch |err| switch (err) {
+                // Truck factors can multiply to less than nothing. A request
+                // with such options is refused.
+                error.InvalidClassFactor => return null,
+                else => return err,
+            };
+            return out;
+        }
+
+        fn kernelOf(self: *Self, setup: *const Compiled) Kernel {
+            if (@hasField(Kernel, "arena")) return .{ .profile = &setup.profile, .tables = &setup.tables, .arena = self.arena.allocator(), .control = .{} };
+            return .{ .profile = &setup.profile, .tables = &setup.tables };
+        }
+
+        /// The first promise that an option set breaks. `time` is a second
+        /// of the week for the models whose speeds depend on it.
+        fn find(self: *Self, set: *const Set, mode: anytype, time: u32) !?BrokenBound {
+            defer _ = self.arena.reset(.retain_capacity);
+            const view = self.view;
+            const kernel = self.kernelOf((try self.compile(set, mode)) orelse return null);
+            // The same set with other permissions and vehicle sizes. Where
+            // that leads to the same metric, its bounds have to hold too.
+            var twin_set = set.*;
+            for (Set.names, &twin_set.bytes) |name, *byte| {
+                for ([_][]const u8{ "exclude", "ignore", "include", "height", "width", "length", "weight", "max_distance", "restriction_probability", "axle", "hazmat" }) |prefix| {
+                    if (std.mem.startsWith(u8, name.text, prefix)) byte.* ^= 0x81;
+                }
+            }
+            const twin: ?Kernel = blk: {
+                const other = self.kernelOf((try self.compile(&twin_set, mode)) orelse break :blk null);
+                const settings: guide.Settings = .{};
+                if (!std.mem.eql(u8, &routing.accel.metric_file.keyOf(kernel, settings), &routing.accel.metric_file.keyOf(other, settings))) break :blk null;
+                self.shared += 1;
+                break :blk other;
+            };
+            const bounds: guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+            const metre: f64 = kernel.metreLowerBound();
+            for (view.edges, 0..) |*edge, index| {
+                const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
+                const slot: u32 = @intCast(index);
+                self.cases += 1;
+                const price: f64 = (try kernel.edgeCost(view, id, edge, .forward)).cost;
+                // Written so that a NaN fails too.
+                if (!(price >= 0)) return .{ .rule = .price, .edge = slot, .bound = 0, .price = price };
+                const bound = compiled.costUnits(try kernel.edgeLowerBound(view, id, .untimed));
+                if (bound > price) return .{ .rule = .bound, .edge = slot, .bound = bound, .price = price };
+                const line = metre * @as(f64, @floatFromInt(edge.geom.len_m));
+                if (line > price) return .{ .rule = .metre_bound, .edge = slot, .bound = line, .price = price };
+                if (twin) |other| {
+                    const dearer: f64 = (try other.edgeCost(view, id, edge, .forward)).cost;
+                    if (bound > dearer) return .{ .rule = .shared_bound, .edge = slot, .bound = bound, .price = dearer };
+                }
+                if (@hasDecl(Kernel, "edgeCostAt")) {
+                    const timed: f64 = (try kernel.edgeCostAt(view, id, edge, .forward, .{ .valid = true, .second_of_week = time })).cost.cost;
+                    const floor = compiled.costUnits(try kernel.edgeLowerBound(view, id, .timed));
+                    if (floor > timed) return .{ .rule = .timed_bound, .edge = slot, .bound = floor, .price = timed };
+                }
+                if (price == std.math.inf(f64)) continue;
+                const folded = compiled.costUnits(bounds.lowerBound(slot));
+                const node: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
+                const record = try view.node(node);
+                const range = try view.outEdgeRange(node);
+                for (range.first..range.end) |back| {
+                    const incoming = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back))));
+                    const incoming_edge = try view.edge(incoming);
+                    if (!kernel.tables.allowed(.{ .hot = incoming_edge })) continue;
+                    const row = try view.turnRowAt(record, range.count(), incoming_edge.cls.opp_local);
+                    for ([_]bool{ false, true }) |measured| {
+                        self.cases += 1;
+                        const turn: f64 = (try kernel.turnCost(view, .{
+                            .node = node,
+                            .incoming = incoming,
+                            .incoming_edge = incoming_edge,
+                            .outgoing = id,
+                            .outgoing_edge = edge,
+                            .row = row[edge.cls.local],
+                            .measured_speed = measured,
+                        }, .{}, .forward)).cost;
+                        if (!(turn >= 0)) return .{ .rule = .turn_price, .edge = slot, .from = @backingInt(incoming), .bound = 0, .price = turn };
+                        if (folded > price + turn) return .{ .rule = .turn_bound, .edge = slot, .from = @backingInt(incoming), .bound = folded, .price = price + turn };
+                    }
+                }
+            }
+            return null;
+        }
+
+        /// Drop every option that the failure does not need.
+        fn shrink(self: *Self, set: *Set, mode: anytype, time: u32) !void {
+            for (&set.bytes) |*byte| {
+                const kept = byte.*;
+                byte.* = 0;
+                if (try self.find(set, mode, time) == null) byte.* = kept;
+            }
+        }
+
+        fn expectSound(self: *Self, set: Set, mode: anytype, time: u32) !void {
+            _ = (try self.find(&set, mode, time)) orelse return;
+            var least = set;
+            try self.shrink(&least, mode, time);
+            const broken = (try self.find(&least, mode, time)).?;
+            std.debug.print("{t} at {d} s of the week, edge {d} after {?d}: {d} is above {d} for {s}\n", .{ broken.rule, time, broken.edge, broken.from, broken.bound, broken.price, try least.json(self.arena.allocator()) });
+            return error.BoundAbovePrice;
+        }
+
+        fn fuzz(self: *Self, smith: *testing.Smith) !void {
+            var bytes: [4 + Set.count]u8 = @splat(0);
+            _ = smith.sliceWithHash(&bytes, 0x626f_756e);
+            // The other modes of a model are covered by the random sets.
+            const mode = if (@hasDecl(model, "Mode")) std.enums.values(model.Mode)[0] else {};
+            try self.expectSound(.{ .bytes = bytes[4..].* }, mode, std.mem.readInt(u32, bytes[0..4], .little) % (7 * 86_400));
+        }
+    };
+}
+
+/// 10^6 cases for a model take the release build a few seconds.
+const bound_cases: usize = if (@import("builtin").mode == .debug) 100_000 else 1_000_000;
+
+fn checkBounds(comptime model: type, comptime Kernel: type, view: *const graph.reader.View, rng: std.Random, mode: anytype) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const Check = BoundCheck(model, Kernel);
+    var check: Check = .{ .view = view, .arena = &arena };
+    // Only defaults first, then random sets.
+    try check.expectSound(.{ .bytes = @splat(0) }, mode, 0);
+    while (check.cases < bound_cases) try check.expectSound(.random(rng), mode, rng.uintLessThan(u32, 7 * 86_400));
+    try testing.expect(check.shared > 0);
+
+    // Seeds in the encoding of `Smith.slice`: no options, and the least and
+    // the greatest value of all of them.
+    var corpus: [4][4 + 4 + Check.Set.count]u8 = undefined;
+    var seeds: [corpus.len][]const u8 = undefined;
+    for (&corpus, &seeds, [_]u8{ 0, 128, 128 + Check.Set.special.len - 1, 131 }) |*bytes, *seed, value| {
+        @memset(bytes, value);
+        std.mem.writeInt(u32, bytes[0..4], 4 + Check.Set.count, .little);
+        seed.* = bytes;
+    }
+    try testing.fuzz(&check, Check.fuzz, .{ .corpus = &seeds });
+}
+
+test "no option set that a client can send prices a road below its bound" {
+    const costing = routing.costing;
+    const kernels = routing.match.kernel;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    var random = std.Random.DefaultPrng.init(99);
+    const rng = random.random();
+    var built = try Built.assemble(try oddTownDataset(storage.allocator(), rng, 12, 10), 2);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for (std.enums.values(costing.auto.Mode)) |mode| try checkBounds(costing.auto, kernels.Motor(costing.auto), view, rng, mode);
+    for (std.enums.values(costing.motorcycle.Mode)) |mode| try checkBounds(costing.motorcycle, kernels.Motor(costing.motorcycle), view, rng, mode);
+    try checkBounds(costing.truck, kernels.Motor(costing.truck), view, rng, {});
+    try checkBounds(costing.bicycle, kernels.Active(costing.bicycle), view, rng, {});
+    try checkBounds(costing.pedestrian, kernels.Active(costing.pedestrian), view, rng, {});
+}
+
+test "a bound that is too high is found and shrunk to the option at fault" {
+    const auto = routing.costing.auto;
+    // Ferries get a bound one part in a hundred too high at a fixed speed.
+    const Broken = struct {
+        const Self = @This();
+        const Sound = routing.match.kernel.Motor(auto);
+        profile: *const auto.Profile,
+        tables: *const routing.costing.compiled.Compiled,
+        arena: std.mem.Allocator,
+        control: search.Control,
+
+        fn sound(self: Self) Sound {
+            return .{ .profile = self.profile, .tables = self.tables, .arena = self.arena, .control = self.control };
+        }
+
+        pub fn edgeCost(self: Self, view: *const graph.reader.View, id: format.EdgeId, edge: *const format.EdgeHot, direction: search.Direction) !routing.costing.compiled.Cost {
+            return self.sound().edgeCost(view, id, edge, direction);
+        }
+
+        pub fn turnCost(self: Self, view: *const graph.reader.View, movement: search.Transition, previous: search.Label, direction: search.Direction) !routing.costing.compiled.Cost {
+            return self.sound().turnCost(view, movement, previous, direction);
+        }
+
+        pub fn metreLowerBound(self: Self) f32 {
+            return self.sound().metreLowerBound();
+        }
+
+        pub fn edgeLowerBound(self: Self, view: *const graph.reader.View, id: format.EdgeId, ceiling: graph.speed.Ceiling) !routing.costing.compiled.Tick {
+            const ticks = try self.sound().edgeLowerBound(view, id, ceiling);
+            const class = try view.class((try view.edge(id)).cls.class_id);
+            if (self.profile.fixed_speed == 0 or class.category.use != @backingInt(graph.constants.Use.ferry)) return ticks;
+            return ticks +| ticks / 100 +| 1;
+        }
+    };
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    var random = std.Random.DefaultPrng.init(100);
+    const rng = random.random();
+    var built = try Built.assemble(try oddTownDataset(storage.allocator(), rng, 12, 10), 2);
+    defer built.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const Check = BoundCheck(auto, Broken);
+    var check: Check = .{ .view = &built.bundle.view, .arena = &arena };
+    for (0..200) |_| {
+        var set: Check.Set = .random(rng);
+        if (try check.find(&set, auto.Mode.auto, 0) == null) continue;
+        try check.shrink(&set, auto.Mode.auto, 0);
+        const broken = (try check.find(&set, auto.Mode.auto, 0)).?;
+        try testing.expectEqual(.bound, broken.rule);
+        const text = try set.json(storage.allocator());
+        try testing.expect(std.mem.startsWith(u8, text, "{\"fixed_speed\":"));
+        try testing.expect(std.mem.indexOfScalar(u8, text, ',') == null);
+        return;
+    }
+    return error.BrokenBoundNotFound;
+}
