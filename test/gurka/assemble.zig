@@ -7481,6 +7481,8 @@ fn coversRings(rings: []const std.json.Value, point: routing.geo.PointLL) bool {
     var inside = false;
     for (rings) |ring| {
         const points = ring.array.items;
+        const last = points[points.len - 1].array.items;
+        for (points[0].array.items, last) |first, end| std.debug.assert(number(first) == number(end));
         for (points[0 .. points.len - 1], points[1..]) |from, to| {
             const x1 = number(from.array.items[0]);
             const y1 = number(from.array.items[1]);
