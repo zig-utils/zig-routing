@@ -6970,7 +6970,7 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
             const settings: endpoints.Options = .{ .costing = mode, .direction = direction };
             // With a small reach the rim runs through the town, with a large
             // one there is no rim.
-            guide.reach = ([_]usize{ 0, 1, 4, 20, 100, accel.guide.default_reach })[rng.uintLessThan(usize, 6)];
+            guide.reach = ([_]usize{ 0, 1, 4, 20, 100, 1024 })[rng.uintLessThan(usize, 6)];
             const aimed = try guide.aim(direction, if (direction == .forward) to.all else from.all, .{});
             const actual = endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, aimed, .{});
             const expected = endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, search.Zero{}, .{}) catch |err| {
@@ -7111,7 +7111,7 @@ test "pricing the ends exactly charges for private streets with several ways in"
         const from = try endpoints.rank(arena.allocator(), snapLocation(&.{snapEdge(start, 0.5, 0)}, &.{}), .auto, .{});
         const to = try endpoints.rank(arena.allocator(), snapLocation(&.{snapEdge(private.items[rng.uintLessThan(usize, private.items.len)], 0.5, 0)}, &.{}), .auto, .{});
         var costs: [2]f32 = undefined;
-        for (&costs, [_]usize{ 0, accel.guide.default_reach }, 0..) |*cost, reach, i| {
+        for (&costs, [_]usize{ 0, 1024 }, 0..) |*cost, reach, i| {
             guide.reach = reach;
             const aimed = try guide.aim(.forward, to.all, .{});
             const path = endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .auto }, aimed, .{}) catch |err| {
