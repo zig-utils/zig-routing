@@ -15,6 +15,13 @@ const c = std.c;
 const is_linux = builtin.os.tag == .linux;
 const is_darwin = builtin.os.tag.isDarwin();
 
+/// Intel Macs have two of these. `c.fdopendir` is the old one there, and gives
+/// entries that `c.readdir`, which is the new one, misreads: every name lacks
+/// its first letter.
+const fdopendir = if (is_darwin and builtin.cpu.arch == .x86_64) struct {
+    extern "c" fn @"fdopendir$INODE64"(fd: c_int) ?*c.DIR;
+}.@"fdopendir$INODE64" else c.fdopendir;
+
 comptime {
     if (!is_linux and !is_darwin) @compileError("zig-routing supports Linux and macOS");
 }
@@ -458,7 +465,7 @@ pub const Directory = struct {
     /// that come or go meanwhile may be missed.
     pub fn eachFile(self: Directory, context: anytype, comptime visit: anytype) !void {
         const fd = try checkInt(c.openat(self.fd, ".", directory_flags));
-        const stream = c.fdopendir(fd) orelse {
+        const stream = fdopendir(fd) orelse {
             _ = c.close(fd);
             return error.Unexpected;
         };
