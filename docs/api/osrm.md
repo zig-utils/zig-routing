@@ -1,0 +1,28 @@
+# OSRM format
+
+`/route` and `/trace_route` answer in the format of the
+[OSRM HTTP API](https://project-osrm.org/docs/v5.24.0/api/) if a request has
+`"format": "osrm"`. The requests stay those of Valhalla.
+
+| Option | What it adds |
+|---|---|
+| `banner_instructions` | `bannerInstructions` per step: the text, the exit number, the lanes |
+| `voice_instructions` | `voiceInstructions` per step, and `voiceLocale` per route |
+| `guidance_views` | `guidance_views` for the images of junctions and signs |
+| `shape_format` | `polyline6`, `polyline5` or `geojson`; `no_shape` leaves out the line of the route |
+| `generalize` | `0` gives an overview of the route that still has every turn |
+
+A trace gives `matchings` instead of `routes`, and `tracepoints` instead of
+`waypoints`.
+
+## Differences from Valhalla
+
+- With `"units": "miles"` an alert such as "In 1 mile, turn left" reads out
+  the distance in miles. Valhalla reads out the number of kilometres there.
+- `ssmlAnnouncement` escapes `&`, `<` and `>`, so that a street name such as
+  "A & B Road" is valid SSML.
+- Every point of a trace that lies on a matching has a name, the number of
+  `alternatives_count`, and its own matching. Valhalla forgets the first two
+  for the ends of a leg, and lists only the ends of the trace for an exact
+  walk (`edge_walk`).
+- `linear_references` and `recostings` are not answered yet.
