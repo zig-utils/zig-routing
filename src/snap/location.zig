@@ -28,6 +28,11 @@ pub fn route(view: *const graph.reader.View, arena: Allocator, locations: []cons
 /// component through a scheduled service.
 pub fn correlate(view: *const graph.reader.View, arena: Allocator, locations: []const request.Location, defaults: candidates.Defaults, costing: anytype, deadline: Deadline) !Result {
     if (locations.len < 2) return .{ .failure = .{ .code = 120 } };
+    return each(view, arena, locations, defaults, costing, deadline);
+}
+
+/// Correlate any number of locations, which need not reach each other.
+pub fn each(view: *const graph.reader.View, arena: Allocator, locations: []const request.Location, defaults: candidates.Defaults, costing: anytype, deadline: Deadline) !Result {
     var limit: u32 = 0;
     for (locations) |location| {
         if (deadline.expired()) return error.DeadlineExceeded;

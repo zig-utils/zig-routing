@@ -51,6 +51,7 @@ pub const Config = struct {
         } = .{},
         tile: struct { allow_verbose: bool = false } = .{},
         trace: service.TraceLimits = .{},
+        isochrone: service.IsochroneLimits = .{},
         status: struct { allow_verbose: bool = false } = .{},
         allow_hard_exclusions: bool = false,
         max_alternates: u32 = (service.Limits{}).max_alternates,
@@ -138,6 +139,7 @@ pub const Config = struct {
                     .max_edges = self.service_limits.max_linear_cost_edges,
                 },
                 .trace = self.service_limits.trace,
+                .isochrone = self.service_limits.isochrone,
                 .route = .{
                     .auto = self.service_limits.auto,
                     .bus = self.service_limits.bus,
@@ -201,6 +203,8 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
         const distance = @field(config.service_limits, mode).max_distance;
         if (!std.math.isFinite(distance) or distance < 0) return error.InvalidRouteDistance;
     }
+    const reach = config.service_limits.isochrone.max_distance;
+    if (!std.math.isFinite(reach) or reach < 0) return error.InvalidIsochroneDistance;
     const trace = config.service_limits.trace;
     const matcher = config.meili.default;
     for ([_]f32{ trace.max_distance, matcher.max_search_radius, matcher.sigma_z, matcher.beta, matcher.breakage_distance, matcher.interpolation_distance, matcher.max_route_distance_factor, matcher.max_route_time_factor }) |value| {

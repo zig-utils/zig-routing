@@ -28,6 +28,7 @@ pub const Limits = struct {
     tile: TileLimits = .{},
     trace: TraceLimits = .{},
     route: RouteLimits = .{},
+    isochrone: IsochroneLimits = .{},
     /// A request for more alternates gets this many.
     max_alternates: u32 = 2,
     /// A matrix with a pair further apart than this many metres ignores
@@ -80,6 +81,17 @@ pub const TileLimits = struct {
     min_zoom: [8]u8 = .{ 7, 7, 8, 11, 11, 12, 13, 14 },
     max_age: []const u8 = "1800",
     allow_verbose: bool = false,
+};
+
+pub const IsochroneLimits = struct {
+    max_contours: usize = 4,
+    /// Minutes.
+    max_time_contour: u32 = 120,
+    /// Kilometres.
+    max_distance_contour: u32 = 200,
+    /// Metres between any two locations.
+    max_distance: f32 = 25_000,
+    max_locations: usize = 1,
 };
 
 pub const TraceLimits = struct {
