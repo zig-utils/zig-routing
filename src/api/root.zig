@@ -14,6 +14,7 @@ pub const osrm = @import("osrm.zig");
 pub const country = @import("country.zig");
 pub const pbf = @import("pbf.zig");
 pub const gpx = @import("gpx.zig");
+pub const linear_references = @import("linear_references.zig");
 pub const trace_route_action = @import("trace_route_action.zig");
 pub const isochrone_action = @import("isochrone_action.zig");
 pub const matrix_action = @import("matrix_action.zig");

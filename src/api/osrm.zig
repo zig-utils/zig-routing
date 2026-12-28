@@ -15,6 +15,7 @@ const model = @import("trip.zig");
 const directions = @import("directions.zig");
 const country = @import("country.zig");
 const shape = @import("shape.zig");
+const linear_references = @import("linear_references.zig");
 const attributes = @import("attributes.zig");
 const elapsedAt = @import("route_serializer.zig").elapsedAt;
 const Writer = @import("json_writer.zig").Writer;
@@ -140,6 +141,7 @@ const Encoder = struct {
         const w = &self.writer;
         try w.beginObject();
         if (traced) try self.number("confidence", 1, 1);
+        if (self.options.linear_references) try linear_references.write(self.a, w, trip_legs, self.deadline);
         try self.routeGeometry(described);
         var length: f64 = 0;
         var duration: f64 = 0;

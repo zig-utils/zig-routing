@@ -5,6 +5,7 @@ const geo = @import("../geo/root.zig");
 const request = @import("request.zig");
 const model = @import("trip.zig");
 const directions = @import("directions.zig");
+const linear_references = @import("linear_references.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 
@@ -396,6 +397,7 @@ pub fn json(a: std.mem.Allocator, out: *std.ArrayList(u8), trip: model.Trip, res
         try w.beginObjectField("trip");
         try enc.locations(described.legs);
         try enc.legs(route.legs, described.legs);
+        if (options.linear_references) try linear_references.write(a, w, route.legs, deadline);
         try enc.summaryOf(route.legs, described.legs);
         if (warnings.len != 0) {
             try w.beginArrayField("warnings");

@@ -9623,3 +9623,37 @@ fn expectNext(rest: *[]const u8, expected: []const u8) !void {
     try testing.expectStringStartsWith(rest.*, expected);
     rest.* = rest.*[expected.len..];
 }
+
+test "routes describe their edges in OpenLR" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A----B----C
+    , 100), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "BC", .tags = &.{ .{ .key = "highway", .value = "secondary" }, .{ .key = "oneway", .value = "yes" } } },
+    }, &.{}, &.{});
+    defer town.deinit();
+    const from = town.fixture.findNode("A").?.location;
+    const to = town.fixture.findNode("C").?.location;
+    const request = try std.fmt.allocPrint(a, "\"costing\":\"auto\",\"linear_references\":true,\"locations\":{s}}}", .{try placesJson(a, &.{ from, to })});
+    const plain: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{{s}", .{request}), 200) };
+    const osrm: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"format\":\"osrm\",{s}", .{request}), 200) };
+    const references = (try dig(plain, .{ "trip", "linear_references" })).array.items;
+    const same = (try dig(osrm, .{ "routes", 0, "linear_references" })).array.items;
+    try testing.expectEqual(2, references.len);
+    try testing.expectEqual(2, same.len);
+    // A primary road for both directions, and a secondary one for one.
+    for (references, same, [_]u8{ 2 << 3 | 2, 3 << 3 | 3 }) |reference, other, attributes| {
+        try testing.expectEqualStrings(reference.string, other.string);
+        var bytes: [16]u8 = undefined;
+        try std.base64.standard.Decoder.decode(&bytes, reference.string);
+        try testing.expectEqual(attributes, bytes[7]);
+        try testing.expectEqual(attributes, bytes[14]);
+        // Eastwards, and back.
+        try testing.expect(bytes[8] & 0x1f == 7 or bytes[8] & 0x1f == 8);
+        try testing.expect(bytes[15] == 23 or bytes[15] == 24);
+    }
+}
