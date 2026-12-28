@@ -7092,11 +7092,11 @@ test "the bound knows where a car cannot pass" {
         var unentered: usize = 0;
         for (view.edges, 0..) |*edge, i| {
             if (!tables.allowed(.{ .hot = edge })) continue;
-            const at: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head);
-            const passable = kernel.allowedNode(try view.node(at)) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
+            const start: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head);
+            const passable = kernel.allowedNode(try view.node(start)) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
             closed += @intFromBool(!passable);
             // A route can also only start on a street that no other leads to.
-            const range = try view.outEdgeRange(at);
+            const range = try view.outEdgeRange(start);
             var entered = false;
             for (range.first..range.end) |back| {
                 const incoming = try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back)))));
