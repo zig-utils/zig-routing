@@ -128,11 +128,19 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
                     gap = 0;
                     apart = 0;
                     within = 0;
-                    for (plain, result.grid.data) |old, new| {
+                    for (plain, result.grid.data, 0..) |old, new, cell| {
                         if (@min(old[0], new[0]) > most) continue;
                         within += 1;
                         gap = @max(gap, @abs(old[0] - new[0]));
                         apart += @intFromBool(@abs(old[0] - new[0]) > 1.0 / 60.0);
+                        if (threads == 1 and one == &spread[0] and @abs(old[0] - new[0]) > 1.0 / 60.0) {
+                            const spot_at = result.grid.tiles.center(@intCast(cell));
+                            std.debug.print("GRID {d:.5},{d:.5} search {d:.3} cells {d:.3} from {d:.5},{d:.5}\n", .{ spot_at.lat, spot_at.lng, old[0], new[0], at.lat, at.lng });
+                            for (events.items) |event| {
+                                const near = view.coordinates.?[@backingInt(event.node)].toOsmPoint();
+                                if (near.distance(spot_at) < 700) std.debug.print("  NEAR edge {d} {d} m opposite {d} cost {d:.2} secs {d:.2} previous {d:.2} {any} use {d} dead {any} not_thru {any} access {any}\n", .{ event.label.edge, view.edges[event.label.edge].geom.len_m, @backingInt(view.oppEdge(event.label.edgeId()) catch unreachable), event.label.cost, event.label.secs, if (event.previous) |before| before.secs else -1, view.edges[event.label.edge].cls.class_id, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).category.use, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).flags.dead_end, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).flags.not_thru, (view.class(view.edges[event.label.edge].cls.class_id) catch unreachable).access });
+                            }
+                        }
                     }
                 }
                 std.debug.print("| {t} | {d} | from cells on {d} threads {d:.2} ms | {d} grid cells | {d} more than 1 s apart | largest gap {d:.4} min |\n", .{ mode, most, threads, ms(median(&spread)), within, apart, gap });
