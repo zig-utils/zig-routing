@@ -7611,15 +7611,21 @@ const Endpoint = struct {
 
     /// Post a request and parse the answer into `a`.
     fn post(self: *Endpoint, a: std.mem.Allocator, path: []const u8, body: []const u8, status: u16) !std.json.ObjectMap {
+        const res = try self.send(path, &.{}, body, status);
+        return (try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{ .allocate = .alloc_always })).object;
+    }
+
+    /// Post a request. The answer stays valid until the next one.
+    fn send(self: *Endpoint, path: []const u8, headers: []const routing.server.http.Header, body: []const u8, status: u16) !routing.server.http.Response {
         self.arena.reset();
         self.scratch.reset();
         var ctx: routing.server.http.Ctx = .{ .worker_id = 0, .arena = &self.arena, .scratch = &self.scratch, .deadline = .none };
-        const req: routing.server.http.Request = .{ .method = .POST, .target = path, .path = path, .query = &.{}, .headers = &.{}, .body = body, .keep_alive = false };
+        const req: routing.server.http.Request = .{ .method = .POST, .target = path, .path = path, .query = &.{}, .headers = headers, .body = body, .keep_alive = false };
         var res: routing.server.http.Response = .{ .gpa = self.arena.allocator() };
         self.svc.handle(&ctx, &req, &res);
         errdefer std.debug.print("{s} {s}\n{d} {s}\n", .{ path, body, res.status, res.body.items });
         try testing.expectEqual(status, res.status);
-        return (try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{ .allocate = .alloc_always })).object;
+        return res;
     }
 };
 
@@ -9483,4 +9489,137 @@ test "OSRM matchings list every point of the trace" {
             else => try testing.expect(waypoint == .null),
         }
     }
+}
+
+const Api = routing.api.proto.Api;
+const protobuf_header: []const routing.server.http.Header = &.{.{ .name = "Content-Type", .value = "application/x-protobuf" }};
+
+/// The options of a route or trace through `points` as an `Api` message.
+fn wireRequest(a: std.mem.Allocator, points: []const routing.geo.PointLL, options: routing.api.proto.options.Options.Values, comptime field: []const u8) ![]u8 {
+    const Place = std.meta.Elem(@FieldType(routing.api.proto.options.Options.Values, field));
+    const places = try a.alloc(Place, points.len);
+    for (points, places) |point, *place| place.* = .{ .ll = .{ .lat = point.lat, .lng = point.lng } };
+    var message: Api.Values = .{ .options = options };
+    @field(message.options.?, field) = places;
+    const none = routing.infra.io.Deadline.none;
+    return Api.encode(try a.alloc(u8, try Api.encodedSize(message, none)), message, none);
+}
+
+test "routes and traces as GPX and protobuf" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const none = routing.infra.io.Deadline.none;
+    const road: gurka.Tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "A & B" } };
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A----B----C
+        \\          |
+        \\          D
+    , 100), &.{ .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road }, .{ .label = "CD", .tags = road } }, &.{}, &.{});
+    defer town.deinit();
+    var points: [3]routing.geo.PointLL = undefined;
+    for ([_][]const u8{ "A", "B", "D" }, &points) |label, *point| point.* = town.fixture.findNode(label).?.location;
+    const places = try placesJson(a, &points);
+
+    inline for (.{ .{ "/route", "locations", "" }, .{ "/trace_route", "shape", ",\"shape_match\":\"map_snap\"" } }) |case| {
+        const path, const field, const extra = case;
+        const request = try std.fmt.allocPrint(a, "\"costing\":\"auto\",\"{s}\":{s}{s}}}", .{ field, places, extra });
+        const plain = try a.dupe(u8, (try town.endpoint.send(path, &.{}, try std.fmt.allocPrint(a, "{{{s}", .{request}), 200)).body.items);
+        const parsed = try std.json.parseFromSliceLeaky(std.json.Value, a, plain, .{});
+        const legs = (try dig(parsed, .{ "trip", "legs" })).array.items;
+
+        // Every leg gives its whole line and then its intersections.
+        const gpx = try town.endpoint.send(path, &.{}, try std.fmt.allocPrint(a, "{{\"format\":\"gpx\",{s}", .{request}), 200);
+        try testing.expectEqualStrings("application/gpx+xml;charset=utf-8", gpx.content_type);
+        try testing.expectEqualStrings("Content-Disposition: attachment; filename=route.gpx", gpx.extra_headers.items[0]);
+        var rest: []const u8 = gpx.body.items;
+        try expectNext(&rest, "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><gpx version=\"1.1\" creator=\"libvalhalla\"><metadata/>");
+        for (legs) |leg| {
+            const line = try routing.api.shape.decode(a, leg.object.get("shape").?.string, none);
+            for (line) |point| try expectNext(&rest, try std.fmt.allocPrint(a, "<wpt lon=\"{d:.6}\" lat=\"{d:.6}\"></wpt>", .{ point.lng, point.lat }));
+            try expectNext(&rest, "<rte>");
+            const end = std.mem.indexOf(u8, rest, "</rte>").?;
+            const first = try std.fmt.allocPrint(a, "<rtept lon=\"{d:.6}\" lat=\"{d:.6}\"><name>", .{ line[0].lng, line[0].lat });
+            try testing.expect(std.mem.startsWith(u8, rest, first));
+            const last = line[line.len - 1];
+            const final = try std.fmt.allocPrint(a, "<rtept lon=\"{d:.6}\" lat=\"{d:.6}\"><name>", .{ last.lng, last.lat });
+            const at_end = std.mem.lastIndexOf(u8, rest[0..end], "<rtept").?;
+            try testing.expect(std.mem.startsWith(u8, rest[at_end..], final));
+            rest = rest[end + "</rte>".len ..];
+        }
+        try testing.expectEqualStrings("</gpx>", rest);
+
+        // The same request as a message gives the same answer.
+        const sent: routing.api.proto.options.Options.Values = .{ .costing_type = .auto_, .shape_match = if (extra.len == 0) .walk_or_snap else .map_snap };
+        const answer = try town.endpoint.send(path, protobuf_header, try wireRequest(a, &points, sent, field), 200);
+        try testing.expectEqualStrings(plain, answer.body.items);
+
+        // As a message, the answer has the directions unless others are chosen.
+        var wanted = sent;
+        wanted.format = .pbf;
+        const usual = try town.endpoint.send(path, protobuf_header, try wireRequest(a, &points, wanted, field), 200);
+        try testing.expectEqualStrings("application/x-protobuf", usual.content_type);
+        const message = try Api.decode(usual.body.items, none);
+        try testing.expect(try message.get("trip", none) == null and try message.get("options", none) == null);
+        var routes = try (try message.get("directions", none)).?.get("routes", none);
+        var described = try (try routes.next(none)).?.get("legs", none);
+        for (legs) |leg| {
+            const found = (try described.next(none)).?;
+            try testing.expectEqualStrings(leg.object.get("shape").?.string, try found.get("shape", none));
+            var maneuvers = try found.get("maneuver", none);
+            for (leg.object.get("maneuvers").?.array.items) |maneuver| {
+                const step = (try maneuvers.next(none)).?;
+                try testing.expectEqualStrings(maneuver.object.get("instruction").?.string, try step.get("text_instruction", none));
+            }
+            try testing.expect(try maneuvers.next(none) == null);
+        }
+        try testing.expect(try described.next(none) == null);
+
+        wanted.pbf_field_selector = .{ .options = true, .trip = true };
+        const body = try wireRequest(a, &points, wanted, field);
+        const chosen = try Api.decode((try town.endpoint.send(path, protobuf_header, body, 200)).body.items, none);
+        try testing.expect(try chosen.get("directions", none) == null);
+        var trips = try (try chosen.get("trip", none)).?.get("routes", none);
+        try testing.expect(try trips.next(none) != null);
+        const own = (try chosen.get("options", none)).?;
+        try testing.expectEqual(.auto_, try own.get("costing_type", none));
+        var stops = try own.get(field, none);
+        for (points) |point| try testing.expectEqual(point.lat, (try (try (try stops.next(none)).?.get("ll", none)).?.get("lat", none)).?);
+    }
+}
+
+test "a failed request answers in the format it asked for" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const none = routing.infra.io.Deadline.none;
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates("A----B", 100), &.{.{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} }}, &.{}, &.{});
+    defer town.deinit();
+    // One fails while the options are read, the other one afterwards.
+    for ([_]struct { []const u8, u64, []const u8 }{
+        .{ "{\"format\":\"pbf\",\"costing\":\"auto\",\"locations\":[{\"lat\":91,\"lon\":0}]}", 130, "route.warn.loki.location_parse_failed" },
+        .{ "{\"format\":\"pbf\",\"costing\":\"auto\",\"locations\":[]}", 120, "route.warn.loki." },
+    }) |case| {
+        const res = try town.endpoint.send("/route", &.{}, case[0], 400);
+        try testing.expectEqualStrings("application/x-protobuf", res.content_type);
+        const info = (try (try Api.decode(res.body.items, none)).get("info", none)).?;
+        var failures = try info.get("errors", none);
+        try testing.expectEqual(case[1], try (try failures.next(none)).?.get("code", none));
+        var counts = try info.get("statistics", none);
+        try testing.expectStringStartsWith(try (try counts.next(none)).?.get("key", none), case[2]);
+    }
+    const osrm = try town.endpoint.post(a, "/route", "{\"format\":\"osrm\",\"costing\":\"auto\",\"locations\":[{\"lat\":91,\"lon\":0}]}", 400);
+    try testing.expect(osrm.get("code").? == .string);
+    // GPX has no way to describe a failure.
+    const gpx = try town.endpoint.post(a, "/route", "{\"format\":\"gpx\",\"costing\":\"auto\",\"locations\":[]}", 400);
+    try testing.expectEqual(120, gpx.get("error_code").?.integer);
+    const broken = try town.endpoint.send("/route", protobuf_header, "\x0a\x05", 400);
+    try testing.expect(std.mem.indexOf(u8, broken.body.items, "\"error_code\":103") != null);
+}
+
+fn expectNext(rest: *[]const u8, expected: []const u8) !void {
+    try testing.expectStringStartsWith(rest.*, expected);
+    rest.* = rest.*[expected.len..];
 }
