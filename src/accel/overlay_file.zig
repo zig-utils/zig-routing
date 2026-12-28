@@ -228,7 +228,7 @@ pub fn createTables(gpa: std.mem.Allocator, directory: io.Directory, borders: *c
     errdefer directory.deleteFile(&temporary.name) catch {};
     try temporary.file.reserve(tablesBytes(&borders.topology));
     {
-        const mapping = try io.Mapping.mapFd(temporary.file, .read_write);
+        const mapping = try io.Mapping.mapFd(temporary.file, .shared_writable);
         defer mapping.unmap();
         const count = overlay.priceCount(&borders.topology);
         const prices = try mapping.sliceMut(f32, @sizeOf(TablesHeader), count);
