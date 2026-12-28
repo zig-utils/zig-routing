@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [metrics, optimized-route, status, centroid, expansion]
+        rev: [metrics, optimized-route, status, centroid, expansion, scheduling]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -58,3 +58,19 @@ jobs:
           done
           ls -l bench-*
           for round in 1 2 3 4 5 6; do for rev in centroid expansion; do echo "RUN $rev"; ./bench-$rev d/graph 10 1000000 $((80+round)) 2>&1 | tail -12; done; done
+  growth:
+    needs: size
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: syms-*
+          merge-multiple: true
+      - run: |
+          set -- metrics optimized-route status centroid expansion scheduling
+          while [ $# -gt 1 ]; do
+            echo "GROWTH $1 -> $2"
+            join -t$'\t' -a1 -a2 -e0 -o 0,1.2,2.2 $1.txt $2.txt | awk -F'\t' '{d=$3-$2; if(d>1500||d<-1500) printf "SYM %d %s\n",d,substr($1,1,140)}' | sort -k2,2nr | head -30
+            shift
+          done

@@ -7,6 +7,7 @@
 //! Implemented) until its issue lands.
 
 const std = @import("std");
+const Share = @import("../infra/crew.zig").Share;
 const http = @import("../server/http.zig");
 const request = @import("request.zig");
 const errors = @import("errors.zig");
@@ -158,8 +159,19 @@ pub const action_names = blk: {
     break :blk names;
 };
 
+/// From where on a request is heavy. Routes, heights and tiles never are,
+/// while isochrones, centroids and expansions always are.
+pub const Heaviness = struct {
+    /// Pairs of a matrix, also of the one behind `/optimized_route`.
+    matrix_pairs: usize = 100,
+    /// Points of a trace. An encoded one counts as a point for each four
+    /// characters.
+    trace_points: usize = 1000,
+};
+
 pub const Service = struct {
     limits: Limits = .{},
+    heaviness: Heaviness = .{},
     actions: []const Action = &action_order,
     handlers: [14]?ActionFn = @splat(null),
     /// The source of heights, an `elevation.Source`.
@@ -177,6 +189,22 @@ pub const Service = struct {
     trace: TraceSettings = .{},
     /// Threads that one matrix request may use.
     matrix_threads: usize = 1,
+
+    /// The threads for a matrix or an isochrone of this request.
+    pub fn share(self: *const Service, ctx: *const http.Ctx) Share {
+        const given = ctx.share orelse return .{ .most = self.matrix_threads };
+        return .{ .most = @min(given.most, self.matrix_threads), .crew = given.crew };
+    }
+
+    fn isHeavy(self: *const Service, options: *const request.Options) bool {
+        return switch (options.action) {
+            .sources_to_targets => options.sources.len *| options.targets.len > self.heaviness.matrix_pairs,
+            .optimized_route => options.locations.len *| options.locations.len > self.heaviness.matrix_pairs,
+            .trace_route, .trace_attributes => @max(options.shape.len, if (options.encoded_polyline) |text| text.len / 4 else 0) > self.heaviness.trace_points,
+            .isochrone, .centroid, .expansion => true,
+            else => false,
+        };
+    }
 
     /// The heights that `state` leads to, if the server has any.
     pub fn elevation(self: *const Service) ?@import("../elevation/root.zig").Source {
@@ -260,6 +288,14 @@ pub const Service = struct {
         }
         const f = self.handlers[@backingInt(options.action)] orelse
             return writeFailure(a, res, .{ .code = 107, .extra = @tagName(options.action) }, &options);
+        if (self.isHeavy(&options)) switch (ctx.place()) {
+            .now => {},
+            .later => return,
+            .refused => {
+                try writeFailure(a, res, .{ .code = 198 }, &options);
+                return res.addHeader("Retry-After: 1");
+            },
+        };
         if (try f(self, ctx, &options, res)) |failure| {
             res.body.clearRetainingCapacity();
             res.extra_headers.clearRetainingCapacity();

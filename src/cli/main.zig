@@ -449,14 +449,15 @@ fn serve(ctx: *Context) !u8 {
     const elevation = ctx.getOption("elevation") orelse loaded.config.additional_data.elevation;
     try runtime.open(elevation);
     if (settings.threads == 0) settings.threads = std.Thread.getCpuCount() catch 1;
+    const workers = settings.threads + settings.heavy_threads;
     // Two more than the workers: one for the warm-up, one for the operator.
-    try runtime.openGraph(ctx, loaded.config.zig_routing, settings.threads + 2, true);
+    try runtime.openGraph(ctx, loaded.config.zig_routing, workers + 2, true);
     try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
     if (runtime.datasets != null) io.installReloadHandler();
-    var counters = try routing.server.metrics.Counters.init(std.heap.c_allocator, settings.threads, &service.action_names);
+    var counters = try routing.server.metrics.Counters.init(std.heap.c_allocator, workers, &service.action_names);
     defer counters.deinit(std.heap.c_allocator);
-    var log: routing.server.log.Log = try .init(std.heap.c_allocator, settings.threads, .{
+    var log: routing.server.log.Log = try .init(std.heap.c_allocator, workers, .{
         .destination = loaded.config.zig_routing.log_destination,
         .level = app.log_level,
         .requests = loaded.config.zig_routing.log_requests,
@@ -469,18 +470,19 @@ fn serve(ctx: *Context) !u8 {
     server.observer = .{ .counters = &counters, .log = &log };
     try server.start();
     defer server.stop();
+    if (server.heavy) |*heavy| counters.load = &heavy.load;
     const ip = settings.address.ip;
     if (ctx.wantsJson()) {
-        try ctx.writeJson(.{ .host = ip, .port = server.port, .workers = server.threads.items.len });
+        try ctx.writeJson(.{ .host = ip, .port = server.port, .workers = server.threads.items.len, .heavy_workers = server.heavy_threads.items.len });
         try ctx.out.?.flush();
     } else if (@backingInt(app.log_level) >= @backingInt(std.log.Level.info)) {
         if (runtime.pack) |pack| std.debug.print("elevation: {d} tiles in {s}\n", .{ pack.header.tile_count, elevation.? });
         if (runtime.tiles) |tiles| std.debug.print("elevation: {d} tiles under {s}\n", .{ tiles.count, elevation.? });
-        std.debug.print("zr {s} listening on {d}.{d}.{d}.{d}:{d} with {d} workers\n", .{
-            routing.version, ip[0], ip[1], ip[2], ip[3], server.port, server.threads.items.len,
+        std.debug.print("zr {s} listening on {d}.{d}.{d}.{d}:{d} with {d} workers and {d} for heavy requests\n", .{
+            routing.version, ip[0], ip[1], ip[2], ip[3], server.port, server.threads.items.len, server.heavy_threads.items.len,
         });
     }
-    runtime.startWarmup(settings.threads, loaded.config.zig_routing.mlock_hot);
+    runtime.startWarmup(workers, loaded.config.zig_routing.mlock_hot);
     var admin: routing.api.admin.Admin = undefined;
     var operator: ?http.Server = null;
     defer if (operator) |*listener| listener.stop();
@@ -488,7 +490,7 @@ fn serve(ctx: *Context) !u8 {
         admin = .{
             .datasets = if (runtime.datasets) |*datasets| datasets else null,
             .svc = &runtime.svc,
-            .worker = settings.threads + 1,
+            .worker = workers + 1,
             .counters = &counters,
             .log = &log,
         };

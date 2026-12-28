@@ -11,10 +11,13 @@ Reload with SIGHUP if every reading matters.
 |---|---|
 | `zr_http_requests_total` | Answers by `action` and `status`. Requests that name no action have `none` |
 | `zr_http_request_seconds` | A histogram of the time from the whole request to its answer, by `action` |
-| `zr_http_request_phase_seconds_total` | The same time by `phase`: `parse`, `locate`, `search` and `answer` |
+| `zr_http_request_phase_seconds_total` | The same time by `phase`: `wait`, `parse`, `locate`, `search` and `answer`. Only heavy requests have `wait`, the time until a thread took them |
 | `zr_searches_total` | Requests by what guided their search: `metric`, `scaled` (the metric of similar options) or `tables` |
 | `zr_http_response_bytes_total` | Bytes of all answers, with their headers |
 | `zr_http_open_connections` | Connections open now |
+| `zr_heavy_requests_waiting` | Heavy requests in the queue now |
+| `zr_heavy_requests_running` | Heavy requests under way now |
+| `zr_heavy_requests_refused_total` | Heavy requests that got status 503 because the queue was full or too slow for their deadline |
 | `zr_request_memory_peak_bytes` | The most memory that one worker held for a request, without the threads of a matrix |
 | `zr_log_lines_dropped_total` | Log lines that were dropped |
 | `zr_dataset_reloads_total` | Changes to a newer graph |

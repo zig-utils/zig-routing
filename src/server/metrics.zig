@@ -10,6 +10,9 @@ const Writer = std.Io.Writer;
 
 /// Where the time of a request goes, in order.
 pub const Phase = enum {
+    /// Wait for a thread for heavy requests, with what it took to find out
+    /// that the request is one.
+    wait,
     /// Read the request's JSON or protobuf.
     parse,
     /// Find the streets at its locations.
@@ -111,11 +114,19 @@ pub const Shard = struct {
     }
 };
 
+/// The requests that have threads of their own.
+pub const Load = struct {
+    waiting: std.atomic.Value(u64) = .init(0),
+    running: std.atomic.Value(u64) = .init(0),
+    refused: std.atomic.Value(u64) = .init(0),
+};
+
 pub const Counters = struct {
     /// One for each worker thread.
     shards: []Shard,
     /// Names by `Record.action`.
     actions: []const []const u8,
+    load: ?*const Load = null,
 
     pub fn init(gpa: std.mem.Allocator, workers: usize, actions: []const []const u8) !Counters {
         std.debug.assert(actions.len <= most_actions);
@@ -180,6 +191,11 @@ pub const Counters = struct {
         }
         try value(w, "zr_http_response_bytes_total", "counter", "Bytes of all answers.", bytes);
         try value(w, "zr_http_open_connections", "gauge", "Connections open now.", open);
+        if (self.load) |load| {
+            try value(w, "zr_heavy_requests_waiting", "gauge", "Heavy requests that wait for a thread.", load.waiting.load(.monotonic));
+            try value(w, "zr_heavy_requests_running", "gauge", "Heavy requests under way.", load.running.load(.monotonic));
+            try value(w, "zr_heavy_requests_refused_total", "counter", "Heavy requests refused because too many waited.", load.refused.load(.monotonic));
+        }
         try value(w, "zr_request_memory_peak_bytes", "gauge", "The most memory that one worker held for a request.", peak);
     }
 
@@ -271,6 +287,8 @@ test "counters of all workers add up in the text format" {
         shard.holds(100 * (i + 1));
         shard.holds(50);
     }
+    const load: Load = .{ .waiting = .init(4), .refused = .init(7) };
+    counters.load = &load;
     var text: Writer.Allocating = .init(testing.allocator);
     defer text.deinit();
     try counters.write(&text.writer);
@@ -290,6 +308,9 @@ test "counters of all workers add up in the text format" {
         .{ "zr_http_response_bytes_total", 6030 },
         .{ "zr_http_open_connections", 6 },
         .{ "zr_request_memory_peak_bytes", 300 },
+        .{ "zr_heavy_requests_waiting", 4 },
+        .{ "zr_heavy_requests_running", 0 },
+        .{ "zr_heavy_requests_refused_total", 7 },
     }) |expected| {
         errdefer std.debug.print("{s}\n", .{expected[0]});
         try testing.expectApproxEqAbs(expected[1], samples.get(expected[0]) orelse return error.NoSuchSample, 1e-9);

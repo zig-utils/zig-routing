@@ -203,7 +203,7 @@ pub const Options = struct {
     pbf_fields: ?pbf.Fields = null,
     /// What /expansion watches.
     expansion_action: Action = .no_action,
-    expansion_properties: std.EnumSet(ExpansionProperty) = .initEmpty(),
+    expansion_properties: std.EnumSet(ExpansionProperty) = .empty,
     skip_opposites: bool = false,
     dedupe: bool = false,
     pbf_options: []const u8 = "",

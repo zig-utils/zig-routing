@@ -1,5 +1,9 @@
-//! HTTP/1.1 server: one event loop per worker thread, run-to-completion
-//! handlers, no hand-offs.
+//! HTTP/1.1 server: one event loop per worker thread.
+//!
+//! A worker runs a request to its end and does nothing else meanwhile. So
+//! that a large matrix holds up nobody, a handler can ask for a request to be
+//! run by other threads. It waits in a queue then, together with its
+//! connection, which comes back to the worker with the answer.
 //!
 //! Replaces prime_server + ZeroMQ. Every worker owns a SO_REUSEPORT
 //! listener, a readiness poller and a request arena; the kernel spreads
@@ -13,6 +17,7 @@ const std = @import("std");
 const io = @import("../infra/io.zig");
 const arena_mod = @import("../infra/arena.zig");
 const metrics = @import("metrics.zig");
+const crew = @import("../infra/crew.zig");
 const Log = @import("log.zig").Log;
 const Allocator = std.mem.Allocator;
 
@@ -67,6 +72,21 @@ pub const Ctx = struct {
     deadline: io.Deadline,
     /// What the handler says about the request, for the log and `/metrics`.
     record: metrics.Record = .{},
+    /// The threads that the request may use. Null where nobody shares them.
+    share: ?crew.Share = null,
+    /// Where heavy requests go, if not here.
+    heavy: ?*Heavy = null,
+    /// The handler left the request to the threads for heavy ones.
+    deferred: bool = false,
+
+    /// Asked for a heavy request before any work on it. After `later` the
+    /// handler returns. It is called again with the request, on a thread
+    /// where the answer is `now`.
+    pub fn place(self: *Ctx) enum { now, later, refused } {
+        const heavy = self.heavy orelse return .now;
+        self.deferred = heavy.admit(self.deadline);
+        return if (self.deferred) .later else .refused;
+    }
 
     /// True when the client disconnected or the deadline passed. Long loops
     /// call this every few thousand iterations.
@@ -102,6 +122,10 @@ pub const Config = struct {
     drain_timeout_ms: ?u64 = null,
     arena_cap_bytes: usize = 512 * 1024 * 1024,
     max_connections_per_worker: usize = 8192,
+    /// Threads for heavy requests. With none the workers run them.
+    heavy_threads: usize = 0,
+    /// How many heavy requests may wait for a thread.
+    heavy_queue: usize = 64,
 };
 
 // ---------------------------------------------------------------------------
@@ -261,6 +285,8 @@ const Pending = struct {
     parts: [3][]const u8 = undefined,
     count: usize = 0,
     arena: ?arena_mod.Arena = null,
+    /// The arena comes from a thread for heavy requests.
+    foreign: bool = false,
 
     fn append(self: *Pending, buffers: []const []const u8) void {
         for (buffers) |bytes| {
@@ -290,9 +316,125 @@ const Conn = struct {
     read_deadline: io.Deadline = .none,
     close_after_flush: bool = false,
     sent_continue: bool = false,
+    /// Set while the request at the start of `in` is with the threads for
+    /// heavy ones. Then nobody else touches the connection.
+    errand: ?Errand = null,
+    /// The next one in a queue.
+    next: ?*Conn = null,
+};
+
+const Errand = struct {
+    home: *Worker,
+    slot: usize,
+    head: Head,
+    began_ns: u64,
+    deadline: io.Deadline,
+    /// Its answer could not be made or sent.
+    failed: bool = false,
 };
 
 const listener_token: u64 = std.math.maxInt(u64);
+const wake_token: u64 = listener_token - 1;
+
+/// The queue of heavy requests and the threads that run them.
+pub const Heavy = struct {
+    crew: crew.Crew,
+    depth: usize,
+    load: metrics.Load = .{},
+    mutex: io.Mutex = .{},
+    changed: io.Condition = .{},
+    // Guarded by the mutex.
+    first: ?*Conn = null,
+    last: ?*Conn = null,
+    waiting: usize = 0,
+    running: usize = 0,
+    /// How long a request took of late.
+    usual_ns: u64 = 0,
+    stopping: bool = false,
+    /// Nobody waits for the answers any more.
+    abandoned: std.atomic.Value(bool) = .init(false),
+
+    /// Reserve a place in the queue, unless it is full or the request would
+    /// wait there past its deadline.
+    fn admit(self: *Heavy, deadline: io.Deadline) bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        const size = self.crew.size;
+        const rounds = if (self.running < size) 0 else self.waiting / size;
+        if (self.waiting >= self.depth or deadline.remainingNs() < self.usual_ns *| rounds) {
+            _ = self.load.refused.fetchAdd(1, .monotonic);
+            return false;
+        }
+        self.waiting += 1;
+        self.load.waiting.store(self.waiting, .monotonic);
+        return true;
+    }
+
+    /// Into the place that `admit` reserved.
+    fn put(self: *Heavy, conn: *Conn) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        conn.next = null;
+        if (self.last) |last| last.next = conn else self.first = conn;
+        self.last = conn;
+        self.changed.broadcast();
+    }
+
+    /// Null once the server stops.
+    fn take(self: *Heavy) ?*Conn {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        while (true) {
+            if (self.first) |conn| {
+                self.first = conn.next;
+                if (conn.next == null) self.last = null;
+                self.waiting -= 1;
+                self.running += 1;
+                self.load.waiting.store(self.waiting, .monotonic);
+                self.load.running.store(self.running, .monotonic);
+                return conn;
+            }
+            if (self.stopping) return null;
+            self.changed.wait(&self.mutex);
+        }
+    }
+
+    fn finish(self: *Heavy, took_ns: u64) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        self.running -= 1;
+        self.load.running.store(self.running, .monotonic);
+        self.usual_ns = if (self.usual_ns == 0) took_ns else self.usual_ns - self.usual_ns / 8 + took_ns / 8;
+    }
+
+    fn stop(self: *Heavy) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        self.stopping = true;
+        self.changed.broadcast();
+    }
+};
+
+fn heavyMain(server: *Server, id: usize) void {
+    const heavy = &server.heavy.?;
+    var desk: Desk = .init(server, id, .{ .most = std.math.maxInt(usize), .crew = &heavy.crew }, null);
+    defer desk.deinit();
+    while (heavy.take()) |conn| {
+        const errand = conn.errand.?;
+        heavy.crew.enter();
+        const began = io.monotonicNs();
+        desk.run(conn, errand, heavy.abandoned.load(.acquire)) catch {
+            conn.errand.?.failed = true;
+        };
+        heavy.crew.exit();
+        heavy.finish(io.monotonicNs() - began);
+        conn.pending.foreign = conn.pending.arena != null;
+        // The worker may be gone as soon as it has the connection.
+        const wake = errand.home.wake.?.write;
+        errand.home.giveBack(conn);
+        wake.writeAll("!") catch {};
+    }
+}
 
 pub const Server = struct {
     gpa: Allocator,
@@ -301,6 +443,10 @@ pub const Server = struct {
     observer: ?Observer = null,
     stopping: std.atomic.Value(bool) = .init(false),
     threads: std.ArrayList(std.Thread) = .empty,
+    heavy: ?Heavy = null,
+    heavy_threads: std.ArrayList(std.Thread) = .empty,
+    /// Tell each worker that a connection came back.
+    wakes: std.ArrayList(io.Pipe) = .empty,
     /// The bound port (useful when listening on port 0).
     port: u16 = 0,
 
@@ -315,6 +461,14 @@ pub const Server = struct {
         try self.threads.ensureTotalCapacity(self.gpa, n);
         self.stopping.store(false, .release);
         errdefer self.stop();
+        const heavy = self.config.heavy_threads;
+        if (heavy != 0) {
+            self.heavy = .{ .crew = .{ .size = heavy }, .depth = self.config.heavy_queue };
+            try self.heavy_threads.ensureTotalCapacity(self.gpa, heavy);
+            try self.wakes.ensureTotalCapacity(self.gpa, n);
+            for (0..n) |_| self.wakes.appendAssumeCapacity(try io.Pipe.open());
+            for (0..heavy) |i| self.heavy_threads.appendAssumeCapacity(try std.Thread.spawn(.{}, heavyMain, .{ self, n + i }));
+        }
         // Bind the first listener here so port 0 resolves to one port for all workers.
         var first: ?io.Listener = try io.Listener.listen(self.config.address, .{ .reuse_port = true, .nonblocking = true });
         defer if (first) |listener| listener.close();
@@ -341,6 +495,18 @@ pub const Server = struct {
         for (self.threads.items) |t| t.join();
         self.threads.deinit(self.gpa);
         self.threads = .empty;
+        // No worker leaves while one of its connections is away.
+        if (self.heavy) |*heavy| heavy.stop();
+        for (self.heavy_threads.items) |t| t.join();
+        self.heavy_threads.deinit(self.gpa);
+        self.heavy_threads = .empty;
+        for (self.wakes.items) |wake| {
+            wake.read.close();
+            wake.write.close();
+        }
+        self.wakes.deinit(self.gpa);
+        self.wakes = .empty;
+        self.heavy = null;
     }
 };
 
@@ -350,32 +516,179 @@ fn workerMain(initial: Worker) void {
     worker.run();
 }
 
-const Worker = struct {
+/// Where one thread answers requests: its number, its memory and its share
+/// of the threads.
+const Desk = struct {
     server: *Server,
     id: usize,
-    listener: ?io.Listener,
-    poller: io.Poller,
+    share: ?crew.Share,
+    heavy: ?*Heavy,
     arena: arena_mod.Arena,
     scratch: arena_mod.Arena,
     spare_arenas: std.ArrayList(arena_mod.Arena) = .empty,
+    /// Requests that were answered here.
+    answered: u64 = 0,
+
+    fn init(server: *Server, id: usize, share: ?crew.Share, heavy: ?*Heavy) Desk {
+        const memory: arena_mod.ArenaOptions = .{ .cap_bytes = server.config.arena_cap_bytes };
+        return .{ .server = server, .id = id, .share = share, .heavy = heavy, .arena = .init(server.gpa, memory), .scratch = .init(server.gpa, memory) };
+    }
+
+    fn deinit(self: *Desk) void {
+        self.arena.deinit();
+        self.scratch.deinit();
+        for (self.spare_arenas.items) |*arena| arena.deinit();
+        self.spare_arenas.deinit(self.server.gpa);
+    }
+
+    noinline fn note(self: *Desk, record: *const metrics.Record, status: u16, bytes: usize, took_ns: u64) void {
+        const observer = self.server.observer orelse return;
+        const shard = &observer.counters.shards[self.id];
+        shard.count(record, status, bytes, took_ns);
+        shard.holds(self.arena.reserved + self.scratch.reserved);
+        if (observer.log) |log| log.request(self.id, self.answered, observer.counters.actions[record.action], record, status, bytes, took_ns);
+        self.answered += 1;
+    }
+
+    fn run(self: *Desk, conn: *Conn, errand: Errand, abandoned: bool) !void {
+        if (abandoned) return self.respondStatic(conn, 503);
+        _ = try self.answer(conn, errand.head, errand.began_ns, errand.deadline);
+    }
+
+    /// True if the handler left the request to the threads for heavy ones.
+    fn answer(self: *Desk, conn: *Conn, head: Head, began: u64, deadline: io.Deadline) !bool {
+        defer self.arena.reset();
+        defer self.scratch.reset();
+        const a = self.arena.allocator();
+        const buf = conn.in.items;
+        const q = std.mem.indexOfScalar(u8, head.target, '?');
+        const req: Request = .{
+            .method = head.method,
+            .target = head.target,
+            .path = if (q) |i| head.target[0..i] else head.target,
+            .query = try parseQuery(a, if (q) |i| head.target[i + 1 ..] else ""),
+            .headers = try collectHeaders(a, buf, head),
+            .body = buf[head.head_len .. head.head_len + head.content_length],
+            .keep_alive = head.keep_alive,
+        };
+        var res: Response = .{ .gpa = a };
+        var ctx: Ctx = .{
+            .worker_id = self.id,
+            .arena = &self.arena,
+            .scratch = &self.scratch,
+            .stream = conn.stream,
+            .deadline = deadline,
+            .record = .{ .last_ns = began },
+            .share = self.share,
+            .heavy = self.heavy,
+        };
+        if (conn.errand != null) ctx.record.mark(.wait);
+        self.server.handler.handle(self.server.handler.context, &ctx, &req, &res);
+        if (ctx.deferred) return true;
+        if (self.arena.cap_exceeded) {
+            // The refusal needs memory as well, so give back what the request
+            // filled. Nothing below reads it.
+            self.arena.reset();
+            res = .{ .gpa = a, .status = 413, .content_type = "text/plain" };
+            try res.writeBody(reason(413));
+        }
+        const keep = head.keep_alive and !self.server.stopping.load(.acquire);
+        const head_bytes = try writeHead(a, &res, keep);
+        const body = if (req.method == .HEAD) "" else res.body.items;
+        // Before the answer is out, so that whoever has it finds it counted.
+        self.note(&ctx.record, res.status, head_bytes.len + body.len, io.monotonicNs() - began);
+        try self.queue(conn, &.{ head_bytes, body }, true);
+        return false;
+    }
+
+    fn respondStatic(self: *Desk, conn: *Conn, status: u16) !void {
+        defer self.arena.reset();
+        const a = self.arena.allocator();
+        var res: Response = .{ .gpa = a, .status = status, .content_type = "text/plain" };
+        try res.writeBody(reason(status));
+        const head_bytes = try writeHead(a, &res, false);
+        self.note(&.{}, status, head_bytes.len + res.body.items.len, 0);
+        try self.queue(conn, &.{ head_bytes, res.body.items }, true);
+    }
+
+    /// Keep the response slices themselves until the socket takes them.
+    fn queue(self: *Desk, conn: *Conn, buffers: []const []const u8, from_arena: bool) !void {
+        std.debug.assert(conn.pending.arena == null);
+        conn.pending.append(buffers);
+        if (!self.flush(conn)) {
+            conn.pending.count = 0;
+            return error.BrokenPipe;
+        }
+        if (from_arena and conn.pending.count != 0) {
+            conn.pending.arena = self.arena;
+            self.arena = self.spare_arenas.pop() orelse
+                arena_mod.Arena.init(self.server.gpa, .{ .cap_bytes = self.server.config.arena_cap_bytes });
+        }
+    }
+
+    /// Writes pending bytes. Returns false on a broken connection.
+    fn flush(self: *Desk, conn: *Conn) bool {
+        while (conn.pending.count != 0) {
+            const n = conn.stream.writev(conn.pending.parts[0..conn.pending.count]) catch |e| switch (e) {
+                error.WouldBlock => return true,
+                else => return false,
+            };
+            if (n == 0) return true;
+            conn.pending.consume(n);
+        }
+        self.recyclePending(conn);
+        return true;
+    }
+
+    fn recyclePending(self: *Desk, conn: *Conn) void {
+        if (conn.pending.arena) |owned| {
+            conn.pending.arena = null;
+            var arena = owned;
+            // Large, and of no use to short requests.
+            if (conn.pending.foreign) {
+                conn.pending.foreign = false;
+                return arena.deinit();
+            }
+            arena.reset();
+            if (self.arena.used == 0 and self.arena.reserved < arena.reserved)
+                std.mem.swap(arena_mod.Arena, &self.arena, &arena);
+            if (arena.reserved == 0) {
+                arena.deinit();
+                return;
+            }
+            self.spare_arenas.append(self.server.gpa, arena) catch arena.deinit();
+        }
+    }
+};
+
+const Worker = struct {
+    server: *Server,
+    desk: Desk,
+    listener: ?io.Listener,
+    poller: io.Poller,
+    /// Connections that came back, and what tells of them.
+    returned: std.atomic.Value(?*Conn) = .init(null),
+    wake: ?io.Pipe,
     conns: std.ArrayList(?*Conn) = .empty,
     free_slots: std.ArrayList(usize) = .empty,
     live: usize = 0,
-    /// Requests that this worker answered.
-    answered: u64 = 0,
+    /// Connections whose requests are with the threads for heavy ones.
+    away: usize = 0,
 
     fn init(server: *Server, id: usize, listener: io.Listener) !Worker {
         const poller = try io.Poller.init();
         errdefer poller.deinit();
         try poller.arm(listener.fd, listener_token, .read);
-        const memory: arena_mod.ArenaOptions = .{ .cap_bytes = server.config.arena_cap_bytes };
+        const heavy: ?*Heavy = if (server.heavy) |*heavy| heavy else null;
+        const wake: ?io.Pipe = if (heavy != null) server.wakes.items[id] else null;
+        if (wake) |pipe| try poller.arm(pipe.read.fd, wake_token, .read);
         return .{
             .server = server,
-            .id = id,
+            // What stays here is short, so it needs no help.
+            .desk = .init(server, id, if (heavy != null) .{} else null, heavy),
             .listener = listener,
             .poller = poller,
-            .arena = .init(server.gpa, memory),
-            .scratch = .init(server.gpa, memory),
+            .wake = wake,
         };
     }
 
@@ -385,10 +698,7 @@ const Worker = struct {
         self.free_slots.deinit(self.server.gpa);
         if (self.listener) |l| l.close();
         self.poller.deinit();
-        self.arena.deinit();
-        self.scratch.deinit();
-        for (self.spare_arenas.items) |*arena| arena.deinit();
-        self.spare_arenas.deinit(self.server.gpa);
+        self.desk.deinit();
     }
 
     fn run(self: *Worker) void {
@@ -406,13 +716,19 @@ const Worker = struct {
                     const config = self.server.config;
                     shutdown = io.Deadline.fromNowMs(config.drain_timeout_ms orelse config.idle_timeout_ms);
                 }
-                if (self.live == 0 or shutdown.?.expired()) return;
+                const expired = shutdown.?.expired();
+                if (self.away == 0 and (self.live == 0 or expired)) return;
+                if (expired) if (self.server.heavy) |*heavy| heavy.abandoned.store(true, .release);
             }
             const ready = self.poller.wait(&events, sweep_ms) catch continue;
             var now = io.monotonicNs();
             for (ready) |ev| {
                 if (ev.token == listener_token) {
                     self.acceptAll();
+                    continue;
+                }
+                if (ev.token == wake_token) {
+                    self.takeBack();
                     continue;
                 }
                 const slot: usize = @intCast(ev.token);
@@ -475,27 +791,19 @@ const Worker = struct {
     }
 
     fn noteOpen(self: *Worker) void {
-        if (self.server.observer) |observer| observer.counters.shards[self.id].setOpen(self.live);
-    }
-
-    noinline fn note(self: *Worker, record: *const metrics.Record, status: u16, bytes: usize, took_ns: u64) void {
-        const observer = self.server.observer orelse return;
-        const shard = &observer.counters.shards[self.id];
-        shard.count(record, status, bytes, took_ns);
-        shard.holds(self.arena.reserved + self.scratch.reserved);
-        if (observer.log) |log| log.request(self.id, self.answered, observer.counters.actions[record.action], record, status, bytes, took_ns);
-        self.answered += 1;
+        if (self.server.observer) |observer| observer.counters.shards[self.desk.id].setOpen(self.live);
     }
 
     fn closeConn(self: *Worker, conn: *Conn) void {
         conn.stream.close();
         conn.in.deinit(self.server.gpa);
-        self.recyclePending(conn);
+        self.desk.recyclePending(conn);
         self.server.gpa.destroy(conn);
     }
 
     fn closeAfterPending(self: *Worker) void {
         for (self.conns.items, 0..) |slot_conn, slot| if (slot_conn) |c| {
+            if (c.errand != null) continue;
             c.close_after_flush = true;
             if (c.pending.count == 0) self.drop(slot, c);
         };
@@ -505,6 +813,7 @@ const Worker = struct {
     /// That time does not count against its connections.
     fn excuse(self: *Worker, busy_ns: u64, now: u64) void {
         for (self.conns.items) |slot_conn| if (slot_conn) |c| {
+            if (c.errand != null) continue;
             c.last_active_ns = @min(now, c.last_active_ns +| busy_ns);
             c.read_deadline.at_ns +|= busy_ns;
         };
@@ -513,6 +822,7 @@ const Worker = struct {
     fn sweepConnections(self: *Worker, now: u64) void {
         const limit = @as(u64, self.server.config.idle_timeout_ms) * std.time.ns_per_ms;
         for (self.conns.items, 0..) |slot_conn, slot| if (slot_conn) |c| {
+            if (c.errand != null) continue;
             if (!c.close_after_flush and c.pending.arena == null and now >= c.read_deadline.at_ns) {
                 self.expireRead(slot, c);
             } else if (now -| c.last_active_ns > limit) {
@@ -525,7 +835,7 @@ const Worker = struct {
         conn.read_deadline = .none;
         conn.in.clearRetainingCapacity();
         conn.close_after_flush = true;
-        self.respondStatic(conn, 408) catch return self.drop(slot, conn);
+        self.desk.respondStatic(conn, 408) catch return self.drop(slot, conn);
         if (conn.pending.count == 0) return self.drop(slot, conn);
         self.poller.arm(conn.stream.fd, slot, .write) catch self.drop(slot, conn);
     }
@@ -533,7 +843,7 @@ const Worker = struct {
     fn service(self: *Worker, slot: usize, conn: *Conn, ev: io.Event) void {
         conn.last_active_ns = io.monotonicNs();
         if (conn.pending.count != 0) {
-            if (!self.flush(conn)) return self.drop(slot, conn);
+            if (!self.desk.flush(conn)) return self.drop(slot, conn);
             if (conn.pending.count != 0) {
                 self.poller.arm(conn.stream.fd, slot, .write) catch self.drop(slot, conn);
                 return;
@@ -547,15 +857,52 @@ const Worker = struct {
                 conn.close_after_flush = true;
             }
         }
-        self.processRequests(conn) catch {
+        self.proceed(slot, conn);
+    }
+
+    /// Answer what has been read, and see what to wait for next.
+    fn proceed(self: *Worker, slot: usize, conn: *Conn) void {
+        const away = self.processRequests(slot, conn) catch away: {
             conn.close_after_flush = true;
+            break :away false;
         };
+        if (away) return;
         if (conn.pending.count != 0) {
             self.poller.arm(conn.stream.fd, slot, .write) catch self.drop(slot, conn);
             return;
         }
         if (conn.close_after_flush) return self.drop(slot, conn);
         self.poller.arm(conn.stream.fd, slot, .read) catch self.drop(slot, conn);
+    }
+
+    /// Called by a thread that is done with a connection's request.
+    fn giveBack(self: *Worker, conn: *Conn) void {
+        var top = self.returned.load(.monotonic);
+        while (true) {
+            conn.next = top;
+            top = self.returned.cmpxchgWeak(top, conn, .release, .monotonic) orelse return;
+        }
+    }
+
+    noinline fn takeBack(self: *Worker) void {
+        const pipe = self.wake.?.read;
+        var bytes: [64]u8 = undefined;
+        _ = pipe.read(&bytes) catch {};
+        // If that was not all of them, the poller tells of the rest.
+        self.poller.arm(pipe.fd, wake_token, .read) catch {};
+        var list = self.returned.swap(null, .acquire);
+        while (list) |conn| {
+            list = conn.next;
+            const errand = conn.errand.?;
+            conn.errand = null;
+            self.away -= 1;
+            conn.last_active_ns = io.monotonicNs();
+            if (!self.consume(conn, errand.head) or errand.failed) {
+                conn.close_after_flush = true;
+                conn.in.clearRetainingCapacity();
+            }
+            self.proceed(errand.slot, conn);
+        }
     }
 
     /// Reads everything available. Returns false once the peer has closed.
@@ -582,8 +929,9 @@ const Worker = struct {
         }
     }
 
-    /// Answers every complete request in the read buffer (pipelining).
-    fn processRequests(self: *Worker, conn: *Conn) !void {
+    /// Answers every complete request in the read buffer (pipelining). True
+    /// if the connection is away with one of them.
+    fn processRequests(self: *Worker, slot: usize, conn: *Conn) !bool {
         const cfg = self.server.config;
         while (conn.in.items.len > 0 and conn.pending.count == 0) {
             const head = parseHead(conn.in.items, cfg.max_header_bytes, cfg.max_body_bytes) catch |e| {
@@ -594,129 +942,48 @@ const Worker = struct {
                     error.Unsupported => 501,
                     error.BadRequest => 400,
                 };
-                try self.respondStatic(conn, status);
+                try self.desk.respondStatic(conn, status);
                 conn.close_after_flush = true;
                 conn.in.clearRetainingCapacity();
-                return;
-            } orelse return;
+                return false;
+            } orelse return false;
             const total = head.head_len + head.content_length;
             if (conn.in.items.len < total) {
                 if (head.expect_continue and !conn.sent_continue) {
                     conn.sent_continue = true;
-                    try self.queue(conn, &.{"HTTP/1.1 100 Continue\r\n\r\n"}, false);
+                    try self.desk.queue(conn, &.{"HTTP/1.1 100 Continue\r\n\r\n"}, false);
                 }
-                return;
+                return false;
             }
             conn.sent_continue = false;
-            try self.handleOne(conn, head);
-            std.mem.copyForwards(u8, conn.in.items[0 .. conn.in.items.len - total], conn.in.items[total..]);
-            conn.in.items.len -= total;
-            conn.read_deadline = if (conn.in.items.len == 0 or cfg.read_timeout_ms == 0)
-                .none
-            else
-                .fromNowMs(cfg.read_timeout_ms);
-            if (!head.keep_alive or self.server.stopping.load(.acquire)) {
-                conn.close_after_flush = true;
-                conn.in.clearRetainingCapacity();
-                return;
+            const began = io.monotonicNs();
+            const deadline: io.Deadline = if (cfg.request_timeout_ms) |ms| .fromNowMs(ms) else .none;
+            if (try self.desk.answer(conn, head, began, deadline)) {
+                conn.errand = .{ .home = self, .slot = slot, .head = head, .began_ns = began, .deadline = deadline };
+                self.away += 1;
+                self.server.heavy.?.put(conn);
+                return true;
             }
+            if (!self.consume(conn, head)) return false;
         }
+        return false;
     }
 
-    fn handleOne(self: *Worker, conn: *Conn, head: Head) !void {
-        defer self.arena.reset();
-        defer self.scratch.reset();
-        const began = io.monotonicNs();
-        const a = self.arena.allocator();
-        const buf = conn.in.items;
-        const q = std.mem.indexOfScalar(u8, head.target, '?');
-        const req: Request = .{
-            .method = head.method,
-            .target = head.target,
-            .path = if (q) |i| head.target[0..i] else head.target,
-            .query = try parseQuery(a, if (q) |i| head.target[i + 1 ..] else ""),
-            .headers = try collectHeaders(a, buf, head),
-            .body = buf[head.head_len .. head.head_len + head.content_length],
-            .keep_alive = head.keep_alive,
-        };
-        var res: Response = .{ .gpa = a };
-        var ctx: Ctx = .{
-            .worker_id = self.id,
-            .arena = &self.arena,
-            .scratch = &self.scratch,
-            .stream = conn.stream,
-            .deadline = if (self.server.config.request_timeout_ms) |ms| io.Deadline.fromNowMs(ms) else .none,
-            .record = .{ .last_ns = began },
-        };
-        self.server.handler.handle(self.server.handler.context, &ctx, &req, &res);
-        if (self.arena.cap_exceeded) {
-            // The refusal needs memory as well, so give back what the request
-            // filled. Nothing below reads it.
-            self.arena.reset();
-            res = .{ .gpa = a, .status = 413, .content_type = "text/plain" };
-            try res.writeBody(reason(413));
-        }
-        const keep = head.keep_alive and !self.server.stopping.load(.acquire);
-        const head_bytes = try writeHead(a, &res, keep);
-        const body = if (req.method == .HEAD) "" else res.body.items;
-        // Before the answer is out, so that whoever has it finds it counted.
-        self.note(&ctx.record, res.status, head_bytes.len + body.len, io.monotonicNs() - began);
-        try self.queue(conn, &.{ head_bytes, body }, true);
-        if (!keep) conn.close_after_flush = true;
-    }
-
-    fn respondStatic(self: *Worker, conn: *Conn, status: u16) !void {
-        defer self.arena.reset();
-        const a = self.arena.allocator();
-        var res: Response = .{ .gpa = a, .status = status, .content_type = "text/plain" };
-        try res.writeBody(reason(status));
-        const head_bytes = try writeHead(a, &res, false);
-        self.note(&.{}, status, head_bytes.len + res.body.items.len, 0);
-        try self.queue(conn, &.{ head_bytes, res.body.items }, true);
-    }
-
-    /// Keep the response slices themselves until the socket takes them.
-    fn queue(self: *Worker, conn: *Conn, buffers: []const []const u8, from_arena: bool) !void {
-        std.debug.assert(conn.pending.arena == null);
-        conn.pending.append(buffers);
-        if (!self.flush(conn)) {
-            conn.pending.count = 0;
-            return error.BrokenPipe;
-        }
-        if (from_arena and conn.pending.count != 0) {
-            conn.pending.arena = self.arena;
-            self.arena = self.spare_arenas.pop() orelse
-                arena_mod.Arena.init(self.server.gpa, .{ .cap_bytes = self.server.config.arena_cap_bytes });
-        }
-    }
-
-    /// Writes pending bytes. Returns false on a broken connection.
-    fn flush(self: *Worker, conn: *Conn) bool {
-        while (conn.pending.count != 0) {
-            const n = conn.stream.writev(conn.pending.parts[0..conn.pending.count]) catch |e| switch (e) {
-                error.WouldBlock => return true,
-                else => return false,
-            };
-            if (n == 0) return true;
-            conn.pending.consume(n);
-        }
-        self.recyclePending(conn);
-        return true;
-    }
-
-    fn recyclePending(self: *Worker, conn: *Conn) void {
-        if (conn.pending.arena) |owned| {
-            conn.pending.arena = null;
-            var arena = owned;
-            arena.reset();
-            if (self.arena.used == 0 and self.arena.reserved < arena.reserved)
-                std.mem.swap(arena_mod.Arena, &self.arena, &arena);
-            if (arena.reserved == 0) {
-                arena.deinit();
-                return;
-            }
-            self.spare_arenas.append(self.server.gpa, arena) catch arena.deinit();
-        }
+    /// Remove an answered request from the read buffer. False if it was the
+    /// connection's last one.
+    fn consume(self: *Worker, conn: *Conn, head: Head) bool {
+        const cfg = self.server.config;
+        const total = head.head_len + head.content_length;
+        std.mem.copyForwards(u8, conn.in.items[0 .. conn.in.items.len - total], conn.in.items[total..]);
+        conn.in.items.len -= total;
+        conn.read_deadline = if (conn.in.items.len == 0 or cfg.read_timeout_ms == 0)
+            .none
+        else
+            .fromNowMs(cfg.read_timeout_ms);
+        if (head.keep_alive and !self.server.stopping.load(.acquire)) return true;
+        conn.close_after_flush = true;
+        conn.in.clearRetainingCapacity();
+        return false;
     }
 };
 
@@ -1053,4 +1320,132 @@ test "worker serves warmed keep-alive requests with zero backing allocations" {
 fn rep(comptime ch: u8, comptime n: usize) *const [n]u8 {
     const a: [n]u8 = @splat(ch);
     return &a;
+}
+
+/// Requests to `/heavy` wait for the gate on the threads for heavy ones.
+const Gated = struct {
+    open: std.atomic.Value(bool) = .init(false),
+    calls: std.atomic.Value(usize) = .init(0),
+
+    fn handle(context: *anyopaque, ctx: *Ctx, req: *const Request, res: *Response) void {
+        const self: *Gated = @ptrCast(@alignCast(context));
+        if (!std.mem.startsWith(u8, req.path, "/heavy")) return Echo.handle(context, ctx, req, res);
+        switch (ctx.place()) {
+            .now => {},
+            .later => return,
+            .refused => {
+                res.status = 503;
+                return;
+            },
+        }
+        _ = self.calls.fetchAdd(1, .monotonic);
+        while (!self.open.load(.acquire)) io.sleepMs(1);
+        if (std.mem.eql(u8, req.path, "/heavy/big")) return res.body.appendNTimes(res.gpa, 'x', 4 * 1024 * 1024) catch {};
+        res.body.print(res.gpa, "{s} by {d} with {s}", .{ req.path, ctx.worker_id, req.body }) catch {};
+    }
+
+    fn until(counter: anytype, count: usize) !void {
+        const deadline = io.Deadline.fromNowMs(5000);
+        while (counter.load(.monotonic) != count) {
+            if (deadline.expired()) return error.TimedOut;
+            io.sleepMs(1);
+        }
+    }
+};
+
+test "a heavy request keeps nobody waiting" {
+    var gated: Gated = .{};
+    var server: Server = .init(testing.allocator, .{
+        .address = .loopback_any_port,
+        .threads = 1,
+        .heavy_threads = 1,
+        .heavy_queue = 1,
+        .read_timeout_ms = 50,
+        .drain_timeout_ms = 5000,
+    }, .{ .context = &gated, .handle = Gated.handle });
+    var counters: metrics.Counters = try .init(testing.allocator, 2, &.{"none"});
+    defer counters.deinit(testing.allocator);
+    server.observer = .{ .counters = &counters };
+    try server.start();
+    defer server.stop();
+    // Whatever fails below, no thread waits for ever.
+    defer gated.open.store(true, .release);
+    const address = io.Address.loopback(server.port);
+    const load = &server.heavy.?.load;
+    var buf: [4096]u8 = undefined;
+
+    // One runs, one waits, and a third is refused. A request behind the
+    // first one on the same connection takes its turn.
+    const first = try io.Stream.connect(address);
+    defer first.close();
+    try first.writeAll("POST /heavy/1 HTTP/1.1\r\nContent-Length: 3\r\n\r\noneGET /after HTTP/1.1\r\n\r\n");
+    try Gated.until(&gated.calls, 1);
+    const second = try io.Stream.connect(address);
+    defer second.close();
+    try second.writeAll("GET /heavy/big HTTP/1.1\r\n\r\n");
+    try Gated.until(&load.waiting, 1);
+    const third = try io.Stream.connect(address);
+    defer third.close();
+    try third.writeAll("GET /heavy/3 HTTP/1.1\r\n\r\n");
+    try testing.expect(std.mem.startsWith(u8, try readResponse(third, &buf), "HTTP/1.1 503"));
+    // The only worker still answers others, for longer than it lets anybody
+    // take to send a request.
+    for (0..20) |_| {
+        try third.writeAll("GET /light HTTP/1.1\r\n\r\n");
+        try testing.expect(std.mem.endsWith(u8, try readResponse(third, &buf), "GET /light q=0"));
+        io.sleepMs(10);
+    }
+    gated.open.store(true, .release);
+    var got: usize = 0;
+    while (std.mem.indexOf(u8, buf[0..got], "GET /after q=0") == null) {
+        const n = try first.read(buf[got..]);
+        if (n == 0) return error.Closed;
+        got += n;
+    }
+    try testing.expect(std.mem.indexOf(u8, buf[0..got], "/heavy/1 by 1 with oneHTTP/1.1 200 OK") != null);
+    const big = try testing.allocator.alloc(u8, 5 << 20);
+    defer testing.allocator.free(big);
+    try testing.expect((try readResponse(second, big)).len > 4 * 1024 * 1024);
+    // Its connection goes on as any other.
+    try second.writeAll("GET /heavy/4 HTTP/1.1\r\nConnection: close\r\n\r\n");
+    try testing.expect(std.mem.endsWith(u8, try readResponse(second, &buf), "/heavy/4 by 1 with "));
+    try testing.expectEqual(0, try second.read(&buf));
+    try testing.expectEqual(1, load.refused.load(.monotonic));
+    try Gated.until(&load.running, 0);
+}
+
+test "a server that stops finishes its heavy requests" {
+    var gated: Gated = .{};
+    var server: Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = 2, .heavy_threads = 1, .drain_timeout_ms = 50 }, .{ .context = &gated, .handle = Gated.handle });
+    try server.start();
+    var streams: [2]io.Stream = undefined;
+    for (&streams, 0..) |*stream, i| {
+        stream.* = try io.Stream.connect(.loopback(server.port));
+        try stream.writeAll("GET /heavy HTTP/1.1\r\n\r\n");
+        if (i == 0) try Gated.until(&gated.calls, 1) else try Gated.until(&server.heavy.?.load.waiting, 1);
+    }
+    defer for (streams) |stream| stream.close();
+    const opener = try std.Thread.spawn(.{}, struct {
+        fn run(gate: *std.atomic.Value(bool)) void {
+            io.sleepMs(400);
+            gate.store(true, .release);
+        }
+    }.run, .{&gated.open});
+    defer opener.join();
+    server.stop();
+    // The one under way is answered. The time was up for the other.
+    var buf: [512]u8 = undefined;
+    try testing.expect(std.mem.startsWith(u8, try readResponse(streams[0], &buf), "HTTP/1.1 200"));
+    try testing.expect(std.mem.startsWith(u8, try readResponse(streams[1], &buf), "HTTP/1.1 503"));
+    try testing.expectEqual(1, gated.calls.load(.monotonic));
+}
+
+test "a request that would wait past its deadline is refused" {
+    var heavy: Heavy = .{ .crew = .{ .size = 2 }, .depth = 10, .running = 2, .usual_ns = 3 * std.time.ns_per_s };
+    for (0..4) |_| try testing.expect(heavy.admit(.fromNowMs(5000)));
+    // Two rounds of two are before it.
+    try testing.expect(!heavy.admit(.fromNowMs(5000)));
+    try testing.expect(heavy.admit(.fromNowMs(9000)));
+    heavy.running = 1;
+    try testing.expect(heavy.admit(.fromNowMs(1)));
 }
