@@ -25,6 +25,7 @@ const matrix = @import("../search/matrix.zig");
 const sweep = @import("../search/sweep.zig");
 const matrix_action = @import("matrix_action.zig");
 const isochrone_action = @import("isochrone_action.zig");
+const centroid_action = @import("centroid_action.zig");
 const legs = @import("../search/legs.zig");
 const tripleg = @import("../search/tripleg.zig");
 const directions_builder = @import("../narrative/directions_builder.zig");
@@ -98,7 +99,8 @@ pub const Call = struct {
     }
 };
 
-/// The first route is the best one, the others are its alternates.
+/// The first route is the best one, the others are its alternates. A centroid
+/// has a route from each place.
 pub const Outcome = union(enum) { routes: []const model.TripRoute, matrix: matrix.Matrix, reach: isochrone_action.Reach, failure: errors.Failure, prepared };
 
 /// Build the metric for a request's costing options ahead of the first
@@ -380,6 +382,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         // The alternates leave at the same moment.
         .now = io.wallSeconds(),
     };
+    if (options.action == .centroid) return centroid_action.meet(call, kernel, travel, &engine, &aim, correlated, path_options);
     const best = try multi.guidedRoute(&engine, call.arena, kernel, options.locations, correlated, path_options, &aim, control);
     const others = try alternates.find(&engine, call.arena, kernel, best, .{
         .locations = options.locations,
@@ -427,7 +430,7 @@ pub fn holdTables(call: Call, kernel: anytype) ?Cache.Lease {
     return null;
 }
 
-fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Route, correlated: []const candidates.PathLocation) !model.TripRoute {
+pub fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Route, correlated: []const candidates.PathLocation) !model.TripRoute {
     const a = call.arena.allocator();
     const view = call.view;
     const options = call.options;

@@ -390,6 +390,7 @@ const Runtime = struct {
         self.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
         self.svc.register(.optimized_route, routing.api.optimized_route_action.handle);
         self.svc.register(.isochrone, routing.api.isochrone_action.handle);
+        self.svc.register(.centroid, routing.api.centroid_action.handle);
     }
 
     /// Ask for the configured metrics. They are built while the server runs.
@@ -521,7 +522,7 @@ fn route(ctx: *Context) !u8 {
     defer runtime.close();
     try runtime.open(loaded.config.additional_data.elevation);
     const open_graph = switch (action) {
-        .locate, .route, .optimized_route, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
+        .locate, .route, .optimized_route, .centroid, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
         .status => runtime.svc.allow_status_verbose,
         else => false,
     };

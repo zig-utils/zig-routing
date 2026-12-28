@@ -8108,6 +8108,134 @@ test "the status tells what the graph has data for" {
     try testing.expectEqual(3 + flags.len, empty.count());
 }
 
+test "a centroid is the street that the last of several places reaches first" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(167);
+    const rng = random.random();
+    var built = try Built.assemble(try townDataset(a, rng, 10, 10), 2);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const core = routing.search.search;
+    var engine = try core.Search(SearchTestCost, routing.search.queue.Heap).init(testing.allocator, view);
+    defer engine.deinit();
+    var workspace = routing.infra.arena.Arena.init(testing.allocator, .{});
+    defer workspace.deinit();
+    const Reached = struct {
+        view: *const routing.graph.reader.View,
+        costs: []f32,
+
+        pub fn visit(self: *@This(), event: core.ExpansionVisit) !core.ExpansionDecision {
+            if (event.cut.begin > 0.5) return .expand;
+            const opposite = @backingInt(try self.view.oppEdge(@fromBackingInt(event.label.edge)));
+            const known = &self.costs[@min(event.label.edge, opposite)];
+            known.* = @min(known.*, event.label.cost);
+            return .expand;
+        }
+    };
+    var met: usize = 0;
+    for (0..60) |round| {
+        workspace.reset();
+        const kernel: SearchTestCost = .{ .seed = @intCast(round) };
+        const origins = try a.alloc(routing.search.centroid.Origin, 2 + round % 4);
+        // The most that any of the places pays for a street, by its smaller edge.
+        const most = try a.alloc(f32, view.edges.len);
+        @memset(most, 0);
+        for (origins) |*origin| {
+            origin.* = .{ .seeds = try a.dupe(routing.search.endpoints.Candidate, &.{.{
+                .edge = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len))),
+                .fraction = rng.float(f32),
+                .score = 0,
+                .begin_node = false,
+                .end_node = false,
+            }}) };
+            var reached: Reached = .{ .view = view, .costs = try a.alloc(f32, view.edges.len) };
+            @memset(reached.costs, std.math.inf(f32));
+            _ = try engine.expand(&workspace, kernel, .{ .partial_origins = &.{origin.seeds} }, &reached, .{});
+            workspace.reset();
+            for (most, reached.costs) |*highest, cost| highest.* = @max(highest.*, cost);
+        }
+        const least = std.mem.indexOfMin(f32, most);
+        const guess: f32 = ([_]f32{ 0, 500, 1e9 })[round % 3];
+        errdefer std.debug.print("round {d}, edge {d}\n", .{ round, least });
+        const found = routing.search.centroid.find(&engine, &workspace, kernel, origins, &.{}, guess, .{});
+        if (most[least] == std.math.inf(f32)) {
+            try testing.expectError(error.NoPath, found);
+            continue;
+        }
+        met += 1;
+        try testing.expectEqual(least, @backingInt(try found));
+    }
+    try testing.expect(met > 30);
+}
+
+test "places meet in the middle and get a route each" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // test/gurka/test_centroid.cc: minimal, with another road and a third place.
+    const map =
+        \\A-----B--1--C-----D
+        \\
+        \\
+        \\X--Y
+    ;
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(map, 10), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "BC", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "XY", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.centroid, routing.api.centroid_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const spot = struct {
+        fn body(gpa: std.mem.Allocator, from: anytype, names: []const u8, head: []const u8) ![]const u8 {
+            const points = try gpa.alloc(routing.geo.PointLL, names.len);
+            for (names, points) |*name, *point| point.* = from.findNode(name[0..1]).?.location;
+            return std.fmt.allocPrint(gpa, "{{{s},\"locations\":{s}}}", .{ head, try placesJson(gpa, points) });
+        }
+    }.body;
+    const middle = fixture.findNode("1").?.location;
+    for ([_][]const u8{ "pedestrian", "bicycle", "auto" }) |costing| for ([_][]const u8{ "AD", "ADB" }) |names| {
+        errdefer std.debug.print("{s} {s}\n", .{ costing, names });
+        const root = try endpoint.post(a, "/centroid", try spot(a, fixture, names, try std.fmt.allocPrint(a, "\"costing\":\"{s}\"", .{costing})), 200);
+        const others = root.get("alternates").?.array.items;
+        try testing.expectEqual(names.len - 1, others.len);
+        for (names, 0..) |*name, i| {
+            const trip = (if (i == 0) root else others[i - 1].object).get("trip").?.object;
+            const stops = trip.get("locations").?.array.items;
+            const begin = fixture.findNode(name[0..1]).?.location;
+            try testing.expectEqual(2, stops.len);
+            try testing.expectEqual(1, trip.get("legs").?.array.items.len);
+            try testing.expectEqual(@as(i64, @intCast(i)), stops[0].object.get("original_index").?.integer);
+            try testing.expectApproxEqAbs(begin.lng, number(stops[0].object.get("lon").?), 1e-6);
+            try testing.expectApproxEqAbs(middle.lng, number(stops[1].object.get("lon").?), 1e-6);
+            try testing.expectApproxEqAbs(middle.lat, number(stops[1].object.get("lat").?), 1e-6);
+            const straight = begin.distance(middle) / 1000;
+            try testing.expectApproxEqAbs(straight, number(trip.get("summary").?.object.get("length").?), 0.002);
+        }
+    };
+
+    const walk = "\"costing\":\"pedestrian\"";
+    for ([_]struct { names: []const u8, head: []const u8 = walk, code: i64, status: u16 = 400 }{
+        .{ .names = "A", .code = 120 },
+        .{ .names = "ABCDAB", .code = 150 },
+        .{ .names = "AD", .head = "\"costing\":\"multimodal\"", .code = 107, .status = 501 },
+        .{ .names = "AD", .head = walk ++ ",\"date_time\":{\"type\":2,\"value\":\"2026-12-28T08:00\"}", .code = 107, .status = 501 },
+        .{ .names = "AX", .code = 170 },
+    }) |case| {
+        const root = try endpoint.post(a, "/centroid", try spot(a, fixture, case.names, case.head), case.status);
+        try testing.expectEqual(case.code, root.get("error_code").?.integer);
+    }
+    svc.limits.centroid.max_distance = 50;
+    try testing.expectEqual(154, (try endpoint.post(a, "/centroid", try spot(a, fixture, "AD", walk), 400)).get("error_code").?.integer);
+}
+
 test "an optimized route visits its places in the best order" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();
