@@ -8159,13 +8159,14 @@ test "a centroid is the street that the last of several places reaches first" {
         const least = std.mem.indexOfMin(f32, most);
         const guess: f32 = ([_]f32{ 0, 500, 1e9 })[round % 3];
         errdefer std.debug.print("round {d}, edge {d}\n", .{ round, least });
-        const found = routing.search.centroid.find(&engine, &workspace, kernel, origins, &.{}, guess, .{});
+        const found = routing.search.centroid.find(&engine, &workspace, kernel, origins, &.{}, guess, core.Zero{}, .{});
         if (most[least] == std.math.inf(f32)) {
             try testing.expectError(error.NoPath, found);
             continue;
         }
         met += 1;
-        try testing.expectEqual(least, @backingInt(try found));
+        // The two searches add up in a different order.
+        try testing.expectApproxEqRel(most[least], most[@backingInt(try found)], 1e-5);
     }
     try testing.expect(met > 30);
 }
