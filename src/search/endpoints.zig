@@ -251,6 +251,7 @@ pub fn routeRanked(engine: anytype, arena: *Arena, kernel: anytype, from: Ranked
         retried = true;
         break :blk try attempt(engine, arena, kernel, start, goal, options, potential, true, control);
     };
+    diagnose(engine.view, result, potential, options.direction);
     const segments = try unpack(a, result, options.direction, control);
     const last = result.best();
     return .{
@@ -262,6 +263,36 @@ pub fn routeRanked(engine: anytype, arena: *Arena, kernel: anytype, from: Ranked
         .retried = retried,
         .settled = result.settled,
     };
+}
+
+fn diagnose(view: anytype, result: core.Result, potential: anytype, direction: core.Direction) void {
+    if (comptime !@hasDecl(@TypeOf(potential), "estimateAt")) return;
+    const total = result.best().cost;
+    var index = result.index;
+    var after: f32 = total;
+    var steps: usize = 0;
+    var first: f32 = 0;
+    // Gaps by reason: private, ferry, last edge, turn beyond 2, the rest.
+    var sums: [5]f32 = @splat(0);
+    while (index != core.no_index) : (steps += 1) {
+        const label = result.labels[index];
+        const before: f32 = if (label.pred == core.no_index) 0 else at: {
+            const last = result.labels[label.pred];
+            const edge = view.edges[last.edge];
+            const node = if (direction == .forward) edge.head else (view.edge(view.oppEdge(last.edgeId()) catch return) catch return).head;
+            break :at last.cost + potential.estimateAt(@fromBackingInt(node), last.cost);
+        };
+        if (label.pred != core.no_index) {
+            first = before;
+            const class = view.class(view.edges[label.edge].cls.class_id) catch return;
+            const old = view.class(view.edges[result.labels[label.pred].edge].cls.class_id) catch return;
+            const kind: usize = if (class.flags.destination_only and !old.flags.destination_only) 0 else if (class.category.use == 41 or old.category.use == 41) 1 else if (steps == 0) 2 else if (label.tcost > 2) 3 else 4;
+            sums[kind] += after - before;
+        }
+        after = before;
+        index = label.pred;
+    }
+    std.debug.print("CELL {d} {d} {d} {d} {d:.0} {d:.0} {d:.0} {d:.0} {d:.0} {d:.0} {d:.0}\n", .{ result.settled, result.popped, result.labels.len, steps, total, first, sums[0], sums[1], sums[2], sums[3], sums[4] });
 }
 
 fn attempt(engine: anytype, arena: *Arena, kernel: anytype, start: Ranked, goal: Ranked, options: Options, potential: anytype, filtered: bool, control: core.Control) !core.Result {
