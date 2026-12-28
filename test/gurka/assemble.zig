@@ -7587,7 +7587,7 @@ test "Gurka route endpoint returns alternates between two places only" {
     }
 }
 
-fn number(value: std.json.Value) f64 {
+pub fn number(value: std.json.Value) f64 {
     return switch (value) {
         .integer => |whole| @floatFromInt(whole),
         .float => |real| real,
@@ -7616,7 +7616,7 @@ const Endpoint = struct {
     }
 
     /// Post a request. The answer stays valid until the next one.
-    fn send(self: *Endpoint, path: []const u8, headers: []const routing.server.http.Header, body: []const u8, status: u16) !routing.server.http.Response {
+    pub fn send(self: *Endpoint, path: []const u8, headers: []const routing.server.http.Header, body: []const u8, status: u16) !routing.server.http.Response {
         self.arena.reset();
         self.scratch.reset();
         var ctx: routing.server.http.Ctx = .{ .worker_id = 0, .arena = &self.arena, .scratch = &self.scratch, .deadline = .none };
@@ -8966,7 +8966,7 @@ fn dig(value: std.json.Value, path: anytype) !std.json.Value {
 }
 
 /// A town that answers in the OSRM format.
-const OsrmTown = struct {
+pub const OsrmTown = struct {
     fixture: gurka.Map,
     built: Built,
     svc: routing.api.service.Service,
@@ -8976,7 +8976,7 @@ const OsrmTown = struct {
         return self.startWith(a, layout, ways, nodes, relations, .{ .scratch_dir = "", .workers = 1 });
     }
 
-    fn startWith(self: *OsrmTown, a: std.mem.Allocator, layout: gurka.NodeLayout, ways: []const gurka.Way, nodes: []const gurka.Node, relations: []const gurka.Relation, options: routing.build.assemble.Options) !void {
+    pub fn startWith(self: *OsrmTown, a: std.mem.Allocator, layout: gurka.NodeLayout, ways: []const gurka.Way, nodes: []const gurka.Node, relations: []const gurka.Relation, options: routing.build.assemble.Options) !void {
         self.fixture = try gurka.Map.init(a, layout, ways, nodes, relations);
         self.built = try Built.assembleWithOptions(self.fixture.osm, options);
         self.svc = .{ .graph = &self.built.bundle.view };
@@ -8985,7 +8985,7 @@ const OsrmTown = struct {
         self.endpoint = .init(&self.svc);
     }
 
-    fn deinit(self: *OsrmTown) void {
+    pub fn deinit(self: *OsrmTown) void {
         self.endpoint.deinit();
         self.built.deinit();
     }

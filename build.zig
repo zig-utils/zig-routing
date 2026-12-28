@@ -260,6 +260,10 @@ pub fn build(b: *std.Build) void {
     const test_order = b.option(enum { hilbert, nested_dissection }, "test-order", "Node order of the bundles the Gurka tests build (default hilbert)") orelse .hilbert;
     const gurka_options = b.addOptions();
     gurka_options.addOption([]const u8, "order", @tagName(test_order));
+    // zig build test-goldens -Dupdate-goldens writes the answers that the
+    // route goldens are compared with.
+    const update_goldens = b.option(bool, "update-goldens", "Write test/gurka/goldens.jsonl again") orelse false;
+    gurka_options.addOption([]const u8, "goldens", if (update_goldens) b.pathFromRoot("test/gurka/goldens.jsonl") else "");
     const gurka_imports: []const std.Build.Module.Import = &.{
         .{ .name = "routing", .module = lib_mod },
         .{ .name = "protobuf", .module = protobuf },
@@ -272,6 +276,10 @@ pub fn build(b: *std.Build) void {
         .imports = gurka_imports,
     }) });
     test_step.dependOn(&b.addRunArtifact(gurka_tests).step);
+    const golden_tests = b.addTest(.{ .root_module = gurka_tests.root_module, .filters = &.{"golden"} });
+    const golden_run = b.addRunArtifact(golden_tests);
+    golden_run.has_side_effects = update_goldens;
+    b.step("test-goldens", "Compare the answers of whole routes").dependOn(&golden_run.step);
     const gurka_emit = b.addExecutable(.{
         .name = "gurka-emit",
         .root_module = b.createModule(.{
