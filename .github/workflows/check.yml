@@ -48,7 +48,7 @@ jobs:
           LD_LIBRARY_PATH=$P valhalla_build_tiles -c v.json $pbf > v.log 2>&1 || { tail -30 v.log; exit 1; }
           LD_LIBRARY_PATH=$P valhalla_build_extract -c v.json --overwrite >> v.log 2>&1
           LD_LIBRARY_PATH=$P nohup valhalla_service v.json 2 > vs.log 2>&1 &
-          cd d; zr build $pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
+          zr build $pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
           echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8003"}},"zig_routing":{"bundle_path":"graph"}}' > z.json
           nohup zr --config z.json serve > zs.log 2>&1 &
           for p in 8002 8003; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status; echo; done
