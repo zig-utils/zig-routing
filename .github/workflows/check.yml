@@ -36,8 +36,8 @@ jobs:
           M=https://registry.pantry.dev/binaries/github.com/valhalla/valhalla
           read V T H < <(curl -fsSL $M/metadata.json | python3 -I -c "
           import json,sys
-          d=json.load(sys.stdin)['versions']; v=max(d,key=lambda s:[int(x) for x in s.split('.')]); p=d[v]['platforms']['linux-arm64']
-          print(v, p.get('tarball') or f'binaries/github.com/valhalla/valhalla/{v}/linux-arm64/github.com-valhalla-valhalla-{v}.tar.gz', p['sha256'])")
+          d=json.load(sys.stdin)['versions']; v=max(d,key=lambda s:[int(x) for x in s.split('.')]); p=d[v]['platforms']['linux-x86-64']
+          print(v, p.get('tarball') or f'binaries/github.com/valhalla/valhalla/{v}/linux-x86-64/github.com-valhalla-valhalla-{v}.tar.gz', p['sha256'])")
           echo "Valhalla $V"; mkdir -p $HOME/valhalla
           curl -fsSL --retry 3 -o v.tgz https://registry.pantry.dev/${T#https://registry.pantry.dev/}; echo "$H  v.tgz" | sha256sum -c
           tar xzf v.tgz -C $HOME/valhalla
