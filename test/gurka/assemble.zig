@@ -7028,7 +7028,7 @@ test "the bound knows where a car cannot pass" {
         for (view.edges, 0..) |*edge, i| {
             if (!tables.allowed(.{ .hot = edge })) continue;
             const start = try view.node(@fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head));
-            const passable = kernel.allowedNode(start);
+            const passable = kernel.allowedNode(start) and kernel.allowedNode(try view.node(@fromBackingInt(edge.head)));
             closed += @intFromBool(!passable);
             try testing.expectEqual(!passable, bounds.lowerBound(@intCast(i)) == costing.compiled.forbidden_tick);
         }
@@ -8319,6 +8319,14 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                 const node: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
                 const record = try view.node(node);
                 const range = try view.outEdgeRange(node);
+                const head = try view.node(@fromBackingInt(edge.head));
+                if (!kernel.tables.allowedNode(record) or !kernel.tables.allowedNode(head)) {
+                    // The bound leaves this edge out, so no route may lead
+                    // through it.
+                    if (@hasDecl(Kernel, "allowedNode") and kernel.allowedNode(record) and kernel.allowedNode(head))
+                        return .{ .rule = .turn_bound, .edge = slot, .bound = folded, .price = price };
+                    continue;
+                }
                 for (range.first..range.end) |back| {
                     const incoming = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back))));
                     const incoming_edge = try view.edge(incoming);
