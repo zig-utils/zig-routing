@@ -1150,6 +1150,8 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                             const cut: Cut = if (direction == .forward) .{ .end = candidate.fraction } else .{ .begin = candidate.fraction };
                             const step = try priceCut(full, feature, cut, cut.end - cut.begin, distance_only, control);
                             const ending = previous.add(delay).add(step).add(.{ .cost = candidate.score });
+                            if (comptime checksPotential(@TypeOf(potential)))
+                                checkPotential(kernel, potential, at, null, next_id, @as(f64, delay.cost) + step.cost + candidate.score, floor);
                             try addTerminal(a, &labels, &cuts, &pending, cut, .{
                                 .edge = @backingInt(next_id),
                                 .pred = top.label,
@@ -1169,6 +1171,8 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     else
                         previous.add(edge_cost.add(delay));
                     if (total.cost == std.math.inf(f32)) continue;
+                    if (comptime checksPotential(@TypeOf(potential)))
+                        checkPotential(kernel, potential, at, head, next_id, @as(f64, delay.cost) + edge_cost.cost, floor);
                     const metres = last.dist_m +| next.geom.len_m;
                     if (expanding and !query.expansion.bounds.allows(total, metres)) continue;
                     try self.offer(&pool, &labels, &pending, potential, target, head, prior, tracker, next_context, .{
@@ -1571,6 +1575,19 @@ inline fn distancePrice(cost: costing.Cost, edge: *const EdgeHot, comptime dista
 fn fractionalLength(metres: u24, cut: Cut) u32 {
     const length: f32 = @floatFromInt(metres);
     return @intFromFloat(length * (cut.end - cut.begin) + 0.5);
+}
+
+/// Debug builds prove that a guided search stays exact while it runs.
+fn checksPotential(comptime P: type) bool {
+    return @import("builtin").mode == .debug and @typeInfo(P) == .@"struct" and @hasDecl(P, "consistent");
+}
+
+fn checkPotential(kernel: anytype, potential: anytype, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) void {
+    if (potential.consistent(from, next, edge, cost, floor)) return;
+    const key: costing.MetricKey = if (@hasField(@TypeOf(kernel), "tables")) kernel.tables.metric_key else @splat(0);
+    std.debug.panic("potential drops from {d} to {d} over edge {d}, which costs {d} (metric {s})", .{
+        potential.estimate(from), if (next) |node| potential.estimate(node) else 0, @backingInt(edge), cost, &std.fmt.bytesToHex(key, .lower),
+    });
 }
 
 pub fn roundedDown(value: f64) f32 {

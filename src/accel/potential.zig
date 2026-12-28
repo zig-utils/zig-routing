@@ -150,4 +150,12 @@ pub const Estimator = struct {
         const bound = @min(units, @max(0, @as(f64, metric.exact_cost) - cost));
         return search.roundedDown(bound);
     }
+
+    /// Whether the potential drops by no more than `ticks` over a step, which
+    /// leads to `next` or ends the route. `floor` scales the potential.
+    pub fn consistent(self: Estimator, from: NodeId, next: ?NodeId, ticks: f64, floor: f32) bool {
+        const before = self.potential.get(@backingInt(from)) catch return true;
+        const after = if (next) |node| self.potential.get(@backingInt(node)) catch return true else 0;
+        return @as(f64, before) * floor <= ticks + @as(f64, after) * floor;
+    }
 };

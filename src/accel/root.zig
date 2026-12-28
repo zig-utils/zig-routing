@@ -3,6 +3,7 @@
 const std = @import("std");
 
 pub const cch = @import("cch.zig");
+pub const guide = @import("guide.zig");
 pub const metric = @import("metric.zig");
 pub const partition = @import("partition.zig");
 pub const potential = @import("potential.zig");

@@ -16,14 +16,16 @@ const compiled = @import("../costing/compiled.zig");
 pub const Weight = u32;
 pub const no_path = std.math.maxInt(Weight);
 
-/// Label costs are f32 sums, so each step can lose half a spacing. This many
-/// ticks per edge cover that for every total up to `exact_cost`.
-pub const slack_ticks = 8;
+/// Label costs are f32 sums, and each addition can lose half a spacing. This
+/// many ticks cover one addition for every total up to `exact_cost`.
+pub const addition_ticks = 8;
 pub const exact_cost: f32 = 0x1p18;
+/// The search adds a turn and an edge per step.
+pub const slack_ticks = 2 * addition_ticks;
 
 comptime {
     // Below 2^18 an f32 has a spacing of at most 2^-6.
-    std.debug.assert(slack_ticks >= 0x1p-7 * @as(comptime_float, compiled.ticks_per_cost));
+    std.debug.assert(addition_ticks >= 0x1p-7 * @as(comptime_float, compiled.ticks_per_cost));
 }
 
 pub const max_threads = 64;

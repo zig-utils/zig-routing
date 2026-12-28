@@ -144,6 +144,21 @@ pub fn resolve(edge: format.EdgeHot, id: format.EdgeId, query: Query, overlays: 
     return result;
 }
 
+/// How fast an edge can get for the requests a metric serves.
+pub const Ceiling = enum(u8) {
+    /// Requests without a time, which use one static speed.
+    untimed,
+    /// Any time of day, without live or predicted traffic.
+    timed,
+    /// Any time of day, with whatever traffic arrives.
+    traffic,
+};
+
+/// Fastest of an edge's static speeds.
+pub fn staticBound(edge: format.EdgeHot) u8 {
+    return @max(edge.speed[0], edge.speed[1], edge.speed[2]);
+}
+
 /// Overlay samples can be replaced independently of the bundle. Their
 /// maximum is part of the bound even when no overlay is currently present.
 pub fn upperBound(edge: format.EdgeHot) u8 {

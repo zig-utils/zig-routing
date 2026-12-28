@@ -212,6 +212,8 @@ pub const Path = struct {
     distance: u32,
     ignored_filter: [2]bool,
     retried: bool,
+    /// Labels the last attempt settled.
+    settled: usize,
 };
 
 pub const Options = struct {
@@ -257,6 +259,7 @@ pub fn routeRanked(engine: anytype, arena: *Arena, kernel: anytype, from: Ranked
         .distance = last.dist_m,
         .ignored_filter = .{ from.ignored_filter, to.ignored_filter },
         .retried = retried,
+        .settled = result.settled,
     };
 }
 
