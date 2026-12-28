@@ -6050,6 +6050,182 @@ test "Gurka trace attributes filters edge and match fields in JSON and PBF" {
     try testing.expectEqual(0, counting.calls());
 }
 
+test "Gurka route endpoint serves street costings without directions" {
+    const http = routing.server.http;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C", 100), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "BC", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.route, routing.api.street_route.handle);
+
+    var counting = routing.infra.arena.CountingAllocator.init(testing.allocator);
+    var arena = routing.infra.arena.Arena.init(counting.allocator(), .{});
+    defer arena.deinit();
+    var workspace = routing.infra.arena.Arena.init(counting.allocator(), .{});
+    defer workspace.deinit();
+    var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = &workspace, .deadline = .none };
+    var req: http.Request = .{
+        .method = .POST,
+        .target = "/route",
+        .path = "/route",
+        .query = &.{},
+        .headers = &.{},
+        .body = "",
+        .keep_alive = false,
+    };
+    const points = [_]routing.geo.PointLL{
+        fixture.findNode("A").?.location,
+        fixture.findNode("B").?.location,
+        fixture.findNode("C").?.location,
+    };
+    const Case = struct { costing: []const u8, stops: usize, extra: []const u8 = "", status: u16 = 200, code: i64 = 0 };
+    const cases = [_]Case{
+        .{ .costing = "auto", .stops = 1, .status = 400, .code = 120 },
+        .{ .costing = "bikeshare", .stops = 3, .status = 501, .code = 107 },
+        .{ .costing = "auto", .stops = 3, .extra = ",\"costing_options\":{\"auto\":{\"exclude_tolls\":true}}" },
+        .{ .costing = "bus", .stops = 3 },
+        .{ .costing = "taxi", .stops = 3 },
+        .{ .costing = "truck", .stops = 3 },
+        .{ .costing = "motorcycle", .stops = 3 },
+        .{ .costing = "motor_scooter", .stops = 3 },
+        .{ .costing = "bicycle", .stops = 3 },
+        .{ .costing = "pedestrian", .stops = 3 },
+    };
+    var body: std.ArrayList(u8) = .empty;
+    for (cases) |case| {
+        body.clearRetainingCapacity();
+        try body.print(a, "{{\"id\":\"trip\",\"directions_type\":\"none\",\"costing\":\"{s}\"{s},\"locations\":[", .{ case.costing, case.extra });
+        for (points[0..case.stops], 0..) |point, i| {
+            if (i != 0) try body.append(a, ',');
+            try body.print(a, "{{\"lat\":{d},\"lon\":{d}}}", .{ point.lat, point.lng });
+        }
+        try body.appendSlice(a, "]}");
+        req.body = body.items;
+        arena.reset();
+        workspace.reset();
+        var res: http.Response = .{ .gpa = arena.allocator() };
+        svc.handle(&ctx, &req, &res);
+        try testing.expectEqual(case.status, res.status);
+        const root = (try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{})).object;
+        if (case.code != 0) {
+            try testing.expectEqual(case.code, root.get("error_code").?.integer);
+            continue;
+        }
+        try testing.expectEqualStrings("trip", root.get("id").?.string);
+        const trip = root.get("trip").?.object;
+        try testing.expectEqual(0, trip.get("status").?.integer);
+        const stops = trip.get("locations").?.array.items;
+        try testing.expectEqual(points.len, stops.len);
+        for (stops, 0..) |stop, i| try testing.expectEqual(@as(i64, @intCast(i)), stop.object.get("original_index").?.integer);
+        const trip_legs = trip.get("legs").?.array.items;
+        try testing.expectEqual(points.len - 1, trip_legs.len);
+        for (trip_legs, points[0 .. points.len - 1], points[1..]) |leg, from, to| {
+            try testing.expect(leg.object.get("shape").?.string.len > 0);
+            try testing.expectEqual(null, leg.object.get("maneuvers"));
+            const length = leg.object.get("summary").?.object.get("length").?.float;
+            try testing.expectApproxEqAbs(from.distance(to) / 1000, length, 0.005);
+        }
+        const summary = trip.get("summary").?.object;
+        try testing.expectApproxEqAbs(points[0].distance(points[2]) / 1000, summary.get("length").?.float, 0.01);
+        try testing.expect(summary.get("time").?.float > 0);
+        const warnings = trip.get("warnings");
+        if (case.extra.len == 0) {
+            try testing.expectEqual(null, warnings);
+        } else {
+            try testing.expectEqual(208, warnings.?.array.items[0].object.get("code").?.integer);
+        }
+    }
+
+    counting.resetCounts();
+    for (0..8) |_| {
+        arena.reset();
+        workspace.reset();
+        var res: http.Response = .{ .gpa = arena.allocator() };
+        svc.handle(&ctx, &req, &res);
+        try testing.expectEqual(200, res.status);
+    }
+    try testing.expectEqual(0, counting.calls());
+}
+
+test "Gurka route endpoint writes turn-by-turn directions" {
+    const http = routing.server.http;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\A----B----D
+        \\     |
+        \\     |
+        \\     C
+    , 100), &.{
+        .{ .label = "AB", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "Main Street" } } },
+        .{ .label = "BD", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "Main Street" } } },
+        .{ .label = "BC", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "Mill Road" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.route, routing.api.street_route.handle);
+    var arena = routing.infra.arena.Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var workspace = routing.infra.arena.Arena.init(testing.allocator, .{});
+    defer workspace.deinit();
+    var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = &workspace, .deadline = .none };
+    const from = fixture.findNode("A").?.location;
+    const to = fixture.findNode("C").?.location;
+    const variants = [_]struct { costing: []const u8, extra: []const u8, mode: []const u8, kind: []const u8, turn: []const u8 }{
+        .{ .costing = "auto", .extra = "", .mode = "drive", .kind = "car", .turn = "Turn right onto Mill Road." },
+        .{ .costing = "truck", .extra = ",\"language\":\"de-DE\"", .mode = "drive", .kind = "truck", .turn = "Rechts auf Mill Road abbiegen." },
+        .{ .costing = "pedestrian", .extra = ",\"directions_type\":\"maneuvers\"", .mode = "pedestrian", .kind = "foot", .turn = "" },
+        .{ .costing = "bicycle", .extra = ",\"units\":\"miles\"", .mode = "bicycle", .kind = "hybrid", .turn = "Turn right onto Mill Road." },
+    };
+    for (variants) |variant| {
+        arena.reset();
+        workspace.reset();
+        var body: std.ArrayList(u8) = .empty;
+        try body.print(a, "{{\"costing\":\"{s}\"{s},\"admin_crossings\":true,\"turn_lanes\":true,\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ variant.costing, variant.extra, from.lat, from.lng, to.lat, to.lng });
+        const req: http.Request = .{
+            .method = .POST,
+            .target = "/route",
+            .path = "/route",
+            .query = &.{},
+            .headers = &.{},
+            .body = body.items,
+            .keep_alive = false,
+        };
+        var res: http.Response = .{ .gpa = arena.allocator() };
+        svc.handle(&ctx, &req, &res);
+        try testing.expectEqual(200, res.status);
+        const trip = (try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{})).object.get("trip").?.object;
+        const leg = trip.get("legs").?.array.items[0].object;
+        const list = leg.get("maneuvers").?.array.items;
+        try testing.expectEqual(3, list.len);
+        var time: f64 = 0;
+        for (list, 0..) |item, i| {
+            const maneuver = item.object;
+            try testing.expectEqualStrings(variant.mode, maneuver.get("travel_mode").?.string);
+            try testing.expectEqualStrings(variant.kind, maneuver.get("travel_type").?.string);
+            try testing.expectEqual(i == 0, maneuver.get("bearing_before") == null);
+            try testing.expectEqual(i == 2, maneuver.get("bearing_after") == null);
+            time += maneuver.get("time").?.float;
+        }
+        const turn = list[1].object;
+        try testing.expectEqual(10, turn.get("type").?.integer);
+        try testing.expectEqualStrings(variant.turn, turn.get("instruction").?.string);
+        try testing.expectEqualStrings("Mill Road", turn.get("street_names").?.array.items[0].string);
+        try testing.expectApproxEqAbs(180, @as(f64, @floatFromInt(turn.get("bearing_after").?.integer)), 1);
+        const summary = leg.get("summary").?.object;
+        try testing.expectApproxEqAbs(summary.get("time").?.float, time, 0.01);
+        try testing.expect(summary.get("admins") != null);
+    }
+}
+
 test "Gurka historical traffic learns an interior edge and publishes an anonymous overlay" {
     const history = routing.traffic.history;
     const a = testing.allocator;
