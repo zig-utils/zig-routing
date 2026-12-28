@@ -29,6 +29,12 @@ const grade_speed = [16]f32{ 2.2, 2, 1.9, 1.7, 1.4, 1.2, 1, 0.95, 0.85, 0.75, 0.
 const hill_strength = [16]f32{ 2, 1, 0.5, 0.2, 0.1, 0, 0.05, 0.1, 0.3, 0.8, 2, 3, 4.5, 6.5, 10, 12 };
 const surface_threshold = [4]Surface{ .compacted, .gravel, .dirt, .path };
 const surface_penalty = [4]f32{ 1, 2.5, 4.5, 7 };
+
+/// Only an impassable road lies beyond the last penalty. A request can open
+/// one for a single edge.
+fn surfacePenalty(surface: usize, threshold: usize) f32 {
+    return if (surface < threshold) 0 else surface_penalty[@min(surface - threshold, surface_penalty.len - 1)];
+}
 const classification_stress = [8]f32{ 1, 0.4, 0.2, 0.1, 0.05, 0.05, 0, 0.5 };
 const turn_lane = [8]f32{ 1, 0.5, 0.25, 0.1, 0.4, 0.5, 0.25, 0.1 };
 const turn_time = [2][8]f32{
@@ -334,7 +340,7 @@ pub const Kernel = struct {
         const stress = if (usesRoadSpeed(use, profile.bicycle_type)) factor * profile.speed_stress[edge.speed[0]] else factor;
         var weight = 1 + profile.hills[grade] + stress;
         const threshold = @backingInt(profile.surface_threshold);
-        if (surface >= threshold) weight += profile.avoid_bad_surfaces * surface_penalty[surface - threshold];
+        weight += profile.avoid_bad_surfaces * surfacePenalty(surface, threshold);
         std.debug.assert(std.math.isFinite(effects.factor) and effects.factor >= profile.min_linear_factor);
         return (Cost{ .cost = @min(secs * (weight * effects.factor), std.math.floatMax(f32)), .secs = secs }).add(effects.penalty);
     }
@@ -362,7 +368,7 @@ pub const Kernel = struct {
             var rides: Least = .{};
             var pace: Least = .{};
             var walks: Least = .{};
-            const bad: f64 = if (surface >= threshold) surface_penalty[surface - threshold] else 0;
+            const bad: f64 = surfacePenalty(surface, threshold);
             for (asked.bike_speeds[surface], known.bike_speeds[surface], asked.hills, known.hills) |first, second, first_hill, second_hill| {
                 const price = 1 + first_hill + asked.avoid_bad_surfaces * bad;
                 const other = 1 + second_hill + known.avoid_bad_surfaces * bad;
