@@ -154,9 +154,16 @@ pub const Estimator = struct {
 
     /// Whether the potential drops by no more than `ticks` over a step, which
     /// leads to `next` or ends the route. `floor` scales the potential.
+    ///
+    /// Weights are rounded down one by one when they are stored. The distance
+    /// behind the step may have lost more than the one in front of it, so the
+    /// drop is checked against what that distance was before. The potential
+    /// stays admissible, and the search reopens a label where it has to.
     pub fn consistent(self: Estimator, from: NodeId, next: ?NodeId, ticks: f64, floor: f32) bool {
         const before = self.potential.get(@backingInt(from)) catch return true;
         const after = if (next) |node| self.potential.get(@backingInt(node)) catch return true else 0;
-        return @as(f64, before) * floor <= ticks + @as(f64, after) * floor;
+        // A weight that was capped can have lost any amount.
+        if (after >= metric_file.greatest) return true;
+        return @as(f64, before) * floor <= ticks + @as(f64, after) / metric_file.kept_share * floor;
     }
 };

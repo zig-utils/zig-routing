@@ -15,6 +15,9 @@ const magic = [8]u8{ 'Z', 'R', 'M', 'E', 'T', 'R', 'I', 'C' };
 pub const Small = u16;
 pub const no_path: Small = std.math.maxInt(Small);
 pub const greatest = unpack(no_path - 1);
+/// The least share that a weight up to `greatest` keeps, and so any sum of
+/// such weights.
+pub const kept_share: f64 = 1 - 0x1p-12;
 
 pub fn pack(weight: metric.Weight) Small {
     if (weight == metric.no_path) return no_path;
