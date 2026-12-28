@@ -287,7 +287,7 @@ fn beginFeature(w: *Writer, interval: Interval, paint: []const u8) !void {
     w.setPrecision(coordinate_precision);
 }
 
-fn endFeature(w: *Writer, comptime kind: []const u8) !void {
+fn endFeature(w: *Writer, kind: []const u8) !void {
     try w.field("type", kind);
     try w.endObject();
     try w.field("type", "Feature");
