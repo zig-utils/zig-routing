@@ -1579,7 +1579,7 @@ fn fractionalLength(metres: u24, cut: Cut) u32 {
 
 /// Debug builds prove that a guided search stays exact while it runs.
 fn checksPotential(comptime P: type) bool {
-    return @import("builtin").mode == .Debug and @typeInfo(P) == .@"struct" and @hasDecl(P, "consistent");
+    return @import("builtin").mode == .debug and @typeInfo(P) == .@"struct" and @hasDecl(P, "consistent");
 }
 
 fn checkPotential(kernel: anytype, potential: anytype, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) void {
