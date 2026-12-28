@@ -27,7 +27,7 @@ jobs:
           mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl
           zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr; file zig-out/bin/zr | cut -c1-200
           (sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) || sudo apt-get install -y linux-perf) > /dev/null 2>&1 || true
-          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; P=$(ls /usr/lib/linux-tools*/*/perf /usr/bin/perf 2>/dev/null | head -1); echo "perf: $P"
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; P=$( (find /usr/lib/linux-tools* -name perf 2>/dev/null; ls /usr/bin/perf 2>/dev/null) | head -1 || true); echo "perf: $P"
           cd d
           echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"zig_routing":{"bundle_path":"graph","metric_preload":["{\"costing\":\"auto\"}"]}}' > c.json
           zr --config c.json serve --threads 2 > ../zr.log 2>&1 &

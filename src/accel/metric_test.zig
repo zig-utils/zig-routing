@@ -124,5 +124,22 @@ test "customisation stops at its deadline and refuses another graph" {
     var weights = try metric.customise(testing.allocator, &topology.view, &first_edge, &edges, bounds, 1, .{});
     defer weights.deinit(testing.allocator);
     try testing.expectEqual(100 - metric.slack_ticks, weights.up[0]);
-    try testing.expectEqual(metric.no_path - 1, weights.down[0]);
+    try testing.expectEqual(metric.greatest, weights.down[0]);
+}
+
+test "sums that do not fit still differ from no path" {
+    try testing.expectEqual(5, metric.add(2, 3));
+    for ([_]metric.Weight{ 0, 1, metric.greatest }) |cost| {
+        try testing.expectEqual(metric.greatest, metric.add(metric.greatest, cost));
+        try testing.expectEqual(metric.no_path, metric.add(metric.no_path, cost));
+        try testing.expectEqual(metric.no_path, metric.add(cost, metric.no_path));
+    }
+    // Two dear edges in a row, with nothing the other way.
+    const first_edge = [_]u32{ 0, 1, 2, 2 };
+    const edges = [_]Edge{ .{ .head = 1 }, .{ .head = 2 } };
+    var topology = try cch.build(testing.allocator, &first_edge, &edges, 0, .none);
+    defer topology.deinit();
+    var weights = try metric.customise(testing.allocator, &topology.view, &first_edge, &edges, Bounds{ .ticks = &.{ 1 << 40, 1 << 40 } }, 1, .{});
+    defer weights.deinit(testing.allocator);
+    for (weights.up, weights.down) |up, down| try testing.expect(up == metric.greatest and down == metric.no_path);
 }
