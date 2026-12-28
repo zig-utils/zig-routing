@@ -148,7 +148,8 @@ pub const Config = struct {
     /// How many heavy requests may wait for a thread.
     heavy_queue: usize = 64,
     /// How long a request may wait for its worker once there is too much to
-    /// do. Null follows how long the slowest hundredth of the requests takes.
+    /// do. Null is half of what the slowest hundredth of the requests takes,
+    /// so that waiting and being served stay within twice of it.
     /// Zero lets all of them wait.
     max_wait_ms: ?u32 = null,
     /// For how long a worker has to be busy without a break before it
@@ -349,6 +350,8 @@ const Conn = struct {
     close_after_flush: bool = false,
     /// The client had closed its side when its requests were read.
     half_closed: bool = false,
+    /// What the request that is away asks for, as in `metrics.Record`.
+    action: u8 = 0,
     sent_continue: bool = false,
     /// Set while the request at the start of `in` is with the threads for
     /// heavy ones. Then nobody else touches the connection.
@@ -587,7 +590,7 @@ const Desk = struct {
     fn run(self: *Desk, conn: *Conn, errand: Errand, abandoned: bool) !void {
         if (abandoned) return self.respondStatic(conn, 503);
         // Nobody waited for it so long.
-        if (!conn.close_after_flush and conn.stream.peerClosed()) return self.giveUp(&.{}, io.monotonicNs() - errand.began_ns);
+        if (!conn.close_after_flush and conn.stream.peerClosed()) return self.giveUp(&.{ .action = conn.action }, io.monotonicNs() - errand.began_ns);
         _ = try self.answer(conn, errand.head, errand.began_ns, errand.deadline, false);
     }
 
@@ -630,7 +633,10 @@ const Desk = struct {
         };
         if (conn.errand != null) ctx.record.mark(.wait);
         self.server.handler.handle(self.server.handler.context, &ctx, &req, &res);
-        if (ctx.deferred) return true;
+        if (ctx.deferred) {
+            conn.action = ctx.record.action;
+            return true;
+        }
         // From here on it is released with the connection's other memory.
         conn.pending.held = res.held;
         if (client.gone.load(.monotonic)) return self.giveUp(&ctx.record, io.monotonicNs() - began);
@@ -844,9 +850,12 @@ const Worker = struct {
         }
     }
 
+    /// The most connections taken at a time.
+    const accept_most = 64;
+
     fn acceptAll(self: *Worker) void {
         const l = self.listener orelse return;
-        for (0..64) |_| {
+        for (0..accept_most) |n| {
             if (self.server.stopping.load(.acquire)) break;
             const stream = l.accept() catch |e| switch (e) {
                 error.WouldBlock => break,
@@ -877,6 +886,8 @@ const Worker = struct {
             self.live += 1;
             self.noteOpen();
             self.poller.arm(stream.fd, slot, .read) catch self.drop(slot, conn);
+            // Those that are left have waited as long.
+            if (n + 1 == accept_most) self.queue.more = true;
         }
         self.poller.arm(l.fd, listener_token, .read) catch {};
     }
@@ -1077,7 +1088,7 @@ const Worker = struct {
 
     fn isOverdue(self: *const Worker, now: u64, since: u64) bool {
         const config = self.server.config;
-        const most_ns = if (config.max_wait_ms) |ms| @as(u64, ms) * std.time.ns_per_ms else @max(self.pace.slow_ns, 10 * std.time.ns_per_ms);
+        const most_ns = if (config.max_wait_ms) |ms| @as(u64, ms) * std.time.ns_per_ms else @max(self.pace.slow_ns / 2, 10 * std.time.ns_per_ms);
         if (most_ns == 0 or now -| since <= most_ns) return false;
         return now -| self.queue.idle_ns > @as(u64, config.patience_ms) * std.time.ns_per_ms;
     }
@@ -1662,12 +1673,27 @@ test "work for a client that left is given up" {
             io.sleepMs(1);
         }
     }
+    // One that waits behind another is not begun.
+    const ahead = try io.Stream.connect(address);
+    try ahead.writeAll("GET /heavy HTTP/1.1\r\n\r\n");
+    try Gated.until(&patient.started, 3);
+    const behind = try io.Stream.connect(address);
+    try behind.writeAll("GET /heavy HTTP/1.1\r\n\r\n");
+    try Gated.until(&server.heavy.?.load.waiting, 1);
+    behind.close();
+    ahead.close();
+    const until = io.Deadline.fromNowMs(2000);
+    while (try left(&counters) != 4) {
+        if (until.expired()) return error.TimedOut;
+        io.sleepMs(1);
+    }
+    try testing.expectEqual(3, patient.started.load(.monotonic));
     // One that closed only its own side by the time its request is read gets
     // the answer. The worker is busy until both are there.
     const busy = try io.Stream.connect(address);
     defer busy.close();
     try busy.writeAll("GET /half HTTP/1.1\r\n\r\n");
-    try Gated.until(&patient.started, 3);
+    try Gated.until(&patient.started, 4);
     const half = try io.Stream.connect(address);
     defer half.close();
     try half.writeAll("GET /half HTTP/1.1\r\n\r\n");
@@ -1675,8 +1701,8 @@ test "work for a client that left is given up" {
     var buf: [512]u8 = undefined;
     for ([_]io.Stream{ busy, half }) |stream|
         try testing.expect(std.mem.endsWith(u8, try readResponse(stream, &buf), "done"));
-    try testing.expectEqual(2, patient.given_up.load(.monotonic));
-    try testing.expectEqual(2, try left(&counters));
+    try testing.expectEqual(3, patient.given_up.load(.monotonic));
+    try testing.expectEqual(4, try left(&counters));
 }
 
 test "what waited too long is refused only while there is too much to do" {
