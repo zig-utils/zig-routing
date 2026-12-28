@@ -26,6 +26,6 @@ jobs:
           zig build bench-matrix 2>&1 | grep -A6 "error:" | head -60 || true
           id=$(gh run list -b check/profgraph -s success -L 1 --json databaseId -q '.[0].databaseId'); gh run download $id -n denmark -D dl
           mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; ls d; nproc
-          for sizes in 128,1024,8192,65536,524288,4194304 128,1024,8192,65536; do
+          for sizes in 128,1024,8192,65536,524288,4194304 128,2048,32768,524288; do
             echo "SIZES $sizes"; timeout 1200 zig build bench-matrix -- d/graph 4 $sizes 2>&1 | tail -80
           done

@@ -419,8 +419,13 @@ fn Build(comptime K: type) type {
 
         fn run(job: *Cache.Job, cache: *Cache) anyerror!Content {
             const self: *Self = @fieldParentPtr("job", job);
-            if (job.content == .tables)
-                return .{ .tables = try overlay.customise(cache.gpa, try cache.cellsOf(self.view), self.view, self.kernel, cache.settings.threads, .{ .cancel = &cache.stopping }) };
+            if (job.content == .tables) {
+                const cells = try cache.cellsOf(self.view);
+                const start = io.Timer.start();
+                const tables = try overlay.customise(cache.gpa, cells, self.view, self.kernel, cache.settings.threads, .{ .cancel = &cache.stopping });
+                std.log.info("tables of {s} priced in {d} ms, {d} bytes", .{ std.fmt.bytesToHex(job.key, .lower), start.read() / std.time.ns_per_ms, tables.size() });
+                return .{ .tables = tables };
+            }
             const bounds: guide.Bounds(K) = .{ .view = self.view, .kernel = self.kernel, .settings = self.settings };
             var weights = try metric.customise(cache.gpa, cache.topology, self.view.first_edge, self.view.edges, bounds, cache.settings.threads, .{ .cancel = &cache.stopping });
             defer weights.deinit(cache.gpa);
