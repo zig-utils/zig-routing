@@ -617,7 +617,8 @@ const Desk = struct {
             .worker_id = self.id,
             .arena = &self.arena,
             .scratch = &self.scratch,
-            // Some close their side once they have asked, and still read.
+            // Some close their side once they have asked, and still read. Later
+            // on, that looks the same as leaving.
             .client = if (conn.close_after_flush) null else &client,
             .deadline = deadline,
             .overdue = overdue,
@@ -1657,13 +1658,19 @@ test "work for a client that left is given up" {
             io.sleepMs(1);
         }
     }
-    // One that closes only its own side gets its answer, as does the next.
+    // One that closed only its own side by the time its request is read gets
+    // the answer. The worker is busy until both are there.
+    const busy = try io.Stream.connect(address);
+    defer busy.close();
+    try busy.writeAll("GET /half HTTP/1.1\r\n\r\n");
+    try Gated.until(&patient.started, 3);
     const half = try io.Stream.connect(address);
     defer half.close();
     try half.writeAll("GET /half HTTP/1.1\r\n\r\n");
     half.shutdownWrite();
     var buf: [512]u8 = undefined;
-    try testing.expect(std.mem.endsWith(u8, try readResponse(half, &buf), "done"));
+    for ([_]io.Stream{ busy, half }) |stream|
+        try testing.expect(std.mem.endsWith(u8, try readResponse(stream, &buf), "done"));
     try testing.expectEqual(2, patient.given_up.load(.monotonic));
     try testing.expectEqual(2, try left(&counters));
 }
