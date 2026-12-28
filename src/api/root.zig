@@ -17,6 +17,7 @@ pub const street_route = @import("street_route.zig");
 pub const service = @import("service.zig");
 pub const dataset = @import("dataset.zig");
 pub const admin = @import("admin.zig");
+pub const shape = @import("shape.zig");
 pub const height_action = @import("height_action.zig");
 pub const locate_action = @import("locate_action.zig");
 pub const tile_action = @import("tile_action.zig");
