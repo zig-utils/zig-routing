@@ -8973,8 +8973,12 @@ const OsrmTown = struct {
     endpoint: Endpoint,
 
     fn start(self: *OsrmTown, a: std.mem.Allocator, layout: gurka.NodeLayout, ways: []const gurka.Way, nodes: []const gurka.Node, relations: []const gurka.Relation) !void {
+        return self.startWith(a, layout, ways, nodes, relations, .{ .scratch_dir = "", .workers = 1 });
+    }
+
+    fn startWith(self: *OsrmTown, a: std.mem.Allocator, layout: gurka.NodeLayout, ways: []const gurka.Way, nodes: []const gurka.Node, relations: []const gurka.Relation, options: routing.build.assemble.Options) !void {
         self.fixture = try gurka.Map.init(a, layout, ways, nodes, relations);
-        self.built = try Built.assemble(self.fixture.osm, 1);
+        self.built = try Built.assembleWithOptions(self.fixture.osm, options);
         self.svc = .{ .graph = &self.built.bundle.view };
         self.svc.register(.route, routing.api.street_route.handle);
         self.svc.register(.trace_route, routing.api.trace_route_action.handle);
@@ -9354,9 +9358,11 @@ test "OSRM banners show how far to go around" {
     const yields: gurka.Tags = &.{ .{ .key = "highway", .value = "give_way" }, .{ .key = "direction", .value = "forward" } };
     const signs: []const gurka.Node = &.{ .{ .label = "1", .tags = yields }, .{ .label = "2", .tags = yields }, .{ .label = "3", .tags = yields } };
     const extra = ",\"banner_instructions\":true";
+    // Outside of every known country people would drive on the left.
+    const no_areas: routing.build.assemble.Options = .{ .scratch_dir = "", .workers = 1, .use_admin_db = false };
     {
         var town: OsrmTown = undefined;
-        try town.start(a, try gurka.mapToCoordinates(
+        try town.startWith(a, try gurka.mapToCoordinates(
             \\       B
             \\      3|
             \\     J-I-H
@@ -9373,7 +9379,7 @@ test "OSRM banners show how far to go around" {
             .{ .label = "IB", .tags = road("Other", true, "") },
             .{ .label = "L2F", .tags = road("Other", true, "") },
             .{ .label = "EL", .tags = road("Other", true, "") },
-        }, signs, &.{});
+        }, signs, &.{}, no_areas);
         defer town.deinit();
         const steps = try town.steps(a, "A", "B", extra);
         const shown = try dig(steps, .{ 0, "bannerInstructions", 0, "primary" });
@@ -9383,7 +9389,7 @@ test "OSRM banners show how far to go around" {
         try testing.expectEqualStrings("Small Roundabout", (try dig(steps, .{ 1, "rotary_name" })).string);
     }
     var town: OsrmTown = undefined;
-    try town.start(a, try gurka.mapToCoordinatesAt(
+    try town.startWith(a, try gurka.mapToCoordinatesAt(
         \\                        V
         \\                        |
         \\                        |
@@ -9419,7 +9425,7 @@ test "OSRM banners show how far to go around" {
         .{ .label = "UV", .tags = road("Northern Road", false, "") },
         .{ .label = "U3K", .tags = road("Northern Road", true, "") },
         .{ .label = "JU", .tags = road("Northern Road", true, "") },
-    }, signs, &.{});
+    }, signs, &.{}, no_areas);
     defer town.deinit();
     const Case = struct { from: []const u8, to: []const u8, road: []const u8, degrees: i64 };
     for ([_]Case{
@@ -9495,12 +9501,15 @@ const Api = routing.api.proto.Api;
 const protobuf_header: []const routing.server.http.Header = &.{.{ .name = "Content-Type", .value = "application/x-protobuf" }};
 
 /// The options of a route or trace through `points` as an `Api` message.
-fn wireRequest(a: std.mem.Allocator, points: []const routing.geo.PointLL, options: routing.api.proto.options.Options.Values, comptime field: []const u8) ![]u8 {
-    const Place = std.meta.Elem(@FieldType(routing.api.proto.options.Options.Values, field));
-    const places = try a.alloc(Place, points.len);
+fn wirePlaces(a: std.mem.Allocator, comptime Options: type, comptime field: []const u8, points: []const routing.geo.PointLL) !@FieldType(Options, field) {
+    const places = try a.alloc(std.meta.Elem(@FieldType(Options, field)), points.len);
     for (points, places) |point, *place| place.* = .{ .ll = .{ .lat = point.lat, .lng = point.lng } };
+    return places;
+}
+
+fn wireRequest(a: std.mem.Allocator, points: []const routing.geo.PointLL, options: routing.api.proto.options.Options.Values, comptime field: []const u8) ![]u8 {
     var message: Api.Values = .{ .options = options };
-    @field(message.options.?, field) = places;
+    @field(message.options.?, field) = try wirePlaces(a, routing.api.proto.options.Options.Values, field, points);
     const none = routing.infra.io.Deadline.none;
     return Api.encode(try a.alloc(u8, try Api.encodedSize(message, none)), message, none);
 }
@@ -9587,6 +9596,99 @@ test "routes and traces as GPX and protobuf" {
         var stops = try own.get(field, none);
         for (points) |point| try testing.expectEqual(point.lat, (try (try (try stops.next(none)).?.get("ll", none)).?.get("lat", none)).?);
     }
+}
+
+test "a matrix as an OSRM table and as protobuf" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const none = routing.infra.io.Deadline.none;
+    const road: gurka.Tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "High Street" } };
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A----B----C
+        \\          |
+        \\          D    X----Y
+    , 100), &.{ .{ .label = "ABCD", .tags = road }, .{ .label = "XY", .tags = &.{.{ .key = "highway", .value = "primary" }} } }, &.{}, &.{});
+    defer town.deinit();
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    const names = [_][]const u8{ "A", "B", "D", "X" };
+    var points: [names.len]routing.geo.PointLL = undefined;
+    for (names, &points) |label, *point| point.* = town.fixture.findNode(label).?.location;
+    const sources = points[0..3];
+    const targets = points[1..];
+    const request = try std.fmt.allocPrint(a, "\"costing\":\"auto\",\"units\":\"miles\",\"sources\":{s},\"targets\":{s}}}", .{ try placesJson(a, sources), try placesJson(a, targets) });
+    const plain: std.json.Value = .{ .object = try town.endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"shape_format\":\"polyline5\",{s}", .{request}), 200) };
+
+    // OSRM's table is in metres whatever the units.
+    const table: std.json.Value = .{ .object = try town.endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"format\":\"osrm\",{s}", .{request}), 200) };
+    try testing.expectEqualStrings("Ok", (try dig(table, .{"code"})).string);
+    try testing.expectEqualStrings("costmatrix", (try dig(table, .{"algorithm"})).string);
+    for ([_][]const u8{ "sources", "destinations" }, [_][]const routing.geo.PointLL{ sources, targets }) |side, asked| {
+        const found = table.object.get(side).?.array.items;
+        try testing.expectEqual(asked.len, found.len);
+        for (asked, found) |point, place| {
+            const location = place.object.get("location").?.array.items;
+            try testing.expectApproxEqAbs(point.lng, number(location[0]), 2e-6);
+            try testing.expectApproxEqAbs(point.lat, number(location[1]), 2e-6);
+            try testing.expect(number(place.object.get("distance").?) < 0.2);
+        }
+    }
+    try testing.expectEqualStrings("High Street", (try dig(table, .{ "sources", 0, "name" })).string);
+    try testing.expectEqualStrings("", (try dig(table, .{ "destinations", 2, "name" })).string);
+
+    const chosen: routing.api.proto.options.Options.Values = .{
+        .format = .pbf,
+        .costing_type = .auto_,
+        .verbose = true,
+        .shape_format = .polyline5,
+        .targets = try wirePlaces(a, routing.api.proto.options.Options.Values, "targets", targets),
+    };
+    const sent = try town.endpoint.send("/sources_to_targets", protobuf_header, try wireRequest(a, sources, chosen, "sources"), 200);
+    try testing.expectEqualStrings("application/x-protobuf", sent.content_type);
+    const answer = try Api.decode(sent.body.items, none);
+    try testing.expect(try answer.get("options", none) == null);
+    const message = (try answer.get("matrix", none)).?;
+    try testing.expectEqual(.CostMatrix, try message.get("algorithm", none));
+    var distances = try message.get("distances", none);
+    var times = try message.get("times", none);
+    var costs = try message.get("costs", none);
+    var from = try message.get("from_indices", none);
+    var to = try message.get("to_indices", none);
+    var shapes = try message.get("shapes", none);
+    var heading = try message.get("begin_heading", none);
+    var lat = try message.get("end_lat", none);
+    for (0..sources.len) |i| for (0..targets.len) |j| {
+        const cell = try dig(plain, .{ "sources_to_targets", i, j });
+        const metres = (try distances.next(none)).?;
+        const secs = (try times.next(none)).?;
+        const cost = (try costs.next(none)).?;
+        const line = (try shapes.next(none)).?;
+        const start = (try heading.next(none)).?;
+        const end = (try lat.next(none)).?;
+        try testing.expectEqual(i, (try from.next(none)).?);
+        try testing.expectEqual(j, (try to.next(none)).?);
+        const duration = try dig(table, .{ "durations", i, j });
+        const distance = try dig(table, .{ "distances", i, j });
+        const apart = j == 2;
+        try testing.expectEqual(apart, cell.object.get("time").? == .null);
+        if (apart) {
+            try testing.expect(duration == .null and distance == .null);
+            try testing.expectEqual(@as(f32, 99999999.9999), secs);
+            try testing.expectEqual(secs, cost);
+            try testing.expectEqualStrings("", line);
+            continue;
+        }
+        try testing.expectEqual(number(cell.object.get("time").?), number(duration));
+        try testing.expectEqual(number(duration), @trunc(secs));
+        try testing.expectEqual(number(distance), @as(f64, @floatFromInt(metres)));
+        try testing.expectApproxEqAbs(number(cell.object.get("distance").?), number(distance) * 0.000621371, 0.0006);
+        try testing.expectApproxEqAbs(number(cell.object.get("cost").?), cost, 0.001);
+        try testing.expectApproxEqAbs(number(cell.object.get("begin_heading").?), start, 0.1);
+        try testing.expectApproxEqAbs(number(cell.object.get("end_lat").?), end, 2e-6);
+        try testing.expectEqualStrings(cell.object.get("shape").?.string, line);
+    };
+    try testing.expect(try distances.next(none) == null);
 }
 
 test "a failed request answers in the format it asked for" {

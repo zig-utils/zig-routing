@@ -13,6 +13,7 @@ const request = @import("request.zig");
 const wire = @import("proto/options.zig");
 const common = @import("proto/common.zig");
 const Isochrone = @import("proto/isochrone.zig").Isochrone;
+const Matrix = @import("proto/matrix.zig").Matrix;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 const Api = @import("proto/api.zig").Api;
 const Allocator = std.mem.Allocator;
@@ -25,11 +26,13 @@ pub const Fields = struct {
     options: bool = false,
     trip: bool = false,
     directions: bool = false,
+    matrix: bool = false,
     isochrone: bool = false,
 
     fn usual(action: request.Action) Fields {
         return switch (action) {
             .trace_attributes => .{ .trip = true },
+            .sources_to_targets => .{ .matrix = true },
             .isochrone => .{ .isochrone = true },
             else => .{ .directions = true },
         };
@@ -40,6 +43,7 @@ pub const Fields = struct {
 pub const Parts = struct {
     trip: ?model.Trip = null,
     directions: ?directions.Directions = null,
+    matrix: ?Matrix.Values = null,
     isochrone: ?Isochrone.Values = null,
     warnings: []const Warning = &.{},
 };
@@ -49,6 +53,7 @@ pub fn respond(a: Allocator, res: *http.Response, options: *const request.Option
     const message: Api.Values = .{
         .trip = if (fields.trip) if (parts.trip) |trip| try mirror.values(a, trip, deadline) else null else null,
         .directions = if (fields.directions) if (parts.directions) |found| try mirror.values(a, found, deadline) else null else null,
+        .matrix = if (fields.matrix) parts.matrix else null,
         .isochrone = if (fields.isochrone) parts.isochrone else null,
         .info = if (parts.warnings.len != 0) .{ .warnings = parts.warnings } else null,
     };
@@ -98,6 +103,7 @@ pub fn read(a: Allocator, from_path: ?request.Action, body: []const u8, deadline
         .options = try selected.get("options", deadline),
         .trip = try selected.get("trip", deadline),
         .directions = try selected.get("directions", deadline),
+        .matrix = try selected.get("matrix", deadline),
         .isochrone = try selected.get("isochrone", deadline),
     };
     return .{
