@@ -8197,11 +8197,11 @@ test "places meet in the middle and get a route each" {
     const spot = struct {
         fn body(gpa: std.mem.Allocator, from: anytype, names: []const u8, head: []const u8) ![]const u8 {
             const points = try gpa.alloc(routing.geo.PointLL, names.len);
-            for (names, points) |*name, *point| point.* = from.findNode(name[0..1]).?.location;
+            for (names, points) |*name, *point| point.* = from.layout.get(name[0..1]).?;
             return std.fmt.allocPrint(gpa, "{{{s},\"locations\":{s}}}", .{ head, try placesJson(gpa, points) });
         }
     }.body;
-    const middle = fixture.findNode("1").?.location;
+    const middle = fixture.layout.get("1").?;
     for ([_][]const u8{ "pedestrian", "bicycle", "auto" }) |costing| for ([_][]const u8{ "AD", "ADB" }) |names| {
         errdefer std.debug.print("{s} {s}\n", .{ costing, names });
         const root = try endpoint.post(a, "/centroid", try spot(a, fixture, names, try std.fmt.allocPrint(a, "\"costing\":\"{s}\"", .{costing})), 200);
