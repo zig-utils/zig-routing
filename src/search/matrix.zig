@@ -65,22 +65,31 @@ pub const Matrix = struct {
     gpa: std.mem.Allocator,
     /// Holds the shapes and times that one thread found.
     results: []memory.Arena,
+    budget: *memory.Budget,
 
     pub fn deinit(self: *Matrix) void {
         for (self.results) |*arena| arena.deinit();
         self.gpa.free(self.results);
         self.gpa.free(self.cells);
+        self.gpa.destroy(self.budget);
         self.* = undefined;
     }
 };
 
-/// Fill the matrix with memory from `gpa`, which all threads use. Each
-/// thread takes at most `limits` for its searches.
-pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const View, kernel: anytype, query: Query, control: core.Control) !Matrix {
+/// Fill the matrix with memory from `gpa`, which all threads use. Together
+/// they take at most what `most` allows.
+pub fn fill(gpa: std.mem.Allocator, most: memory.ArenaOptions, view: *const View, kernel: anytype, query: Query, control: core.Control) !Matrix {
     if (query.apart) |apart| if (apart.len != query.sources.len * query.targets.len) return error.InvalidLocations;
     if (query.sources.len == 0 or query.targets.len == 0 or query.sources.len != query.from.len or query.targets.len != query.to.len)
         return error.InvalidLocations;
-    const cells = try gpa.alloc(Cell, try std.math.mul(usize, query.sources.len, query.targets.len));
+    const count = try std.math.mul(usize, query.sources.len, query.targets.len);
+    const budget = try gpa.create(memory.Budget);
+    errdefer gpa.destroy(budget);
+    budget.* = .{ .limit = most.cap_bytes };
+    if (!budget.take(try std.math.mul(usize, count, @sizeOf(Cell)))) return error.OutOfMemory;
+    var limits = most;
+    limits.budget = budget;
+    const cells = try gpa.alloc(Cell, count);
     errdefer gpa.free(cells);
     @memset(cells, .{});
     var swept = memory.Arena.init(gpa, limits);
@@ -101,7 +110,7 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
     const workers = if (left) std.math.clamp(query.threads, 1, job.goals()) else 1;
     const results = try gpa.alloc(memory.Arena, workers);
     for (results) |*arena| arena.* = memory.Arena.init(gpa, limits);
-    var matrix: Matrix = .{ .cells = cells, .gpa = gpa, .results = results };
+    var matrix: Matrix = .{ .cells = cells, .gpa = gpa, .results = results, .budget = budget };
     errdefer {
         for (results) |*arena| arena.deinit();
         gpa.free(results);
