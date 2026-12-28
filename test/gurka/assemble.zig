@@ -6817,7 +6817,6 @@ fn townDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usiz
         if (rng.boolean()) try tags.append(a, .{ .key = "name", .value = names[(if (step[0] == 1) y else x) % names.len] });
         if (rng.uintLessThan(u8, 6) == 0) try tags.append(a, .{ .key = "oneway", .value = "yes" });
         if (rng.uintLessThan(u8, 9) == 0) try tags.append(a, .{ .key = "toll", .value = "yes" });
-        if (rng.uintLessThan(u8, 9) == 0) try tags.append(a, .{ .key = "access", .value = "destination" });
         try ways.append(a, .{
             .id = @intCast(ways.items.len + 1),
             .label = "",
@@ -6826,6 +6825,17 @@ fn townDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usiz
         });
     };
     return .{ .nodes = nodes.items, .ways = ways.items, .relations = &.{} };
+}
+
+/// Let only traffic with a destination there into some of the streets.
+fn withDestinationStreets(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    var out = town;
+    const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
+    for (ways) |*way| if (rng.uintLessThan(u8, 9) == 0) {
+        way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "access", .value = "destination" }} });
+    };
+    out.ways = ways;
+    return out;
 }
 
 /// Route between random places with and without the hierarchy. The searches
@@ -6913,7 +6923,7 @@ test "a guided search costs the same as an unguided one and settles fewer labels
     const a = storage.allocator();
     var random = std.Random.DefaultPrng.init(96);
     const rng = random.random();
-    var built = try Built.assembleWithOptions(try townDataset(a, rng, 18, 16), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    var built = try Built.assembleWithOptions(try withDestinationStreets(a, rng, try townDataset(a, rng, 18, 16)), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
     defer built.deinit();
     const view = &built.bundle.view;
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
@@ -6936,7 +6946,7 @@ test "the bound charges for the only ways into a destination street" {
     defer storage.deinit();
     const a = storage.allocator();
     var random = std.Random.DefaultPrng.init(98);
-    var built = try Built.assembleWithOptions(try townDataset(a, random.random(), 12, 10), .{ .scratch_dir = "", .workers = 2 });
+    var built = try Built.assembleWithOptions(try withDestinationStreets(a, random.random(), try townDataset(a, random.random(), 12, 10)), .{ .scratch_dir = "", .workers = 2 });
     defer built.deinit();
     const view = &built.bundle.view;
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
@@ -6952,13 +6962,15 @@ test "the bound charges for the only ways into a destination street" {
         if (!tables.allowed(.{ .hot = edge }) or !(try view.class(edge.cls.class_id)).flags.destination_only) continue;
         const start: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
         const range = try view.outEdgeRange(start);
+        var ways_in: usize = 0;
         const charged = for (range.first..range.end) |back| {
             const incoming = try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back)))));
             if (!tables.allowed(.{ .hot = incoming })) continue;
             const flags = (try view.class(incoming.cls.class_id)).flags;
             if (back == i and !flags.dead_end and range.count() > 1) continue;
             if (flags.destination_only) break false;
-        } else range.count() > 1;
+            ways_in += 1;
+        } else ways_in > 0;
         if (!charged) continue;
         entrances += 1;
         try testing.expect(bounds.lowerBound(@intCast(i)) > penalty);
