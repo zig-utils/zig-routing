@@ -115,9 +115,44 @@ const Encoder = struct {
                     try w.null_();
                     continue;
                 }
-                const edge = correlation.edges[0];
-                try waypoint(w, .{ .asked = pointOf(location.ll), .snapped = pointOf(edge.ll), .name = if (edge.names.len == 0) "" else edge.names[0] });
+                try waypoint(w, placeOf(location, correlation.edges[0]));
             }
+        }
+        try w.endArray();
+    }
+
+    fn placeOf(location: model.Location, edge: anytype) Place {
+        return .{ .asked = pointOf(location.ll), .snapped = pointOf(edge.ll), .name = if (edge.names.len == 0) "" else edge.names[0] };
+    }
+
+    const Stop = struct { location: model.Location, correlation: model.Correlation, at: usize };
+
+    /// The waypoints of /optimized_route in the order of the request, each
+    /// with its place in the trip.
+    fn visited(self: *Encoder, a: Allocator, legs: []const model.TripLeg) !void {
+        var stops: std.ArrayList(Stop) = .empty;
+        for (legs, 0..) |leg, index| {
+            if (leg.location.len == 0) continue;
+            for (leg.location[@intFromBool(index != 0)..]) |location|
+                try stops.append(a, .{ .location = location, .correlation = location.correlation orelse .{}, .at = stops.items.len });
+        }
+        std.mem.sort(Stop, stops.items, {}, struct {
+            fn lessThan(_: void, x: Stop, y: Stop) bool {
+                return x.correlation.original_index < y.correlation.original_index;
+            }
+        }.lessThan);
+        const w = &self.writer;
+        try w.beginArrayField("waypoints");
+        for (stops.items) |stop| {
+            try self.check();
+            if (stop.correlation.edges.len == 0) {
+                try w.null_();
+                continue;
+            }
+            try openWaypoint(w, placeOf(stop.location, stop.correlation.edges[0]));
+            try w.field("trips_index", @as(u32, 0));
+            try w.field("waypoint_index", stop.at);
+            try w.endObject();
         }
         try w.endArray();
     }
@@ -1138,12 +1173,17 @@ fn pointField(w: *Writer, name: []const u8, point: geo.PointLL) !void {
 pub const Place = struct { asked: geo.PointLL, snapped: geo.PointLL, name: []const u8 };
 
 fn waypoint(w: *Writer, place: Place) !void {
+    try openWaypoint(w, place);
+    try w.endObject();
+}
+
+/// The caller may add fields before it ends the object.
+fn openWaypoint(w: *Writer, place: Place) !void {
     try w.beginObject();
     try pointField(w, "location", place.snapped);
     try w.field("name", place.name);
     try w.key("distance");
     try w.fixed(place.asked.distance(place.snapped), 3);
-    try w.endObject();
 }
 
 /// Write a matrix as OSRM's table. `cells` has a row for every source.
@@ -1208,7 +1248,10 @@ pub fn json(a: Allocator, out: *std.ArrayList(u8), trip: model.Trip, result: dir
     const w = &enc.writer;
     try w.beginObject();
     try w.field("code", "Ok");
-    if (traced) |points| try enc.tracepoints(points) else try enc.waypoints(trip.routes[0].legs);
+    if (traced) |points| try enc.tracepoints(points) else if (options.action == .optimized_route)
+        try enc.visited(a, trip.routes[0].legs)
+    else
+        try enc.waypoints(trip.routes[0].legs);
     const summaries = try summarize(a, result.routes, deadline);
     try w.key(if (traced != null) "matchings" else "routes");
     try w.beginArray();

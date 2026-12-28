@@ -48,7 +48,12 @@ const View = graph.reader.View;
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, res: *http.Response) Allocator.Error!?errors.Failure {
     const view = svc.graph orelse return .{ .code = 171 };
-    return run(svc, view, ctx, options, res) catch |err| switch (err) {
+    return run(svc, view, ctx, options, res) catch |err| failed("/route", err, res);
+}
+
+/// What a request answers with when `path` could not find its route.
+pub fn failed(path: []const u8, err: anyerror, res: *http.Response) Allocator.Error!?errors.Failure {
+    return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Cancelled, error.DeadlineExceeded => blk: {
             res.body.clearRetainingCapacity();
@@ -57,7 +62,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
         },
         error.NoPath, error.NoCandidates => .{ .code = 442 },
         else => blk: {
-            std.log.err("/route failed ({t})", .{err});
+            std.log.err("{s} failed ({t})", .{ path, err });
             break :blk .{ .code = 499 };
         },
     };
@@ -124,11 +129,15 @@ pub fn served(mode: request.Costing) bool {
 }
 
 fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+    if (try validate(ctx.arena.allocator(), options, svc.limits.route, .{ .deadline = ctx.deadline })) |failure| return failure;
+    if (!served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
+    return answer(svc, view, ctx, options, res);
+}
+
+/// Find the route of a request that keeps to its limits, and write it.
+pub fn answer(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
     const a = ctx.arena.allocator();
     const control: search.Control = .{ .deadline = ctx.deadline };
-    if (try validate(a, options, svc.limits.route, control)) |failure| return failure;
-    if (!served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
-
     var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
     defer local_scratch.deinit();
     const scratch = ctx.scratch orelse &local_scratch;
@@ -244,7 +253,12 @@ fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits
         if (total > limit.max_distance)
             return .{ .code = 154, .extra = try std.fmt.allocPrint(a, "{d} meters", .{@trunc(limit.max_distance)}) };
     }
-    // Nothing has to reach the origin, and nothing leaves the destination.
+    openEnds(locations);
+    return null;
+}
+
+/// Nothing has to reach the origin, and nothing leaves the destination.
+pub fn openEnds(locations: []request.Location) void {
     const first = &locations[0];
     first.minimum_outbound_reachability = candidates.thresholds(first.*, .{}).outbound;
     first.minimum_inbound_reachability = 0;
@@ -253,7 +267,6 @@ fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits
     last.minimum_inbound_reachability = candidates.thresholds(last.*, .{}).inbound;
     last.minimum_outbound_reachability = 0;
     last.minimum_reachability = null;
-    return null;
 }
 
 pub fn hardExclusion(values: json.Value) bool {

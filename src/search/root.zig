@@ -1,6 +1,7 @@
 //! Path algorithms: the exact search core, matrices, isochrones (port of Valhalla thor).
 
 pub const alternates = @import("alternates.zig");
+pub const optimizer = @import("optimizer.zig");
 pub const paged = @import("paged.zig");
 pub const expand = @import("expand.zig");
 pub const endpoints = @import("endpoints.zig");

@@ -388,6 +388,7 @@ const Runtime = struct {
         self.svc.register(.trace_route, routing.api.trace_route_action.handle);
         self.svc.register(.route, routing.api.street_route.handle);
         self.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        self.svc.register(.optimized_route, routing.api.optimized_route_action.handle);
         self.svc.register(.isochrone, routing.api.isochrone_action.handle);
     }
 
