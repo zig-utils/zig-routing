@@ -372,7 +372,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     call.mark(.locate);
     var engine = try search.Search(@TypeOf(kernel), queue.Heap).init(call.scratch.allocator(), view);
     defer engine.deinit();
-    engine.recorder = call.recorder;
+    if (call.recorder) |recorder| engine.watch = .{ .recording = recorder };
     const lease = hold(call, kernel, settings, key);
     defer if (lease) |held| held.release();
     var aim: guide.Guide(K) = .init(
