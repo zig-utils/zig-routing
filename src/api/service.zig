@@ -30,29 +30,37 @@ pub const Limits = struct {
     route: RouteLimits = .{},
     /// A request for more alternates gets this many.
     max_alternates: u32 = 2,
+    /// A matrix with a pair further apart than this many metres ignores
+    /// the time of day. Upstream's default turns timed matrices off.
+    max_timedep_distance_matrix: u32 = 0,
     allow_hard_exclusions: bool = false,
 };
 
-pub const CostingLimits = struct { max_distance: f32, max_locations: usize };
+pub const CostingLimits = struct { max_distance: f32, max_locations: usize, max_matrix_distance: f32 = 0, max_matrix_location_pairs: usize = 0 };
 
 /// Limits with a costing's own defaults, which apply to every key its
 /// configuration leaves out.
-pub fn CostingDefaults(comptime max_distance: f32, comptime max_locations: usize) type {
-    return struct { max_distance: f32 = max_distance, max_locations: usize = max_locations };
+pub fn CostingDefaults(comptime max_distance: f32, comptime max_locations: usize, comptime max_matrix_distance: f32, comptime max_pairs: usize) type {
+    return struct {
+        max_distance: f32 = max_distance,
+        max_locations: usize = max_locations,
+        max_matrix_distance: f32 = max_matrix_distance,
+        max_matrix_location_pairs: usize = max_pairs,
+    };
 }
 
 pub const RouteLimits = struct {
-    auto: CostingDefaults(5_000_000, 20) = .{},
-    bus: CostingDefaults(5_000_000, 50) = .{},
-    taxi: CostingDefaults(5_000_000, 20) = .{},
-    truck: CostingDefaults(5_000_000, 20) = .{},
-    pedestrian: CostingDefaults(250_000, 50) = .{},
-    bicycle: CostingDefaults(500_000, 50) = .{},
-    motor_scooter: CostingDefaults(500_000, 50) = .{},
-    motorcycle: CostingDefaults(500_000, 50) = .{},
-    transit: CostingDefaults(500_000, 50) = .{},
-    multimodal: CostingDefaults(500_000, 50) = .{},
-    bikeshare: CostingDefaults(500_000, 50) = .{},
+    auto: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
+    bus: CostingDefaults(5_000_000, 50, 400_000, 2500) = .{},
+    taxi: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
+    truck: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
+    pedestrian: CostingDefaults(250_000, 50, 200_000, 2500) = .{},
+    bicycle: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
+    motor_scooter: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
+    motorcycle: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
+    transit: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
+    multimodal: CostingDefaults(500_000, 50, 0, 0) = .{},
+    bikeshare: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
 
     pub fn of(self: RouteLimits, costing: request.Costing) CostingLimits {
         return switch (costing) {
@@ -61,6 +69,8 @@ pub const RouteLimits = struct {
             inline else => |mode| .{
                 .max_distance = @field(self, @tagName(mode)).max_distance,
                 .max_locations = @field(self, @tagName(mode)).max_locations,
+                .max_matrix_distance = @field(self, @tagName(mode)).max_matrix_distance,
+                .max_matrix_location_pairs = @field(self, @tagName(mode)).max_matrix_location_pairs,
             },
         };
     }
@@ -134,6 +144,8 @@ pub const Service = struct {
     tileset_last_modified: u32 = 0,
     allow_status_verbose: bool = false,
     trace: TraceSettings = .{},
+    /// Threads that one matrix request may use.
+    matrix_threads: usize = 1,
 
     pub fn register(self: *Service, action: Action, f: ActionFn) void {
         self.handlers[@backingInt(action)] = f;

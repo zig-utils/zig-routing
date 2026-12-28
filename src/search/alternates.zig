@@ -184,7 +184,7 @@ pub fn find(engine: anytype, arena: *Arena, kernel: anytype, best: multi.Route, 
     return routes[0..count];
 }
 
-fn price(a: std.mem.Allocator, view: *const View, kernel: anytype, route: multi.Route, timing: core.Timing, control: core.Control) !Priced {
+pub fn price(a: std.mem.Allocator, view: *const View, kernel: anytype, route: multi.Route, timing: core.Timing, control: core.Control) !Priced {
     const segments = route.legs[0].segments;
     const steps = try a.alloc(Recost.Step, segments.len);
     _ = try Recost.walk(view, kernel, segments, steps, .forward, .{ .timing = timing, .control = control });
