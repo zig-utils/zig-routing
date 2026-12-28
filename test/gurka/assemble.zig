@@ -106,6 +106,31 @@ test "explicit internal-intersection tags survive builds with inference disabled
     }
 }
 
+// Ported from the opposing edge pass in src/mjolnir/graphvalidator.cc.
+test "a road that is internal in one direction is internal in the other" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const oneway: gurka.Tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "oneway", .value = "yes" } };
+    const crossing: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    // Only the direction from B to E meets a one-way road at both ends: no
+    // one-way road leaves B.
+    const fixture = try gurka.Map.init(arena.allocator(), try gurka.mapToCoordinates("D---E---F\n    |\nA---B\n    |\n    G", 10), &.{
+        .{ .label = "FED", .tags = oneway },
+        .{ .label = "AB", .tags = oneway },
+        .{ .label = "EB", .tags = crossing },
+        .{ .label = "BG", .tags = crossing },
+    }, &.{}, &.{});
+    var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for ([_][2][]const u8{ .{ "B", "E" }, .{ "E", "B" } }) |pair| {
+        const edge = try view.edge(try directedBetween(view, &fixture, pair[0], pair[1]));
+        try testing.expect((try view.class(edge.cls.class_id)).flags.internal);
+    }
+    const outside = try view.edge(try directedBetween(view, &fixture, "B", "G"));
+    try testing.expect(!(try view.class(outside.cls.class_id)).flags.internal);
+}
+
 test "valhalla loop fixtures retain edge counts and opposing involution" {
     const motorway: gurka.Tags = &.{.{ .key = "highway", .value = "motorway" }};
     const cases = [_]struct { map: []const u8, way: []const u8, directed: usize }{
@@ -6794,6 +6819,78 @@ test "staged nested-dissection builds resume after the order stage with identica
     var blank = try graph.reader.Bundle.openVerified(try path(a, &scratch.name, "empty"), .none, null);
     defer blank.close();
     try testing.expectEqual(@as(usize, 0), blank.view.dissection_cells.?.len);
+}
+
+// The networks of graphbuilder.cc's loop over bike_relations (Valhalla 3.9.3).
+test "a road is on the bike networks of its cycle routes, also after a resumed build" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const a = memory.allocator();
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const scratch = try parent.temporaryChild();
+    defer parent.deleteDir(&scratch.name) catch {};
+    defer scratch.dir.close();
+    defer {
+        for ([_][:0]const u8{ "full", "resumed" }) |name| deleteNamedBundle(scratch.dir, name);
+        for ([_][:0]const u8{ "work-full", "work-resumed" }) |name| deleteStagedWork(scratch.dir, name);
+        scratch.dir.deleteFile("town.osm.pbf") catch {};
+    }
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const route: gurka.Tag = .{ .key = "type", .value = "route" };
+    const layout = try gurka.mapToCoordinates("A---B---C---D---E", 100);
+    const fixture = try gurka.Map.init(a, layout, &.{
+        .{ .label = "AB", .tags = &.{road} },
+        .{ .label = "BC", .tags = &.{ road, .{ .key = "lcn", .value = "yes" } } },
+        .{ .label = "CD", .tags = &.{road} },
+        .{ .label = "DE", .tags = &.{road} },
+    }, &.{}, &.{
+        .{
+            .members = &.{ .{ .kind = .way, .ref = "AB", .role = "" }, .{ .kind = .way, .ref = "BC", .role = "forward" } },
+            .tags = &.{ route, .{ .key = "route", .value = "bicycle" }, .{ .key = "network", .value = "ncn" } },
+        },
+        .{
+            .members = &.{ .{ .kind = .way, .ref = "BC", .role = "" }, .{ .kind = .way, .ref = "CD", .role = "" } },
+            .tags = &.{ route, .{ .key = "route", .value = "mtb" }, .{ .key = "network", .value = "lcn" } },
+        },
+        .{
+            .members = &.{.{ .kind = .way, .ref = "DE", .role = "" }},
+            .tags = &.{ route, .{ .key = "route", .value = "road" }, .{ .key = "network", .value = "ncn" } },
+        },
+    });
+    const input = try std.fs.path.join(a, &.{ &scratch.name, "town.osm.pbf" });
+    try fixture.osm.writePbf(a, input);
+    const full = try std.fs.path.join(a, &.{ &scratch.name, "full" });
+    const resumed = try std.fs.path.join(a, &.{ &scratch.name, "resumed" });
+    const work = try std.fs.path.join(a, &.{ &scratch.name, "work-resumed" });
+    var diagnostic: build.driver.Diagnostic = .{};
+    for ([_]build.driver.Options{
+        .{ .inputs = &.{input}, .work_dir = try std.fs.path.join(a, &.{ &scratch.name, "work-full" }), .output = full, .workers = 2 },
+        .{ .inputs = &.{input}, .work_dir = work, .output = resumed, .workers = 1, .to = .node_store },
+        .{ .inputs = &.{input}, .work_dir = work, .output = resumed, .workers = 2, .from = .edges },
+    }) |options| {
+        const stats = try build.driver.run(testing.allocator, options, null, &diagnostic);
+        stats.deinit(testing.allocator);
+    }
+    const Network = graph.constants.BikeNetwork;
+    const expected = [_]struct { from: []const u8, to: []const u8, network: Network }{
+        .{ .from = "A", .to = "B", .network = .{ .ncn = true } },
+        .{ .from = "B", .to = "C", .network = .{ .ncn = true, .lcn = true, .mtb = true } },
+        .{ .from = "C", .to = "D", .network = .{ .mtb = true } },
+        .{ .from = "D", .to = "E", .network = .{} },
+    };
+    for ([_][]const u8{ full, resumed }) |path| {
+        var bundle = try graph.reader.Bundle.openVerified(path, .none, null);
+        defer bundle.close();
+        const view = &bundle.view;
+        for (expected) |edge| {
+            for ([_]format.EdgeId{ try directedBetween(view, &fixture, edge.from, edge.to), try directedBetween(view, &fixture, edge.to, edge.from) }) |id| {
+                const class = try view.class((try view.edge(id)).cls.class_id);
+                try testing.expectEqual(edge.network, @as(Network, @bitCast(@as(u8, class.category.bike_network))));
+                try testing.expectEqual(@as(u8, @bitCast(edge.network)) != 0, class.onBikeNetwork());
+            }
+        }
+    }
 }
 
 test "Gurka bundles follow the requested test order" {
