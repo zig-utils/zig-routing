@@ -16,6 +16,7 @@ const queue = @import("queue.zig");
 const endpoints = @import("endpoints.zig");
 const automaton = @import("../graph/restriction_automaton.zig");
 const compact = @import("compact_movements.zig");
+const Watch = @import("watch.zig").Watch;
 const EdgeId = graph.format.EdgeId;
 const EdgeHot = graph.format.EdgeHot;
 const EdgeClass = graph.class_table.EdgeClass;
@@ -684,6 +685,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         allocator: std.mem.Allocator,
         status: paged.EdgeStatus(Status),
         temporal_inputs: ?TemporalInputs = null,
+        watch: ?Watch = null,
 
         pub fn init(allocator: std.mem.Allocator, view: *const View) !Self {
             const virtual = if (view.restriction_automaton) |states| states.len - automaton.first_context else 0;
@@ -960,6 +962,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 }
                 if (profiled) observer.expansionStage(.successors);
                 settled += 1;
+                if (self.watch) |watch| try watch.settle(labels.items, cuts.items, top.label);
                 if (!expanding and (last.flags & Label.target != 0 or settled == limit)) {
                     try control.check();
                     return .{ .labels = labels.items, .index = top.label, .popped = popped, .settled = settled, .cuts = cuts.items };

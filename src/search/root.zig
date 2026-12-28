@@ -18,6 +18,7 @@ pub const steps = @import("steps.zig");
 pub const spread = @import("spread.zig");
 pub const sweep = @import("sweep.zig");
 pub const tripleg = @import("tripleg.zig");
+pub const watch = @import("watch.zig");
 
 const std = @import("std");
 
