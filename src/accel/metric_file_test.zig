@@ -17,7 +17,7 @@ fn checkWeight(weight: metric.Weight) !void {
     if (weight == metric.no_path) return testing.expectEqual(weight, back);
     try testing.expect(back <= weight);
     if (weight < 4096) try testing.expectEqual(weight, back);
-    if (weight <= file.greatest) try testing.expect(@as(u64, weight - back) * 10_000 <= @as(u64, weight) * 3);
+    if (weight <= file.greatest) try testing.expect(@as(f64, back) >= @as(f64, weight) * file.kept_share);
 }
 
 test "compact weights round down by less than 0.03% and keep their order" {
@@ -87,6 +87,57 @@ test "a stored metric gives the same potentials and refuses another graph or dam
         } else |_| {}
     }
     try testing.expectError(error.InvalidMetricHeader, file.parse(damaged[0..32]));
+}
+
+test "potentials over rounded weights stay admissible and drop within the rounding" {
+    var random = std.Random.DefaultPrng.init(98);
+    const rng = random.random();
+    var arena = memory.Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var steeper: usize = 0;
+    for (0..60) |_| {
+        var state: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer state.deinit();
+        const a = state.allocator();
+        const n = rng.intRangeAtMost(usize, 4, 30);
+        var fixture = try fixtures.Fixture.init(a, rng, n, n * 3);
+        // Weights past 4095 lose their last bits when they are stored.
+        const ticks = try a.dupe(u32, fixture.ticks);
+        for (ticks) |*tick| if (tick.* != costing.compiled.forbidden_tick) {
+            tick.* = rng.intRangeAtMost(u32, 5_000, 400_000);
+        };
+        fixture.ticks = ticks;
+        var topology = try cch.build(testing.allocator, fixture.first_edge, fixture.edges, 0, .none);
+        defer topology.deinit();
+        var weights = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, fixtures.Bounds{ .ticks = ticks }, 1, .{});
+        defer weights.deinit(testing.allocator);
+        var small = try file.Stored.compress(testing.allocator, &weights, @splat(0), .none);
+        defer small.deinit();
+        const distance = try fixture.distances(a);
+        const target = rng.uintLessThan(u32, @intCast(n));
+        arena.reset();
+        var guide = try potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{.{ .node = target }});
+        const estimator = guide.estimator();
+        for (0..n) |tail| {
+            const bound = try guide.get(@intCast(tail));
+            try testing.expect(bound <= distance[tail * n + target]);
+            for (fixture.first_edge[tail]..fixture.first_edge[tail + 1]) |i| {
+                if (ticks[i] == costing.compiled.forbidden_tick) continue;
+                const weight = ticks[i] -| metric.slack_ticks;
+                const head = fixture.edges[i].head;
+                try testing.expect(estimator.consistent(@fromBackingInt(@as(u32, @intCast(tail))), @fromBackingInt(head), @floatFromInt(weight), 1));
+                if (bound > @as(u64, weight) + try guide.get(head)) steeper += 1;
+            }
+        }
+        // A drop past the rounding is still caught.
+        for (0..n) |node| {
+            const here = try guide.get(@intCast(node));
+            if (here < 5_000 or here >= file.greatest) continue;
+            try testing.expect(!estimator.consistent(@fromBackingInt(@as(u32, @intCast(node))), null, @floatFromInt(here - 1), 1));
+        }
+    }
+    // The rounding does make some steps steeper than their price.
+    try testing.expect(steeper > 0);
 }
 
 fn autoKey(a: std.mem.Allocator, text: []const u8, settings: @import("guide.zig").Settings) !file.Key {
