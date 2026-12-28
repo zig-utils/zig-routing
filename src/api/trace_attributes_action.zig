@@ -23,9 +23,8 @@ const request = @import("request.zig");
 const serializer = @import("trace_serializer.zig");
 const errors = @import("errors.zig");
 const Attributes = @import("attributes.zig").Controller;
-const Api = @import("proto/api.zig").Api;
+const pbf = @import("pbf.zig");
 const Warning = @import("proto/info.zig").CodedDescription.Values;
-const mirror = @import("model_schema.zig");
 const Tracepoint = @import("osrm.zig").Tracepoint;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
@@ -152,14 +151,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     };
     const attrs = try options.tripAttributes(true, control.deadline);
     if (options.format == .pbf) {
-        const wire: Api.Values = .{
-            .trip = try mirror.values(a, trip, control.deadline),
-            .info = if (response_warnings.len != 0) .{ .warnings = response_warnings } else null,
-        };
-        const body = try a.alloc(u8, try Api.encodedSize(wire, control.deadline));
-        const encoded = try Api.encode(body, wire, control.deadline);
-        res.body = .fromOwnedSlice(encoded);
-        res.content_type = "application/x-protobuf";
+        try pbf.respond(a, res, options, .{ .trip = trip, .warnings = response_warnings }, control.deadline);
     } else {
         try serializer.json(a, &res.body, trip, options, attrs, response_warnings, control.deadline);
     }

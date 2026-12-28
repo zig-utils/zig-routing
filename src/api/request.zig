@@ -68,6 +68,7 @@ pub const LocationType = enum { @"break", through, via, break_through };
 pub const PreferredSide = enum { either, same, opposite };
 pub const RoadClass = enum { motorway, trunk, primary, secondary, tertiary, unclassified, residential, service_other };
 
+const pbf = @import("pbf.zig");
 const dictionary = @import("../narrative/dictionary.zig");
 pub const locales = dictionary.canonical_tags;
 
@@ -195,6 +196,10 @@ pub const Options = struct {
     height_precision: u32 = 0,
     resample_distance: ?f64 = null,
     warnings: std.ArrayList(u16) = .empty,
+    /// Only a protobuf request can choose the parts of its response and
+    /// have its own options, in their wire form, sent back.
+    pbf_fields: ?pbf.Fields = null,
+    pbf_options: []const u8 = "",
 
     pub fn tripAttributes(self: *const Options, strict: bool, deadline: Deadline) error{DeadlineExceeded}!attributes.Controller {
         return attributes.Controller.init(self.filters, strict, self.elevation_interval, deadline);
@@ -279,10 +284,7 @@ fn parseHttpWith(arena: Allocator, path: []const u8, query: []const QueryParam, 
         if (!gop.found_existing) gop.value_ptr.* = .{ .string = q.value };
     }
     var result = try fromJsonWithin(arena, doc, action, deadline);
-    if (action == .trace_attributes and result == .failure) {
-        const format = json.get([]const u8, doc, "/format", "json");
-        result.failure.trace_format = std.meta.stringToEnum(@TypeOf(result.failure.trace_format), format) orelse .json;
-    }
+    if (result == .failure) result.failure.format = failureFormat(action, doc);
     if (fast) |f| switch (result) {
         .ok => |*o| if (o.encoded_polyline == null) {
             if (o.locations.len == 0 and o.sources.len == 0 and o.targets.len == 0 and o.exclude_locations.len == 0) {
@@ -306,6 +308,36 @@ fn parseHttpWith(arena: Allocator, path: []const u8, query: []const QueryParam, 
         .failure => {},
     };
     return result;
+}
+
+/// Parse a request whose body is an `Api` protobuf message. Its options
+/// become the JSON document that says the same, so that both kinds of
+/// request pass the same checks and get the same defaults.
+pub fn parseProtobuf(arena: Allocator, path: []const u8, body: []const u8, deadline: Deadline) ParseError!Result {
+    const message = pbf.read(arena, Action.fromPath(path), body, deadline) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.DeadlineExceeded => return error.DeadlineExceeded,
+        else => return .{ .failure = .{ .code = 103 } },
+    };
+    var result = try fromJsonWithin(arena, message.document, message.action, deadline);
+    switch (result) {
+        .ok => |*options| {
+            options.pbf_fields = message.fields;
+            options.pbf_options = message.options;
+        },
+        .failure => |*failure| failure.format = failureFormat(message.action, message.document),
+    }
+    return result;
+}
+
+fn failureFormat(action: Action, doc: json.Value) @FieldType(errors.Failure, "format") {
+    const format = parseEnum(Format, json.get([]const u8, doc, "/format", "json")) orelse return .json;
+    if (!formatSupported(action, format)) return .json;
+    return switch (format) {
+        .osrm => .osrm,
+        .pbf => .pbf,
+        .json, .gpx, .geotiff, .mvt => .json,
+    };
 }
 
 const FastShape = struct {
@@ -1364,7 +1396,7 @@ test "deprecated motor types normalize their flags and copy the alias options" {
 /// Whether two parse results are the same in every field a handler reads.
 pub fn resultsEqual(x: Result, y: Result) bool {
     switch (x) {
-        .failure => |f| return y == .failure and y.failure.code == f.code and y.failure.trace_format == f.trace_format,
+        .failure => |f| return y == .failure and y.failure.code == f.code and y.failure.format == f.format,
         .ok => |a| {
             if (y != .ok) return false;
             const b = y.ok;
