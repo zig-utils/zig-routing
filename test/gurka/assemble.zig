@@ -4128,6 +4128,30 @@ test "location correlation counts one-way reach and reports unconnected and unsn
     try testing.expectEqual(120, missing.failure.code);
 }
 
+test "matching many places does not keep the memory of each search" {
+    const snap = routing.snap;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    const layout = try gurka.mapToCoordinatesAt("A---B---C", 100, .{ .lng = 9.6, .lat = 47.1 });
+    const fixture = try gurka.Map.init(arena.allocator(), layout, &.{ .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road } }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const auto: snap.Access = .{ .mask = .{ .auto = true } };
+    const at_a = fixture.findNode("A").?.location;
+    // Together the searches for so many places take more than this request
+    // may use.
+    var request_memory = routing.infra.arena.Arena.init(testing.allocator, .{ .cap_bytes = 32 * 1024 * 1024 });
+    defer request_memory.deinit();
+    const locations = try arena.allocator().alloc(routing.api.request.Location, 8000);
+    @memset(locations, .{ .lat = at_a.lat + 0.001, .lng = at_a.lng });
+    const found = try snap.location.each(&built.bundle.view, request_memory.allocator(), locations, .{}, auto, .none);
+    try testing.expectEqual(locations.len, found.ok.len);
+    const alone = try snap.candidates.search(&built.bundle.view, arena.allocator(), locations[0], .{}, auto, .none);
+    try testing.expect(alone.edges.len != 0);
+    for (found.ok) |place| try testing.expectEqualDeep(alone, place);
+}
+
 test "places in blocks of tiles that do not touch are in unconnected regions" {
     const snap = routing.snap;
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
