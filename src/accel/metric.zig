@@ -11,10 +11,16 @@ const cch = @import("cch.zig");
 const compiled = @import("../costing/compiled.zig");
 const Control = @import("../search/search.zig").Control;
 
-/// Ticks. The largest value also stands for no path, and is a lower bound of
-/// every cost that does not fit.
+/// Ticks. A search drops what has no path, so a path that only costs too much
+/// to store must not look like one. It gets `greatest`, still a lower bound.
 pub const Weight = u32;
 pub const no_path = std.math.maxInt(Weight);
+pub const greatest = no_path - 2;
+
+pub inline fn add(a: Weight, b: Weight) Weight {
+    const sum = @min(a +| b, greatest);
+    return if (a == no_path or b == no_path) no_path else sum;
+}
 
 /// Label costs are f32 sums, and each addition can lose half a spacing. This
 /// many ticks cover one addition for every total up to `exact_cost`.
@@ -190,7 +196,7 @@ fn Job(comptime Edges: type, comptime Bounds: type) type {
                 if (arc == cch.no_arc) continue;
                 const ticks = self.bounds.lowerBound(@as(u32, @intCast(i)));
                 if (ticks == compiled.forbidden_tick) continue;
-                const weight: Weight = @intCast(@min(ticks -| slack_ticks, no_path - 1));
+                const weight: Weight = @intCast(@min(ticks -| slack_ticks, greatest));
                 const slot = if (self.edges[i].head > node) &self.up[arc] else &self.down[arc];
                 slot.* = @min(slot.*, weight);
             }
@@ -219,8 +225,8 @@ fn Job(comptime Edges: type, comptime Bounds: type) type {
                     const head = t.heads[side];
                     if (head > highest) break;
                     const arc = position[t.heights[head]];
-                    self.up[arc] = @min(self.up[arc], to_tail +| self.up[side]);
-                    self.down[arc] = @min(self.down[arc], self.down[side] +| from_tail);
+                    self.up[arc] = @min(self.up[arc], add(to_tail, self.up[side]));
+                    self.down[arc] = @min(self.down[arc], add(self.down[side], from_tail));
                 }
             }
         }
