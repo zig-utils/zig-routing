@@ -106,6 +106,31 @@ test "explicit internal-intersection tags survive builds with inference disabled
     }
 }
 
+// Ported from the opposing edge pass in src/mjolnir/graphvalidator.cc.
+test "a road that is internal in one direction is internal in the other" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const oneway: gurka.Tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "oneway", .value = "yes" } };
+    const crossing: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    // Only the direction from B to E meets a one-way road at both ends: no
+    // one-way road leaves B.
+    const fixture = try gurka.Map.init(arena.allocator(), try gurka.mapToCoordinates("D---E---F\n    |\nA---B\n    |\n    G", 10), &.{
+        .{ .label = "FED", .tags = oneway },
+        .{ .label = "AB", .tags = oneway },
+        .{ .label = "EB", .tags = crossing },
+        .{ .label = "BG", .tags = crossing },
+    }, &.{}, &.{});
+    var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for ([_][2][]const u8{ .{ "B", "E" }, .{ "E", "B" } }) |pair| {
+        const edge = try view.edge(try directedBetween(view, &fixture, pair[0], pair[1]));
+        try testing.expect((try view.class(edge.cls.class_id)).flags.internal);
+    }
+    const outside = try view.edge(try directedBetween(view, &fixture, "B", "G"));
+    try testing.expect(!(try view.class(outside.cls.class_id)).flags.internal);
+}
+
 test "valhalla loop fixtures retain edge counts and opposing involution" {
     const motorway: gurka.Tags = &.{.{ .key = "highway", .value = "motorway" }};
     const cases = [_]struct { map: []const u8, way: []const u8, directed: usize }{
