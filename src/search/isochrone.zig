@@ -370,6 +370,7 @@ const Rasterizer = struct {
 
         const previous = event.previous orelse core.Label{};
         const start_metres: f32 = @floatFromInt(previous.dist_m);
+        std.debug.print("visit edge {d} opp {d} outward {d} prev {} secs {d} dist {d} rev_settled {} cut {any}\n", .{ event.label.edge, @backingInt(opposite), id, event.previous != null, event.label.secs, event.label.dist_m, reverse_settled, event.cut });
         if (self.bounds.prunes(previous)) return .prune;
         // Valhalla marks forward seeds as origin edges and reverse seeds
         // as ordinary opposing edges.

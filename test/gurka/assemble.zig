@@ -7536,7 +7536,7 @@ test "isochrones hold the places that a route reaches in time" {
                 // Places near a line are left out.
                 for (features, [_]f64{ km / 1.5, minutes / 5, minutes / 2 }) |feature, share| {
                     if (share > 0.7 and share < 1.4) continue;
-                    errdefer std.debug.print("{s} from {d},{d} (reverse {}): {c} is at {d} of the contour\n", .{ mode, start.lat, start.lng, reverse, names[i], share });
+                    errdefer std.debug.print("{s} from {d},{d} (reverse {}): {c} is at {d} of the contour at {d},{d}, {d} km {d} min\n{s}\n", .{ mode, start.lat, start.lng, reverse, names[i], share, point.lat, point.lng, km, minutes, std.json.Stringify.valueAlloc(a, feature, .{}) catch "" });
                     const outline = feature.object.get("geometry").?.object;
                     try testing.expect(if (share < 1) coversCell(outline, point, 0.001) else !covers(outline, point));
                 }
