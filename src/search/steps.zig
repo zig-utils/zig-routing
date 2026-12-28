@@ -29,11 +29,6 @@ pub const State = struct {
         return .{ .value = self.history & ~alias, .alias = self.history & alias != 0 };
     }
 
-    /// Where a search was when it settled a label.
-    pub fn reached(label: core.Label) State {
-        return of(label.edge, label.turnContext());
-    }
-
     pub fn key(self: State) u64 {
         return @as(u64, self.edge) << 32 | self.history;
     }

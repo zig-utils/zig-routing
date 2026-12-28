@@ -72,7 +72,7 @@ pub const Label = extern struct {
         self.flags = contextFlags(.{}, access) | traversal.flags();
     }
 
-    pub fn turnContext(self: Label) TurnContext {
+    fn turnContext(self: Label) TurnContext {
         return .{ .value = self.ctx, .alias = self.flags & alias_history != 0 };
     }
 

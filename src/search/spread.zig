@@ -265,16 +265,19 @@ const Job = struct {
         std.mem.sortUnstable(u32, worker.ports.touched.items, {}, std.sort.asc(u32));
         var entries: std.ArrayList(Entry) = .empty;
         for (worker.ports.touched.items) |port| {
-            const way = worker.ports.reached.get(port).way;
-            if (self.ends(way) or !self.holds(task, topology.enters[port])) continue;
-            try entries.append(a, .{ .port = port, .way = way });
+            if (self.holds(task, topology.enters[port])) try entries.append(a, .{ .port = port, .way = worker.ports.reached.get(port).way });
         }
         var begin: usize = 0;
         while (begin < entries.items.len) {
             const cell = topology.partition.up(topology.enters[entries.items[begin].port], below);
-            var end = begin + 1;
-            while (end < entries.items.len and topology.partition.up(topology.enters[entries.items[end].port], below) == cell) end += 1;
-            try self.enter(worker, .{ .level = below, .cell = cell, .entries = entries.items[begin..end] }, control);
+            // Who comes in too late still counts: the street was painted from
+            // the other side.
+            var live = self.starting(below, cell);
+            var end = begin;
+            while (end < entries.items.len and topology.partition.up(topology.enters[entries.items[end].port], below) == cell) : (end += 1) {
+                live = live or !self.ends(entries.items[end].way);
+            }
+            if (live) try self.enter(worker, .{ .level = below, .cell = cell, .entries = entries.items[begin..end] }, control);
             begin = end;
         }
         // A cell with an origin counts even if no way comes back into it.
@@ -285,6 +288,12 @@ const Job = struct {
             } else false;
             if (!entered) try self.enter(worker, .{ .level = below, .cell = front.cell, .entries = &.{} }, control);
         }
+    }
+
+    /// Whether an origin lies in a cell.
+    fn starting(self: *const Job, level: usize, cell: u32) bool {
+        for (self.fronts[level]) |front| if (front.cell == cell) return true;
+        return false;
     }
 
     fn enter(self: *Job, worker: *Worker, task: Task, control: core.Control) !void {

@@ -8828,7 +8828,7 @@ fn restrictPaths(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
     return out;
 }
 
-const Swept = struct { found: usize = 0, none: usize = 0, direct: usize = 0 };
+const Swept = struct { found: usize = 0, none: usize = 0, direct: usize = 0, painted: usize = 0, apart: usize = 0 };
 
 /// Every cell has to be the same whether it comes from the tables or from a
 /// search of its own.
@@ -8918,7 +8918,51 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
         try testing.expectEqual(one.begin, other.begin);
         try testing.expectEqual(one.end, other.end);
     }
+    try compareSpread(a, view, rng, kernel, mode, &topology, &tables, &places, &stats);
     return stats;
+}
+
+/// An isochrone from the tables is the same however the graph is cut into
+/// cells, down to a single one that a plain search goes through.
+fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, kernel: anytype, mode: routing.api.request.Costing, topology: *const routing.accel.overlay.Topology, tables: *const routing.accel.overlay.Tables, places: []const routing.snap.candidates.PathLocation, stats: *Swept) !void {
+    const overlay = routing.accel.overlay;
+    const iso = routing.search.isochrone;
+    const spread = routing.search.spread;
+    const whole = try overlay.build(a, testing.allocator, view, &view.contraction.?, .{ .sizes = &.{std.math.maxInt(u32)} }, .{});
+    try testing.expectEqual(1, whole.partition.count(0));
+    var nothing = try overlay.customise(testing.allocator, &whole, view, kernel, 1, .{});
+    defer nothing.deinit(testing.allocator);
+    var engine = try iso.Isochrone(@TypeOf(kernel)).init(testing.allocator, view);
+    defer engine.deinit();
+    var arena: routing.infra.arena.Arena = .init(testing.allocator, .{});
+    defer arena.deinit();
+    for ([_]f32{ 0.5, 2, 8, 30 }) |minutes| {
+        arena.reset();
+        var origins: [2]iso.Origin = undefined;
+        for (&origins) |*origin| {
+            const place = places[rng.uintLessThan(usize, places.len)];
+            const seeds = try a.alloc(routing.search.endpoints.Candidate, place.edges.len);
+            for (place.edges, seeds) |edge, *seed| seed.* = .{ .edge = edge.id, .fraction = edge.percent_along, .score = @floatCast(edge.distance), .begin_node = false, .end_node = false };
+            const spot = view.coordinates.?[view.edges[@backingInt(seeds[0].edge)].head].toOsmPoint();
+            origin.* = .{ .location = .init(spot.lng, spot.lat), .seed = .{ .edges = seeds } };
+        }
+        const query: iso.Request = .{
+            .origins = origins[0..rng.intRangeAtMost(usize, 1, 2)],
+            .contours = &.{.{ .metric = iso.time_metric, .value = minutes }},
+            .mode = if (@hasField(@TypeOf(kernel), "arena")) .motor else .pedestrian,
+        };
+        const plain = (try engine.run(&arena, kernel, query, .{})).grid;
+        const single = (try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = &whole, .tables = &nothing }, query, 1, .{})).?.grid;
+        const cells = (try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = topology, .tables = tables }, query, 3, .{})).?.grid;
+        for (plain.data, single.data, cells.data, 0..) |old, one, other, i| {
+            if (@min(one[0], other[0], old[0]) > minutes) continue;
+            errdefer std.debug.print("{t} {d} minutes, grid cell {d}: search {any}, one cell {any}, cells {any}\n", .{ mode, minutes, i, old, one, other });
+            try testing.expectApproxEqAbs(one[0], other[0], 0.001);
+            // Only a turn at the end of a path sets the ordinary search apart.
+            stats.painted += 1;
+            stats.apart += @intFromBool(@abs(old[0] - other[0]) > 0.001);
+        }
+    }
 }
 
 test "a matrix from tables between cells has the same cells as a search per pair" {
@@ -8945,6 +8989,8 @@ test "a matrix from tables between cells has the same cells as a search per pair
             }) |stats| {
                 errdefer std.debug.print("{any}\n", .{stats});
                 try testing.expect(stats.found > 100);
+                try testing.expect(stats.painted > 100);
+                try testing.expect(stats.apart * 50 < stats.painted);
             }
         }
     }
