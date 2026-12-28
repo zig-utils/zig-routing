@@ -78,7 +78,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
 
     var random = std.Random.DefaultPrng.init(162);
     const rng = random.random();
-    std.debug.print("| {t} | cells | search ms | tables ms | found | differ |\n", .{mode});
+    std.debug.print("| {t} | cells | search ms | tables ms | peak MB | found | differ |\n", .{mode});
     for (shapes) |shape| for (0..shape.rounds) |_| {
         // Nobody walks across a country.
         const km = if (mode == .pedestrian) @min(shape.km, 10) else shape.km;
@@ -121,7 +121,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
             differ += 1;
             if (differ <= 3) std.debug.print("pair {d}: {any}\n{any}\n", .{ i, one, other });
         }
-        std.debug.print("| {t} | {d}x{d} | {d:.1} | {d:.1} | {d} | {d} |\n", .{ mode, side, side, ms(plain_ns), ms(swept_ns), found, differ });
+        std.debug.print("| {t} | {d}x{d} | {d:.1} | {d:.1} | {d} | {d} | {d} |\n", .{ mode, side, side, ms(plain_ns), ms(swept_ns), swept.budget.peak.load(.monotonic) / 1_000_000, found, differ });
     };
 }
 

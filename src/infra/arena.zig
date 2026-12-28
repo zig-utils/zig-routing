@@ -20,12 +20,38 @@ const Alignment = std.mem.Alignment;
 
 pub const Error = error{RequestTooLarge};
 
+/// What the arenas of one request may hold together, on whichever threads.
+pub const Budget = struct {
+    limit: usize,
+    taken: std.atomic.Value(usize) = .init(0),
+    /// The most that was taken at a time.
+    peak: std.atomic.Value(usize) = .init(0),
+
+    pub fn take(self: *Budget, bytes: usize) bool {
+        const before = self.taken.fetchAdd(bytes, .monotonic);
+        if (before + bytes > self.limit) {
+            _ = self.taken.fetchSub(bytes, .monotonic);
+            return false;
+        }
+        _ = self.peak.fetchMax(before + bytes, .monotonic);
+        return true;
+    }
+
+    pub fn give(self: *Budget, bytes: usize) void {
+        const before = self.taken.fetchSub(bytes, .monotonic);
+        std.debug.assert(before >= bytes);
+    }
+};
+
 pub const ArenaOptions = struct {
     /// Total bytes the arena may hold across all chunks. Allocations past it
     /// fail; `last_error` then reads `error.RequestTooLarge`.
     cap_bytes: usize = 256 * 1024 * 1024,
     /// Size of the first chunk; later chunks double.
     first_chunk_bytes: usize = 64 * 1024,
+    /// Counts against the cap of a whole request as well. It has to outlive
+    /// the arena.
+    budget: ?*Budget = null,
 };
 
 pub const Arena = struct {
@@ -58,6 +84,7 @@ pub const Arena = struct {
 
     pub fn deinit(self: *Arena) void {
         for (self.chunks.items) |chunk| self.backing.free(chunk);
+        if (self.options.budget) |budget| budget.give(self.reserved);
         self.chunks.deinit(self.backing);
         self.* = undefined;
     }
@@ -107,6 +134,7 @@ pub const Arena = struct {
         while (n < self.chunks.items.len and kept < keep_bytes) : (n += 1) kept += self.chunks.items[n].len;
         for (self.chunks.items[n..]) |chunk| {
             self.reserved -= chunk.len;
+            if (self.options.budget) |budget| budget.give(chunk.len);
             self.backing.free(chunk);
         }
         self.chunks.shrinkRetainingCapacity(n);
@@ -140,7 +168,18 @@ pub const Arena = struct {
             size = room;
         }
         self.chunks.ensureUnusedCapacity(self.backing, 1) catch return null;
-        const chunk = self.backing.alignedAlloc(u8, .@"16", size) catch return null;
+        if (self.options.budget) |budget| while (!budget.take(size)) {
+            // A smaller chunk may still fit.
+            if (size == len + align_bytes) {
+                self.cap_exceeded = true;
+                return null;
+            }
+            size = @max(size / 2, len + align_bytes);
+        };
+        const chunk = self.backing.alignedAlloc(u8, .@"16", size) catch {
+            if (self.options.budget) |budget| budget.give(size);
+            return null;
+        };
         self.chunks.appendAssumeCapacity(chunk);
         self.reserved += size;
         self.current = self.chunks.items.len - 1;
@@ -413,6 +452,29 @@ test "exceeding the cap reports RequestTooLarge without leaking" {
     arena.reset();
     try arena.check();
     _ = try a.alloc(u8, 30 * 1024);
+}
+
+test "arenas on a budget share its limit and give back what they held" {
+    var budget: Budget = .{ .limit = 64 * 1024 };
+    const options: ArenaOptions = .{ .first_chunk_bytes = 16 * 1024, .budget = &budget };
+    var one = Arena.init(std.testing.allocator, options);
+    var other = Arena.init(std.testing.allocator, options);
+    defer other.deinit();
+    {
+        defer one.deinit();
+        _ = try one.allocator().alloc(u8, 40 * 1024);
+        try std.testing.expectError(error.OutOfMemory, other.allocator().alloc(u8, 40 * 1024));
+        try std.testing.expectError(error.RequestTooLarge, other.check());
+        // Less still fits, in a chunk that is smaller than usual.
+        _ = try other.allocator().alloc(u8, 15 * 1024);
+        _ = try other.allocator().alloc(u8, 6 * 1024);
+        try std.testing.expect(budget.taken.load(.monotonic) <= budget.limit);
+    }
+    _ = try other.allocator().alloc(u8, 30 * 1024);
+    other.reset();
+    other.trim(0);
+    try std.testing.expectEqual(0, budget.taken.load(.monotonic));
+    try std.testing.expect(budget.peak.load(.monotonic) > 60 * 1024);
 }
 
 test "newest allocation can grow, shrink and be freed in place" {
