@@ -1,5 +1,6 @@
-// Ported from src/loki/matrix_action.cc, src/thor/matrix_action.cc and
-// src/tyr/matrix_serializer.cc (Valhalla 3.9.3).
+// Ported from src/loki/matrix_action.cc, src/thor/matrix_action.cc,
+// src/tyr/matrix_serializer.cc and valhalla/thor/matrixalgorithm.h
+// (Valhalla 3.9.3).
 //! The /sources_to_targets endpoint for the street costings.
 const std = @import("std");
 const costing = @import("../costing/root.zig");
@@ -19,6 +20,9 @@ const service = @import("service.zig");
 const request = @import("request.zig");
 const errors = @import("errors.zig");
 const shape = @import("shape.zig");
+const osrm = @import("osrm.zig");
+const pbf = @import("pbf.zig");
+const proto = @import("proto/matrix.zig");
 const street_route = @import("street_route.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
@@ -53,7 +57,10 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     const control: search.Control = .{ .deadline = ctx.deadline };
     if (try validate(a, options, svc.limits, control)) |failure| return failure;
     if (!street_route.served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
-    if (options.format != .json) return .{ .code = 107, .extra = @tagName(options.format) };
+    switch (options.format) {
+        .json, .osrm, .pbf => {},
+        else => return .{ .code = 107, .extra = @tagName(options.format) },
+    }
 
     var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
     defer local_scratch.deinit();
@@ -89,7 +96,16 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         } else try nearest(a, result.cells, count);
     }
     if (!svc.limits.allow_hard_exclusions and street_route.hardExclusion(options.costing_options orelse .null)) try options.warnings.append(a, 208);
-    try json(a, &res.body, options, result.cells, correlated, algorithm, try street_route.responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control), control);
+    const warnings = try street_route.responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control);
+    switch (options.format) {
+        .osrm => {
+            const from = try places(a, view, options.sources, correlated[0..options.sources.len], control);
+            const to = try places(a, view, options.targets, correlated[options.sources.len..], control);
+            try osrm.table(a, &res.body, from, to, result.cells, @tagName(algorithm), control.deadline);
+        },
+        .pbf => try pbf.respond(a, res, options, .{ .matrix = try message(a, options, result.cells, correlated, algorithm, control), .warnings = warnings }, control.deadline),
+        else => try json(a, &res.body, options, result.cells, correlated, algorithm, warnings, control),
+    }
     return null;
 }
 
@@ -318,6 +334,102 @@ fn json(a: Allocator, out: *std.ArrayList(u8), options: *const request.Options, 
     try w.endObject();
 }
 
+fn places(a: Allocator, view: *const View, asked: []const request.Location, found: []const candidates.PathLocation, control: search.Control) ![]const osrm.Place {
+    const out = try a.alloc(osrm.Place, asked.len);
+    for (asked, found, out) |location, correlation, *place| {
+        try control.check();
+        const edge = nearestEdge(correlation);
+        const names = try view.namesWithOptions(edge.id, .{ .deadline = control.deadline });
+        place.* = .{
+            .asked = .init(location.lng, location.lat),
+            .snapped = edge.projected,
+            .name = if (names.count() != 0) (try names.valueAt(0)).text else "",
+        };
+    }
+    return out;
+}
+
+/// What a protobuf matrix has for a pair that no street connects.
+const no_cost: f32 = 99999999.9999;
+
+fn message(a: Allocator, options: *const request.Options, cells: []const matrix.Cell, correlated: []const candidates.PathLocation, algorithm: Algorithm, control: search.Control) !proto.Matrix.Values {
+    const Numbers = struct { distances: []u32, times: []f32, costs: []f32, from_indices: []u32, to_indices: []u32, second_pass: []bool };
+    const Texts = struct { date_times: [][]const u8, time_zone_offsets: [][]const u8, time_zone_names: [][]const u8, shapes: [][]const u8 };
+    const Ends = struct { begin_heading: []f32, end_heading: []f32, begin_lat: []f64, begin_lon: []f64, end_lat: []f64, end_lon: []f64 };
+    const numbers = try columnsOf(Numbers, a, cells.len);
+    const texts = try columnsOf(Texts, a, cells.len);
+    // Only a verbose request gets where the cells start and end.
+    const ends = try columnsOf(Ends, a, if (options.verbose) cells.len else 0);
+    const columns = options.targets.len;
+    for (cells, 0..) |cell, i| {
+        if (i % 1024 == 0) try control.check();
+        const source = i / columns;
+        const target = i % columns;
+        numbers.from_indices[i] = @intCast(source);
+        numbers.to_indices[i] = @intCast(target);
+        numbers.distances[i] = if (cell.found) cell.metres else @intFromFloat(no_cost);
+        numbers.times[i] = if (cell.found) cell.secs else no_cost;
+        numbers.costs[i] = if (cell.found) cell.cost else no_cost;
+        numbers.second_pass[i] = !cell.found and algorithm == .costmatrix;
+        texts.date_times[i] = cell.date_time orelse "";
+        texts.time_zone_offsets[i] = cell.time_zone_offset orelse "";
+        texts.time_zone_names[i] = cell.time_zone_name orelse "";
+        texts.shapes[i] = if (algorithm != .costmatrix) "" else if (options.shape_format == .polyline5) try shape.polyline5(a, cell.shape, control.deadline) else cell.shape;
+        if (!options.verbose) continue;
+        ends.begin_heading[i] = std.math.floatMax(f32);
+        ends.end_heading[i] = std.math.floatMax(f32);
+        var begin: geo.PointLL = .invalid;
+        var end: geo.PointLL = .invalid;
+        if (cell.found and algorithm == .costmatrix) {
+            const first = try snapped(correlated[source], cell.begin);
+            const last = try snapped(correlated[options.sources.len + target], cell.end);
+            ends.begin_heading[i] = first.heading;
+            ends.end_heading[i] = last.heading;
+            begin = first.projected;
+            end = last.projected;
+        }
+        ends.begin_lat[i] = begin.lat;
+        ends.begin_lon[i] = begin.lng;
+        ends.end_lat[i] = end.lat;
+        ends.end_lon[i] = end.lng;
+    }
+    return .{
+        .algorithm = switch (algorithm) {
+            .costmatrix => .CostMatrix,
+            .timedistancematrix => .TimeDistanceMatrix,
+        },
+        .distances = numbers.distances,
+        .times = numbers.times,
+        .costs = numbers.costs,
+        .from_indices = numbers.from_indices,
+        .to_indices = numbers.to_indices,
+        .second_pass = numbers.second_pass,
+        .date_times = texts.date_times,
+        .time_zone_offsets = texts.time_zone_offsets,
+        .time_zone_names = texts.time_zone_names,
+        .shapes = texts.shapes,
+        .begin_heading = ends.begin_heading,
+        .end_heading = ends.end_heading,
+        .begin_lat = ends.begin_lat,
+        .begin_lon = ends.begin_lon,
+        .end_lat = ends.end_lat,
+        .end_lon = ends.end_lon,
+    };
+}
+
+fn columnsOf(comptime Columns: type, a: Allocator, count: usize) !Columns {
+    var out: Columns = undefined;
+    inline for (@typeInfo(Columns).@"struct".field_names) |name| {
+        const column = &@field(out, name);
+        column.* = try a.alloc(std.meta.Elem(@TypeOf(column.*)), count);
+    }
+    return out;
+}
+
+fn nearestEdge(correlation: candidates.PathLocation) candidates.PathEdge {
+    return (if (correlation.edges.len != 0) correlation.edges else correlation.filtered_edges)[0];
+}
+
 fn snapped(location: candidates.PathLocation, edge: graph.format.EdgeId) !candidates.PathEdge {
     for ([_][]const candidates.PathEdge{ location.edges, location.filtered_edges }) |edges| {
         for (edges) |candidate| if (candidate.id == edge) return candidate;
@@ -328,10 +440,10 @@ fn snapped(location: candidates.PathLocation, edge: graph.format.EdgeId) !candid
 fn locations(w: *Writer, comptime name: []const u8, asked: []const request.Location, found: []const candidates.PathLocation) !void {
     try w.beginArrayField(name);
     for (asked, found) |location, correlation| {
-        const edges = if (correlation.edges.len != 0) correlation.edges else correlation.filtered_edges;
+        const point = nearestEdge(correlation).projected;
         try w.beginObject();
-        try w.field("lat", edges[0].projected.lat);
-        try w.field("lon", edges[0].projected.lng);
+        try w.field("lat", point.lat);
+        try w.field("lon", point.lng);
         if (location.name) |text| if (text.len != 0) try w.field("name", text);
         try w.endObject();
     }

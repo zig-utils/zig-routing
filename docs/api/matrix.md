@@ -7,6 +7,11 @@ on a server configured with `zig_routing.bundle_path`.
 {"sources":[{"lat":52.07894,"lon":5.11532}],"targets":[{"lat":52.12627,"lon":5.09593},{"lat":52.05361,"lon":5.05060}],"costing":"auto"}
 ```
 
+`"format": "osrm"` answers with an OSRM table: `sources`, `destinations`,
+`durations` in seconds and `distances` in metres. `"format": "pbf"` answers
+with the `matrix` of an `Api` message, one row after the other. There a pair
+that no street connects has a time and a cost of 100,000,000.
+
 ## Differences from Valhalla
 
 - A pair that no street connects has a null `time` and `distance`, and the

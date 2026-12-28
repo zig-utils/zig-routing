@@ -9,7 +9,8 @@
 | `gpx` | The best route as a GPX file: the points of its line, and its intersections named after their OpenStreetMap way |
 | `pbf` | An `Api` protobuf message |
 
-`/isochrone` and `/trace_attributes` can answer with a message too. With any
+`/isochrone` and `/trace_attributes` can answer with a message too, and
+`/sources_to_targets` with a message or a table in the OSRM format. With any
 other format, an endpoint answers in JSON and adds warning 211.
 
 A failed request is answered in the format it asked for. GPX has no way to
@@ -23,9 +24,9 @@ checks and defaults. The path names the action, and `options.action` does if
 the path has none.
 
 `options.pbf_field_selector` chooses the parts of a response in the `pbf`
-format: `options`, `trip`, `directions` or `isochrone`. Without it, `/route`
-and `/trace_route` give the directions, `/trace_attributes` the trip and
-`/isochrone` its lines. Warnings are always part of `info`.
+format: `options`, `trip`, `directions`, `matrix` or `isochrone`. Without it,
+`/route` and `/trace_route` give the directions, `/trace_attributes` the trip,
+`/sources_to_targets` the matrix and `/isochrone` its lines. Warnings are always part of `info`.
 
 ## Differences from Valhalla
 
@@ -34,7 +35,7 @@ and `/trace_route` give the directions, `/trace_attributes` the trip and
 - A message with an infinite number, or one that is not a number, fails with
   error 103.
 - `info` has no `is_service` flag and no timings.
-- The matrix, `/locate` and `/status` do not answer with a message yet.
+- `/locate` and `/status` do not answer with a message yet.
 
 ## Recostings
 

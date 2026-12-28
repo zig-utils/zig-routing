@@ -19,6 +19,7 @@ const linear_references = @import("linear_references.zig");
 const recosts = @import("recosts.zig");
 const attributes = @import("attributes.zig");
 const elapsedAt = @import("route_serializer.zig").elapsedAt;
+const matrix = @import("../search/matrix.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 const Allocator = std.mem.Allocator;
@@ -92,11 +93,7 @@ const Encoder = struct {
     }
 
     fn position(self: *Encoder, name: []const u8, point: geo.PointLL) !void {
-        const w = &self.writer;
-        try w.beginArrayField(name);
-        try w.fixed(point.lng, shape.precision);
-        try w.fixed(point.lat, shape.precision);
-        try w.endArray();
+        return pointField(&self.writer, name, point);
     }
 
     /// The lengths of directions are in the units of the request, and OSRM
@@ -119,12 +116,7 @@ const Encoder = struct {
                     continue;
                 }
                 const edge = correlation.edges[0];
-                const snapped = pointOf(edge.ll);
-                try w.beginObject();
-                try self.position("location", snapped);
-                try w.field("name", if (edge.names.len == 0) "" else edge.names[0]);
-                try self.number("distance", pointOf(location.ll).distance(snapped), 3);
-                try w.endObject();
+                try waypoint(w, .{ .asked = pointOf(location.ll), .snapped = pointOf(edge.ll), .name = if (edge.names.len == 0) "" else edge.names[0] });
             }
         }
         try w.endArray();
@@ -1133,6 +1125,59 @@ fn summaryOf(a: Allocator, longest: []const Segment, count: usize) ![]const u8 {
         try out.appendSlice(a, segment.name);
     }
     return out.items;
+}
+
+fn pointField(w: *Writer, name: []const u8, point: geo.PointLL) !void {
+    try w.beginArrayField(name);
+    try w.fixed(point.lng, shape.precision);
+    try w.fixed(point.lat, shape.precision);
+    try w.endArray();
+}
+
+/// A place of a request, and the nearest point on a road.
+pub const Place = struct { asked: geo.PointLL, snapped: geo.PointLL, name: []const u8 };
+
+fn waypoint(w: *Writer, place: Place) !void {
+    try w.beginObject();
+    try pointField(w, "location", place.snapped);
+    try w.field("name", place.name);
+    try w.key("distance");
+    try w.fixed(place.asked.distance(place.snapped), 3);
+    try w.endObject();
+}
+
+/// Write a matrix as OSRM's table. `cells` has a row for every source.
+pub fn table(a: Allocator, out: *std.ArrayList(u8), sources: []const Place, targets: []const Place, cells: []const matrix.Cell, algorithm: []const u8, deadline: Deadline) !void {
+    var writer: Writer = .init(a, out);
+    const w = &writer;
+    try w.beginObject();
+    try w.field("code", "Ok");
+    for ([_][]const u8{ "sources", "destinations" }, [_][]const Place{ sources, targets }) |name, places| {
+        try w.beginArrayField(name);
+        for (places) |place| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            try waypoint(w, place);
+        }
+        try w.endArray();
+    }
+    for ([_][]const u8{ "durations", "distances" }, [_]bool{ true, false }) |name, timed| {
+        try w.beginArrayField(name);
+        for (0..sources.len) |source| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            try w.beginArray();
+            for (cells[source * targets.len ..][0..targets.len]) |cell| {
+                if (!cell.found) {
+                    try w.null_();
+                } else if (timed) {
+                    try w.uint(@intFromFloat(cell.secs));
+                } else try w.fixed(@floatFromInt(cell.metres), 1);
+            }
+            try w.endArray();
+        }
+        try w.endArray();
+    }
+    try w.field("algorithm", algorithm);
+    try w.endObject();
 }
 
 /// Where a point of a trace is on the network.
