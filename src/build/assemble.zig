@@ -1281,12 +1281,14 @@ const Layout = struct {
         const workers = if (options.workers == 0) std.Thread.getCpuCount() catch 1 else options.workers;
         const order = try partition.buildInput(gpa, .{ .offsets = offsets, .arcs = arcs, .coordinates = coordinates }, .{
             .leaf_edges = options.ordering.leaf_edges,
+            .fine_edges = options.ordering.fine_edges,
             .max_side_percent = options.ordering.max_side_percent,
             .max_link_gap = options.ordering.max_link_gap,
             .threads = @max(1, @min(workers, max_workers)),
             .deadline = deadline,
         });
         defer gpa.free(order.nodes);
+        defer gpa.free(order.ranges);
         errdefer gpa.free(order.cells);
 
         const second: []const u32 = @ptrCast(order.nodes);
@@ -1899,6 +1901,9 @@ const Job = struct {
                     const motorroad = way.attr.motorroad and (!is_ferry or way.attr.ferry_duration);
                     country_access.apply(&class, from_country.rules, access_tags, motorroad);
                 }
+                // As upstream's enhancer: past the country rules, a pedestrian street is a footway.
+                if (class.category.use == @backingInt(graph.constants.Use.pedestrian))
+                    class.category.use = @backingInt(graph.constants.Use.footway);
                 if (class.access.forward == 0) class.detail.access_restriction = 0;
                 const encoded_len = try encodeLength(segment.length_m);
                 const curvature = try computeCurvature(try segmentShape(shared.shape_points, segment), shared.deadline);
