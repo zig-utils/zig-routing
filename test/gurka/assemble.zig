@@ -8910,6 +8910,9 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
     query.prices = .{ .topology = &topology, .tables = &tables };
     var swept = try matrix.fill(testing.allocator, .{}, view, kernel, query, .{});
     defer swept.deinit();
+    // All threads share one limit.
+    try testing.expect(swept.budget.peak.load(.monotonic) > 0);
+    try testing.expectError(error.OutOfMemory, matrix.fill(testing.allocator, .{ .cap_bytes = 40_000 }, view, kernel, query, .{}));
     var stats: Swept = .{};
     for (plain.cells, swept.cells, 0..) |one, other, i| {
         errdefer std.debug.print("{t} pair {d}: {any}\n{any}\n", .{ mode, i, one, other });
