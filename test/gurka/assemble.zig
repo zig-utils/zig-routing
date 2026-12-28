@@ -6963,7 +6963,7 @@ test "a guided search costs the same as an unguided one and settles fewer labels
     const a = storage.allocator();
     var random = std.Random.DefaultPrng.init(96);
     const rng = random.random();
-    var built = try Built.assembleWithOptions(try withDestinationStreets(a, rng, try townDataset(a, rng, 18, 16)), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    var built = try Built.assembleWithOptions(try withBollards(a, rng, try withDestinationStreets(a, rng, try townDataset(a, rng, 18, 16))), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
     defer built.deinit();
     const view = &built.bundle.view;
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
@@ -7016,6 +7016,50 @@ test "the bound charges for the only ways into a destination street" {
         try testing.expect(bounds.lowerBound(@intCast(i)) > penalty);
     }
     try testing.expect(entrances > 10);
+}
+
+/// Close some of the crossings to cars.
+fn withBollards(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    var out = town;
+    const nodes = try a.dupe(gurka.OsmNode, town.nodes);
+    for (nodes) |*node| if (rng.uintLessThan(u8, 7) == 0) {
+        node.tags = &.{.{ .key = "barrier", .value = "bollard" }};
+    };
+    out.nodes = nodes;
+    return out;
+}
+
+test "the bound knows where a car cannot pass" {
+    const costing = routing.costing;
+    const auto = costing.auto;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(99);
+    var built = try Built.assembleWithOptions(try withBollards(a, random.random(), try townDataset(a, random.random(), 12, 10)), .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var keys: [2]costing.MetricKey = undefined;
+    for ([_][]const u8{ "{}", "{\"ignore_access\":true}" }, &keys, 0..) |text, *key, ignored| {
+        var warnings: std.ArrayList(costing.base.Warning) = .empty;
+        const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, try routing.api.json.parse(a, text), &warnings, .none));
+        const classes = view.classes.?;
+        const tables = try costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+        const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+        const bounds: routing.accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+        key.* = tables.metric_key;
+        var closed: usize = 0;
+        for (view.edges, 0..) |*edge, i| {
+            if (!tables.allowed(.{ .hot = edge })) continue;
+            const start = try view.node(@fromBackingInt((try view.edge(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))))).head));
+            const passable = kernel.allowedNode(start);
+            closed += @intFromBool(!passable);
+            try testing.expectEqual(!passable, bounds.lowerBound(@intCast(i)) == costing.compiled.forbidden_tick);
+        }
+        try testing.expect((closed > 10) == (ignored == 0));
+    }
+    try testing.expect(!std.mem.eql(u8, &keys[0], &keys[1]));
 }
 
 test "a metric cache builds a repeated option set once and keeps metrics in use" {
