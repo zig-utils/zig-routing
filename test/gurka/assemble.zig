@@ -6968,6 +6968,9 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
         const to = try endpoints.rank(arena.allocator(), snapLocation(&places[1], &.{}), mode, .{});
         for ([_]search.Direction{ .forward, .reverse }) |direction| {
             const settings: endpoints.Options = .{ .costing = mode, .direction = direction };
+            // With a small reach the rim runs through the town, with a large
+            // one there is no rim.
+            guide.reach = ([_]usize{ 0, 1, 4, 20, 100, accel.guide.default_reach })[rng.uintLessThan(usize, 6)];
             const aimed = try guide.aim(direction, if (direction == .forward) to.all else from.all, .{});
             const actual = endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, aimed, .{});
             const expected = endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, search.Zero{}, .{}) catch |err| {
@@ -6983,6 +6986,7 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
             try testing.expectEqual(expected.cost, other.cost);
             settled.add(.{ .routes = 1, .plain = expected.settled, .guided = path.settled, .straight = other.settled });
             if (scaled) |*neighbour| {
+                neighbour.reach = guide.reach;
                 const far = try neighbour.aim(direction, if (direction == .forward) to.all else from.all, .{});
                 const near = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, far, .{});
                 try testing.expectEqual(expected.cost, near.cost);
@@ -7055,6 +7059,79 @@ test "the bound charges for the only ways into a destination street" {
         try testing.expect(bounds.lowerBound(@intCast(i)) > penalty);
     }
     try testing.expect(entrances > 10);
+}
+
+test "pricing the ends exactly charges for private streets with several ways in" {
+    const costing = routing.costing;
+    const auto = costing.auto;
+    const accel = routing.accel;
+    const endpoints = routing.search.endpoints;
+    const Arena = routing.infra.arena.Arena;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(159);
+    const rng = random.random();
+    var built = try Built.assembleWithOptions(try withDestinationStreets(a, rng, try townDataset(a, rng, 24, 20)), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, .null, &warnings, .none));
+    const classes = view.classes.?;
+    const tables = try costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+    const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+    const bounds: accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+    const topology = &view.contraction.?;
+    var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 2, .{});
+    defer weights.deinit(testing.allocator);
+    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), .none);
+    defer small.deinit();
+    var arena = Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var scratch = Arena.init(testing.allocator, .{});
+    defer scratch.deinit();
+    var engine = try search.Search(Kernel, routing.search.queue.Heap).init(testing.allocator, view);
+    defer engine.deinit();
+    var guide: accel.guide.Guide(Kernel) = .init(&scratch, .{ .topology = topology, .view = small.view }, bounds);
+
+    var private: std.ArrayList(format.EdgeId) = .empty;
+    for (view.edges, 0..) |*edge, i| {
+        if (tables.allowed(.{ .hot = edge }) and (try view.class(edge.cls.class_id)).flags.destination_only)
+            try private.append(a, @fromBackingInt(@as(u32, @intCast(i))));
+    }
+    // Labels settled and the part of the cost that the bound knew at the
+    // start, without and with exact ends.
+    var settled: [2]usize = @splat(0);
+    var known: [2]f64 = @splat(0);
+    var total: f64 = 0;
+    for (0..150) |_| {
+        defer arena.reset();
+        const start: format.EdgeId = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len)));
+        const from = try endpoints.rank(arena.allocator(), snapLocation(&.{snapEdge(start, 0.5, 0)}, &.{}), .auto, .{});
+        const to = try endpoints.rank(arena.allocator(), snapLocation(&.{snapEdge(private.items[rng.uintLessThan(usize, private.items.len)], 0.5, 0)}, &.{}), .auto, .{});
+        var costs: [2]f32 = undefined;
+        for (&costs, [_]usize{ 0, accel.guide.default_reach }, 0..) |*cost, reach, i| {
+            guide.reach = reach;
+            const aimed = try guide.aim(.forward, to.all, .{});
+            const path = endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .auto }, aimed, .{}) catch |err| {
+                try testing.expectEqual(error.NoPath, err);
+                cost.* = -1;
+                continue;
+            };
+            cost.* = path.cost;
+            settled[i] += path.settled;
+            const head: format.NodeId = @fromBackingInt((try view.edge(start)).head);
+            const estimate = aimed.estimateOn(start, head, 0);
+            try testing.expect(start == to.all[0].edge or estimate <= path.cost);
+            known[i] += @min(estimate, path.cost);
+            if (i == 0) total += path.cost;
+        }
+        try testing.expectEqual(costs[0], costs[1]);
+    }
+    try testing.expect(total > 0);
+    try testing.expect(settled[1] * 4 < settled[0] * 3);
+    try testing.expect(known[1] > known[0] and known[1] > total * 0.8);
 }
 
 /// Close some of the crossings to cars.

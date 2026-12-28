@@ -1173,7 +1173,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                             if (query.penalties) |penalties| step.cost += penalties.charge(last.edge, @backingInt(next_id), step.cost);
                             const ending = previous.add(delay).add(step).add(.{ .cost = candidate.score });
                             if (comptime checksPotential(@TypeOf(potential)))
-                                checkPotential(kernel, potential, at, null, next_id, @as(f64, delay.cost) + step.cost + candidate.score, floor);
+                                checkPotential(kernel, potential, previous_id, at, null, next_id, @as(f64, delay.cost) + step.cost + candidate.score, floor);
                             try addTerminal(a, &labels, &cuts, &pending, cut, .{
                                 .edge = @backingInt(next_id),
                                 .pred = top.label,
@@ -1194,7 +1194,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         previous.add(edge_cost.add(delay));
                     if (total.cost == std.math.inf(f32)) continue;
                     if (comptime checksPotential(@TypeOf(potential)))
-                        checkPotential(kernel, potential, at, head, next_id, @as(f64, delay.cost) + edge_cost.cost, floor);
+                        checkPotential(kernel, potential, previous_id, at, head, next_id, @as(f64, delay.cost) + edge_cost.cost, floor);
                     const metres = last.dist_m +| next.geom.len_m;
                     if (expanding and !query.expansion.bounds.allows(total, metres)) continue;
                     try self.offer(&pool, &labels, &pending, potential, target, head, prior, tracker, next_context, .{
@@ -1543,7 +1543,9 @@ pub fn Search(comptime K: type, comptime Q: type) type {
             const index = std.math.cast(u32, labels.items.len) orelse return error.TooManySearchLabels;
             if (index == no_index) return error.TooManySearchLabels;
             const done = target != null and head == target.?;
-            const base_estimate: f32 = if (done or floor == 0) 0 else if (comptime @hasDecl(@TypeOf(potential), "estimateAt"))
+            const base_estimate: f32 = if (done or floor == 0) 0 else if (comptime @hasDecl(@TypeOf(potential), "estimateOn"))
+                potential.estimateOn(label.edgeId(), head, label.cost)
+            else if (comptime @hasDecl(@TypeOf(potential), "estimateAt"))
                 potential.estimateAt(head, label.cost)
             else
                 potential.estimate(head);
@@ -1610,8 +1612,8 @@ fn checksPotential(comptime P: type) bool {
     return @import("builtin").mode == .debug and @typeInfo(P) == .@"struct" and @hasDecl(P, "consistent");
 }
 
-fn checkPotential(kernel: anytype, potential: anytype, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) void {
-    if (potential.consistent(from, next, edge, cost, floor)) return;
+fn checkPotential(kernel: anytype, potential: anytype, last: EdgeId, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) void {
+    if (potential.consistent(last, from, next, edge, cost, floor)) return;
     const key: costing.MetricKey = if (@hasField(@TypeOf(kernel), "tables")) kernel.tables.metric_key else @splat(0);
     std.debug.panic("potential drops from {d} to {d} over edge {d}, which costs {d} (metric {s})", .{
         potential.estimate(from), if (next) |node| potential.estimate(node) else 0, @backingInt(edge), cost, &std.fmt.bytesToHex(key, .lower),
