@@ -166,6 +166,8 @@ pub const Goals = struct {
     open: usize,
     /// Leave the places that are still open after this many labels.
     limit: usize = std.math.maxInt(usize),
+    /// How many more it may settle for each place it reaches.
+    earned: usize = 0,
     /// Every way was tried, so nothing leads to the places still open.
     exhausted: bool = false,
 
@@ -196,6 +198,7 @@ pub const Goals = struct {
     fn arrive(self: *Goals, goal: u32, label: u32) void {
         if (self.arrivals[goal] != no_index) return;
         self.arrivals[goal] = label;
+        self.limit +|= self.earned;
         self.open -= 1;
     }
 };
@@ -732,8 +735,6 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         status: paged.EdgeStatus(Status),
         temporal_inputs: ?TemporalInputs = null,
 
-        last_settled: usize = 0,
-
         pub fn init(allocator: std.mem.Allocator, view: *const View) !Self {
             const virtual = if (view.restriction_automaton) |states| states.len - automaton.first_context else 0;
             return .{ .view = view, .allocator = allocator, .status = try .init(allocator, view.edges.len + virtual) };
@@ -1013,7 +1014,6 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 if (profiled) observer.expansionStage(.successors);
                 settled += 1;
                 if (!expanding and (last.flags & Label.target != 0 or settled == limit)) {
-                    self.last_settled = settled;
                     try control.check();
                     if (goals) |places| {
                         places.arrive(cuts.items[last.ctx - 1].goal, top.label);

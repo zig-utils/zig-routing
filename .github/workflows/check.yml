@@ -29,5 +29,5 @@ jobs:
           (sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) || sudo apt-get install -y linux-perf) > /dev/null 2>&1 || true
           sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; P=$( (find /usr/lib/linux-tools* -name perf 2>/dev/null; ls /usr/bin/perf 2>/dev/null) | head -1 || true); echo "perf: $P"
           cd d
-          echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"zig_routing":{"bundle_path":"graph","metric_preload":["{\"costing\":\"auto\"}"]}}' > c.json
+          echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"zig_routing":{"bundle_path":"graph","metric_preload":["{\"costing\":\"auto\"}","{\"costing\":\"pedestrian\"}"]}}' > c.json
           python3 -I ../probe/budget.py; tail -3 ../budget.log

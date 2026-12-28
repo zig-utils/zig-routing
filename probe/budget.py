@@ -15,12 +15,12 @@ for name, size, r, mode, n in (('urban 50 car', 50, .05, 'auto', 4), ('urban 50 
         c = C[i % 4]; s = [loc(near(c, r)) for _ in range(1 if '1x' in name else size)]; t = [loc(near(c, r)) for _ in range(size)]
         sets[name].append({'sources': s, 'targets': t, 'costing': mode})
 base = {}
-for labels in (0, 250, 500, 1000, 2000, 4000, 8192):
-    log = open('../budget.log', 'w'); p = subprocess.Popen(['zr', '--config', 'c.json', 'serve', '--threads', '4'], stderr=log, stdout=log, env=dict(os.environ, ZR_LABELS=str(labels)))
+for labels in ('0,0', '256,1024', '512,1024', '512,2048', '512,3072', '1024,2048', '1024,3072'):
+    log = open('../budget.log', 'w'); p = subprocess.Popen(['zr', '--config', 'c.json', 'serve', '--threads', '4'], stderr=log, stdout=log, env=dict(os.environ, ZR_LABELS=labels))
     for _ in range(300):
         try: urllib.request.urlopen('http://127.0.0.1:8002/status', timeout=2); break
         except Exception: time.sleep(.5)
-    time.sleep(6)
+    time.sleep(12)
     for name, bodies in sets.items():
         ask('sources_to_targets', bodies[0]); log.flush(); before = os.path.getsize('../budget.log'); times, cells = [], []
         for b in bodies:
@@ -28,5 +28,5 @@ for labels in (0, 250, 500, 1000, 2000, 4000, 8192):
         text = open('../budget.log').read()[before:]
         col = [tuple(map(int, m)) for m in re.findall(r'collect labels (\d+) found (\d+) of (\d+)', text)]; one = sorted(int(m) for m in re.findall(r'single labels (\d+)', text))
         diff = sum(a != b for a, b in zip(base.setdefault(name, cells), cells))
-        print(f"{labels:5} {name}: {sorted(times)[len(times)//2]:.0f} ms (max {max(times):.0f}), cells {len(cells)} other than without {diff}; collected {sum(c[1] for c in col)} of {sum(c[2] for c in col)} with {sum(c[0] for c in col)//max(1,len(col))} labels a search; singles p50 {one[len(one)//2] if one else 0} p90 {one[len(one)*9//10] if one else 0} mean {sum(one)//max(1,len(one))}", flush=True)
+        print(f"{labels:>9} {name}: {sorted(times)[len(times)//2]:.0f} ms (max {max(times):.0f}), cells {len(cells)} other than without {diff}; collected {sum(c[1] for c in col)} of {sum(c[2] for c in col)} with {sum(c[0] for c in col)//max(1,len(col))} labels a search; singles p50 {one[len(one)//2] if one else 0} p90 {one[len(one)*9//10] if one else 0} mean {sum(one)//max(1,len(one))}", flush=True)
     p.terminate(); p.wait()

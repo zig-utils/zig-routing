@@ -52,9 +52,11 @@ pub const Query = struct {
     threads: usize = 1,
     shapes: bool = false,
     /// How many labels a search for several places may settle for each of
-    /// them. That is about what a search for one pair in a city costs, so
-    /// places far from each other cost at most twice as much this way.
-    labels_per_place: usize = 8192,
+    /// them, and for each one that it reached. The second is about what a
+    /// search for one pair in a city costs. So the search goes on for as long
+    /// as it is worth it, and little is lost where places are far apart.
+    labels_per_place: usize = 512,
+    labels_per_arrival: usize = 2048,
 };
 
 /// Cells by source, then by target.
@@ -106,7 +108,11 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
     job.query.settings = multi.settled(query.settings);
     // Without times a pair costs the same from either end.
     job.backwards = if (query.settings.date_time_type == .no_time) from.len > to.len else job.reverse();
-    if (std.c.getenv("ZR_LABELS")) |text| job.query.labels_per_place = try std.fmt.parseUnsigned(usize, std.mem.span(text), 10);
+    if (std.c.getenv("ZR_LABELS")) |text| {
+        var parts = std.mem.splitScalar(u8, std.mem.span(text), ',');
+        job.query.labels_per_place = try std.fmt.parseUnsigned(usize, parts.next().?, 10);
+        job.query.labels_per_arrival = try std.fmt.parseUnsigned(usize, parts.next().?, 10);
+    }
     const ends = if (job.backwards) from else to;
     const collects = ends.len > 1 and job.query.labels_per_place != 0;
     if (collects) {
@@ -270,6 +276,7 @@ fn Job(comptime K: type) type {
                 for (0..ends.len) |goal| if (self.states[self.at(self.backwards, start, goal)] != .open) wanted.skip(goal);
                 if (wanted.open < 2) continue;
                 wanted.limit = std.math.mul(usize, query.labels_per_place, wanted.open) catch std.math.maxInt(usize);
+                wanted.earned = query.labels_per_arrival;
                 options.timing = try multi.clockAt(self.view, starts[start], places[start].date_time, query.settings, control);
                 const found = endpoints.collect(engine, arena, kernel, starts[start], &self.targets, &wanted, options, potential, control) catch |err| {
                     // Costings without closures never give this error.
@@ -313,7 +320,6 @@ fn Job(comptime K: type) type {
                 error.NoPath => return .{},
                 else => return err,
             };
-            if (index % 16 == 0) std.debug.print("GAP single labels {d}\n", .{engine.last_settled});
             return self.price(arena, results, kernel, index, route, control);
         }
 
