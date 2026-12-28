@@ -183,7 +183,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
             var tied: usize = 0;
             var missing: usize = 0;
             var shown: usize = 0;
-            for (regions.items) |*region| for (region.inside.states.items, region.ways) |state, way| {
+            for (regions.items) |*region| for (region.inside.states.items, region.ways, 0..) |state, way, index| {
                 const label = events.items[labels.get(state.key()) orelse continue].label;
                 if (!way.found()) {
                     missing += 1;
@@ -197,13 +197,27 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
                 if (shown < 4 and (@abs(apart) > 0.05 + label.cost * 2e-5 or @abs(way.secs - label.secs) > 60)) {
                     shown += 1;
                     std.debug.print("state {any} way {any} flags {x}\n", .{ state, way, label.flags });
-                    var step = label;
-                    for (0..6) |_| {
-                        const hot = view.edges[step.edge];
-                        const class = view.class(hot.cls.class_id) catch unreachable;
-                        std.debug.print("   edge {d} {d} m {any} cost {d} secs {d} dist {d} tcost {d} flags {x} cell {d}\n", .{ step.edge, hot.geom.len_m, class.flags, step.cost, step.secs, step.dist_m, step.tcost, step.flags, partition.of_node[hot.head] });
-                        const prior = events.items[labels.get(key(step)) orelse break].previous orelse break;
-                        step = prior;
+                    // Go back to the first arrival that the search has dearer.
+                    var to: usize = index;
+                    back: for (0..200) |_| {
+                        const arrival = region.ways[to];
+                        for (region.inside.states.items, region.ways, 0..) |other, from, one| {
+                            if (!from.found()) continue;
+                            for (region.inside.from(one)) |arc| {
+                                if (arc.to != to or from.cost + (arc.turn.cost + arc.edge.cost) != arrival.cost) continue;
+                                const native = events.items[labels.get(other.key()) orelse break :back];
+                                const same = @abs(native.label.cost - from.cost) <= 0.05 + from.cost * 2e-5;
+                                std.debug.print("   {any} -> {any} turn {d} edge {d} | table {d} search {d}\n", .{ other, region.inside.states.items[to], arc.turn.cost, arc.edge.cost, from.cost, native.label.cost });
+                                if (same) {
+                                    const target = events.items[labels.get(region.inside.states.items[to].key()).?];
+                                    std.debug.print("   PART {any}\n   FROM {any}\n   INTO {any}\n   EDGE {any}\n   NEXT {any}\n", .{ native.label, view.edges[other.edge], view.edges[region.inside.states.items[to].edge], target.label, target.previous });
+                                    break :back;
+                                }
+                                to = one;
+                                continue :back;
+                            }
+                        }
+                        break;
                     }
                 }
             };
