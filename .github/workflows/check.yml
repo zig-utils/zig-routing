@@ -1,0 +1,36 @@
+name: Branch check
+on:
+  push:
+    branches: ['check/autocomplete']
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: autocomplete
+      - run: |
+          nproc; lscpu | grep -E 'Model name|Thread|Core|^CPU\(s\)'; uname -r
+          source oracle/lib.sh
+          mkdir -p "$ORACLE_DATA/luxembourg"
+          for i in 1 2 3; do
+            fetch_checked https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf "$ORACLE_DATA/luxembourg/extract.osm.pbf" d8f3e1dabb4d9d5489500c35432eb393089c32222cfff8cf50706852f0696a80 && break
+            sleep 60
+          done
+          cp "$ORACLE_DATA/luxembourg/extract.osm.pbf" /tmp/lux.osm.pbf
+          for commit in a77b466 696e282; do
+            git worktree add -q /tmp/$commit $commit
+            cd /tmp/$commit
+            zig build -Doptimize=ReleaseFast
+            zig-out/bin/zr geocode build /tmp/lux.osm.pbf /tmp/$commit-geo --threads 4
+            zig-out/bin/zr geocode index /tmp/$commit-geo --threads 4
+          done
+          cd "$GITHUB_WORKSPACE"
+          for round in 1 2 3; do for commit in a77b466 696e282; do for threads in 1 2 4 8; do
+            /tmp/$commit/zig-out/bin/zr bench /tmp/$commit-geo --autocomplete --dataset luxembourg-260101 --threads $threads --duration 5s --out /tmp/out.json > /dev/null
+            python3 -c "import json; r=json.load(open('/tmp/out.json')); print('BENCH', '$commit', $threads, round(r['requests_per_second']), *(round(r[k]/1000) for k in ('p50_ns','p99_ns','short_p50_ns','short_p99_ns','one_character_p99_ns','two_character_p99_ns')), r['steady_state_heap_calls'])"
+          done; done; done
