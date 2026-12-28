@@ -365,6 +365,7 @@ const Runtime = struct {
         self.svc.register(.tile, routing.api.tile_action.handle);
         self.svc.register(.transit_available, routing.api.transit_available_action.handle);
         self.svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
+        self.svc.register(.route, routing.api.street_route.handle);
     }
 
     fn startWarmup(self: *Runtime, lock_hot: bool) void {
@@ -437,7 +438,7 @@ fn route(ctx: *Context) !u8 {
     defer runtime.close();
     try runtime.open(loaded.config.additional_data.elevation);
     const open_graph = switch (action) {
-        .locate, .tile, .transit_available, .trace_attributes => true,
+        .locate, .route, .tile, .transit_available, .trace_attributes => true,
         .status => runtime.svc.allow_status_verbose,
         else => false,
     };
