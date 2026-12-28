@@ -439,6 +439,16 @@ pub fn build(b: *std.Build) void {
     run_bench_isochrone.addPassthruArgs();
     b.step("bench-isochrone", "Measure isochrone expansion and write arrival grids").dependOn(&run_bench_isochrone.step);
 
+    const bench_matrix = b.addExecutable(.{ .name = "bench-matrix", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/bench_matrix.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "routing", .module = lib_mod }},
+    }) });
+    const run_bench_matrix = b.addRunArtifact(bench_matrix);
+    run_bench_matrix.addPassthruArgs();
+    b.step("bench-matrix", "Compare matrices from tables between cells with a search per pair").dependOn(&run_bench_matrix.step);
+
     const bench_candidates = b.addExecutable(.{ .name = "bench-candidates", .root_module = b.createModule(.{
         .root_source_file = b.path("test/bench_candidates.zig"),
         .target = target,
