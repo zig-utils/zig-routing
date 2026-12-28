@@ -8835,7 +8835,7 @@ fn restrictPaths(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
     return out;
 }
 
-const Swept = struct { found: usize = 0, none: usize = 0, direct: usize = 0, painted: usize = 0, apart: usize = 0 };
+const Swept = struct { found: usize = 0, none: usize = 0, direct: usize = 0, painted: usize = 0, apart: usize = 0, beside: usize = 0 };
 
 /// Every cell has to be the same whether it comes from the tables or from a
 /// search of its own.
@@ -8929,6 +8929,17 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
     return stats;
 }
 
+/// Whether a grid has an arrival at about the same time in or next to a cell.
+fn hasBeside(grid: routing.search.isochrone.Grid, index: usize, minutes: f32, most: f32) bool {
+    const row: usize = @intCast(grid.tiles.ncolumns);
+    for ([_]usize{ 0, row, 2 * row }) |down| for ([_]usize{ 0, 1, 2 }) |right| {
+        const cell = index + down + right;
+        if (cell < row + 1 or cell - row - 1 >= grid.data.len) continue;
+        if (@abs(grid.data[cell - row - 1][0] - minutes) <= most) return true;
+    };
+    return false;
+}
+
 /// An isochrone from the tables is the same however the graph is cut into
 /// cells, down to a single one that a plain search goes through.
 fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, kernel: anytype, mode: routing.api.request.Costing, topology: *const routing.accel.overlay.Topology, tables: *const routing.accel.overlay.Tables, places: []const routing.snap.candidates.PathLocation, stats: *Swept) !void {
@@ -8964,7 +8975,12 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
         for (plain.data, single.data, cells.data, 0..) |old, one, other, i| {
             if (@min(one[0], other[0], old[0]) > minutes) continue;
             errdefer std.debug.print("{t} {d} minutes, grid cell {d}: search {any}, one cell {any}, cells {any}\n", .{ mode, minutes, i, old, one, other });
-            try testing.expectApproxEqAbs(one[0], other[0], 0.001);
+            if (@abs(one[0] - other[0]) > 0.001) {
+                // Rounding decides from which end a street is painted if both
+                // are reached at the same price. That moves its rim.
+                stats.beside += 1;
+                try testing.expect(hasBeside(if (one[0] < other[0]) cells else single, i, @min(one[0], other[0]), 1.5));
+            }
             // Only a turn at the end of a path sets the ordinary search apart.
             stats.painted += 1;
             stats.apart += @intFromBool(@abs(old[0] - other[0]) > 0.001);
@@ -8998,6 +9014,7 @@ test "a matrix from tables between cells has the same cells as a search per pair
                 try testing.expect(stats.found > 100);
                 try testing.expect(stats.painted > 100);
                 try testing.expect(stats.apart * 50 < stats.painted);
+                try testing.expect(stats.beside * 500 < stats.painted);
             }
         }
     }
