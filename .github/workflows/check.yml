@@ -14,5 +14,4 @@ jobs:
         with:
           version: 0.17.0-dev.1857+3c46da14d
           cache-key: check
-      - run: zig build
-      - run: zig build test --summary all
+      - run: time zig build test -Doptimize=ReleaseSafe --summary all

@@ -178,6 +178,13 @@ pub const Cache = struct {
         while (self.queued != 0 or self.building != null) self.changed.wait(&self.mutex);
     }
 
+    /// Whether nothing is queued or being built.
+    pub fn idle(self: *Cache) bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.queued == 0 and self.building == null;
+    }
+
     fn work(self: *Cache) void {
         self.mutex.lock();
         defer self.mutex.unlock();
