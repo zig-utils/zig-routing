@@ -8967,8 +8967,12 @@ const OsrmTown = struct {
     endpoint: Endpoint,
 
     fn start(self: *OsrmTown, a: std.mem.Allocator, layout: gurka.NodeLayout, ways: []const gurka.Way, nodes: []const gurka.Node, relations: []const gurka.Relation) !void {
+        return self.startWith(a, layout, ways, nodes, relations, .{ .scratch_dir = "", .workers = 1 });
+    }
+
+    fn startWith(self: *OsrmTown, a: std.mem.Allocator, layout: gurka.NodeLayout, ways: []const gurka.Way, nodes: []const gurka.Node, relations: []const gurka.Relation, options: routing.build.assemble.Options) !void {
         self.fixture = try gurka.Map.init(a, layout, ways, nodes, relations);
-        self.built = try Built.assemble(self.fixture.osm, 1);
+        self.built = try Built.assembleWithOptions(self.fixture.osm, options);
         self.svc = .{ .graph = &self.built.bundle.view };
         self.svc.register(.route, routing.api.street_route.handle);
         self.svc.register(.trace_route, routing.api.trace_route_action.handle);
@@ -9348,9 +9352,11 @@ test "OSRM banners show how far to go around" {
     const yields: gurka.Tags = &.{ .{ .key = "highway", .value = "give_way" }, .{ .key = "direction", .value = "forward" } };
     const signs: []const gurka.Node = &.{ .{ .label = "1", .tags = yields }, .{ .label = "2", .tags = yields }, .{ .label = "3", .tags = yields } };
     const extra = ",\"banner_instructions\":true";
+    // Outside of every known country people would drive on the left.
+    const no_areas: routing.build.assemble.Options = .{ .scratch_dir = "", .workers = 1, .use_admin_db = false };
     {
         var town: OsrmTown = undefined;
-        try town.start(a, try gurka.mapToCoordinates(
+        try town.startWith(a, try gurka.mapToCoordinates(
             \\       B
             \\      3|
             \\     J-I-H
@@ -9367,7 +9373,7 @@ test "OSRM banners show how far to go around" {
             .{ .label = "IB", .tags = road("Other", true, "") },
             .{ .label = "L2F", .tags = road("Other", true, "") },
             .{ .label = "EL", .tags = road("Other", true, "") },
-        }, signs, &.{});
+        }, signs, &.{}, no_areas);
         defer town.deinit();
         const steps = try town.steps(a, "A", "B", extra);
         const shown = try dig(steps, .{ 0, "bannerInstructions", 0, "primary" });
@@ -9377,7 +9383,7 @@ test "OSRM banners show how far to go around" {
         try testing.expectEqualStrings("Small Roundabout", (try dig(steps, .{ 1, "rotary_name" })).string);
     }
     var town: OsrmTown = undefined;
-    try town.start(a, try gurka.mapToCoordinatesAt(
+    try town.startWith(a, try gurka.mapToCoordinatesAt(
         \\                        V
         \\                        |
         \\                        |
@@ -9413,7 +9419,7 @@ test "OSRM banners show how far to go around" {
         .{ .label = "UV", .tags = road("Northern Road", false, "") },
         .{ .label = "U3K", .tags = road("Northern Road", true, "") },
         .{ .label = "JU", .tags = road("Northern Road", true, "") },
-    }, signs, &.{});
+    }, signs, &.{}, no_areas);
     defer town.deinit();
     const Case = struct { from: []const u8, to: []const u8, road: []const u8, degrees: i64 };
     for ([_]Case{

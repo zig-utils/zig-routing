@@ -253,7 +253,7 @@ fn projectLocations(a: std.mem.Allocator, view: *const View, input: Input, sourc
             .outbound_reach = @intCast(@min(candidate.reach.outbound, std.math.maxInt(i32))),
             .inbound_reach = @intCast(@min(candidate.reach.inbound, std.math.maxInt(i32))),
             .heading = candidate.heading,
-            .names = try plainNames(a, view, segment.edge, control),
+            .names = if (input.attributes.has(.@"edge.names")) try plainNames(a, view, segment.edge, control) else &.{},
         };
         const waypoint = source.waypoints[location];
         out.* = copyLocation(source.requested[location]);
