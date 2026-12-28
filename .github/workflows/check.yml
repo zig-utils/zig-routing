@@ -7,7 +7,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   parity:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -20,7 +20,7 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0-dev.1857+3c46da14d
-          cache-key: parity-arm
+          cache-key: parity-x86
       - uses: oven-sh/setup-bun@v2
       - run: |
           zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
