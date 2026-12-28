@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        region: ["europe/denmark"]
+        region: ["north-america/us/california", "europe/germany"]
     env:
       REGION: ${{ matrix.region }}
     steps:
