@@ -1,0 +1,25 @@
+name: Size
+on:
+  push:
+    branches: ['check/size']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: size
+      - run: |
+          set -euo pipefail
+          target=(-Dtarget=x86_64-linux-gnu -Dcpu=baseline -Doptimize=ReleaseFast)
+          for rev in origin/perf/clock HEAD; do
+            mkdir s; git archive $rev | tar -x -C s; (cd s; zig build "${target[@]}" -Dcommit=x --prefix ../out-${rev##*/}); rm -rf s; echo "SIZE $rev $(stat -c %s out-${rev##*/}/bin/zr)"
+          done
+          python3 scripts/size-budget.py out-HEAD/bin/zr --base out-clock/bin/zr || true
