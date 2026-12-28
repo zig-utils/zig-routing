@@ -347,6 +347,8 @@ const Conn = struct {
     waiting_ns: u64 = 0,
     read_deadline: io.Deadline = .none,
     close_after_flush: bool = false,
+    /// The client had closed its side when its requests were read.
+    half_closed: bool = false,
     sent_continue: bool = false,
     /// Set while the request at the start of `in` is with the threads for
     /// heavy ones. Then nobody else touches the connection.
@@ -619,7 +621,7 @@ const Desk = struct {
             .scratch = &self.scratch,
             // Some close their side once they have asked, and still read. Later
             // on, that looks the same as leaving.
-            .client = if (conn.close_after_flush) null else &client,
+            .client = if (conn.close_after_flush or conn.half_closed) null else &client,
             .deadline = deadline,
             .overdue = overdue,
             .record = .{ .last_ns = began },
@@ -952,6 +954,8 @@ const Worker = struct {
             if (!self.readAvailable(conn)) {
                 // Peer closed: still answer what is already buffered, then close.
                 conn.close_after_flush = true;
+            } else if (ev.hangup) {
+                conn.half_closed = true;
             }
         }
         self.proceed(slot, conn);
