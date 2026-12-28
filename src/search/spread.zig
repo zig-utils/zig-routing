@@ -29,7 +29,8 @@ const none = std.math.maxInt(u32);
 
 /// The grid lives in `arena`. Null if the rules of the costing need the
 /// search over all streets. The caller makes sure that nothing depends on
-/// the time and that no edge is excluded.
+/// the time and that no edge is excluded. All threads together take at most
+/// what `arena` may hold.
 pub fn run(gpa: std.mem.Allocator, arena: *memory.Arena, view: *const View, kernel: anytype, prices: sweep.Prices, request: isochrone.Request, threads: usize, control: core.Control) !?isochrone.Result {
     const K = @TypeOf(kernel);
     std.debug.assert(request.direction == .forward and !request.timing.start.valid and request.excluded.len == 0);
@@ -38,7 +39,11 @@ pub fn run(gpa: std.mem.Allocator, arena: *memory.Arena, view: *const View, kern
     errdefer arena.rewind(point);
     var grid = try isochrone.constructGrid(arena.allocator(), request, limits, control);
 
-    var shared = memory.Arena.init(gpa, arena.options);
+    var budget: memory.Budget = .{ .limit = arena.options.cap_bytes };
+    if (!budget.take(arena.reserved)) return error.OutOfMemory;
+    var most = arena.options;
+    most.budget = &budget;
+    var shared = memory.Arena.init(gpa, most);
     defer shared.deinit();
     const a = shared.allocator();
     const stepper: steps.Stepper(K) = try .init(view, kernel, control);
@@ -68,7 +73,7 @@ pub fn run(gpa: std.mem.Allocator, arena: *memory.Arena, view: *const View, kern
     };
     const workers = std.math.clamp(threads, 1, Job.most);
     const every = try a.alloc(Worker, workers);
-    for (every) |*worker| worker.* = .{ .kept = .init(gpa, arena.options), .scratch = .init(gpa, arena.options), .grid = null };
+    for (every) |*worker| worker.* = .{ .kept = .init(gpa, most), .scratch = .init(gpa, most), .grid = null };
     defer for (every) |*worker| {
         worker.kept.deinit();
         worker.scratch.deinit();

@@ -64,6 +64,9 @@ painted. Threads share the cells, each paints a grid of its own, and the
 minimum of the grids is the answer. `docs/experiments/isochrone.md` has the
 measurements and says which requests still search all streets.
 
+The grids and lists of all threads count against `request_memory_bytes`
+together, as they do for a matrix.
+
 ## Numbers
 
 `zig build bench-matrix -- <bundle>` compares both ways to fill a matrix.

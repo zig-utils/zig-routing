@@ -8989,6 +8989,11 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
             stats.painted += 1;
             stats.apart += @intFromBool(@abs(old[0] - other[0]) > 0.001);
         }
+        // The grid takes all that the request may hold, so nothing is left for the threads.
+        const all = std.mem.sliceAsBytes(cells.data).len + 64 * 1024;
+        var tight: routing.infra.arena.Arena = .init(testing.allocator, .{ .cap_bytes = all, .first_chunk_bytes = all });
+        defer tight.deinit();
+        try testing.expectError(error.OutOfMemory, spread.run(testing.allocator, &tight, view, kernel, .{ .topology = topology, .tables = tables }, query, 3, .{}));
     }
 }
 
