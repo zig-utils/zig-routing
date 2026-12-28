@@ -5,7 +5,7 @@ to be much faster, with no dependencies beyond the Zig standard library and the
 [zig-utils](https://github.com/zig-utils) libraries.
 
 > Status: in development, tracked in issues. `/route` serves the street costings
-> with turn-by-turn directions and alternates; matrices and isochrones are not served yet.
+> with turn-by-turn directions and alternates, and matrices; isochrones are not served yet.
 
 ## Goals
 
@@ -109,6 +109,7 @@ within a minute and is kept in `metric_dir` (the bundle by default). `metric_pre
 JSON without locations, such as `{"costing":"auto"}`, to have metrics for from the start.
 `metric_cache_bytes` bounds their memory (8 GiB by default, zero turns them off) and
 `metric_threads` sets how many threads build one. Routes cost the same with and without a metric.
+`matrix_threads` bounds the threads of one matrix (half of the CPUs by default).
 
 In a build configuration, `zig_routing.build` accepts `inputs`, `dem_dir`,
 `work_dir`, `bundle_path` and `threads`. Command-line values override configuration.

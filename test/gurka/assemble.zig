@@ -7278,3 +7278,166 @@ fn number(value: std.json.Value) f64 {
         else => std.math.nan(f64),
     };
 }
+
+const Endpoint = struct {
+    svc: *routing.api.service.Service,
+    arena: routing.infra.arena.Arena,
+    scratch: routing.infra.arena.Arena,
+
+    fn init(svc: *routing.api.service.Service) Endpoint {
+        return .{ .svc = svc, .arena = .init(testing.allocator, .{}), .scratch = .init(testing.allocator, .{}) };
+    }
+
+    fn deinit(self: *Endpoint) void {
+        self.arena.deinit();
+        self.scratch.deinit();
+    }
+
+    /// Post a request and parse the answer into `a`.
+    fn post(self: *Endpoint, a: std.mem.Allocator, path: []const u8, body: []const u8, status: u16) !std.json.ObjectMap {
+        self.arena.reset();
+        self.scratch.reset();
+        var ctx: routing.server.http.Ctx = .{ .worker_id = 0, .arena = &self.arena, .scratch = &self.scratch, .deadline = .none };
+        const req: routing.server.http.Request = .{ .method = .POST, .target = path, .path = path, .query = &.{}, .headers = &.{}, .body = body, .keep_alive = false };
+        var res: routing.server.http.Response = .{ .gpa = self.arena.allocator() };
+        self.svc.handle(&ctx, &req, &res);
+        errdefer std.debug.print("{s} {s}\n{d} {s}\n", .{ path, body, res.status, res.body.items });
+        try testing.expectEqual(status, res.status);
+        return (try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{ .allocate = .alloc_always })).object;
+    }
+};
+
+fn placesJson(a: std.mem.Allocator, points: []const routing.geo.PointLL) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (points, 0..) |point, i| try out.print(a, "{s}{{\"lat\":{d},\"lon\":{d}}}", .{ if (i == 0) "[" else ",", point.lat, point.lng });
+    try out.append(a, ']');
+    return out.items;
+}
+
+test "every matrix cell is the route between its pair" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(159);
+    const rng = random.random();
+    const dataset = try townDataset(a, rng, 12, 12);
+    var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var cache: routing.accel.cache.Cache = .{ .gpa = testing.allocator, .topology = &view.contraction.?, .settings = .{ .threads = 2 }, .directory = null };
+    try cache.start();
+    defer cache.deinit();
+    var svc: routing.api.service.Service = .{ .graph = view, .matrix_threads = 3 };
+    svc.register(.route, routing.api.street_route.handle);
+    svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+
+    var points: [13]routing.geo.PointLL = undefined;
+    for (&points) |*point| point.* = dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)].location;
+    const sources = points[0..6];
+    const targets = points[6..];
+    var found: usize = 0;
+    for ([_][]const u8{ "auto", "truck", "motor_scooter", "bicycle", "pedestrian" }) |mode| for ([_]bool{ false, true }) |with_metric| {
+        svc.metrics = if (with_metric) &cache else null;
+        if (with_metric) {
+            try routing.api.street_route.prepare(&svc, testing.allocator, try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\"}}", .{mode}));
+            cache.settle();
+        }
+        const head = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"id\":\"m\",\"sources\":{s},\"targets\":{s}", .{ mode, try placesJson(a, sources), try placesJson(a, targets) });
+        const full = try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{s},\"shape_format\":\"polyline6\"}}", .{head}), 200);
+        const slim = try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{s},\"verbose\":false}}", .{head}), 200);
+        try testing.expectEqualStrings("costmatrix", full.get("algorithm").?.string);
+        try testing.expectEqualStrings("kilometers", full.get("units").?.string);
+        try testing.expectEqualStrings("m", slim.get("id").?.string);
+        try testing.expectEqual(sources.len, full.get("sources").?.array.items.len);
+        try testing.expectEqual(targets.len, full.get("targets").?.array.items.len);
+        const rows = full.get("sources_to_targets").?.array.items;
+        const parts = slim.get("sources_to_targets").?.object;
+        try testing.expectEqual(sources.len, rows.len);
+        try testing.expect(parts.get("shapes") == null);
+        for (rows, sources, 0..) |row, from, i| for (row.array.items, targets, 0..) |value, to, j| {
+            const cell = value.object;
+            try testing.expectEqual(@as(i64, @intCast(i)), cell.get("from_index").?.integer);
+            try testing.expectEqual(@as(i64, @intCast(j)), cell.get("to_index").?.integer);
+            const duration = parts.get("durations").?.array.items[i].array.items[j];
+            const distance = parts.get("distances").?.array.items[i].array.items[j];
+            const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"directions_type\":\"none\",\"locations\":{s}}}", .{ mode, try placesJson(a, &.{ from, to }) });
+            if (cell.get("time").? == .null) {
+                try testing.expect(cell.get("cost").? == .null and duration == .null and distance == .null);
+                _ = try endpoint.post(a, "/route", body, 400);
+                continue;
+            }
+            const trip = (try endpoint.post(a, "/route", body, 200)).get("trip").?.object;
+            const summary = trip.get("summary").?.object;
+            try testing.expectEqual(number(summary.get("cost").?), number(cell.get("cost").?));
+            try testing.expectEqual(@floor(number(summary.get("time").?)), number(cell.get("time").?));
+            try testing.expectApproxEqAbs(number(summary.get("length").?), number(cell.get("distance").?), 0.0021);
+            try testing.expectEqual(number(cell.get("time").?), number(duration));
+            try testing.expectEqual(number(cell.get("distance").?), number(distance));
+            try testing.expectEqualStrings(trip.get("legs").?.array.items[0].object.get("shape").?.string, cell.get("shape").?.string);
+            try testing.expect(cell.get("begin_heading") != null and cell.get("end_lon") != null);
+            found += 1;
+        };
+    };
+    try testing.expect(found > 200);
+}
+
+test "a matrix keeps to its limits and to the time of each source" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C", 100), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "BC", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view, .matrix_threads = 2 };
+    svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const points = [_]routing.geo.PointLL{ fixture.findNode("A").?.location, fixture.findNode("B").?.location, fixture.findNode("C").?.location };
+    const all = try placesJson(a, &points);
+    const one = try placesJson(a, points[0..1]);
+
+    const Failure = struct { body: []const u8, code: i64, status: u16 = 400 };
+    for ([_]Failure{
+        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"targets\":{s}}}", .{all}), .code = 121 },
+        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":{s}}}", .{all}), .code = 122 },
+        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"multimodal\",\"sources\":{s},\"targets\":{s}}}", .{ all, all }), .code = 140 },
+    }) |case| {
+        const root = try endpoint.post(a, "/sources_to_targets", case.body, case.status);
+        try testing.expectEqual(case.code, root.get("error_code").?.integer);
+    }
+    const square = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":{s},\"targets\":{s}}}", .{ all, all });
+    svc.limits.route.auto.max_matrix_location_pairs = 8;
+    try testing.expectEqual(150, (try endpoint.post(a, "/sources_to_targets", square, 400)).get("error_code").?.integer);
+    svc.limits.route.auto.max_matrix_location_pairs = 9;
+    svc.limits.route.auto.max_matrix_distance = 900;
+    try testing.expectEqual(154, (try endpoint.post(a, "/sources_to_targets", square, 400)).get("error_code").?.integer);
+    svc.limits.route.auto.max_matrix_distance = 400_000;
+    const rows = (try endpoint.post(a, "/sources_to_targets", square, 200)).get("sources_to_targets").?.array.items;
+    for (rows, 0..) |row, i| for (row.array.items, 0..) |cell, j| {
+        try testing.expectApproxEqAbs(@as(f64, @floatFromInt(@max(i, j) - @min(i, j))) * 0.5, number(cell.object.get("distance").?), 0.005);
+    };
+
+    // On foot from one place only the two nearest targets are kept.
+    const near = try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"matrix_locations\":2,\"sources\":{s},\"targets\":{s}}}", .{ one, all }), 200);
+    try testing.expectEqualStrings("timedistancematrix", near.get("algorithm").?.string);
+    const cells = near.get("sources_to_targets").?.array.items[0].array.items;
+    try testing.expect(cells[0].object.get("time").? != .null and cells[1].object.get("time").? != .null);
+    try testing.expect(cells[2].object.get("time").? == .null);
+    try testing.expect(cells[1].object.get("begin_lat") == null);
+
+    // The default limit ignores times, as Valhalla does.
+    const timed = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"date_time\":{{\"type\":1,\"value\":\"2026-12-28T08:00\"}},\"sources\":{s},\"targets\":{s}}}", .{ all, all });
+    try testing.expectEqualStrings("costmatrix", (try endpoint.post(a, "/sources_to_targets", timed, 200)).get("algorithm").?.string);
+    svc.limits.max_timedep_distance_matrix = 500;
+    const beyond = try endpoint.post(a, "/sources_to_targets", timed, 200);
+    try testing.expectEqual(200, beyond.get("warnings").?.array.items[0].object.get("code").?.integer);
+    svc.limits.max_timedep_distance_matrix = 5_000;
+    const within = try endpoint.post(a, "/sources_to_targets", timed, 200);
+    try testing.expectEqualStrings("timedistancematrix", within.get("algorithm").?.string);
+    try testing.expect(within.get("warnings") == null);
+}
