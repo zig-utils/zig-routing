@@ -153,7 +153,8 @@ pub const Config = struct {
     /// Zero lets all of them wait.
     max_wait_ms: ?u32 = null,
     /// For how long a worker has to be busy without a break before it
-    /// refuses anything. Shorter bursts are worked off.
+    /// refuses anything. Shorter bursts are worked off. It goes on refusing
+    /// until it had no need to for as long.
     patience_ms: u32 = 1000,
 };
 
@@ -744,6 +745,8 @@ const Queue = struct {
     arrived_ns: u64,
     /// When there was nothing to do.
     idle_ns: u64,
+    /// When a request was last refused, zero before the first.
+    refused_ns: u64 = 0,
     more: bool = false,
 
     /// `had_nothing` if the poller had to wait for an answer. How long it
@@ -756,6 +759,19 @@ const Queue = struct {
         // There may be others that the poller did not have room for.
         self.more = is_full;
         self.polled_ns = now;
+    }
+
+    /// Whether a request that may have waited since `since` is refused: it
+    /// waited longer than `most_ns`, and the worker has been busy for
+    /// `patience_ns`. Refusing takes no time, so that there is soon nothing to
+    /// do under the highest load. That is no reason to let the queue grow
+    /// again, only that nothing had to be refused for as long is.
+    fn refuses(self: *Queue, now: u64, since: u64, most_ns: u64, patience_ns: u64) bool {
+        if (most_ns == 0 or now -| since <= most_ns) return false;
+        const refusing = self.refused_ns != 0 and now -| self.refused_ns <= patience_ns;
+        if (!refusing and now -| self.idle_ns <= patience_ns) return false;
+        self.refused_ns = now;
+        return true;
     }
 
     /// Whether requests may have come while the worker did something else.
@@ -1105,11 +1121,10 @@ const Worker = struct {
         return false;
     }
 
-    fn isOverdue(self: *const Worker, now: u64, since: u64) bool {
+    fn isOverdue(self: *Worker, now: u64, since: u64) bool {
         const config = self.server.config;
         const most_ns = if (config.max_wait_ms) |ms| @as(u64, ms) * std.time.ns_per_ms else @max(self.pace.slow_ns / 2, 10 * std.time.ns_per_ms);
-        if (most_ns == 0 or now -| since <= most_ns) return false;
-        return now -| self.queue.idle_ns > @as(u64, config.patience_ms) * std.time.ns_per_ms;
+        return self.queue.refuses(now, since, most_ns, @as(u64, config.patience_ms) * std.time.ns_per_ms);
     }
 
     /// Remove an answered request from the read buffer. False if it was the
@@ -1740,6 +1755,21 @@ test "what waited too long is refused only while there is too much to do" {
     try testing.expectEqual(9_000_000, queue.arrived_ns);
     queue.polled(false, 41_001_000, false);
     try testing.expectEqual(40_001_000, queue.arrived_ns);
+
+    // Too long, but the worker has been busy for less than its patience.
+    const ms = std.time.ns_per_ms;
+    var full: Queue = .{ .polled_ns = 100 * ms, .arrived_ns = 100 * ms, .idle_ns = 100 * ms };
+    try testing.expect(!full.refuses(900 * ms, 800 * ms, 50 * ms, 1000 * ms));
+    try testing.expect(!full.refuses(1200 * ms, 1180 * ms, 50 * ms, 1000 * ms));
+    try testing.expect(full.refuses(1200 * ms, 1100 * ms, 50 * ms, 1000 * ms));
+    // Nothing to do for a moment, since the others were refused as well.
+    full.polled(true, 1210 * ms, false);
+    try testing.expect(!full.refuses(1240 * ms, 1210 * ms, 50 * ms, 1000 * ms));
+    try testing.expect(full.refuses(1300 * ms, 1210 * ms, 50 * ms, 1000 * ms));
+    // It kept up for as long as its patience.
+    full.polled(true, 2400 * ms, false);
+    try testing.expect(!full.refuses(2500 * ms, 2400 * ms, 50 * ms, 1000 * ms));
+    try testing.expect(!full.refuses(2600 * ms, 2400 * ms, 0, 0));
 
     var pace: Pace = .{};
     var random = std.Random.DefaultPrng.init(114);

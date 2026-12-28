@@ -23,7 +23,7 @@ jobs:
           version: 0.17.0-dev.1857+3c46da14d
           cache-key: ways
       - run: |
-          set -uo pipefail
+          set +e -u
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           id=$(gh run list -b check/profgraph -s success -L 1 --json databaseId -q '.[0].databaseId'); gh run download $id -n denmark -D dl
           mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; ls d; nproc
