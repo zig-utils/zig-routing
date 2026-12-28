@@ -53,6 +53,8 @@ pub const Config = struct {
         trace: service.TraceLimits = .{},
         status: struct { allow_verbose: bool = false } = .{},
         allow_hard_exclusions: bool = false,
+        max_alternates: u32 = (service.Limits{}).max_alternates,
+        max_timedep_distance_matrix: u32 = (service.Limits{}).max_timedep_distance_matrix,
         auto: @FieldType(service.RouteLimits, "auto") = .{},
         bus: @FieldType(service.RouteLimits, "bus") = .{},
         taxi: @FieldType(service.RouteLimits, "taxi") = .{},
@@ -102,6 +104,8 @@ pub const Config = struct {
         /// Costing options to have metrics for from the start, each the JSON
         /// of a request without locations, like {"costing":"auto"}.
         metric_preload: []const []const u8 = &.{},
+        /// Threads that one matrix may use. Zero takes half of the CPUs.
+        matrix_threads: usize = 0,
     };
 
     pub fn httpConfig(self: Config) !http.Config {
@@ -147,6 +151,8 @@ pub const Config = struct {
                     .multimodal = self.service_limits.multimodal,
                     .bikeshare = self.service_limits.bikeshare,
                 },
+                .max_alternates = self.service_limits.max_alternates,
+                .max_timedep_distance_matrix = self.service_limits.max_timedep_distance_matrix,
                 .allow_hard_exclusions = self.service_limits.allow_hard_exclusions,
                 .tile = .{
                     .min_zoom = self.loki.service_defaults.mvt_min_zoom_road_class,
@@ -156,6 +162,7 @@ pub const Config = struct {
             },
             .actions = self.loki.actions,
             .trace = self.meili,
+            .matrix_threads = if (self.zig_routing.matrix_threads != 0) self.zig_routing.matrix_threads else @max(1, (std.Thread.getCpuCount() catch 2) / 2),
             .allow_status_verbose = self.service_limits.status.allow_verbose,
         };
     }

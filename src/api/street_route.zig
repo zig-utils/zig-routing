@@ -20,6 +20,9 @@ const traffic_live = @import("../traffic/live.zig");
 const search = @import("../search/search.zig");
 const queue = @import("../search/queue.zig");
 const multi = @import("../search/multi.zig");
+const alternates = @import("../search/alternates.zig");
+const matrix = @import("../search/matrix.zig");
+const matrix_action = @import("matrix_action.zig");
 const legs = @import("../search/legs.zig");
 const tripleg = @import("../search/tripleg.zig");
 const directions_builder = @import("../narrative/directions_builder.zig");
@@ -51,7 +54,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
     };
 }
 
-const Call = struct {
+pub const Call = struct {
     view: *const View,
     arena: *Arena,
     scratch: *Arena,
@@ -61,9 +64,13 @@ const Call = struct {
     control: search.Control = .{},
     /// Only have the metric for these options built.
     prepare: bool = false,
+    max_alternates: u32 = 0,
+    /// Fill a matrix in place of finding a route.
+    matrix: ?matrix_action.Query = null,
 };
 
-const Outcome = union(enum) { route: model.TripRoute, failure: errors.Failure, prepared };
+/// The first route is the best one, the others are its alternates.
+pub const Outcome = union(enum) { routes: []const model.TripRoute, matrix: matrix.Matrix, failure: errors.Failure, prepared };
 
 /// Build the metric for a request's costing options ahead of the first
 /// request that uses them. `body` is request JSON without the locations.
@@ -85,7 +92,7 @@ pub fn prepare(svc: *const service.Service, a: Allocator, body: []const u8) !voi
 
 /// Bikeshare changes mode at stations and auto_pedestrian at parking.
 /// Scheduled routes need the transit narrative before they are served.
-fn served(mode: request.Costing) bool {
+pub fn served(mode: request.Costing) bool {
     return switch (mode) {
         .auto, .bus, .taxi, .truck, .motorcycle, .motor_scooter, .bicycle, .pedestrian => true,
         .none, .bikeshare, .auto_pedestrian, .transit, .multimodal => false,
@@ -116,25 +123,32 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
         .metrics = svc.metrics,
         .control = control,
+        .max_alternates = svc.limits.max_alternates,
     };
     var clamped: std.ArrayList(costing.base.Warning) = .empty;
-    const route = switch (try dispatch(call, &clamped)) {
-        .route => |route| route,
+    const routes = switch (try dispatch(call, &clamped)) {
+        .routes => |routes| routes,
         .failure => |failure| return failure,
-        .prepared => unreachable,
+        .matrix, .prepared => unreachable,
     };
-    const described = try a.alloc(directions.DirectionsLeg, route.legs.len);
-    const guided = try a.alloc(model.TripLeg, route.legs.len);
-    for (route.legs, guided, described) |*leg, *trip_leg, *out| {
-        try control.check();
-        const result = try directions_builder.build(a, leg, .{
-            .type = options.directions_type,
-            .language = options.language,
-            .roundabout_exits = options.roundabout_exits,
-            .units = options.units,
-        }, control.deadline);
-        trip_leg.* = result.trip_leg;
-        out.* = result.directions;
+    const trips = try a.alloc(model.TripRoute, routes.len);
+    const guidance = try a.alloc(directions.DirectionsRoute, routes.len);
+    for (routes, trips, guidance) |route, *trip, *described_route| {
+        const described = try a.alloc(directions.DirectionsLeg, route.legs.len);
+        const guided = try a.alloc(model.TripLeg, route.legs.len);
+        for (route.legs, guided, described) |*leg, *trip_leg, *out| {
+            try control.check();
+            const result = try directions_builder.build(a, leg, .{
+                .type = options.directions_type,
+                .language = options.language,
+                .roundabout_exits = options.roundabout_exits,
+                .units = options.units,
+            }, control.deadline);
+            trip_leg.* = result.trip_leg;
+            out.* = result.directions;
+        }
+        trip.* = .{ .legs = guided };
+        described_route.* = .{ .legs = described };
     }
     // Upstream clears the flags on a copy of the options, so a hard
     // exclusion still applies and the response only carries the warning.
@@ -143,8 +157,8 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     try serializer.json(
         a,
         &res.body,
-        .{ .routes = &.{.{ .legs = guided }} },
-        .{ .routes = &.{.{ .legs = described }} },
+        .{ .routes = trips },
+        .{ .routes = guidance },
         options,
         try responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control),
         control.deadline,
@@ -152,7 +166,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     return null;
 }
 
-fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outcome {
+pub fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outcome {
     const a = call.arena.allocator();
     const options = call.options;
     const values = options.costing_options orelse .null;
@@ -202,7 +216,7 @@ fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits
     return null;
 }
 
-fn hardExclusion(values: json.Value) bool {
+pub fn hardExclusion(values: json.Value) bool {
     if (values != .object) return false;
     for (values.object.values()) |mode| {
         inline for (.{ "/exclude_bridges", "/exclude_tolls", "/exclude_tunnels", "/exclude_highways", "/exclude_ferries" }) |key| {
@@ -212,7 +226,7 @@ fn hardExclusion(values: json.Value) bool {
     return false;
 }
 
-fn responseWarnings(a: Allocator, codes: []const u16, clamped: []const costing.base.Warning, failed_lines: []const u8, control: search.Control) ![]const Warning {
+pub fn responseWarnings(a: Allocator, codes: []const u16, clamped: []const costing.base.Warning, failed_lines: []const u8, control: search.Control) ![]const Warning {
     var out: std.ArrayList(Warning) = .empty;
     try out.ensureTotalCapacityPrecise(a, codes.len + clamped.len + 1);
     for (codes) |code| {
@@ -280,6 +294,11 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         return .prepared;
     }
     const defaults: candidates.Defaults = .{};
+    if (call.matrix) |query| {
+        const lease = hold(call, kernel, settings, key);
+        defer if (lease) |held| held.release();
+        return matrix_action.fill(call, kernel, query, settings, if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights() } else null);
+    }
     const correlated = switch (try snap.location.route(view, a, options.locations, defaults, kernel, control.deadline)) {
         .ok => |found| found,
         .failure => |failure| return .{ .failure = failure },
@@ -287,22 +306,46 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     const excluded = try snap.exclusions.resolve(view, a, options, &.{}, defaults, kernel, control.deadline);
     var engine = try search.Search(@TypeOf(kernel), queue.Heap).init(call.scratch.allocator(), view);
     defer engine.deinit();
-    const lease = if (call.metrics) |cache| cache.acquire(key) orelse blk: {
-        // This request goes without, and the next ones may not have to.
-        cache.want(view, kernel, settings, key, false) catch |err| std.log.warn("a metric was not queued ({t})", .{err});
-        break :blk null;
-    } else null;
+    const lease = hold(call, kernel, settings, key);
     defer if (lease) |held| held.release();
     var aim: guide.Guide(K) = .init(
         call.scratch,
         if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights() } else null,
         .{ .view = view, .kernel = kernel, .settings = settings },
     );
-    const path = try multi.guidedRoute(&engine, call.arena, kernel, options.locations, correlated, .{
+    const path_options: multi.Options = .{
         .search = .{ .costing = options.costing, .excluded = excluded },
         .defaults = defaults,
         .date_time_type = options.date_time_type,
+        // The alternates leave at the same moment.
+        .now = io.wallSeconds(),
+    };
+    const best = try multi.guidedRoute(&engine, call.arena, kernel, options.locations, correlated, path_options, &aim, control);
+    const others = try alternates.find(&engine, call.arena, kernel, best, .{
+        .locations = options.locations,
+        .correlations = correlated,
+        .settings = path_options,
+        .count = @min(options.alternates, call.max_alternates),
     }, &aim, control);
+    const output = try a.alloc(model.TripRoute, 1 + others.len);
+    output[0] = try describe(call, kernel, travel, best, correlated);
+    for (others, output[1..]) |other, *out| out.* = try describe(call, kernel, travel, other, correlated);
+    return .{ .routes = output };
+}
+
+fn hold(call: Call, kernel: anytype, settings: guide.Settings, key: metric_file.Key) ?Cache.Lease {
+    const cache = call.metrics orelse return null;
+    if (cache.acquire(key)) |lease| return lease;
+    // This request goes without, and the next ones may not have to.
+    cache.want(call.view, kernel, settings, key, false) catch |err| std.log.warn("a metric was not queued ({t})", .{err});
+    return null;
+}
+
+fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Route, correlated: []const candidates.PathLocation) !model.TripRoute {
+    const a = call.arena.allocator();
+    const view = call.view;
+    const options = call.options;
+    const control = call.control;
     const geometry = try legs.build(a, view, kernel, path, correlated, control);
     const attributes = try options.tripAttributes(true, control.deadline);
     const output = try a.alloc(model.TripLeg, path.legs.len);
@@ -323,7 +366,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
             .leg_count = @intCast(path.legs.len),
         }, control);
     }
-    return .{ .route = .{ .legs = output } };
+    return .{ .legs = output };
 }
 
 /// The fastest speeds this request can see on an edge.
