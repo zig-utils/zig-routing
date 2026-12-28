@@ -156,6 +156,10 @@ pub const Options = struct {
     generalize: ?f32 = null,
     tile: ?Tile = null,
     date_time_type: DateTimeType = .no_time,
+    /// Stop a matrix with one source or one target after this many cells.
+    matrix_locations: ?u32 = null,
+    /// Routes wanted besides the best one. Traces keep their own count.
+    alternates: u32 = 0,
     date_time: ?[]const u8 = null,
     shape_format: ShapeFormat = .polyline6,
     shape_format_set: bool = false,
@@ -771,14 +775,24 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
     }
     if (action == .trace_attributes or action == .trace_route) {
         if (try parseTrace(arena, root, &o, deadline)) |failure| return failure;
+    } else {
+        const best_paths = json.getOptional(u32, root, "/best_paths");
+        if (best_paths != null) try o.warnings.append(arena, 103);
+        o.alternates = json.get(u32, root, "/alternates", (best_paths orelse 1) -| 1);
     }
 
     if (json.array(root, "/recostings")) |items| {
         if (try parseRecostings(arena, items, &o, deadline)) |failure| return failure;
     }
     if (try parseLocationField(arena, root, &o, "/locations", .locations, 130, deadline)) |failure| return failure;
+    // Upstream only looks for alternates between two places.
+    if (o.locations.len > 2) o.alternates = 0;
     if (try parseLocationField(arena, root, &o, "/sources", .sources, 131, deadline)) |failure| return failure;
     if (try parseLocationField(arena, root, &o, "/targets", .targets, 132, deadline)) |failure| return failure;
+    if (action == .sources_to_targets and o.date_time_type != .no_time) {
+        for (if (o.date_time_type == .arrive_by) o.targets else o.sources) |*location| location.date_time = o.date_time;
+    }
+    if (o.sources.len == 1 or o.targets.len == 1) o.matrix_locations = json.getOptional(u32, root, "/matrix_locations");
     const avoids = if (root == .object and root.object.contains("avoid_locations")) "/avoid_locations" else "/exclude_locations";
     if (try parseLocationField(arena, root, &o, avoids, .exclude_locations, 133, deadline)) |failure| return failure;
     switch (try exclusions.parse(arena, root, circularClamp, deadline)) {
