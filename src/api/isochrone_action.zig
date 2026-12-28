@@ -294,9 +294,11 @@ fn endFeature(w: *Writer, kind: []const u8) !void {
     try w.endObject();
 }
 
+/// Polygons keep their rings open. GeoJSON repeats the first point.
 fn ring(w: *Writer, points: []const geo.PointLL, control: search.Control) !void {
     try w.beginArray();
     try coordinates(w, points, control);
+    if (points.len != 0) try position(w, points[0]);
     try w.endArray();
 }
 
@@ -362,13 +364,13 @@ fn encode(a: Allocator, contours: []const geo.gridded.Contour, control: search.C
         switch (contour.geometry) {
             .lines => |paths| for (paths, shapes) |path, *shape| {
                 const line = try a.alloc(proto.Isochrone_Geometry.Values, 1);
-                line[0] = .{ .coords = try fixed(a, path, control) };
+                line[0] = .{ .coords = try fixed(a, path, false, control) };
                 shape.* = .{ .geometries = line };
             },
             .polygons => |polygons| for (polygons, shapes) |polygon, *shape| {
                 const rings = try a.alloc(proto.Isochrone_Geometry.Values, 1 + polygon.holes.len);
-                rings[0] = .{ .coords = try fixed(a, polygon.outer, control) };
-                for (polygon.holes, rings[1..]) |hole, *out| out.* = .{ .coords = try fixed(a, hole, control) };
+                rings[0] = .{ .coords = try fixed(a, polygon.outer, true, control) };
+                for (polygon.holes, rings[1..]) |hole, *out| out.* = .{ .coords = try fixed(a, hole, true, control) };
                 shape.* = .{ .geometries = rings };
             },
         }
@@ -381,15 +383,29 @@ fn encode(a: Allocator, contours: []const geo.gridded.Contour, control: search.C
     return .{ .intervals = intervals };
 }
 
-/// Longitude before latitude, in millionths of a degree.
-fn fixed(a: Allocator, points: []const geo.PointLL, control: search.Control) ![]const i32 {
-    const out = try a.alloc(i32, points.len * 2);
-    for (points, 0..) |point, i| {
+/// Longitude before latitude, in millionths of a degree. A ring ends where
+/// it starts.
+fn fixed(a: Allocator, points: []const geo.PointLL, closed: bool, control: search.Control) ![]const i32 {
+    const count = points.len + @intFromBool(closed and points.len != 0);
+    const out = try a.alloc(i32, count * 2);
+    for (0..count) |i| {
         if (i % 1024 == 0) try control.check();
+        const point = points[i % points.len];
         out[i * 2] = @intFromFloat(@round(point.lng * 1e6));
         out[i * 2 + 1] = @intFromFloat(@round(point.lat * 1e6));
     }
     return out;
+}
+
+test "a ring ends where it starts" {
+    const testing = std.testing;
+    const corners = [_]geo.PointLL{ .init(1, 2), .init(3, 2), .init(3, 4) };
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    try testing.expectEqualSlices(i32, &.{ 1_000_000, 2_000_000, 3_000_000, 2_000_000, 3_000_000, 4_000_000, 1_000_000, 2_000_000 }, try fixed(a, &corners, true, .{}));
+    try testing.expectEqual(6, (try fixed(a, &corners, false, .{})).len);
+    try testing.expectEqual(0, (try fixed(a, &.{}, true, .{})).len);
 }
 
 test "contour colors run from red over green to blue" {
