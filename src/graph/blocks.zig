@@ -7,9 +7,9 @@ const io = @import("../infra/io.zig");
 const FixedLL = @import("../geo/point.zig").FixedLL;
 const Allocator = std.mem.Allocator;
 
-const columns = 1440;
-const rows = 720;
-const cell_units = 2_500_000;
+const columns: u32 = 1440;
+const rows: u32 = 720;
+const cell_units: i64 = 2_500_000;
 const Cells = [columns * rows]u32;
 const empty = std.math.maxInt(u32);
 
