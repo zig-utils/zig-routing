@@ -383,7 +383,7 @@ fn hold(call: Call, kernel: anytype, settings: guide.Settings, key: metric_file.
     return cache.nearest(call.view, kernel, settings);
 }
 
-fn holdTables(call: Call, kernel: anytype) ?Cache.Lease {
+pub fn holdTables(call: Call, kernel: anytype) ?Cache.Lease {
     const cache = call.metrics orelse return null;
     const key = metric_file.tablesKeyOf(kernel);
     if (cache.acquire(key)) |lease| return lease;
