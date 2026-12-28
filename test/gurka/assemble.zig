@@ -8777,6 +8777,7 @@ test "a bound that is too high is found and shrunk to the option at fault" {
 /// A copy of the graph in which some paths of two to four edges are closed
 /// to every mode.
 fn restrictPaths(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, count: usize) !graph.reader.View {
+    if (count == 0) return view.*;
     const modes = 0xfff;
     var out = view.*;
     const edges = try a.dupe(format.EdgeHot, view.edges);
