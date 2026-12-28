@@ -6371,6 +6371,12 @@ test "nested-dissection bundles store each cell as one contiguous ID range" {
         if (one) |header| try testing.expectEqual(header.payload_hash, eight.?.payload_hash);
     }
 
+    // The contraction covers every road and joins only nodes of one branch.
+    const contraction = &view.contraction.?;
+    try contraction.verify(view.first_edge, view.edges, .none);
+    try testing.expect(contraction.header.arc_count >= view.edges.len / 2);
+    try testing.expect(contraction.header.level_count < view.nodes.len);
+
     // Opening the bundle verified the tree, its cold ranges and that no
     // boundary splits the hub's aliases. Check the separators really separate.
     const cells = view.dissection_cells.?;
@@ -6601,4 +6607,5 @@ test "Gurka bundles follow the requested test order" {
     const view = &built.bundle.view;
     try testing.expectEqual(test_order, view.metadata.?[0].ordering().?);
     try testing.expectEqual(test_order == .nested_dissection, view.dissection_cells != null);
+    try testing.expectEqual(test_order == .nested_dissection, view.contraction != null);
 }
