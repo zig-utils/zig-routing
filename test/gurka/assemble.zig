@@ -8830,6 +8830,24 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
     var tables = try accel.overlay.customise(testing.allocator, &topology, view, kernel, 3, .{});
     defer tables.deinit(testing.allocator);
 
+    // Prices that are wrong in every cell around two edges come out as they
+    // were.
+    {
+        const before = try a.alloc([]const f32, tables.levels.len);
+        for (tables.levels, before) |level, *kept| kept.* = try a.dupe(f32, level.cost);
+        var changed: [2]u32 = undefined;
+        for (&changed) |*edge| {
+            edge.* = rng.uintLessThan(u32, @intCast(view.edges.len));
+            const lowest = topology.partition.of_node[view.edges[edge.*].head];
+            for (topology.borders, 0..) |*border, level| {
+                const cell = topology.partition.up(lowest, level);
+                for (border.into(cell), 0..) |_, i| @memset(tables.row(border, level, cell, i).cost, 0);
+            }
+        }
+        try accel.overlay.update(testing.allocator, &topology, view, kernel, 2, &tables, &changed, .{});
+        for (tables.levels, before) |level, kept| try testing.expectEqualSlices(f32, kept, level.cost);
+    }
+
     var places: [30]routing.snap.candidates.PathLocation = undefined;
     for (&places) |*place| {
         const near = try a.alloc(routing.snap.candidates.PathEdge, rng.intRangeAtMost(usize, 1, 3));

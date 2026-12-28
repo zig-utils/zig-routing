@@ -15,6 +15,7 @@ const PathEdge = routing.snap.candidates.PathEdge;
 const View = graph.reader.View;
 
 const Shape = struct { side: usize, km: f64, rounds: usize, compare: bool = true };
+const sample = 10;
 const shapes = [_]Shape{
     .{ .side = 25, .km = 5, .rounds = 6 },
     .{ .side = 50, .km = 10, .rounds = 4 },
@@ -104,17 +105,18 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
         var found: usize = 0;
         for (swept.cells) |cell| found += @intFromBool(cell.found);
         const side = shape.side;
-        if (!shape.compare) {
-            std.debug.print("| {t} | {d}x{d} | - | {d:.1} | {d} | - |\n", .{ mode, side, side, ms(swept_ns), found });
-            continue;
-        }
         query.prices = null;
+        // A few rows tell enough of a large one.
+        if (!shape.compare) {
+            query.sources = locations[0..sample];
+            query.from = from[0..sample];
+        }
         const plain_in = io.Timer.start();
         var plain = try matrix.fill(gpa, limits, view, kernel, query, .{});
         defer plain.deinit();
         const plain_ns = plain_in.read();
         var differ: usize = 0;
-        for (plain.cells, swept.cells, 0..) |one, other, i| {
+        for (plain.cells, swept.cells[0..plain.cells.len], 0..) |one, other, i| {
             if (one.found == other.found and (!one.found or @abs(one.cost - other.cost) <= 0.05 + one.cost * 2e-5)) continue;
             differ += 1;
             if (differ <= 3) std.debug.print("pair {d}: {any}\n{any}\n", .{ i, one, other });
