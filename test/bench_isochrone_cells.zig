@@ -12,6 +12,7 @@ const costing = routing.costing;
 const kernels = routing.match.kernel;
 const iso = routing.search.isochrone;
 const overlay = accel.overlay;
+const core = routing.search.search;
 const View = graph.reader.View;
 const Visit = routing.search.expand.Visit;
 const Candidate = routing.search.endpoints.Candidate;
@@ -205,12 +206,15 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
                             if (!from.found()) continue;
                             for (region.inside.from(one)) |arc| {
                                 if (arc.to != to or from.cost + (arc.turn.cost + arc.edge.cost) != arrival.cost) continue;
-                                const native = events.items[labels.get(other.key()) orelse break :back];
-                                const same = @abs(native.label.cost - from.cost) <= 0.05 + from.cost * 2e-5;
-                                std.debug.print("   {any} -> {any} turn {d} edge {d} | table {d} search {d}\n", .{ other, region.inside.states.items[to], arc.turn.cost, arc.edge.cost, from.cost, native.label.cost });
+                                const place = labels.get(other.key());
+                                const native: f32 = if (place) |spot| events.items[spot].label.cost else -1;
+                                const same = @abs(native - from.cost) <= 0.05 + from.cost * 2e-5;
+                                std.debug.print("   {any} -> {any} turn {d} edge {d} | table {d} search {d}\n", .{ other, region.inside.states.items[to], arc.turn.cost, arc.edge.cost, from.cost, native });
                                 if (same) {
-                                    const target = events.items[labels.get(region.inside.states.items[to].key()).?];
-                                    std.debug.print("   PART {any}\n   FROM {any}\n   INTO {any}\n   EDGE {any}\n   NEXT {any}\n", .{ native.label, view.edges[other.edge], view.edges[region.inside.states.items[to].edge], target.label, target.previous });
+                                    const next = labels.get(region.inside.states.items[to].key());
+                                    const target: core.Label = if (next) |spot| events.items[spot].label else .{};
+                                    const before: ?core.Label = if (next) |spot| events.items[spot].previous else null;
+                                    std.debug.print("   PART {any}\n   FROM {any} {any}\n   INTO {any} {any}\n   EDGE {any}\n   NEXT {any}\n", .{ events.items[place.?].label, view.edges[other.edge], (view.class(view.edges[other.edge].cls.class_id) catch unreachable).*, view.edges[region.inside.states.items[to].edge], (view.class(view.edges[region.inside.states.items[to].edge].cls.class_id) catch unreachable).*, target, before });
                                     break :back;
                                 }
                                 to = one;
