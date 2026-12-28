@@ -185,6 +185,7 @@ pub fn Motor(comptime model: type) type {
             return .{
                 .cost = model.Kernel.edgeCost(self.profile, self.tables, class, hot, speed, .{}),
                 .measured_speed = @as(u8, @bitCast(speed.sources)) != 0,
+                .sources = speed.sources,
             };
         }
 

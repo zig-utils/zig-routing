@@ -37,7 +37,7 @@ fn run(svc: *const service.Service, view: *const graph.reader.View, ctx: *http.C
         for (order, sorted) |place, *location| location.* = options.locations[place];
         options.locations = sorted;
     }
-    return street_route.answer(svc, view, ctx, options, res);
+    return street_route.answer(svc, view, ctx, options, res, null);
 }
 
 /// The limits are those of a matrix, since the route is one of its tours.
@@ -114,7 +114,7 @@ fn times(svc: *const service.Service, view: *const graph.reader.View, ctx: *http
 
 /// Write the times of a matrix into every `stride`th of `out`.
 fn fill(svc: *const service.Service, view: *const graph.reader.View, ctx: *http.Ctx, grid: *request.Options, control: Control, out: []f32, stride: usize) !?errors.Failure {
-    var found = switch (try matrix_action.compute(svc, view, ctx, grid, control)) {
+    var found = switch (try matrix_action.compute(svc, view, ctx, grid, null, control)) {
         .ok => |found| found,
         .failure => |failure| return failure,
     };

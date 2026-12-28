@@ -12,6 +12,7 @@ const http = @import("../server/http.zig");
 const io = @import("../infra/io.zig");
 const Arena = @import("../infra/arena.zig").Arena;
 const search = @import("../search/search.zig");
+const Recorder = @import("../search/record.zig").Recorder;
 const endpoints = @import("../search/endpoints.zig");
 const multi = @import("../search/multi.zig");
 const isochrone = @import("../search/isochrone.zig");
@@ -39,7 +40,7 @@ pub const Reach = struct {
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, res: *http.Response) Allocator.Error!?errors.Failure {
     const view = svc.graph orelse return .{ .code = 171 };
-    return run(svc, view, ctx, options, res) catch |err| switch (err) {
+    return run(svc, view, ctx, options, res, null) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Cancelled, error.DeadlineExceeded => blk: {
             res.body.clearRetainingCapacity();
@@ -54,7 +55,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
     };
 }
 
-fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
     const a = ctx.arena.allocator();
     const control: search.Control = .{ .deadline = ctx.deadline };
     if (try validate(a, options, svc.limits.isochrone, control)) |failure| return failure;
@@ -85,6 +86,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .metrics = svc.metrics,
         .control = control,
         .record = &ctx.record,
+        .recorder = recorder,
         .reach = .{ .intervals = intervals, .threads = svc.matrix_threads },
     }, &clamped)) {
         .reach => |found| found,
@@ -153,7 +155,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     };
     call.mark(.locate);
     // On one thread the tables save nothing, and short trips take longer.
-    if (query.threads > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
+    if (call.recorder == null and query.threads > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
         if (street_route.holdTables(call, kernel)) |held| {
             defer held.release();
             const prices: sweep.Prices = .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() };
@@ -163,6 +165,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     }
     var engine = try isochrone.Isochrone(@TypeOf(kernel)).init(call.scratch.allocator(), view);
     defer engine.deinit();
+    engine.engine.search.recorder = call.recorder;
     const result = try engine.run(call.arena, kernel, wanted, control);
     return .{ .reach = .{ .grid = result.grid, .correlated = correlated } };
 }

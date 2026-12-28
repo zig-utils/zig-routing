@@ -8236,6 +8236,150 @@ test "places meet in the middle and get a route each" {
     try testing.expectEqual(154, (try endpoint.post(a, "/centroid", try spot(a, fixture, "AD", walk), 400)).get("error_code").?.integer);
 }
 
+test "an expansion shows the edges that a search looked at" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // test/gurka/test_expansion.cc: five streets for both directions and a
+    // oneway, so eleven edges.
+    const map =
+        \\        B  F--G
+        \\        |  |
+        \\     E--A--C--H
+        \\        |
+        \\        D
+    ;
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(map, 10), &.{
+        .{ .label = "DAB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "EACH", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "CFG", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "oneway", .value = "yes" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view, .matrix_threads = 4 };
+    svc.register(.expansion, routing.api.expansion_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const spots = struct {
+        fn of(gpa: std.mem.Allocator, from: anytype, names: []const u8) ![]const u8 {
+            const points = try gpa.alloc(routing.geo.PointLL, names.len);
+            for (names, points) |*name, *point| point.* = from.findNode(name[0..1]).?.location;
+            return placesJson(gpa, points);
+        }
+    }.of;
+    const watched = [_]struct { name: []const u8, body: []const u8, algorithm: []const u8 }{
+        .{ .name = "isochrone", .algorithm = "dijkstras", .body = try std.fmt.allocPrint(a, "\"locations\":{s},\"contours\":[{{\"time\":10}},{{\"time\":20}}]", .{try spots(a, fixture, "A")}) },
+        .{ .name = "route", .algorithm = "unidirectional_astar", .body = try std.fmt.allocPrint(a, "\"locations\":{s}", .{try spots(a, fixture, "EH")}) },
+        .{ .name = "sources_to_targets", .algorithm = "unidirectional_astar", .body = try std.fmt.allocPrint(a, "\"sources\":{s},\"targets\":{s}", .{ try spots(a, fixture, "EB"), try spots(a, fixture, "HD") }) },
+    };
+    const none: io.Deadline = .none;
+    for (watched) |asked| for ([_]bool{ false, true }) |skip| for ([_]bool{ false, true }) |dedupe| {
+        errdefer std.debug.print("{s}, skip {}, dedupe {}\n", .{ asked.name, skip, dedupe });
+        const head = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"action\":\"{s}\",\"skip_opposites\":{},\"dedupe\":{},{s}", .{ asked.name, skip, dedupe, asked.body });
+        const bare = try endpoint.post(a, "/expansion", try std.fmt.allocPrint(a, "{s}}}", .{head}), 200);
+        try testing.expectEqualStrings("FeatureCollection", bare.get("type").?.string);
+        try testing.expectEqualStrings(asked.algorithm, bare.get("properties").?.object.get("algorithm").?.string);
+        const lines = bare.get("features").?.array.items;
+        // Only the search of an isochrone is the same as Valhalla's.
+        if (lines.len == 0 or (asked.algorithm[0] == 'd' and lines.len != @as(usize, if (skip) 6 else 11))) return error.WrongEdgeCount;
+        for (lines) |line| {
+            const geometry = line.object.get("geometry").?.object;
+            try testing.expectEqualStrings("LineString", geometry.get("type").?.string);
+            try testing.expect(geometry.get("coordinates").?.array.items.len >= 2);
+            try testing.expectEqual(0, line.object.get("properties").?.object.count());
+        }
+
+        for ([_][]const []const u8{
+            &.{"edge_status"},
+            &.{ "distance", "duration", "pred_edge_id", "expansion_type" },
+            &.{ "edge_id", "cost" },
+            &.{ "edge_id", "travel_mode" },
+            &.{ "expansion_index", "expansion_type" },
+            &.{"flow_sources"},
+        }) |properties| {
+            const list = try std.mem.join(a, "\",\"", properties);
+            const root = try endpoint.post(a, "/expansion", try std.fmt.allocPrint(a, "{s},\"expansion_properties\":[\"{s}\"]}}", .{ head, list }), 200);
+            const features = root.get("features").?.array.items;
+            try testing.expectEqual(lines.len, features.len);
+            for (features) |feature| {
+                const found = feature.object.get("properties").?.object;
+                if (std.mem.eql(u8, properties[0], "flow_sources")) {
+                    try testing.expectEqual(4, found.count());
+                    for ([_][]const u8{ "current", "predicted", "free_flow", "constrained" }) |source|
+                        try testing.expect(!found.get(try std.fmt.allocPrint(a, "flow_mask_{s}", .{source})).?.bool);
+                    continue;
+                }
+                try testing.expectEqual(properties.len, found.count());
+                for (properties) |property| try testing.expect(found.contains(property));
+            }
+            const res = try endpoint.send("/expansion", &.{}, try std.fmt.allocPrint(a, "{s},\"format\":\"pbf\",\"expansion_properties\":[\"{s}\"]}}", .{ head, list }), 200);
+            const expansion = (try (try routing.api.proto.Api.decode(res.body.items, none)).get("expansion", none)).?;
+            var shapes = try expansion.get("geometries", none);
+            for (lines) |_| try testing.expect((try shapes.next(none)) != null);
+            try testing.expect((try shapes.next(none)) == null);
+            inline for (.{
+                .{ "costs", "cost" },
+                .{ "durations", "duration" },
+                .{ "distances", "distance" },
+                .{ "edge_status", "edge_status" },
+                .{ "edge_id", "edge_id" },
+                .{ "pred_edge_id", "pred_edge_id" },
+                .{ "expansion_type", "expansion_type" },
+                .{ "flow_sources", "flow_sources" },
+                .{ "travel_modes", "travel_mode" },
+                .{ "expansion_index", "expansion_index" },
+            }) |pair| {
+                var wanted: usize = 0;
+                for (properties) |property| if (std.mem.eql(u8, property, pair[1])) {
+                    wanted = lines.len;
+                };
+                var values = try expansion.get(pair[0], none);
+                var count: usize = 0;
+                while (try values.next(none)) |_| count += 1;
+                try testing.expectEqual(wanted, count);
+            }
+        }
+
+        const root = try endpoint.post(a, "/expansion", try std.fmt.allocPrint(a, "{s},\"expansion_properties\":[\"edge_id\",\"pred_edge_id\",\"edge_status\",\"cost\",\"expansion_index\"]}}", .{head}), 200);
+        const view = &built.bundle.view;
+        var known: std.AutoHashMapUnmanaged(u32, void) = .empty;
+        var settled: usize = 0;
+        for (root.get("features").?.array.items) |feature| {
+            const found = feature.object.get("properties").?.object;
+            const edge: u32 = @intCast(found.get("edge_id").?.integer);
+            const before = found.get("pred_edge_id").?.integer;
+            if (!skip) try testing.expect(before == 0x3fffffffffff or known.contains(@intCast(before)));
+            if (skip) try testing.expect(!known.contains(@backingInt(try view.oppEdge(@fromBackingInt(edge)))));
+            if (dedupe) try testing.expect(!known.contains(edge));
+            try known.put(a, edge, {});
+            settled += @intFromBool(found.get("edge_status").?.string[0] == 's');
+            const tree = found.get("expansion_index").?.integer;
+            try testing.expect(tree == 0 or (tree == 1 and asked.name[0] == 's'));
+        }
+        try testing.expect(settled != 0);
+    };
+
+    // From the end of a oneway nothing leads back. The route fails, and what
+    // it looked at is still shown.
+    svc.register(.route, routing.api.street_route.handle);
+    const stuck = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"action\":\"route\",\"locations\":{s}}}", .{try spots(a, fixture, "GE")});
+    try testing.expectEqual(442, (try endpoint.post(a, "/route", stuck, 400)).get("error_code").?.integer);
+    try testing.expectEqualStrings("FeatureCollection", (try endpoint.post(a, "/expansion", stuck, 200)).get("type").?.string);
+
+    const place = try spots(a, fixture, "A");
+    for ([_]struct { head: []const u8, code: i64 }{
+        .{ .head = "\"contours\":[{\"distance\":0.05}]", .code = 115 },
+        .{ .head = "\"action\":\"status\"", .code = 144 },
+        .{ .head = "\"action\":\"route\",\"expansion_properties\":[\"foo\",\"bar\"]", .code = 168 },
+        // The limits are those of the endpoint that is watched.
+        .{ .head = "\"action\":\"route\"", .code = 120 },
+        .{ .head = "\"action\":\"isochrone\"", .code = 113 },
+    }) |case| {
+        const root = try endpoint.post(a, "/expansion", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},{s}}}", .{ place, case.head }), 400);
+        try testing.expectEqual(case.code, root.get("error_code").?.integer);
+    }
+}
+
 test "an optimized route visits its places in the best order" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();

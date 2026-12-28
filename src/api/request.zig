@@ -201,6 +201,11 @@ pub const Options = struct {
     /// Only a protobuf request can choose the parts of its response and
     /// have its own options, in their wire form, sent back.
     pbf_fields: ?pbf.Fields = null,
+    /// What /expansion watches.
+    expansion_action: Action = .no_action,
+    expansion_properties: std.EnumSet(ExpansionProperty) = .initEmpty(),
+    skip_opposites: bool = false,
+    dedupe: bool = false,
     pbf_options: []const u8 = "",
 
     pub fn tripAttributes(self: *const Options, strict: bool, deadline: Deadline) error{DeadlineExceeded}!attributes.Controller {
@@ -642,6 +647,9 @@ fn parsePlainShape(arena: Allocator, t: []const u8, start: usize, points: *std.A
     }
 }
 
+/// The properties that the edges of /expansion can have.
+pub const ExpansionProperty = enum { cost, duration, distance, edge_status, edge_id, pred_edge_id, expansion_type, flow_sources, travel_mode, expansion_index };
+
 pub const QueryParam = struct { key: []const u8, value: []const u8 };
 
 fn fail(code: u16) Result {
@@ -755,6 +763,7 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
         if (std.mem.eql(u8, u, "miles") or std.mem.eql(u8, u, "mi")) o.units = .miles;
     }
     o.reverse = json.get(bool, root, "/reverse", false);
+    if (try parseExpansion(root, &o)) |failure| return failure;
     if (try parseContours(arena, root, &o)) |failure| return failure;
     if (json.getOptional([]const u8, root, "/language")) |lang| {
         if (dictionary.isSupported(lang)) o.language = lang;
@@ -937,6 +946,25 @@ fn parseLocationField(arena: Allocator, doc: json.Value, o: *Options, path: []co
         .ok => |locs| @field(o, @tagName(field)) = locs,
         .failure => |failure| return .{ .failure = if (failure.code == 0) .{ .code = code } else failure },
     }
+    return null;
+}
+
+fn parseExpansion(root: json.Value, o: *Options) Allocator.Error!?Result {
+    if (json.getOptional([]const u8, root, "/action")) |name| {
+        const action = parseEnum(Action, name) orelse return failExtra(144, name);
+        switch (action) {
+            .route, .isochrone, .sources_to_targets => o.expansion_action = action,
+            else => return failExtra(144, name),
+        }
+    } else if (o.action == .expansion) return failExtra(115, "action");
+    if (json.array(root, "/expansion_properties")) |properties| {
+        for (properties) |property| {
+            if (property != .string) return fail(168);
+            o.expansion_properties.insert(parseEnum(ExpansionProperty, property.string) orelse return failExtra(168, property.string));
+        }
+    }
+    o.skip_opposites = json.get(bool, root, "/skip_opposites", false);
+    o.dedupe = json.get(bool, root, "/dedupe", false);
     return null;
 }
 
