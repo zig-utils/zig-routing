@@ -314,10 +314,44 @@ pub fn customise(gpa: std.mem.Allocator, topology: *const Topology, view: *const
         level.secs = try gpa.alloc(f32, size);
         level.metres = try gpa.alloc(f32, size);
     }
+    try price(gpa, topology, view, kernel, threads, &tables, null, control);
+    return tables;
+}
+
+/// Price the tables again that a change of these edges can reach. The rest
+/// keep their prices, and nobody may read the tables meanwhile. After an
+/// error they are not fit for use.
+pub fn update(gpa: std.mem.Allocator, topology: *const Topology, view: *const View, kernel: anytype, threads: usize, tables: *Tables, edges: []const u32, control: core.Control) !void {
+    const partition = &topology.partition;
+    const stale = try gpa.alloc([]bool, partition.levels());
+    defer gpa.free(stale);
+    var held: usize = 0;
+    defer for (stale[0..held]) |one| gpa.free(one);
+    while (held < stale.len) : (held += 1) {
+        stale[held] = try gpa.alloc(bool, partition.count(held));
+        @memset(stale[held], false);
+    }
+    for (edges, 0..) |edge, i| {
+        if (i % 4096 == 0) try control.check();
+        // An edge is priced in the cell that it begins in, and the turns off
+        // it in the cell that it ends in.
+        const id: graph.format.EdgeId = @fromBackingInt(edge);
+        for ([_]u32{ (try view.edge(id)).head, (try view.edge(try view.oppEdge(id))).head }) |node| {
+            var cell = partition.of_node[node];
+            for (stale, 0..) |one, level| {
+                if (level != 0) cell = partition.above[level - 1].parent[cell];
+                one[cell] = true;
+            }
+        }
+    }
+    return price(gpa, topology, view, kernel, threads, tables, stale, control);
+}
+
+fn price(gpa: std.mem.Allocator, topology: *const Topology, view: *const View, kernel: anytype, threads: usize, tables: *const Tables, stale: ?[]const []const bool, control: core.Control) !void {
     const Work = Job(@TypeOf(kernel));
     const workers = std.math.clamp(threads, 1, Work.most);
-    for (0..levels.len) |level| {
-        var job: Work = .{ .gpa = gpa, .topology = topology, .view = view, .kernel = kernel, .tables = &tables, .level = level, .deadline = control.deadline, .outer = control.cancel };
+    for (0..tables.levels.len) |level| {
+        var job: Work = .{ .gpa = gpa, .topology = topology, .view = view, .kernel = kernel, .tables = tables, .level = level, .stale = if (stale) |all| all[level] else null, .deadline = control.deadline, .outer = control.cancel };
         {
             var spawned: [Work.most - 1]std.Thread = undefined;
             var started: usize = 0;
@@ -331,7 +365,6 @@ pub fn customise(gpa: std.mem.Allocator, topology: *const Topology, view: *const
         if (job.failure) |err| return err;
         try control.check();
     }
-    return tables;
 }
 
 fn Job(comptime K: type) type {
@@ -345,6 +378,8 @@ fn Job(comptime K: type) type {
         kernel: K,
         tables: *const Tables,
         level: usize,
+        /// The cells to price, or all.
+        stale: ?[]const bool,
         deadline: @FieldType(core.Control, "deadline"),
         outer: ?*const std.atomic.Value(bool),
         next: std.atomic.Value(usize) = .init(0),
@@ -384,6 +419,7 @@ fn Job(comptime K: type) type {
             while (true) {
                 const i = self.next.fetchAdd(1, .monotonic);
                 if (i >= partition.count(self.level)) return;
+                if (self.stale) |stale| if (!stale[i]) continue;
                 if (self.outer) |flag| if (flag.load(.monotonic)) return error.Cancelled;
                 try control.check();
                 _ = arena.reset(.retain_capacity);
