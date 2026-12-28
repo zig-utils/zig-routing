@@ -6,6 +6,7 @@ const request = @import("request.zig");
 const model = @import("trip.zig");
 const directions = @import("directions.zig");
 const linear_references = @import("linear_references.zig");
+const recosts = @import("recosts.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 
@@ -19,6 +20,18 @@ const Encoder = struct {
 
     fn check(self: *const Encoder) error{DeadlineExceeded}!void {
         if (self.deadline.expired()) return error.DeadlineExceeded;
+    }
+
+    /// The time the other vehicles need, or null for those that may not go.
+    fn otherTimes(self: *Encoder, span: recosts.Span) !void {
+        const w = &self.writer;
+        for (self.options.recostings, 0..) |recosting, i| {
+            try self.check();
+            const name = try std.fmt.allocPrint(w.gpa, "time_{s}", .{recosting.name});
+            defer w.gpa.free(name);
+            try w.key(name);
+            if (try span.cost(i)) |cost| try w.float(cost.seconds) else try w.null_();
+        }
     }
 
     fn lengthPrecision(self: *const Encoder) u16 {
@@ -109,6 +122,7 @@ const Encoder = struct {
             try w.field("length", summary.length);
             w.setPrecision(default_precision);
             try w.field("cost", elapsed(trip_leg).cost);
+            try self.otherTimes(.{ .legs = &.{trip_leg} });
             try w.endObject();
             try w.field("shape", leg.shape);
             try w.endObject();
@@ -150,6 +164,7 @@ const Encoder = struct {
             try w.field("cost", elapsedAt(trip_leg.node[maneuver.end_path_index]).cost - elapsedAt(trip_leg.node[maneuver.begin_path_index]).cost);
             try w.field("begin_shape_index", maneuver.begin_shape_index);
             try w.field("end_shape_index", maneuver.end_shape_index);
+            try self.otherTimes(.{ .nodes = .{ &trip_leg.node[maneuver.begin_path_index], &trip_leg.node[maneuver.end_path_index] } });
             if (maneuver.portions_toll) try w.field("toll", true);
             if (maneuver.portions_highway) try w.field("highway", true);
             if (maneuver.portions_ferry) try w.field("ferry", true);
@@ -330,6 +345,7 @@ const Encoder = struct {
         try w.field("length", length);
         w.setPrecision(default_precision);
         try w.field("cost", cost);
+        try self.otherTimes(.{ .legs = trip_legs });
         try w.endObject();
         try w.field("status_message", "Found route between points");
         try w.field("status", 0);

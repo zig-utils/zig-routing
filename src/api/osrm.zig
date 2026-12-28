@@ -16,6 +16,7 @@ const directions = @import("directions.zig");
 const country = @import("country.zig");
 const shape = @import("shape.zig");
 const linear_references = @import("linear_references.zig");
+const recosts = @import("recosts.zig");
 const attributes = @import("attributes.zig");
 const elapsedAt = @import("route_serializer.zig").elapsedAt;
 const Writer = @import("json_writer.zig").Writer;
@@ -75,6 +76,19 @@ const Encoder = struct {
     fn number(self: *Encoder, name: []const u8, value: f64, comptime decimals: u8) !void {
         try self.writer.key(name);
         try self.writer.fixed(value, decimals);
+    }
+
+    /// What the other vehicles need, or null for those that may not go.
+    fn others(self: *Encoder, span: recosts.Span) !void {
+        const w = &self.writer;
+        for (self.options.recostings, 0..) |recosting, i| {
+            if (self.deadline.expired()) return error.DeadlineExceeded;
+            const cost = try span.cost(i);
+            inline for (.{ .{ "duration_", "seconds" }, .{ "weight_", "cost" } }) |part| {
+                try w.key(try std.mem.concat(self.a, u8, &.{ part[0], recosting.name }));
+                if (cost) |known| try w.fixed(@field(known, part[1]), 3) else try w.null_();
+            }
+        }
     }
 
     fn position(self: *Encoder, name: []const u8, point: geo.PointLL) !void {
@@ -156,6 +170,7 @@ const Encoder = struct {
         try self.number("distance", self.metres(@floatCast(length)), 3);
         try self.number("duration", duration, 3);
         try self.number("weight", weight, 3);
+        try self.others(.{ .legs = trip_legs });
         try w.field("weight_name", @tagName(self.options.costing));
         try w.beginArrayField("legs");
         for (trip_legs, described, summaries) |*trip_leg, *leg, summary| try self.writeLeg(trip_leg, leg, summary);
@@ -206,6 +221,7 @@ const Encoder = struct {
         try self.number("distance", self.metres(totals.length), 3);
         try self.number("duration", totals.time, 3);
         try self.number("weight", lastCost(trip_leg).cost, 3);
+        try self.others(.{ .legs = trip_leg[0..1] });
         try w.beginArrayField("admins");
         for (trip_leg.admin) |admin| {
             try w.beginObject();
@@ -310,6 +326,7 @@ const Encoder = struct {
         try self.number("duration", maneuver.time, 3);
         const nodes = leg_of.value.node;
         try self.number("weight", elapsedAt(nodes[maneuver.end_path_index]).cost - elapsedAt(nodes[maneuver.begin_path_index]).cost, 3);
+        try self.others(.{ .nodes = .{ &nodes[maneuver.begin_path_index], &nodes[maneuver.end_path_index] } });
         try w.field("name", at.name);
         if (at.ref.len != 0) try w.field("ref", at.ref);
         if (at.pronunciation.len != 0) try w.field("pronunciation", at.pronunciation);

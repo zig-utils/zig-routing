@@ -35,3 +35,16 @@ and `/trace_route` give the directions, `/trace_attributes` the trip and
   error 103.
 - `info` has no `is_service` flag and no timings.
 - The matrix, `/locate` and `/status` do not answer with a message yet.
+
+## Recostings
+
+`recostings` lists other vehicles, or other options for the same one, and a
+route or a matched trace then says what each of them needs for the same way:
+`time_<name>` in Valhalla's JSON, `duration_<name>` and `weight_<name>` in the
+OSRM format, and `recosts` at every node of the protobuf trip. A vehicle that
+may not take the way gets null.
+
+- The JSON tells the time of every vehicle for a maneuver. Valhalla takes the
+  start of the maneuver from the first vehicle for all of them.
+- After a place that a leg passes (`through`, `via`), every vehicle goes on
+  with its own clock.
