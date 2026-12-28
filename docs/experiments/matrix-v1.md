@@ -9,7 +9,7 @@ come first.
 
 ## Numbers
 
-Germany (Geofabrik extract of 28 December 2026, 8.9 GB graph, nested
+Germany (Geofabrik extract downloaded on 28 December 2026, 8.9 GB graph, nested
 dissection order) on a GitHub-hosted Linux runner with four cores. The server
 could use two of them and 8 GB of memory. Every place takes the streets
 within 2 km as candidates, as MapsHQ's requests to Valhalla did.
@@ -32,16 +32,25 @@ percentile and these 0.65 s, far from the five times that the plan asks for.
 
 ## Where the time goes
 
-A car cell costs about 2.2 ms of one core in a city and a cell on foot about
-0.35 ms. Setting up the potential of a target is shared by all sources and
-takes less than 1% of that. The rest is the search itself. Its bound has one
-price per road with the cheapest turn into it, so it misses what the turns of
-a drive through a city cost, and the search looks at everything that could be
-cheaper by that much. Pricing the 256 roads around each target exactly took
-half of the labels away in Copenhagen
-([#159](https://github.com/zig-utils/zig-routing/issues/159)). A finer node
-order gained 5 to 10%.
+A profile of 25x25 car matrices in Denmark has 95.3% of the samples in the
+threads that fill the matrix, and 94.8% in the searches per pair. Setting up
+one potential per target, which all its sources share, is part of the
+remaining 0.5%.
+
+The searches are long because their bound is loose. It has one price per road
+with the cheapest turn into it, so it misses most of what turning costs.
+1,875 car cells around Aarhus cost 2,343 on average and the bound at the
+source was 2,124. Of the 219 between them, 150 are turns. The 172 roads of
+an average path took 3,266 labels. On foot the gap was 90 of 14,384, with
+1,893 labels for 283 roads.
+
+Two changes already count in the numbers above. A finer order of the nodes
+halved the 25x25 median in Denmark, from 390 to 196 ms
+([#292](https://github.com/zig-utils/zig-routing/issues/292)). Exact prices
+for the 256 roads around each target took 37% to 73% of the car labels away
+([#159](https://github.com/zig-utils/zig-routing/issues/159)).
 
 One search per source that collects all targets was tried as well
 (branch `feat/matrix-collect`). It took 25% off city drives and doubled the
-time of matrices on foot, so it was dropped.
+time of matrices on foot, so it was dropped. Only prices that know the turns
+can close the gap.
