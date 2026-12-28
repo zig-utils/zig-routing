@@ -178,10 +178,36 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
                 one.* = timer.read();
             }
             var inner: Same = .{};
+            var dearer: usize = 0;
+            var cheaper: usize = 0;
+            var tied: usize = 0;
+            var missing: usize = 0;
+            var shown: usize = 0;
             for (regions.items) |*region| for (region.inside.states.items, region.ways) |state, way| {
                 const label = events.items[labels.get(state.key()) orelse continue].label;
-                if (way.found()) inner.add(way.cost, way.secs, label.cost, label.secs);
+                if (!way.found()) {
+                    missing += 1;
+                    continue;
+                }
+                inner.add(way.cost, way.secs, label.cost, label.secs);
+                const apart = way.cost - label.cost;
+                if (@abs(apart) > 0.05 + label.cost * 2e-5) {
+                    if (apart > 0) dearer += 1 else cheaper += 1;
+                } else if (@abs(way.secs - label.secs) > 1) tied += 1;
+                if (shown < 4 and (@abs(apart) > 0.05 + label.cost * 2e-5 or @abs(way.secs - label.secs) > 60)) {
+                    shown += 1;
+                    std.debug.print("state {any} way {any} flags {x}\n", .{ state, way, label.flags });
+                    var step = label;
+                    for (0..6) |_| {
+                        const hot = view.edges[step.edge];
+                        const class = view.class(hot.cls.class_id) catch unreachable;
+                        std.debug.print("   edge {d} {d} m {t} cost {d} secs {d} dist {d} tcost {d} flags {x} cell {d}\n", .{ step.edge, hot.geom.len_m, class.use, step.cost, step.secs, step.dist_m, step.tcost, step.flags, partition.of_node[hot.head] });
+                        const prior = events.items[labels.get(key(step)) orelse break].previous orelse break;
+                        step = prior;
+                    }
+                }
             };
+            std.debug.print("|   inside | {d} dearer | {d} cheaper | {d} same price, other time | {d} not found |\n", .{ dearer, cheaper, tied, missing });
             std.debug.print("| {t} | {d} | {d} | {d:.2} | {d:.2} | {d:.2} | {d:.1}% | {d:.2} | {d:.1}% | {d:.1}% | {d:.4} s |\n", .{
                 mode,                 most,                             events.items.len,       ms(median(&full)),            ms(median(&searched)),
                 ms(median(&painted)), share(skipped, events.items.len), ms(median(&recovered)), share(inner.cost, inner.all), share(inner.secs, inner.all),
@@ -254,7 +280,11 @@ fn whole(gpa: std.mem.Allocator, topology: *const overlay.Topology, explorer: *c
 }
 
 fn keyOf(event: Visit) u64 {
-    return routing.search.steps.State.reached(event.label).key();
+    return key(event.label);
+}
+
+fn key(label: routing.search.search.Label) u64 {
+    return routing.search.steps.State.reached(label).key();
 }
 
 fn share(part: usize, all: usize) f64 {
