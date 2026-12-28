@@ -3,10 +3,14 @@
 const std = @import("std");
 
 pub const cch = @import("cch.zig");
+pub const metric = @import("metric.zig");
 pub const partition = @import("partition.zig");
+pub const potential = @import("potential.zig");
 
 test {
     _ = @import("cch_test.zig");
+    _ = @import("metric_test.zig");
     _ = @import("partition_test.zig");
+    _ = @import("potential_test.zig");
     std.testing.refAllDecls(@This());
 }
