@@ -27,8 +27,10 @@ async def closed(clients, seconds, label):
         while time.perf_counter() < end: out.append(await ask(texts[(i*37+len(out)) % len(texts)]))
     await asyncio.gather(*[one(i) for i in range(clients)]); return show(label, out, seconds)
 async def opened(rate, seconds, label):
-    out = []; tasks = set(); start = time.perf_counter(); n = 0; late = 0
-    async def one(k): out.append(await ask(texts[k % len(texts)]))
+    out = []; later = []; tasks = set(); start = time.perf_counter(); n = 0; late = 0
+    async def one(k):
+        sent = time.perf_counter()-start; got = await ask(texts[k % len(texts)]); out.append(got)
+        if sent > 3: later.append(got)
     order = random.Random(11)
     due = start
     while due < start+seconds:
@@ -37,7 +39,7 @@ async def opened(rate, seconds, label):
         elif now-due > .1: late += 1
         t = asyncio.create_task(one(order.randrange(len(texts)))); tasks.add(t); t.add_done_callback(tasks.discard); n += 1
         due += order.expovariate(rate)
-    await asyncio.gather(*tasks); show(label+f' ({n} sent, {late} late)', out, max(seconds, time.perf_counter()-start))
+    await asyncio.gather(*tasks); show(label+f' ({n} sent, {late} late)', out, max(seconds, time.perf_counter()-start)); show(label+' without its first 3 seconds', later, max(seconds, time.perf_counter()-start)-3)
 async def main():
     await closed(2, 6, 'warm-up'); best = await closed(8, 10, 'capacity, 8 clients that wait')
     for times in (.7, 1, 2, 5): await opened(best*times, 15, f'{times} x'); await asyncio.sleep(2)

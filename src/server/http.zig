@@ -154,7 +154,7 @@ pub const Config = struct {
     max_wait_ms: ?u32 = null,
     /// For how long a worker has to be busy without a break before it
     /// refuses anything. Shorter bursts are worked off. It goes on refusing
-    /// until it had no need to for as long.
+    /// until all that is asked for in as long would fit.
     patience_ms: u32 = 1000,
 };
 
@@ -721,13 +721,17 @@ const Desk = struct {
     }
 };
 
-/// How long the slowest hundredth of a worker's requests takes.
+/// How long a worker's requests take.
 const Pace = struct {
+    /// All but the slowest hundredth.
     slow_ns: u64 = 0,
+    /// On average, over about the last hundred.
+    mean_ns: u64 = 0,
 
     /// One slow request raises it as much as 99 others lower it, so it
     /// settles where one in a hundred is slower.
     fn add(self: *Pace, took_ns: u64) void {
+        self.mean_ns = if (self.mean_ns == 0) took_ns else self.mean_ns - self.mean_ns / 100 + took_ns / 100;
         if (self.slow_ns == 0) {
             self.slow_ns = took_ns;
         } else if (took_ns > self.slow_ns) {
@@ -745,8 +749,8 @@ const Queue = struct {
     arrived_ns: u64,
     /// When there was nothing to do.
     idle_ns: u64,
-    /// When a request was last refused, zero before the first.
-    refused_ns: u64 = 0,
+    /// Set while requests that waited too long are refused.
+    refusing: ?Demand = null,
     more: bool = false,
 
     /// `had_nothing` if the poller had to wait for an answer. How long it
@@ -761,17 +765,32 @@ const Queue = struct {
         self.polled_ns = now;
     }
 
-    /// Whether a request that may have waited since `since` is refused: it
+    /// The work that was asked for since `began_ns`, refused or not.
+    const Demand = struct { began_ns: u64, work_ns: u64 = 0 };
+
+    /// Whether a request that may have waited since `since` is refused. It
     /// waited longer than `most_ns`, and the worker has been busy for
-    /// `patience_ns`. Refusing takes no time, so that there is soon nothing to
-    /// do under the highest load. That is no reason to let the queue grow
-    /// again, only that nothing had to be refused for as long is.
+    /// `patience_ns` or was refusing others already.
     fn refuses(self: *Queue, now: u64, since: u64, most_ns: u64, patience_ns: u64) bool {
         if (most_ns == 0 or now -| since <= most_ns) return false;
-        const refusing = self.refused_ns != 0 and now -| self.refused_ns <= patience_ns;
-        if (!refusing and now -| self.idle_ns <= patience_ns) return false;
-        self.refused_ns = now;
+        if (self.refusing == null) {
+            if (now -| self.idle_ns <= patience_ns) return false;
+            self.refusing = .{ .began_ns = now };
+        }
         return true;
+    }
+
+    /// Counts a request that took `work_ns`, or would have. Refusing takes no
+    /// time, so there is soon nothing to do even under the highest load, and
+    /// that is no reason to let the queue grow again. It ends once all that
+    /// was asked for would have fitted in the time.
+    fn count(self: *Queue, now: u64, work_ns: u64, patience_ns: u64) void {
+        const demand = if (self.refusing) |*demand| demand else return;
+        const elapsed = now -| demand.began_ns;
+        demand.work_ns +|= work_ns;
+        if (elapsed < patience_ns) return;
+        self.refusing = if (demand.work_ns < elapsed) null else .{ .began_ns = now };
+        self.idle_ns = now;
     }
 
     /// Whether requests may have come while the worker did something else.
@@ -1109,7 +1128,11 @@ const Worker = struct {
             const deadline: io.Deadline = if (cfg.request_timeout_ms) |ms| .{ .at_ns = since +| ms *| std.time.ns_per_ms } else .none;
             const overdue = self.isOverdue(began, since);
             const away = try self.desk.answer(conn, head, began, deadline, overdue);
-            if (!overdue and !away) self.pace.add(io.monotonicNs() - began);
+            if (!away) {
+                const now = io.monotonicNs();
+                if (!overdue) self.pace.add(now - began);
+                self.queue.count(now, if (overdue) self.pace.mean_ns else now - began, self.patienceNs());
+            }
             if (away) {
                 conn.errand = .{ .home = self, .slot = slot, .head = head, .began_ns = began, .deadline = deadline };
                 self.away += 1;
@@ -1124,7 +1147,11 @@ const Worker = struct {
     fn isOverdue(self: *Worker, now: u64, since: u64) bool {
         const config = self.server.config;
         const most_ns = if (config.max_wait_ms) |ms| @as(u64, ms) * std.time.ns_per_ms else @max(self.pace.slow_ns / 2, 10 * std.time.ns_per_ms);
-        return self.queue.refuses(now, since, most_ns, @as(u64, config.patience_ms) * std.time.ns_per_ms);
+        return self.queue.refuses(now, since, most_ns, self.patienceNs());
+    }
+
+    fn patienceNs(self: *const Worker) u64 {
+        return @as(u64, self.server.config.patience_ms) * std.time.ns_per_ms;
     }
 
     /// Remove an answered request from the read buffer. False if it was the
@@ -1766,9 +1793,12 @@ test "what waited too long is refused only while there is too much to do" {
     full.polled(true, 1210 * ms, false);
     try testing.expect(!full.refuses(1240 * ms, 1210 * ms, 50 * ms, 1000 * ms));
     try testing.expect(full.refuses(1300 * ms, 1210 * ms, 50 * ms, 1000 * ms));
-    // It kept up for as long as its patience.
-    full.polled(true, 2400 * ms, false);
-    try testing.expect(!full.refuses(2500 * ms, 2400 * ms, 50 * ms, 1000 * ms));
+    // More was asked for than fits in a second, and then less.
+    full.count(1400 * ms, 1500 * ms, 1000 * ms);
+    full.count(2200 * ms, 10 * ms, 1000 * ms);
+    try testing.expect(full.refuses(2300 * ms, 2200 * ms, 50 * ms, 1000 * ms));
+    full.count(3200 * ms, 700 * ms, 1000 * ms);
+    try testing.expect(!full.refuses(3300 * ms, 3200 * ms, 50 * ms, 1000 * ms));
     try testing.expect(!full.refuses(2600 * ms, 2400 * ms, 0, 0));
 
     var pace: Pace = .{};
@@ -1776,6 +1806,8 @@ test "what waited too long is refused only while there is too much to do" {
     // Ten times as long for five in a hundred.
     for (0..20_000) |_| pace.add(if (random.random().uintLessThan(u32, 100) < 5) 50_000_000 else 5_000_000);
     try testing.expect(pace.slow_ns > 25_000_000 and pace.slow_ns <= 50_000_000);
+    // 7.25 ms.
+    try testing.expect(pace.mean_ns > 5_000_000 and pace.mean_ns < 15_000_000);
 
     const Slow = struct {
         fn handle(_: *anyopaque, ctx: *Ctx, _: *const Request, res: *Response) void {
