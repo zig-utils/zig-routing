@@ -75,7 +75,7 @@ pub fn prepare(svc: *const service.Service, a: Allocator, body: []const u8) !voi
     var scratch = Arena.init(a, .{});
     defer scratch.deinit();
     var options = switch (try request.parseHttpWithin(arena.allocator(), "/route", &.{}, body, false, .none)) {
-        .options => |options| options,
+        .ok => |options| options,
         .failure => return error.InvalidPreloadOptions,
     };
     if (!served(options.costing)) return error.InvalidPreloadOptions;
