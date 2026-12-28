@@ -1,0 +1,60 @@
+name: Added
+on:
+  push:
+    branches: ['check/added']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [metrics, optimized-route, status, centroid, expansion]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: size-${{ matrix.rev }}
+      - run: |
+          set -euo pipefail
+          mkdir s; git archive origin/feat/${{ matrix.rev }} | tar -x -C s
+          (cd s; zig build -Dtarget=x86_64-linux-gnu -Dcpu=baseline -Doptimize=ReleaseFast -Dcommit=x --prefix ../out)
+          echo "SIZE ${{ matrix.rev }}"; python3 scripts/size-budget.py out/bin/zr | head -6 || true
+          nm -S --defined-only out/bin/zr | awk '{n=$4; for(i=5;i<=NF;i++) n=n" "$i; sub(/__anon_[0-9]+/,"",n); gsub(/_[0-9]+$/,"",n); s[n]+=strtonum("0x"$2)} END{for(n in s) print n"\t"s[n]}' | sort > ${{ matrix.rev }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: syms-${{ matrix.rev }}
+          path: ${{ matrix.rev }}.txt
+          retention-days: 2
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: speed
+      - run: |
+          set -euo pipefail
+          id=$(gh run list -b check/profgraph -s success -L 1 --json databaseId -q '.[0].databaseId'); gh run download $id -n denmark -D dl
+          mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; ls d
+          for rev in centroid expansion; do
+            mkdir s-$rev; git archive origin/feat/$rev | tar -x -C s-$rev
+            (cd s-$rev; zig build bench-search -- ../d/graph 1 1000 82 > /dev/null 2>&1 || true)
+            find s-$rev/.zig-cache -name bench-search -type f -size +100k | xargs ls -t | head -1 | xargs -I{} cp {} ./bench-$rev
+          done
+          ls -l bench-*
+          for round in 1 2 3 4 5 6; do for rev in centroid expansion; do echo "RUN $rev"; ./bench-$rev d/graph 10 1000000 $((80+round)) 2>&1 | tail -12; done; done
