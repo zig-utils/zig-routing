@@ -28,6 +28,8 @@ pub const Limits = struct {
     tile: TileLimits = .{},
     trace: TraceLimits = .{},
     route: RouteLimits = .{},
+    /// A request for more alternates gets this many.
+    max_alternates: u32 = 2,
     allow_hard_exclusions: bool = false,
 };
 

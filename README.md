@@ -5,7 +5,7 @@ to be much faster, with no dependencies beyond the Zig standard library and the
 [zig-utils](https://github.com/zig-utils) libraries.
 
 > Status: in development, tracked in issues. `/route` serves the street costings
-> with turn-by-turn directions; alternates, matrices and isochrones are not served yet.
+> with turn-by-turn directions and alternates; matrices and isochrones are not served yet.
 
 ## Goals
 

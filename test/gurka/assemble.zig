@@ -7094,3 +7094,187 @@ test "Gurka route endpoint costs the same with and without a metric" {
     // Every guided request had its metric.
     try testing.expectEqual(0, cache.counters.misses.load(.monotonic));
 }
+
+/// Cost and length of every edge of a route by its plain prices.
+fn plainSteps(a: std.mem.Allocator, view: *const graph.reader.View, kernel: anytype, segments: []const routing.search.endpoints.Segment) ![]const routing.search.legs.Recost.Step {
+    const steps = try a.alloc(routing.search.legs.Recost.Step, segments.len);
+    _ = try routing.search.legs.Recost.walk(view, kernel, segments, steps, .forward, .{ .ignore_access = false });
+    return steps;
+}
+
+test "alternates keep to the limits on stretch, sharing and local optimality" {
+    const alternates = routing.search.alternates;
+    const endpoints = routing.search.endpoints;
+    const multi = routing.search.multi;
+    const model = routing.costing.auto;
+    const Kernel = routing.match.kernel.Motor(model);
+    const Arena = routing.infra.arena.Arena;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(134);
+    const rng = random.random();
+    var built = try Built.assembleWithOptions(try townDataset(a, rng, 14, 14), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
+    const profile = try model.Model.canonicalize(try model.parse(a, .auto, .null, &warnings, .none));
+    const tables = try routing.costing.compiled.compileInto(model.Model, profile, view.classes.?, try a.alloc(f32, view.classes.?.len), .none);
+    const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+
+    var arena = Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var scratch = Arena.init(testing.allocator, .{});
+    defer scratch.deinit();
+    var engine = try search.Search(Kernel, routing.search.queue.Heap).init(testing.allocator, view);
+    defer engine.deinit();
+    var guide: routing.accel.guide.Guide(Kernel) = .init(&scratch, null, .{ .view = view, .kernel = kernel, .settings = .{} });
+    var found: usize = 0;
+    var requests: usize = 0;
+    for (0..60) |_| {
+        defer arena.reset();
+        const w = arena.allocator();
+        var places: [2][1]routing.snap.candidates.PathEdge = undefined;
+        for (&places) |*place| place[0] = snapEdge(@fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len))), rng.float(f32), 0);
+        const correlations = [_]routing.snap.candidates.PathLocation{ snapLocation(&places[0], &.{}), snapLocation(&places[1], &.{}) };
+        const locations = [_]routing.api.request.Location{ .{ .lat = 0, .lng = 0 }, .{ .lat = 0, .lng = 0 } };
+        const settings: multi.Options = .{ .search = .{ .costing = .auto } };
+        const best = multi.guidedRoute(&engine, &arena, kernel, &locations, &correlations, settings, &guide, .{}) catch |err| {
+            try testing.expectEqual(error.NoPath, err);
+            continue;
+        };
+        requests += 1;
+        const others = try alternates.find(&engine, &arena, kernel, best, .{ .locations = &locations, .correlations = &correlations, .settings = settings, .count = 2 }, &guide, .{});
+        try testing.expect(others.len <= 2);
+        found += others.len;
+
+        var routes: std.ArrayList([]const endpoints.Segment) = .empty;
+        try routes.append(w, best.legs[0].segments);
+        for (others) |other| try routes.append(w, other.legs[0].segments);
+        const best_cost = (try plainSteps(w, view, kernel, routes.items[0]))[routes.items[0].len - 1].elapsed.cost;
+        for (routes.items[1..], others, 1..) |segments, other, index| {
+            const steps = try plainSteps(w, view, kernel, segments);
+            const cost = steps[steps.len - 1].elapsed.cost;
+            // The cost in the answer is free of penalties.
+            try testing.expectEqual(cost, other.total.cost);
+            try testing.expect(cost >= best_cost * 0.9999);
+            try testing.expect(cost < best_cost * @as(f32, @floatCast(alternates.maxStretch(best_cost))));
+            for (routes.items[0..index]) |earlier| {
+                var length: f64 = 0;
+                var shared: f64 = 0;
+                for (earlier, try plainSteps(w, view, kernel, earlier)) |segment, step| {
+                    length += step.length_m;
+                    for (segments, steps) |own, own_step| {
+                        if (own.edge == segment.edge) shared += own_step.length_m;
+                    }
+                }
+                try testing.expect(shared <= alternates.maxSharing(0) * length);
+            }
+            // No short piece has a cheaper way around it.
+            const short = alternates.optimal_share / 2 * best_cost;
+            for (0..segments.len - 1) |first| for (first + 1..segments.len) |last| {
+                const taken = @as(f64, steps[last].elapsed.cost) - steps[first].elapsed.cost;
+                if (taken - steps[first + 1].transition.cost > short) break;
+                const point = arena.mark();
+                defer arena.rewind(point);
+                const start = [_]endpoints.Candidate{.{ .edge = segments[first].edge, .fraction = segments[first].end, .score = 0, .begin_node = false, .end_node = segments[first].end == 1 }};
+                const goal = [_]endpoints.Candidate{.{ .edge = segments[last].edge, .fraction = segments[last].end, .score = 0, .begin_node = false, .end_node = segments[last].end == 1 }};
+                const shortest = try endpoints.routeRanked(
+                    &engine,
+                    &arena,
+                    kernel,
+                    .{ .all = &start, .preferred_count = 1, .ignored_filter = false },
+                    .{ .all = &goal, .preferred_count = 1, .ignored_filter = false },
+                    settings.search,
+                    search.Zero{},
+                    .{},
+                );
+                errdefer std.debug.print("edges {d} to {d} cost {d}, at best {d}\n", .{ first, last, taken, shortest.cost });
+                try testing.expect(shortest.cost >= taken * 0.9998 - 0.02);
+            };
+        }
+    }
+    errdefer std.debug.print("{d} alternates for {d} requests\n", .{ found, requests });
+    try testing.expect(requests > 30);
+    try testing.expect(found > requests / 2);
+}
+
+test "Gurka route endpoint returns alternates between two places only" {
+    const http = routing.server.http;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // The way over B is the fastest, the one over D takes a little longer.
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\    B
+        \\
+        \\A       C
+        \\
+        \\
+        \\    D
+    , 500), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "BC", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "AD", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "DC", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.route, routing.api.street_route.handle);
+    var arena = routing.infra.arena.Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var workspace = routing.infra.arena.Arena.init(testing.allocator, .{});
+    defer workspace.deinit();
+    var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = &workspace, .deadline = .none };
+
+    const Case = struct { stops: []const []const u8, extra: []const u8, limit: u32 = 2, alternates: usize, warnings: usize = 0 };
+    const cases = [_]Case{
+        .{ .stops = &.{ "A", "C" }, .extra = "", .alternates = 0 },
+        .{ .stops = &.{ "A", "C" }, .extra = ",\"alternates\":1", .alternates = 1 },
+        // There are only two ways to go.
+        .{ .stops = &.{ "A", "C" }, .extra = ",\"alternates\":9", .alternates = 1 },
+        .{ .stops = &.{ "A", "C" }, .extra = ",\"alternates\":1", .limit = 0, .alternates = 0 },
+        .{ .stops = &.{ "A", "C" }, .extra = ",\"best_paths\":2", .alternates = 1, .warnings = 1 },
+        .{ .stops = &.{ "A", "B", "C" }, .extra = ",\"alternates\":1", .alternates = 0 },
+    };
+    for (cases) |case| {
+        svc.limits.max_alternates = case.limit;
+        var body: std.ArrayList(u8) = .empty;
+        try body.print(a, "{{\"costing\":\"auto\"{s},\"locations\":[", .{case.extra});
+        for (case.stops, 0..) |stop, i| {
+            const point = fixture.findNode(stop).?.location;
+            try body.print(a, "{s}{{\"lat\":{d},\"lon\":{d}}}", .{ if (i == 0) "" else ",", point.lat, point.lng });
+        }
+        try body.appendSlice(a, "]}");
+        const req: http.Request = .{ .method = .POST, .target = "/route", .path = "/route", .query = &.{}, .headers = &.{}, .body = body.items, .keep_alive = false };
+        arena.reset();
+        workspace.reset();
+        var res: http.Response = .{ .gpa = arena.allocator() };
+        svc.handle(&ctx, &req, &res);
+        try testing.expectEqual(200, res.status);
+        const root = (try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{})).object;
+        const trip = root.get("trip").?.object;
+        try testing.expectEqual(case.warnings, if (trip.get("warnings")) |list| list.array.items.len else 0);
+        const others = root.get("alternates") orelse {
+            try testing.expectEqual(0, case.alternates);
+            continue;
+        };
+        try testing.expectEqual(case.alternates, others.array.items.len);
+        for (others.array.items) |other| {
+            const alternate = other.object.get("trip").?.object;
+            const leg = alternate.get("legs").?.array.items[0].object;
+            try testing.expect(leg.get("maneuvers").?.array.items.len >= 2);
+            try testing.expect(!std.mem.eql(u8, leg.get("shape").?.string, trip.get("legs").?.array.items[0].object.get("shape").?.string));
+            try testing.expect(number(alternate.get("summary").?.object.get("time").?) > number(trip.get("summary").?.object.get("time").?));
+        }
+    }
+}
+
+fn number(value: std.json.Value) f64 {
+    return switch (value) {
+        .integer => |whole| @floatFromInt(whole),
+        .float => |real| real,
+        else => std.math.nan(f64),
+    };
+}
