@@ -359,7 +359,7 @@ const Job = struct {
             if (self.ends(known)) continue;
             const child = topology.partition.up(topology.enters[top.at], below);
             if (!self.contains(task, child)) continue;
-            const table = self.prices.tables.row(border, below, child, border.row(child, top.at));
+            const table = self.prices.tables.row(border, child, border.row(child, top.at));
             for (border.from(child), table.cost, table.secs, table.metres) |port, cost, secs, metres| {
                 if (cost == std.math.inf(f32)) continue;
                 try ports.offer(a, port, .{ .way = known.plus(cost, secs, metres) });

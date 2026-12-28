@@ -96,6 +96,9 @@ pub const Admin = struct {
             try metrics.value(w, "zr_response_cache_bytes", "gauge", "Memory of the kept answers and their requests.", cache.used());
         }
         const cache = bound.metrics orelse return;
+        const memory, const mapped = cache.held();
+        try metrics.value(w, "zr_metric_cache_bytes", "gauge", "Memory of metrics and tables that are in no file.", memory);
+        try metrics.value(w, "zr_metric_cache_file_bytes", "gauge", "Metrics and tables that are mapped from files.", mapped);
         inline for (.{
             .{ "hits", "Requests that found their metric." },
             .{ "misses", "Requests that did not." },
