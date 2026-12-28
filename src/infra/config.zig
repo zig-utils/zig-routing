@@ -53,6 +53,7 @@ pub const Config = struct {
         trace: service.TraceLimits = .{},
         status: struct { allow_verbose: bool = false } = .{},
         allow_hard_exclusions: bool = false,
+        max_alternates: u32 = (service.Limits{}).max_alternates,
         auto: @FieldType(service.RouteLimits, "auto") = .{},
         bus: @FieldType(service.RouteLimits, "bus") = .{},
         taxi: @FieldType(service.RouteLimits, "taxi") = .{},
@@ -147,6 +148,7 @@ pub const Config = struct {
                     .multimodal = self.service_limits.multimodal,
                     .bikeshare = self.service_limits.bikeshare,
                 },
+                .max_alternates = self.service_limits.max_alternates,
                 .allow_hard_exclusions = self.service_limits.allow_hard_exclusions,
                 .tile = .{
                     .min_zoom = self.loki.service_defaults.mvt_min_zoom_road_class,

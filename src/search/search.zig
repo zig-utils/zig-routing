@@ -128,9 +128,27 @@ pub const Request = struct {
     excluded: []const ExcludedEdge = &.{},
 };
 
+/// Extra cost that steers a search away from some edges. It is never
+/// negative, so a potential for the plain prices stays a lower bound.
+/// Label costs include it, times do not.
+pub const Penalties = struct {
+    /// Extra cost of an edge as a share of its price. Zero is no penalty.
+    shares: paged.Array(f32, 0) = .{},
+    /// Paid each time a path turns onto a penalised edge from another one.
+    rejoin: f32 = 0,
+
+    noinline fn charge(self: *const Penalties, previous: ?u32, next: u32, price: f32) f32 {
+        const share = self.shares.get(next);
+        if (share == 0) return 0;
+        const rejoins = previous != null and self.shares.get(previous.?) == 0;
+        return price * share + if (rejoins) self.rejoin else 0;
+    }
+};
+
 pub const PartialRequest = struct {
     starts: []const endpoints.Candidate,
     targets: *const endpoints.Targets,
+    penalties: ?*const Penalties = null,
     direction: Direction = .forward,
     forbid_initial_uturn: bool = false,
     timing: Timing = .{},
@@ -1125,7 +1143,10 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         try priceEdge(self.view, kernel, next_id, next, direction, time, false);
                     if (traversal.cost.cost == std.math.inf(f32)) continue;
                     const full = distancePrice(traversal.cost, next, distance_only);
-                    const edge_cost = try priceCut(full, feature, .{}, 1, distance_only, control);
+                    var edge_cost = try priceCut(full, feature, .{}, 1, distance_only, control);
+                    if (partial) if (query.penalties) |penalties| {
+                        edge_cost.cost += penalties.charge(last.edge, @backingInt(next_id), edge_cost.cost);
+                    };
                     movement.measured_speed = if (direction == .forward) last.measuredSpeed() else traversal.measured_speed;
                     if (profiled) observer.expansionStage(.turn_costing);
                     const delay = if (distance_only) costing.Cost{} else try priceTurn(self.view, kernel, movement, last, direction, time);
@@ -1148,7 +1169,8 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                             if (fractions != null and prior.label_plus_one == Status.exclusion and
                                 cutsExcluded(fractions.?.get(@backingInt(next_id)).?.fraction, candidate.fraction, direction == .reverse)) continue;
                             const cut: Cut = if (direction == .forward) .{ .end = candidate.fraction } else .{ .begin = candidate.fraction };
-                            const step = try priceCut(full, feature, cut, cut.end - cut.begin, distance_only, control);
+                            var step = try priceCut(full, feature, cut, cut.end - cut.begin, distance_only, control);
+                            if (query.penalties) |penalties| step.cost += penalties.charge(last.edge, @backingInt(next_id), step.cost);
                             const ending = previous.add(delay).add(step).add(.{ .cost = candidate.score });
                             if (comptime checksPotential(@TypeOf(potential)))
                                 checkPotential(kernel, potential, at, null, next_id, @as(f64, delay.cost) + step.cost + candidate.score, floor);
@@ -1311,7 +1333,10 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 const node: NodeId = @fromBackingInt(geometry.head);
                 const portion: Cut = if (direction == .forward) .{ .begin = candidate.fraction } else .{ .end = candidate.fraction };
                 const fraction = portion.end - portion.begin;
-                const step = try priceCut(full, feature, portion, if (distance_only) fraction else @max(fraction, std.math.floatEps(f32)), distance_only, control);
+                var step = try priceCut(full, feature, portion, if (distance_only) fraction else @max(fraction, std.math.floatEps(f32)), distance_only, control);
+                if (!expanding) if (query.penalties) |penalties| {
+                    step.cost += penalties.charge(null, @backingInt(id), step.cost);
+                };
                 const cost = step.add(.{ .cost = candidate.score });
                 // Valhalla's Dijkstra seed stores the partial length in a
                 // uint32_t path distance, dropping any fractional metre.
@@ -1365,7 +1390,8 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     else
                         .{ .begin = match.fraction, .end = candidate.fraction };
                     if (cut.end < cut.begin) continue;
-                    const partial_cost = try priceCut(full, feature, cut, @max(cut.end - cut.begin, std.math.floatEps(f32)), distance_only, control);
+                    var partial_cost = try priceCut(full, feature, cut, @max(cut.end - cut.begin, std.math.floatEps(f32)), distance_only, control);
+                    if (query.penalties) |penalties| partial_cost.cost += penalties.charge(null, @backingInt(id), partial_cost.cost);
                     const direct = partial_cost.add(.{ .cost = candidate.score + match.score });
                     try addTerminal(a, labels, cuts, pending, cut, .{
                         .edge = @backingInt(id),
