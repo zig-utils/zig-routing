@@ -42,6 +42,7 @@ const edge_key_hash = @import("edge_key_hash.zig");
 const partition = @import("../accel/partition.zig");
 const flow = @import("../accel/inertial_flow.zig");
 const dissection_cells = graph.dissection_cells;
+const cch = @import("../accel/cch.zig");
 
 const Allocator = std.mem.Allocator;
 const max_degree = turns.max_degree;
@@ -228,6 +229,7 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     defer gpa.free(turn_sides);
 
     try writeTopology(writer, options.scratch_dir, &topology, table.classes, turn_pool.bytes.items, if (terrain) |present| present.slopes.data else null);
+    try writeContraction(gpa, writer, &topology, options.ordering.kind, plan.order_hash);
     try writer.write(.turn_sides, turn_sides);
     try writer.write(.headings, headings.data);
     try lane_output.write(writer);
@@ -467,6 +469,7 @@ noinline fn saveColdStage(session: *checkpoint.Session, shared: *const Shared, m
     if (means.len != 0 and means.len != shared.segments.len) return error.InvalidCheckpoint;
     const slopes = if (slopes_map) |mapped| try checkpoint.array(u16, mapped) else null;
     try writeTopology(&writer, options.scratch_dir, shared.topology, edge_classes, turn_data.bytes, slopes);
+    try writeContraction(gpa, &writer, shared.topology, options.ordering.kind, plan.order_hash);
     try writeAdmins(&writer, options.admin_index, shared.admin_ids);
     if (options.timezone_source) |source| try writeTimezones(gpa, &writer, source, shared.topology.coordinates, options.scratch_dir, plan, metadata);
     if (saved_turns.manifest.files.get(.turn_sides) != null) {
@@ -617,6 +620,19 @@ fn writeTopology(writer: *format.BundleWriter, scratch_dir: []const u8, topology
     defer labels.deinit();
     try components.label(labels.data, topology.first_edge, topology.output.data, writer.deadline);
     try writer.write(.components, labels.data);
+}
+
+/// Contract the junction graph for the bundle's node order. Only nested
+/// dissection keeps the hierarchy small, so other orders do without it.
+fn writeContraction(gpa: Allocator, writer: *format.BundleWriter, topology: *const Topology, kind: format.OrderingKind, order_hash: u64) !void {
+    if (kind != .nested_dissection) return;
+    var contraction = try cch.build(gpa, topology.first_edge, topology.output.data, order_hash, writer.deadline);
+    defer contraction.deinit();
+    try writer.stream(.cch_topology, &contraction.view, emitContraction);
+}
+
+fn emitContraction(view: *const cch.View, out: *format.SectionWriter(.cch_topology)) !void {
+    try view.write(out);
 }
 
 pub noinline fn stageWriter(session: *const checkpoint.Session, tx: *const checkpoint.Transaction) !format.BundleWriter {

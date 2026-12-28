@@ -171,6 +171,8 @@ pub const View = struct {
     snap_bins: ?[]const u32 = null,
     snap_bin_index: ?@import("snap_bins.zig").View = null,
     dissection_cells: ?[]const @import("dissection_cells.zig").Cell = null,
+    cch_topology: ?[]const u32 = null,
+    contraction: ?@import("../accel/cch.zig").View = null,
     metadata: ?[]const format.Metadata,
     dataset_id: ?[]const u64 = null,
     components: ?[]const u32,
@@ -381,6 +383,7 @@ pub const View = struct {
             if (records[0].reserved != 0 or records[0].ordering() == null) return error.InvalidBundleMetadata;
         }
         try graph.openDissectionCells(deadline, diagnostic);
+        try graph.openContraction(diagnostic);
         if (graph.coverage) |records| {
             note(diagnostic, .coverage);
             if (records.len != 1 or !records[0].valid()) return error.InvalidBundleCoverage;
@@ -438,6 +441,18 @@ pub const View = struct {
                 if (try self.aliasNeighbor(boundary - 1, true) == boundary) return error.SplitAliasGroup;
             }
         }
+    }
+
+    /// Only the shape of the topology is checked here, because the payload
+    /// hash already covers its content; `zr verify` checks every invariant.
+    fn openContraction(self: *View, diagnostic: ?*Diagnostic) !void {
+        const words = self.cch_topology orelse return;
+        note(diagnostic, .cch_topology);
+        const view = try @import("../accel/cch.zig").View.parse(words);
+        const records = self.metadata orelse return error.MissingSection;
+        if (records[0].ordering() != .nested_dissection or view.header.order_hash != records[0].order_hash or
+            view.header.node_count != self.nodes.len or view.header.edge_count != self.edges.len) return error.ContractionMismatch;
+        self.contraction = view;
     }
 
     fn openEdgeKeys(self: *View, diagnostic: ?*Diagnostic) !void {
@@ -742,6 +757,10 @@ pub const View = struct {
                 rest = rest[chunk.len..];
             }
             if (hash.final() != entry.payload_hash) return error.PayloadHashMismatch;
+        }
+        if (self.contraction) |*view| {
+            note(diagnostic, .cch_topology);
+            try view.verify(self.first_edge, self.edges, deadline);
         }
         note(diagnostic, .signs);
         try @import("signs.zig").verify(self, deadline);

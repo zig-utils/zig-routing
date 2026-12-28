@@ -802,7 +802,7 @@ fn fixtureFiles(a: std.mem.Allocator, overrides: anytype) !reader.Files {
     var files: reader.Files = .initFill(null);
     inline for (std.enums.values(format.SectionKind)) |kind| {
         const replaced = @hasField(@TypeOf(overrides), @tagName(kind));
-        const records: ?[]const kind.Record() = if (replaced) @field(overrides, @tagName(kind)) else if (kind == .dissection_cells) null else sample.records(kind);
+        const records: ?[]const kind.Record() = if (replaced) @field(overrides, @tagName(kind)) else if (kind == .dissection_cells or kind == .cch_topology) null else sample.records(kind);
         if (records) |data| {
             const payload = std.mem.sliceAsBytes(data);
             const header: format.SectionHeader = .{
@@ -820,6 +820,41 @@ fn fixtureFiles(a: std.mem.Allocator, overrides: anytype) !reader.Files {
         }
     }
     return files;
+}
+
+const Words = struct {
+    a: std.mem.Allocator,
+    list: std.ArrayList(u32) = .empty,
+
+    pub fn append(self: *Words, words: []const u32) !void {
+        try self.list.appendSlice(self.a, words);
+    }
+};
+
+test "a contraction opens only with the bundle order it was built for" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const nested = [_]format.Metadata{.{ .ordering_kind = @backingInt(format.OrderingKind.nested_dissection), .order_hash = 7 }};
+    const leaf = sample.records(.dissection_cells);
+    for ([_]u64{ 7, 8 }) |order_hash| {
+        var topology = try routing.accel.cch.build(a, sample.records(.first_edge), sample.records(.edges), order_hash, .none);
+        defer topology.deinit();
+        var words: Words = .{ .a = a };
+        try topology.view.write(&words);
+        const files = try fixtureFiles(a, .{ .metadata = &nested, .dissection_cells = leaf, .cch_topology = words.list.items });
+        if (order_hash == 7) {
+            const view = try reader.View.parse(files, null);
+            try view.verify(.none, null);
+            try testing.expectEqual(1, view.contraction.?.header.arc_count);
+        } else {
+            try testing.expectError(error.ContractionMismatch, reader.View.parse(files, null));
+        }
+        const hilbert = try fixtureFiles(a, .{ .cch_topology = words.list.items });
+        try testing.expectError(error.ContractionMismatch, reader.View.parse(hilbert, null));
+        const truncated = try fixtureFiles(a, .{ .metadata = &nested, .dissection_cells = leaf, .cch_topology = words.list.items[0 .. words.list.items.len - 1] });
+        try testing.expectError(error.InvalidContraction, reader.View.parse(truncated, null));
+    }
 }
 
 test "nested-dissection bundles carry a verified cell table that keeps alias groups whole" {
