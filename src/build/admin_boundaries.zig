@@ -8,6 +8,7 @@ const point = @import("../geo/point.zig");
 const tags = @import("admin_tags.zig");
 const turns = @import("turn_restrictions.zig");
 const lanes = @import("lanes.zig");
+const bike_routes = @import("bike_routes.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Boundary = BoundaryFor(RoutingPolicy);
@@ -54,15 +55,22 @@ const RoutingPolicy = struct {
 /// Read relations, resolve their way members, then acquire only the nodes
 /// referenced by those ways. The stream can represent multiple extracts.
 pub fn collect(gpa: Allocator, source: anytype, deadline: io.Deadline) !Catalog {
-    return collectRelations(gpa, source, deadline, true, null, null);
+    return collectRelations(gpa, source, deadline, true, .{});
 }
 
-pub fn collectRelations(gpa: Allocator, source: anytype, deadline: io.Deadline, boundaries: bool, restrictions: ?*turns.Catalog, connections: ?*lanes.Catalog) !Catalog {
-    return collectWith(RoutingPolicy, gpa, source, deadline, boundaries, restrictions, connections);
+/// What else to collect in the pass over the relations.
+pub const Others = struct {
+    restrictions: ?*turns.Catalog = null,
+    connections: ?*lanes.Catalog = null,
+    bike_routes: ?*bike_routes.Catalog = null,
+};
+
+pub fn collectRelations(gpa: Allocator, source: anytype, deadline: io.Deadline, boundaries: bool, others: Others) !Catalog {
+    return collectWith(RoutingPolicy, gpa, source, deadline, boundaries, others);
 }
 
 pub fn collectBoundaries(comptime Policy: type, gpa: Allocator, source: anytype, deadline: io.Deadline) !CatalogFor(Policy) {
-    return collectWith(Policy, gpa, source, deadline, true, null, null);
+    return collectWith(Policy, gpa, source, deadline, true, .{});
 }
 
 pub fn polygonRole(value: []const u8) ?polygon.Role {
@@ -71,7 +79,7 @@ pub fn polygonRole(value: []const u8) ?polygon.Role {
     return null;
 }
 
-fn collectWith(comptime Policy: type, gpa: Allocator, source: anytype, deadline: io.Deadline, boundaries: bool, restrictions: ?*turns.Catalog, connections: ?*lanes.Catalog) !CatalogFor(Policy) {
+fn collectWith(comptime Policy: type, gpa: Allocator, source: anytype, deadline: io.Deadline, boundaries: bool, others: Others) !CatalogFor(Policy) {
     var scratch: std.heap.ArenaAllocator = .init(gpa);
     defer scratch.deinit();
     var storage: std.heap.ArenaAllocator = .init(gpa);
@@ -84,8 +92,7 @@ fn collectWith(comptime Policy: type, gpa: Allocator, source: anytype, deadline:
         .gpa = gpa,
         .deadline = deadline,
         .boundaries = boundaries,
-        .restrictions = restrictions,
-        .connections = connections,
+        .others = others,
     };
     defer collector.block.deinit(gpa);
     try source.forEach(gpa, deadline, &collector, Collector.visit);
@@ -137,8 +144,7 @@ fn CollectorFor(comptime Policy: type) type {
         gpa: Allocator,
         deadline: io.Deadline,
         boundaries: bool,
-        restrictions: ?*turns.Catalog,
-        connections: ?*lanes.Catalog,
+        others: Others,
         max_relation_changeset: u64 = 0,
         phase: enum { relations, ways, nodes } = .relations,
         block: pbf.block.Scratch = .{},
@@ -160,8 +166,9 @@ fn CollectorFor(comptime Policy: type) type {
             var entries = block.relations();
             while (try entries.next()) |relation| {
                 self.max_relation_changeset = @max(self.max_relation_changeset, relation.changeset);
-                if (self.restrictions) |present| try present.add(relation);
-                if (self.connections) |present| try present.addRelation(relation);
+                if (self.others.restrictions) |present| try present.add(relation);
+                if (self.others.connections) |present| try present.addRelation(relation);
+                if (self.others.bike_routes) |present| try present.addRelation(relation);
                 if (!self.boundaries) continue;
                 if (self.relation_ids.contains(relation.id)) continue;
                 const attrs = try Policy.read(self.owned, relation, self.deadline) orelse continue;

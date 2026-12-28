@@ -22,6 +22,7 @@ const speeds = @import("speeds.zig");
 const components = @import("components.zig");
 const checkpoint = @import("checkpoint.zig");
 const node_order = @import("order.zig");
+const admin_boundaries = @import("admin_boundaries.zig");
 const admin_index = @import("admin_index.zig");
 const country_access = @import("country_access.zig");
 const timezones = @import("timezones.zig");
@@ -32,6 +33,7 @@ const automaton_builder = @import("restriction_automaton.zig");
 const conditional_access = @import("conditional_access.zig");
 const sign_build = @import("signs.zig");
 const lane_build = @import("lanes.zig");
+const bike_routes = @import("bike_routes.zig");
 const name_details = @import("name_details.zig");
 const link_classification = @import("link_classification.zig");
 const grid = @import("../geo/grid.zig");
@@ -154,7 +156,7 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     var metadata = Metadata.init(gpa, options);
     defer metadata.deinit();
     var relation_changeset: u64 = 0;
-    var compiled_admins = try admin_index.build(gpa, source, options.deadline, options.use_admin_db and options.admin_index == null, &restrictions, &metadata.lanes, &relation_changeset);
+    var compiled_admins = try admin_index.build(gpa, source, options.deadline, options.use_admin_db and options.admin_index == null, metadata.relations(&restrictions), &relation_changeset);
     defer if (compiled_admins) |*index| index.deinit();
     if (compiled_admins) |index| options.admin_index = index.view;
     try metadata.lanes.prepare();
@@ -746,6 +748,7 @@ pub const Metadata = struct {
     infer_internal_intersections: bool,
     signs: sign_build.Catalog,
     lanes: lane_build.Catalog,
+    bike_routes: bike_routes.Catalog,
     name_tags: name_details.Catalog,
     name_options: tags.names.Options,
 
@@ -761,6 +764,7 @@ pub const Metadata = struct {
             .infer_internal_intersections = options.infer_internal_intersections,
             .signs = .{ .arena = .init(gpa) },
             .lanes = .{ .a = gpa, .deadline = options.deadline },
+            .bike_routes = .{ .a = gpa, .deadline = options.deadline },
             .name_tags = .{ .a = gpa, .deadline = options.deadline },
             .name_options = .{
                 .use_admin_db = options.use_admin_db,
@@ -769,6 +773,11 @@ pub const Metadata = struct {
                 .capture_details = true,
             },
         };
+    }
+
+    /// What the pass over the relations collects besides boundaries.
+    pub fn relations(self: *Metadata, restrictions: *turn_restrictions.Catalog) admin_boundaries.Others {
+        return .{ .restrictions = restrictions, .connections = &self.lanes, .bike_routes = &self.bike_routes };
     }
 
     pub fn saveNodes(self: *const Metadata, tx: *checkpoint.Transaction) !void {
@@ -937,6 +946,7 @@ pub const Metadata = struct {
         self.conditional.deinit();
         self.signs.deinit(self.gpa);
         self.lanes.deinit();
+        self.bike_routes.deinit();
         self.name_tags.deinit();
         self.name_ids.deinit(self.gpa);
         self.levels.deinit(self.gpa);
@@ -1046,8 +1056,10 @@ pub const Metadata = struct {
             try edge_class.fromWay(attrs, false, .right),
         };
         const raw_flags = try self.rawWayFlags(raw_tags);
+        const routes = self.bike_routes.of(id);
         for (&pair) |*class| {
             class.category.use = @intCast(@backingInt(directed_use));
+            class.category.bike_network = @truncate(@as(u8, @bitCast(attrs.bicycle.network.merge(routes))));
             class.flags.internal = directed_use != .ramp and directed_use != .turn_channel and
                 (class.flags.internal or raw_flags.internal);
         }
@@ -2273,7 +2285,10 @@ noinline fn enhanceGraph(gpa: Allocator, shared: *const Shared, plan: *const Lay
             class.category.density = @intCast((@as(u8, node.attr.density) + target.attr.density) / 2);
             if (!class.flags.node_connector) {
                 class.flags.not_thru = result & not_thru_flag != 0;
-                class.flags.internal = class.flags.internal or result & internal_flag != 0;
+                // The validator makes an edge internal if its opposite is.
+                // Turn prices come earlier and only know this direction.
+                const opposite = derived.data[topo.first_edge[edge.head] + edge.cls.opp_local];
+                class.flags.internal = class.flags.internal or (result | opposite) & internal_flag != 0;
                 marks[slot].inferred = result & internal_flag != 0;
                 class.flags.stop_sign = result & stop_flag != 0;
                 class.flags.yield_sign = result & yield_flag != 0;
