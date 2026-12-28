@@ -24,7 +24,7 @@ test "lazy potentials equal the shortest distance to the nearest target" {
         defer topology.deinit();
         var weights = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, fixtures.Bounds{ .ticks = fixture.ticks }, 2, .{});
         defer weights.deinit(testing.allocator);
-        var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), .none);
+        var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), 0, .none);
         defer small.deinit();
         const distance = try fixture.distances(a);
 
@@ -60,13 +60,13 @@ test "lazy potentials equal the shortest distance to the nearest target" {
     defer topology.deinit();
     var weights = try metric.customise(testing.allocator, &topology.view, &.{ 0, 1, 2 }, &edges, fixtures.Bounds{ .ticks = &.{ 1000 + metric.slack_ticks, compiled.forbidden_tick } }, 1, .{});
     defer weights.deinit(testing.allocator);
-    var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), .none);
+    var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), 0, .none);
     defer small.deinit();
     counting.resetCounts();
     for (0..4) |_| {
         arena.reset();
         var guide = try potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{.{ .node = 1 }});
-        const estimator = guide.estimator();
+        const estimator = guide.estimator(1);
         try testing.expectEqual(1, estimator.estimate(@fromBackingInt(@as(u32, 0))));
         try testing.expectEqual(0, estimator.estimate(@fromBackingInt(@as(u32, 1))));
         // Nothing past the last exact label sum may be promised.
@@ -75,7 +75,7 @@ test "lazy potentials equal the shortest distance to the nearest target" {
         // The way back is forbidden, whatever the label has cost.
         arena.reset();
         var back = try potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{.{ .node = 0 }});
-        try testing.expectEqual(std.math.inf(f32), back.estimator().estimateAt(@fromBackingInt(@as(u32, 1)), metric.exact_cost * 2));
+        try testing.expectEqual(std.math.inf(f32), back.estimator(1).estimateAt(@fromBackingInt(@as(u32, 1)), metric.exact_cost * 2));
     }
     try testing.expectEqual(0, counting.calls());
 }

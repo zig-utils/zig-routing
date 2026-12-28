@@ -30,6 +30,7 @@ pub const Finder = struct {
     seen_nodes: paged.Array(u32, 0) = .{},
     generation: u32 = 0,
     frontier: std.ArrayList(Arc) = .empty,
+    steps: u8 = 0,
 
     pub fn cached(self: *const Finder, id: EdgeId) ?Counts {
         return self.cache.get(@backingInt(id));
@@ -37,6 +38,7 @@ pub const Finder = struct {
 
     pub fn counts(self: *Finder, id: EdgeId, costing: anytype) !Counts {
         if (self.limit == 0) return .{};
+        self.steps = 0;
         try self.check();
         if (self.cached(id)) |value| return value;
         const seed = try Arc.read(self.view, id);
@@ -53,8 +55,11 @@ pub const Finder = struct {
         return result;
     }
 
-    fn check(self: *const Finder) error{DeadlineExceeded}!void {
-        if (self.deadline.expired()) return error.DeadlineExceeded;
+    /// Called for every edge, and reading the clock takes longer than looking
+    /// at one, so it is read now and then only.
+    fn check(self: *Finder) error{DeadlineExceeded}!void {
+        defer self.steps +%= 1;
+        if (self.steps == 0 and self.deadline.expired()) return error.DeadlineExceeded;
     }
 
     fn nextGeneration(self: *Finder) void {

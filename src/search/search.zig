@@ -16,6 +16,7 @@ const queue = @import("queue.zig");
 const endpoints = @import("endpoints.zig");
 const automaton = @import("../graph/restriction_automaton.zig");
 const compact = @import("compact_movements.zig");
+const Watch = @import("watch.zig").Watch;
 const EdgeId = graph.format.EdgeId;
 const EdgeHot = graph.format.EdgeHot;
 const EdgeClass = graph.class_table.EdgeClass;
@@ -49,6 +50,8 @@ pub const Label = extern struct {
     const terminal_closure: u32 = 1 << 16;
     const dominated_arrival: u32 = 1 << 17;
     const replaced: u32 = 1 << 18;
+    /// The four bits of `graph.speed.Flow`.
+    const sources_shift = 19;
     const closure_mask = origin_closure | terminal_closure;
 
     pub fn edgeId(self: Label) EdgeId {
@@ -66,6 +69,11 @@ pub const Label = extern struct {
 
     pub fn measuredSpeed(self: Label) bool {
         return self.flags & measured_speed != 0;
+    }
+
+    /// Where the speed on the edge came from, if anything measured it.
+    pub fn speedSources(self: Label) graph.speed.Flow {
+        return @bitCast(@as(u8, @as(u4, @truncate(self.flags >> sources_shift))));
     }
 
     pub fn setTraversal(self: *Label, access: base.AccessState, traversal: Traversal) void {
@@ -218,9 +226,14 @@ pub const Cut = struct {
 pub const Control = struct {
     deadline: io.Deadline = .none,
     cancel: ?*const std.atomic.Value(bool) = null,
+    /// Stop once nobody waits for the result.
+    client: ?*io.Client = null,
 
     pub fn check(self: Control) error{Cancelled}!void {
-        if (self.deadline.expired()) return error.Cancelled;
+        if (self.client) |client| {
+            const now = io.monotonicNs();
+            if (now >= self.deadline.at_ns or client.left(now)) return error.Cancelled;
+        } else if (self.deadline.expired()) return error.Cancelled;
         if (self.cancel) |flag| {
             if (flag.load(.monotonic)) return error.Cancelled;
         }
@@ -272,9 +285,11 @@ pub const Transition = struct {
 pub const Traversal = struct {
     cost: costing.Cost,
     measured_speed: bool = false,
+    sources: graph.speed.Flow = .{},
 
     fn flags(self: Traversal) u32 {
-        return if (self.measured_speed) Label.measured_speed else 0;
+        const measured = if (self.measured_speed) Label.measured_speed else 0;
+        return measured | @as(u32, @as(u8, @bitCast(self.sources))) << Label.sources_shift;
     }
 };
 
@@ -423,7 +438,7 @@ pub const PathAccess = struct {
         return self.evaluateWith(id, edge, node, previous, position, null);
     }
 
-    inline fn evaluateWith(self: PathAccess, id: EdgeId, edge: *const EdgeHot, node: NodeId, previous: Label, position: Position, limits: anytype) !base.AccessEvaluation {
+    pub inline fn evaluateWith(self: PathAccess, id: EdgeId, edge: *const EdgeHot, node: NodeId, previous: Label, position: Position, limits: anytype) !base.AccessEvaluation {
         return self.evaluateClass(id, edge, try self.view.class(edge.cls.class_id), node, previous, position, limits);
     }
 
@@ -684,6 +699,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         allocator: std.mem.Allocator,
         status: paged.EdgeStatus(Status),
         temporal_inputs: ?TemporalInputs = null,
+        watch: ?Watch = null,
 
         pub fn init(allocator: std.mem.Allocator, view: *const View) !Self {
             const virtual = if (view.restriction_automaton) |states| states.len - automaton.first_context else 0;
@@ -925,6 +941,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
             const profiled = @TypeOf(observer) != void;
             var popped: usize = 0;
             var settled: usize = 0;
+            if (self.watch) |watch| watch.begin(direction);
             while (true) {
                 if (profiled) observer.expansionSample(popped);
                 if (comptime direction == .forward and @hasDecl(Q, "peek")) self.prefetchTop(&pending, labels.items);
@@ -960,6 +977,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 }
                 if (profiled) observer.expansionStage(.successors);
                 settled += 1;
+                if (self.watch) |watch| try watch.settle(labels.items, cuts.items, top.label);
                 if (!expanding and (last.flags & Label.target != 0 or settled == limit)) {
                     try control.check();
                     return .{ .labels = labels.items, .index = top.label, .popped = popped, .settled = settled, .cuts = cuts.items };
@@ -1173,7 +1191,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                             if (query.penalties) |penalties| step.cost += penalties.charge(last.edge, @backingInt(next_id), step.cost);
                             const ending = previous.add(delay).add(step).add(.{ .cost = candidate.score });
                             if (comptime checksPotential(@TypeOf(potential)))
-                                checkPotential(kernel, potential, at, null, next_id, @as(f64, delay.cost) + step.cost + candidate.score, floor);
+                                checkPotential(kernel, potential, previous_id, at, null, next_id, @as(f64, delay.cost) + step.cost + candidate.score, floor);
                             try addTerminal(a, &labels, &cuts, &pending, cut, .{
                                 .edge = @backingInt(next_id),
                                 .pred = top.label,
@@ -1194,7 +1212,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         previous.add(edge_cost.add(delay));
                     if (total.cost == std.math.inf(f32)) continue;
                     if (comptime checksPotential(@TypeOf(potential)))
-                        checkPotential(kernel, potential, at, head, next_id, @as(f64, delay.cost) + edge_cost.cost, floor);
+                        checkPotential(kernel, potential, previous_id, at, head, next_id, @as(f64, delay.cost) + edge_cost.cost, floor);
                     const metres = last.dist_m +| next.geom.len_m;
                     if (expanding and !query.expansion.bounds.allows(total, metres)) continue;
                     try self.offer(&pool, &labels, &pending, potential, target, head, prior, tracker, next_context, .{
@@ -1543,7 +1561,9 @@ pub fn Search(comptime K: type, comptime Q: type) type {
             const index = std.math.cast(u32, labels.items.len) orelse return error.TooManySearchLabels;
             if (index == no_index) return error.TooManySearchLabels;
             const done = target != null and head == target.?;
-            const base_estimate: f32 = if (done or floor == 0) 0 else if (comptime @hasDecl(@TypeOf(potential), "estimateAt"))
+            const base_estimate: f32 = if (done or floor == 0) 0 else if (comptime @hasDecl(@TypeOf(potential), "estimateOn"))
+                potential.estimateOn(label.edgeId(), head, label.cost)
+            else if (comptime @hasDecl(@TypeOf(potential), "estimateAt"))
                 potential.estimateAt(head, label.cost)
             else
                 potential.estimate(head);
@@ -1610,8 +1630,8 @@ fn checksPotential(comptime P: type) bool {
     return @import("builtin").mode == .debug and @typeInfo(P) == .@"struct" and @hasDecl(P, "consistent");
 }
 
-fn checkPotential(kernel: anytype, potential: anytype, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) void {
-    if (potential.consistent(from, next, edge, cost, floor)) return;
+fn checkPotential(kernel: anytype, potential: anytype, last: EdgeId, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) void {
+    if (potential.consistent(last, from, next, edge, cost, floor)) return;
     const key: costing.MetricKey = if (@hasField(@TypeOf(kernel), "tables")) kernel.tables.metric_key else @splat(0);
     std.debug.panic("potential drops from {d} to {d} over edge {d}, which costs {d} (metric {s})", .{
         potential.estimate(from), if (next) |node| potential.estimate(node) else 0, @backingInt(edge), cost, &std.fmt.bytesToHex(key, .lower),

@@ -1,13 +1,26 @@
-name: Mac labels
+name: Mac
 on:
   push:
     branches: ['check/mac']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  label:
+  mac:
+    name: ${{ matrix.runner }} ${{ matrix.what }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-26, macos-latest]
-    runs-on: ${{ matrix.os }}
+        runner: [macos-15-intel, macos-15, macos-26]
+        what: [debug, release]
     steps:
-      - run: sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: mac-${{ matrix.runner }}-${{ matrix.what }}
+      - if: matrix.what == 'debug'
+        run: zig build && zig build test --summary all && zig build test -Dtest-order=nested_dissection --summary all && zig build -Doptimize=ReleaseFast
+      - if: matrix.what == 'release'
+        run: zig build test -Dcpu=baseline -Doptimize=ReleaseFast --summary all
