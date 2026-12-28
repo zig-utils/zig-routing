@@ -28,21 +28,25 @@ pub fn storedHeading(rounded: u16) u16 {
     return headings.decode(headings.encode(rounded));
 }
 
-/// What a turn has to know about an edge from before the graph was enhanced.
+/// What a turn has to know about an edge besides its finished class.
 /// Valhalla prices the turns onto an edge while it is still rewriting the
 /// edges of the node in order, so a turn sees the finished flags of the edges
 /// before its exit and the original flags of the rest. That decides whether a
 /// signal on the far side of a one-way road and an internal road count.
 pub const Before = packed struct(u8) {
-    /// The edge's place in Valhalla's order at the node.
-    rank: u5 = 0,
+    /// The edge's place in Valhalla's order at the node. Valhalla prices only
+    /// the first eight edges.
+    rank: u4 = 0,
+    /// The flags from before the enhance stage.
     internal: bool = false,
     signal: bool = false,
     stop: bool = false,
+    /// Whether the enhancer found this direction of the road to be internal.
+    inferred: bool = false,
 
     pub fn init(rank: usize, class: *const EdgeClass) Before {
         return .{
-            .rank = @intCast(@min(rank, std.math.maxInt(u5))),
+            .rank = @intCast(@min(rank, std.math.maxInt(u4))),
             .internal = class.flags.internal,
             .signal = class.flags.traffic_signal,
             .stop = class.flags.stop_sign,
@@ -67,7 +71,7 @@ const Entry = struct {
     fn init(from: Approach, to: Approach, same: bool) Entry {
         const finished = from.class.flags;
         if (!same and from.before.rank < to.before.rank) return .{
-            .internal = finished.internal,
+            .internal = from.before.internal or from.before.inferred,
             .controlled = finished.traffic_signal or finished.stop_sign,
         };
         const signal = if (same) finished.traffic_signal else from.before.signal;
@@ -280,11 +284,11 @@ test "a turn sees the edges of its node as the enhancer has left them so far" {
 
     // The road a ramp meets is not known to be internal yet, a ramp before
     // it is.
-    const ramp: EdgeClass = .{ .access = inbound, .category = .{ .road_class = secondary, .use = @backingInt(constants.Use.ramp) }, .flags = .{ .link = true, .internal = true } };
+    const ramp: EdgeClass = .{ .access = inbound, .category = .{ .road_class = secondary, .use = @backingInt(constants.Use.ramp) }, .flags = .{ .link = true } };
     const middle: EdgeClass = .{ .access = outbound, .category = .{ .road_class = secondary }, .flags = .{ .internal = true } };
     var merge = [_]Approach{
-        .{ .bearing = 180, .length = 100, .class = &ramp, .names = &.{}, .before = .{ .rank = 2 } },
-        .{ .bearing = 0, .length = 20, .class = &middle, .names = &.{}, .before = .{ .rank = 0 } },
+        .{ .bearing = 180, .length = 100, .class = &ramp, .names = &.{}, .before = .{ .rank = 2, .inferred = true } },
+        .{ .bearing = 0, .length = 20, .class = &middle, .names = &.{}, .before = .{ .rank = 0, .inferred = true } },
         .{ .bearing = 90, .length = 100, .class = &other, .names = &.{}, .before = .{ .rank = 1 } },
     };
     try matrix(&merge, false, .right, &entries, &sides, .none);
