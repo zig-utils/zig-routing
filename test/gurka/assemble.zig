@@ -2421,6 +2421,27 @@ test "turn restriction history crosses junction aliases without steady-state hea
     }
 }
 
+test "pedestrian streets and roads only walkers may use end up as footways" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const layout = try gurka.mapToCoordinates("A---B---C---D", 100);
+    const fixture = try gurka.Map.init(arena.allocator(), layout, &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "pedestrian" }} },
+        .{ .label = "BC", .tags = &.{
+            .{ .key = "highway", .value = "residential" }, .{ .key = "motor_vehicle", .value = "no" },
+            .{ .key = "bicycle", .value = "no" },          .{ .key = "foot", .value = "yes" },
+        } },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for ([_][2][]const u8{ .{ "A", "B" }, .{ "B", "C" }, .{ "C", "D" } }, [_]graph.constants.Use{ .footway, .footway, .road }) |ends, use| {
+        const class = try view.class((try view.edge(try directedBetween(view, &fixture, ends[0], ends[1]))).cls.class_id);
+        try testing.expectEqual(@as(u8, @backingInt(use)), @as(u8, class.category.use));
+    }
+}
+
 test "country defaults apply within borders and preserve explicitly tagged modes" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -6798,6 +6819,78 @@ test "staged nested-dissection builds resume after the order stage with identica
     var blank = try graph.reader.Bundle.openVerified(try path(a, &scratch.name, "empty"), .none, null);
     defer blank.close();
     try testing.expectEqual(@as(usize, 0), blank.view.dissection_cells.?.len);
+}
+
+// The networks of graphbuilder.cc's loop over bike_relations (Valhalla 3.9.3).
+test "a road is on the bike networks of its cycle routes, also after a resumed build" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const a = memory.allocator();
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const scratch = try parent.temporaryChild();
+    defer parent.deleteDir(&scratch.name) catch {};
+    defer scratch.dir.close();
+    defer {
+        for ([_][:0]const u8{ "full", "resumed" }) |name| deleteNamedBundle(scratch.dir, name);
+        for ([_][:0]const u8{ "work-full", "work-resumed" }) |name| deleteStagedWork(scratch.dir, name);
+        scratch.dir.deleteFile("town.osm.pbf") catch {};
+    }
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const route: gurka.Tag = .{ .key = "type", .value = "route" };
+    const layout = try gurka.mapToCoordinates("A---B---C---D---E", 100);
+    const fixture = try gurka.Map.init(a, layout, &.{
+        .{ .label = "AB", .tags = &.{road} },
+        .{ .label = "BC", .tags = &.{ road, .{ .key = "lcn", .value = "yes" } } },
+        .{ .label = "CD", .tags = &.{road} },
+        .{ .label = "DE", .tags = &.{road} },
+    }, &.{}, &.{
+        .{
+            .members = &.{ .{ .kind = .way, .ref = "AB", .role = "" }, .{ .kind = .way, .ref = "BC", .role = "forward" } },
+            .tags = &.{ route, .{ .key = "route", .value = "bicycle" }, .{ .key = "network", .value = "ncn" } },
+        },
+        .{
+            .members = &.{ .{ .kind = .way, .ref = "BC", .role = "" }, .{ .kind = .way, .ref = "CD", .role = "" } },
+            .tags = &.{ route, .{ .key = "route", .value = "mtb" }, .{ .key = "network", .value = "lcn" } },
+        },
+        .{
+            .members = &.{.{ .kind = .way, .ref = "DE", .role = "" }},
+            .tags = &.{ route, .{ .key = "route", .value = "road" }, .{ .key = "network", .value = "ncn" } },
+        },
+    });
+    const input = try std.fs.path.join(a, &.{ &scratch.name, "town.osm.pbf" });
+    try fixture.osm.writePbf(a, input);
+    const full = try std.fs.path.join(a, &.{ &scratch.name, "full" });
+    const resumed = try std.fs.path.join(a, &.{ &scratch.name, "resumed" });
+    const work = try std.fs.path.join(a, &.{ &scratch.name, "work-resumed" });
+    var diagnostic: build.driver.Diagnostic = .{};
+    for ([_]build.driver.Options{
+        .{ .inputs = &.{input}, .work_dir = try std.fs.path.join(a, &.{ &scratch.name, "work-full" }), .output = full, .workers = 2 },
+        .{ .inputs = &.{input}, .work_dir = work, .output = resumed, .workers = 1, .to = .node_store },
+        .{ .inputs = &.{input}, .work_dir = work, .output = resumed, .workers = 2, .from = .edges },
+    }) |options| {
+        const stats = try build.driver.run(testing.allocator, options, null, &diagnostic);
+        stats.deinit(testing.allocator);
+    }
+    const Network = graph.constants.BikeNetwork;
+    const expected = [_]struct { from: []const u8, to: []const u8, network: Network }{
+        .{ .from = "A", .to = "B", .network = .{ .ncn = true } },
+        .{ .from = "B", .to = "C", .network = .{ .ncn = true, .lcn = true, .mtb = true } },
+        .{ .from = "C", .to = "D", .network = .{ .mtb = true } },
+        .{ .from = "D", .to = "E", .network = .{} },
+    };
+    for ([_][]const u8{ full, resumed }) |path| {
+        var bundle = try graph.reader.Bundle.openVerified(path, .none, null);
+        defer bundle.close();
+        const view = &bundle.view;
+        for (expected) |edge| {
+            for ([_]format.EdgeId{ try directedBetween(view, &fixture, edge.from, edge.to), try directedBetween(view, &fixture, edge.to, edge.from) }) |id| {
+                const class = try view.class((try view.edge(id)).cls.class_id);
+                try testing.expectEqual(edge.network, @as(Network, @bitCast(@as(u8, class.category.bike_network))));
+                try testing.expectEqual(@as(u8, @bitCast(edge.network)) != 0, class.onBikeNetwork());
+            }
+        }
+    }
 }
 
 test "Gurka bundles follow the requested test order" {
