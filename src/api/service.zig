@@ -31,29 +31,35 @@ pub const Limits = struct {
     allow_hard_exclusions: bool = false,
 };
 
-pub const CostingLimits = struct {
-    max_distance: f32 = 500_000,
-    max_locations: usize = 50,
-};
+pub const CostingLimits = struct { max_distance: f32, max_locations: usize };
+
+/// Limits with a costing's own defaults, which apply to every key its
+/// configuration leaves out.
+pub fn CostingDefaults(comptime max_distance: f32, comptime max_locations: usize) type {
+    return struct { max_distance: f32 = max_distance, max_locations: usize = max_locations };
+}
 
 pub const RouteLimits = struct {
-    auto: CostingLimits = .{ .max_distance = 5_000_000, .max_locations = 20 },
-    bus: CostingLimits = .{ .max_distance = 5_000_000 },
-    taxi: CostingLimits = .{ .max_distance = 5_000_000, .max_locations = 20 },
-    truck: CostingLimits = .{ .max_distance = 5_000_000, .max_locations = 20 },
-    pedestrian: CostingLimits = .{ .max_distance = 250_000 },
-    bicycle: CostingLimits = .{},
-    motor_scooter: CostingLimits = .{},
-    motorcycle: CostingLimits = .{},
-    transit: CostingLimits = .{},
-    multimodal: CostingLimits = .{},
-    bikeshare: CostingLimits = .{},
+    auto: CostingDefaults(5_000_000, 20) = .{},
+    bus: CostingDefaults(5_000_000, 50) = .{},
+    taxi: CostingDefaults(5_000_000, 20) = .{},
+    truck: CostingDefaults(5_000_000, 20) = .{},
+    pedestrian: CostingDefaults(250_000, 50) = .{},
+    bicycle: CostingDefaults(500_000, 50) = .{},
+    motor_scooter: CostingDefaults(500_000, 50) = .{},
+    motorcycle: CostingDefaults(500_000, 50) = .{},
+    transit: CostingDefaults(500_000, 50) = .{},
+    multimodal: CostingDefaults(500_000, 50) = .{},
+    bikeshare: CostingDefaults(500_000, 50) = .{},
 
     pub fn of(self: RouteLimits, costing: request.Costing) CostingLimits {
         return switch (costing) {
-            .none => .{},
+            .none => .{ .max_distance = 0, .max_locations = 0 },
             .auto_pedestrian => .{ .max_distance = 5_000_000, .max_locations = 2 },
-            inline else => |mode| @field(self, @tagName(mode)),
+            inline else => |mode| .{
+                .max_distance = @field(self, @tagName(mode)).max_distance,
+                .max_locations = @field(self, @tagName(mode)).max_locations,
+            },
         };
     }
 };
