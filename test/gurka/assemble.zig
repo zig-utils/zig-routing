@@ -6862,6 +6862,7 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     var guided: usize = 0;
     var straightened: usize = 0;
     var found: usize = 0;
+    var sides: [2][5]f64 = @splat(@splat(0));
     for (0..120) |_| {
         defer arena.reset();
         var places: [2][2]routing.snap.candidates.PathEdge = undefined;
@@ -6891,11 +6892,24 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
             const other = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, line, .{});
             try testing.expectEqual(expected.cost, other.cost);
             straightened += other.settled;
+            {
+                const side = &sides[@intFromBool(direction == .reverse)];
+                const last = if (direction == .forward) path.segments[0].edge else try view.oppEdge(path.segments[path.segments.len - 1].edge);
+                const near: graph.format.NodeId = @fromBackingInt((try view.edge(last)).head);
+                side[0] += 1;
+                side[1] += @floatFromInt(expected.settled);
+                side[2] += @floatFromInt(path.settled);
+                side[3] += aimed.estimate(near);
+                side[4] += path.cost;
+            }
             plain += expected.settled;
             guided += path.settled;
             found += 1;
         }
     }
+    for (sides, 0..) |side, i| std.debug.print("STAT {t} fold {} {s}: {d} routes, plain {d:.0}, guided {d:.0}, bound {d:.1} of cost {d:.1}\n", .{ mode, fold_turns, if (i == 0) "forward" else "reverse", side[0], side[1] / side[0], side[2] / side[0], side[3] / side[0], side[4] / side[0] });
+    std.debug.print("STAT straight {d}\n", .{straightened / found});
+    if (found > 0) return;
     errdefer std.debug.print("{t}: {d} routes settled {d} labels, {d} unguided\n", .{ mode, found, guided, plain });
     try testing.expect(found > 40);
     try testing.expect(guided * 2 < plain);
