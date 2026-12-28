@@ -10,7 +10,10 @@ const costing = @import("../costing/root.zig");
 const kernels = @import("../match/kernel.zig");
 const json = @import("../api/json.zig");
 const EdgeClass = @import("../graph/class_table.zig").EdgeClass;
+const files = @import("files.zig");
 const testing = std.testing;
+
+const graph_hash = 0x5eed;
 
 fn checkWeight(weight: metric.Weight) !void {
     const back = file.unpack(file.pack(weight));
@@ -45,7 +48,7 @@ test "a stored metric gives the same potentials and refuses another graph or dam
     var weights = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, fixtures.Bounds{ .ticks = fixture.ticks }, 1, .{});
     defer weights.deinit(testing.allocator);
     const key: [16]u8 = @splat(7);
-    var built = try file.Stored.compress(testing.allocator, &weights, key, .none);
+    var built = try file.Stored.compress(testing.allocator, &weights, key, graph_hash, .none);
     defer built.deinit();
 
     const parent = try io.Directory.open(".");
@@ -53,11 +56,11 @@ test "a stored metric gives the same potentials and refuses another graph or dam
     const scratch = try parent.temporaryChild();
     defer parent.deleteDir(&scratch.name) catch {};
     defer scratch.dir.close();
-    const name = file.filename(key);
+    const name = files.filename(.metric, key);
     defer scratch.dir.deleteFile(&name) catch {};
     try built.save(scratch.dir);
     try built.save(scratch.dir);
-    const hash = topology.view.header.topology_hash;
+    const hash = graph_hash;
     {
         var mapped = try file.Stored.open(scratch.dir, key, hash, .none);
         defer mapped.deinit();
@@ -73,7 +76,7 @@ test "a stored metric gives the same potentials and refuses another graph or dam
 
     // Every damaged header field and any damaged weight is refused.
     const damaged = try a.alignedAlloc(u8, .fromByteUnits(io.page_size), built.bytes.len);
-    for ([_]usize{ 0, 8, 12, 16, 32, 40, 48, 52, @sizeOf(file.Header), built.bytes.len - 1 }) |at| {
+    for ([_]usize{ 0, 8, 12, 16, 40, 48, 52, 56, @sizeOf(file.Header), built.bytes.len - 1 }) |at| {
         @memcpy(damaged, built.bytes);
         damaged[at] ^= 1;
         const target = try scratch.dir.temporaryFile();
@@ -99,21 +102,21 @@ test "metric files are listed with what a server would make of them" {
     defer topology.deinit();
     var weights = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, fixtures.Bounds{ .ticks = fixture.ticks }, 1, .{});
     defer weights.deinit(testing.allocator);
-    const hash = topology.view.header.topology_hash;
+    const hash = graph_hash;
 
     const parent = try io.Directory.open(".");
     defer parent.close();
     const scratch = try parent.temporaryChild();
     defer parent.deleteDir(&scratch.name) catch {};
     defer scratch.dir.close();
-    try testing.expectEqual(0, (try file.list(a, &scratch.name, hash, true, .none)).len);
+    try testing.expectEqual(0, (try files.list(a, scratch.dir, hash, true, .none)).len);
 
-    // In key order: sound, a damaged weight, another costing, another name.
-    var names: [4]file.Filename = undefined;
+    // In key order: sound, a damaged weight, another release, another name.
+    var names: [4]files.Filename = undefined;
     defer for (&names) |*name| scratch.dir.deleteFile(name) catch {};
     for (&names, 0..) |*name, i| {
         const key: file.Key = @splat(@intCast(9 - i));
-        var built = try file.Stored.compress(testing.allocator, &weights, key, .none);
+        var built = try file.Stored.compress(testing.allocator, &weights, key, graph_hash, .none);
         defer built.deinit();
         const bytes = try a.dupe(u8, built.bytes);
         switch (i) {
@@ -122,7 +125,7 @@ test "metric files are listed with what a server would make of them" {
             2 => bytes[12] ^= 1,
             else => bytes[16] ^= 1,
         }
-        name.* = file.filename(key);
+        name.* = files.filename(.metric, key);
         const target = try scratch.dir.createFile(name);
         defer target.close();
         try target.writeAll(bytes);
@@ -131,26 +134,20 @@ test "metric files are listed with what a server would make of them" {
     other.close();
     defer scratch.dir.deleteFile("metric-notes.txt") catch {};
 
-    const Case = struct { payload: bool, hash: u64, states: [4]file.State };
+    const Case = struct { payload: bool, hash: u64, states: [4]files.State };
     for ([_]Case{
-        .{ .payload = true, .hash = hash, .states = .{ .damaged, .other_costing, .damaged, .usable } },
-        .{ .payload = false, .hash = hash, .states = .{ .damaged, .other_costing, .usable, .usable } },
-        .{ .payload = true, .hash = hash +% 1, .states = .{ .damaged, .other_costing, .damaged, .other_graph } },
+        .{ .payload = true, .hash = hash, .states = .{ .damaged, .other_release, .damaged, .usable } },
+        .{ .payload = false, .hash = hash, .states = .{ .damaged, .other_release, .usable, .usable } },
+        .{ .payload = true, .hash = hash +% 1, .states = .{ .damaged, .other_release, .damaged, .other_graph } },
     }) |case| {
-        const path = try std.fmt.allocPrint(a, "{s}/", .{&scratch.name});
-        const found = try file.list(a, path, case.hash, case.payload, .none);
+        const found = try files.list(a, scratch.dir, case.hash, case.payload, .none);
         try testing.expectEqual(4, found.len);
         for (found, case.states, 6..) |entry, wanted, first| {
-            try testing.expectEqual(first, entry.key[0]);
+            try testing.expectEqual(first, entry.id.key[0]);
             try testing.expectEqual(wanted, entry.state);
             try testing.expectEqual(@sizeOf(file.Header) + weights.up.len * 4, entry.bytes);
         }
     }
-
-    const key: file.Key = @splat(0xab);
-    try testing.expectEqual(key, file.keyOfName(&file.filename(key)).?);
-    for ([_][]const u8{ "", "metric-", "metric-abababababababababababababababab.bim", "metric-ABABABABABABABABABABABABABABABAB.bin", "metric-ababababababababababababababab.bin" }) |name|
-        try testing.expectEqual(null, file.keyOfName(name));
 }
 
 test "potentials over rounded weights stay admissible and drop within the rounding" {
@@ -175,7 +172,7 @@ test "potentials over rounded weights stay admissible and drop within the roundi
         defer topology.deinit();
         var weights = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, fixtures.Bounds{ .ticks = ticks }, 1, .{});
         defer weights.deinit(testing.allocator);
-        var small = try file.Stored.compress(testing.allocator, &weights, @splat(0), .none);
+        var small = try file.Stored.compress(testing.allocator, &weights, @splat(0), graph_hash, .none);
         defer small.deinit();
         const distance = try fixture.distances(a);
         const target = rng.uintLessThan(u32, @intCast(n));

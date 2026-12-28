@@ -68,17 +68,17 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
 
     const priced = io.Timer.start();
     var tables = try accel.overlay.customise(gpa, topology, view, kernel, threads, .{});
-    defer tables.deinit(gpa);
+    defer tables.deinit();
     std.debug.print("| {t} | tables priced in {d} ms on {d} threads |\n", .{ mode, priced.read() / std.time.ns_per_ms, threads });
     const bounds: accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel, .settings = .{} };
     var weights = try accel.metric.customise(gpa, &view.contraction.?, view.first_edge, view.edges, bounds, threads, .{});
     defer weights.deinit(gpa);
-    var small = try accel.metric_file.Stored.compress(gpa, &weights, accel.metric_file.keyOf(kernel, bounds.settings), .none);
+    var small = try accel.metric_file.Stored.compress(gpa, &weights, accel.metric_file.keyOf(kernel, bounds.settings), 0, .none);
     defer small.deinit();
 
     var random = std.Random.DefaultPrng.init(162);
     const rng = random.random();
-    std.debug.print("| {t} | cells | search ms | tables ms | found | differ |\n", .{mode});
+    std.debug.print("| {t} | cells | search ms | tables ms | peak MB | found | differ |\n", .{mode});
     for (shapes) |shape| for (0..shape.rounds) |_| {
         // Nobody walks across a country.
         const km = if (mode == .pedestrian) @min(shape.km, 10) else shape.km;
@@ -95,7 +95,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
             .guidance = bounds.settings,
             .metric = .{ .topology = &view.contraction.?, .view = small.view },
             .prices = .{ .topology = topology, .tables = &tables },
-            .threads = threads,
+            .share = .{ .most = threads },
         };
         const limits: routing.infra.arena.ArenaOptions = .{ .cap_bytes = 4 << 30 };
         const swept_in = io.Timer.start();
@@ -121,7 +121,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
             differ += 1;
             if (differ <= 3) std.debug.print("pair {d}: {any}\n{any}\n", .{ i, one, other });
         }
-        std.debug.print("| {t} | {d}x{d} | {d:.1} | {d:.1} | {d} | {d} |\n", .{ mode, side, side, ms(plain_ns), ms(swept_ns), found, differ });
+        std.debug.print("| {t} | {d}x{d} | {d:.1} | {d:.1} | {d} | {d} | {d} |\n", .{ mode, side, side, ms(plain_ns), ms(swept_ns), swept.budget.peak.load(.monotonic) / 1_000_000, found, differ });
     };
 }
 

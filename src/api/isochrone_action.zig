@@ -12,6 +12,7 @@ const http = @import("../server/http.zig");
 const io = @import("../infra/io.zig");
 const Arena = @import("../infra/arena.zig").Arena;
 const search = @import("../search/search.zig");
+const Recorder = @import("../search/record.zig").Recorder;
 const endpoints = @import("../search/endpoints.zig");
 const multi = @import("../search/multi.zig");
 const isochrone = @import("../search/isochrone.zig");
@@ -25,11 +26,12 @@ const proto = @import("proto/isochrone.zig");
 const pbf = @import("pbf.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
+const Share = @import("../infra/crew.zig").Share;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
 const Interval = isochrone.Interval;
 
-pub const Query = struct { intervals: []const Interval, threads: usize = 1 };
+pub const Query = struct { intervals: []const Interval, share: Share = .{} };
 
 /// When and how far every cell around the locations is reached.
 pub const Reach = struct {
@@ -39,7 +41,7 @@ pub const Reach = struct {
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, res: *http.Response) Allocator.Error!?errors.Failure {
     const view = svc.graph orelse return .{ .code = 171 };
-    return run(svc, view, ctx, options, res) catch |err| switch (err) {
+    return run(svc, view, ctx, options, res, null) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Cancelled, error.DeadlineExceeded => blk: {
             res.body.clearRetainingCapacity();
@@ -54,9 +56,9 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
     };
 }
 
-fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
     const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     if (try validate(a, options, svc.limits.isochrone, control)) |failure| return failure;
     if (!street_route.served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
     switch (options.format) {
@@ -84,13 +86,16 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
         .metrics = svc.metrics,
         .control = control,
-        .reach = .{ .intervals = intervals, .threads = svc.matrix_threads },
+        .record = &ctx.record,
+        .recorder = recorder,
+        .reach = .{ .intervals = intervals, .share = svc.share(ctx) },
     }, &clamped)) {
         .reach => |found| found,
         .failure => |failure| return failure,
         .routes, .matrix, .prepared => unreachable,
     };
 
+    ctx.record.mark(.search);
     // Contours come back by metric and then by value, the largest first.
     const contours = try reach.grid.generateContours(a, intervals, .{
         .rings_only = options.polygons,
@@ -149,17 +154,19 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
         .timing = timing,
         .excluded = try snap.exclusions.resolve(view, a, options, &.{}, defaults, kernel, control.deadline),
     };
+    call.mark(.locate);
     // On one thread the tables save nothing, and short trips take longer.
-    if (query.threads > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
+    if (call.recorder == null and query.share.most > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
         if (street_route.holdTables(call, kernel)) |held| {
             defer held.release();
             const prices: sweep.Prices = .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() };
-            if (try spread.run(call.arena.backing, call.arena, view, kernel, prices, wanted, query.threads, control)) |result|
+            if (try spread.run(call.arena.backing, call.arena, view, kernel, prices, wanted, query.share, control)) |result|
                 return .{ .reach = .{ .grid = result.grid, .correlated = correlated } };
         }
     }
     var engine = try isochrone.Isochrone(@TypeOf(kernel)).init(call.scratch.allocator(), view);
     defer engine.deinit();
+    if (call.recorder) |recorder| engine.engine.search.watch = .{ .recording = recorder };
     const result = try engine.run(call.arena, kernel, wanted, control);
     return .{ .reach = .{ .grid = result.grid, .correlated = correlated } };
 }

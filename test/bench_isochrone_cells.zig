@@ -46,7 +46,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
     else
         kernel = .{ .profile = &profile, .tables = &compiled };
     var tables = try overlay.customise(gpa, topology, view, kernel, 4, .{});
-    defer tables.deinit(gpa);
+    defer tables.deinit();
     var engine = try iso.Isochrone(Kernel).init(gpa, view);
     defer engine.deinit();
     var arena: memory.Arena = .init(gpa, .{ .cap_bytes = 4 << 30 });
@@ -87,7 +87,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
                     const spot = arena.mark();
                     defer arena.rewind(spot);
                     const timer = io.Timer.start();
-                    const result = (try spread.run(gpa, &arena, view, kernel, .{ .topology = topology, .tables = &tables }, query, count, .{})) orelse return error.NeedsSearch;
+                    const result = (try spread.run(gpa, &arena, view, kernel, .{ .topology = topology, .tables = &tables }, query, .{ .most = count }, .{})) orelse return error.NeedsSearch;
                     one.* = timer.read();
                     if (round != 0) continue;
                     for (plain.data, result.grid.data) |old, new| {

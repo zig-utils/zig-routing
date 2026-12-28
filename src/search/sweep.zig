@@ -15,6 +15,7 @@ const cells = @import("../accel/cells.zig");
 const core = @import("search.zig");
 const endpoints = @import("endpoints.zig");
 const paged = @import("paged.zig");
+const Share = @import("../infra/crew.zig").Share;
 const steps = @import("steps.zig");
 const EdgeId = graph.format.EdgeId;
 const View = graph.reader.View;
@@ -44,7 +45,7 @@ const no_tag = std.math.maxInt(u32);
 pub const Tagged = struct { way: Way = .{}, tag: u32 = no_tag };
 
 /// Fill `answers` by source, then by target. The candidates are ranked.
-pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const View, kernel: anytype, prices: Prices, from: []const endpoints.Ranked, to: []const endpoints.Ranked, apart: ?[]const bool, answers: []Answer, threads: usize, control: core.Control) !void {
+pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const View, kernel: anytype, prices: Prices, from: []const endpoints.Ranked, to: []const endpoints.Ranked, apart: ?[]const bool, answers: []Answer, share: Share, control: core.Control) !void {
     const K = @TypeOf(kernel);
     std.debug.assert(answers.len == from.len * to.len);
     @memset(answers, .{});
@@ -63,8 +64,10 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
         .to = to,
         .apart = apart,
         .answers = answers,
+        .share = share,
         .deadline = control.deadline,
         .outer = control.cancel,
+        .client = control.client,
     };
     const stepper: steps.Stepper(K) = try .init(view, kernel, control);
     var groups: Groups = .{};
@@ -88,23 +91,26 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
     @memset(job.worst, std.math.inf(f32));
     job.live = try a.alloc(bool, from.len);
     @memset(job.live, true);
+    job.opened = try a.alloc(usize, to.len);
+    @memset(job.opened, 0);
     job.a = a;
 
     // Memory of the prices that one round finds for the next ones.
-    const workers = std.math.clamp(threads, 1, Job.most);
+    const helpers = share.borrow(Job.most - 1);
     var kept: [Job.most]memory.Arena = undefined;
-    for (kept[0..workers]) |*arena| arena.* = memory.Arena.init(gpa, limits);
-    defer for (kept[0..workers]) |*arena| arena.deinit();
+    for (kept[0 .. helpers + 1]) |*arena| arena.* = memory.Arena.init(gpa, limits);
+    defer for (kept[0 .. helpers + 1]) |*arena| arena.deinit();
     var spawned: [Job.most - 1]std.Thread = undefined;
     var started: usize = 0;
     {
         defer for (spawned[0..started]) |thread| thread.join();
-        while (started + 1 < workers) : (started += 1) {
+        while (started < helpers) : (started += 1) {
             // With fewer threads the others take more of the work.
-            spawned[started] = std.Thread.spawn(.{}, Job.work, .{ &job, &kept[started + 1] }) catch break;
+            spawned[started] = std.Thread.spawn(.{}, Job.help, .{ &job, &kept[started + 1] }) catch break;
         }
+        for (started..helpers) |_| share.done();
         job.admit(started + 1);
-        job.work(&kept[0]);
+        _ = job.work(&kept[0], false);
     }
     if (job.failure) |err| return err;
     try control.check();
@@ -168,6 +174,8 @@ const Best = struct {
     begin: u32 = no_tag,
     end: u32 = no_tag,
     skip: bool = false,
+    /// Nothing further on can improve it.
+    closed: bool = false,
     unsure: bool = false,
 
     inline fn offer(self: *Best, way: Way, begin: u32, rest: Tagged) void {
@@ -273,6 +281,9 @@ const Job = struct {
     fronts: [][]const Front = &.{},
     worst: []f32 = &.{},
     live: []bool = &.{},
+    /// By target: the last level at which a way leads into the cell around
+    /// it. Past that only sources in the cell reach it, and theirs are known.
+    opened: []usize = &.{},
     /// Written between rounds only: the level that prices climb to, the
     /// targets in the cells below it, and the work of targets.
     a: std.mem.Allocator = undefined,
@@ -285,6 +296,8 @@ const Job = struct {
     limit: f32 = std.math.inf(f32),
     deadline: @FieldType(core.Control, "deadline"),
     outer: ?*const std.atomic.Value(bool),
+    client: @FieldType(core.Control, "client"),
+    share: Share,
     next: std.atomic.Value(usize) = .init(0),
     stopped: std.atomic.Value(bool) = .init(false),
     /// Written by the thread that sets `stopped` first.
@@ -292,7 +305,7 @@ const Job = struct {
 
     mutex: io.Mutex = .{},
     changed: io.Condition = .{},
-    // Guarded by the mutex.
+    // Guarded by the mutex. Nobody is the last one before `admit`.
     workers: usize = std.math.maxInt(usize),
     arrived: usize = 0,
     turns: usize = 0,
@@ -319,17 +332,28 @@ const Job = struct {
     fn admit(self: *Job, workers: usize) void {
         self.mutex.lock();
         defer self.mutex.unlock();
-        self.workers = workers;
+        // Some may have left already.
+        self.workers -= std.math.maxInt(usize) - workers;
     }
 
-    fn work(self: *Job, kept: *memory.Arena) void {
+    fn help(self: *Job, kept: *memory.Arena) void {
+        if (!self.work(kept, true)) self.share.done();
+    }
+
+    /// True if a helper had to leave early.
+    fn work(self: *Job, kept: *memory.Arena, helper: bool) bool {
         var arena = memory.Arena.init(self.gpa, self.limits);
         defer arena.deinit();
         var ports: Ports = .{};
         while (self.round != .done) {
-            self.run(&arena, kept, &ports) catch |err| self.fail(err);
-            self.meet();
+            const left = self.run(&arena, kept, &ports, helper) catch |err| left: {
+                self.fail(err);
+                break :left false;
+            };
+            self.meet(left);
+            if (left) return true;
         }
+        return false;
     }
 
     fn fail(self: *Job, err: anyerror) void {
@@ -338,10 +362,11 @@ const Job = struct {
     }
 
     /// Wait for the other threads. The last one prepares the next round.
-    fn meet(self: *Job) void {
+    /// One that leaves does not wait, and is not waited for again.
+    fn meet(self: *Job, left: bool) void {
         self.mutex.lock();
         defer self.mutex.unlock();
-        self.arrived += 1;
+        if (left) self.workers -= 1 else self.arrived += 1;
         if (self.arrived == self.workers) {
             self.turn() catch |err| self.fail(err);
             if (self.stopped.load(.acquire)) self.round = .done;
@@ -350,6 +375,7 @@ const Job = struct {
             self.turns += 1;
             return self.changed.broadcast();
         }
+        if (left) return;
         const seen = self.turns;
         while (self.turns == seen) self.changed.wait(&self.mutex);
     }
@@ -405,7 +431,7 @@ const Job = struct {
         var known = self.goals.iterator();
         while (known.next()) |entry| {
             const child = entry.key_ptr.*;
-            for (entry.value_ptr.*.targets, 0..) |target, column|
+            for (entry.value_ptr.*.targets, 0..) |target, column| if (self.opened[target] >= self.level)
                 try items.append(a, .{ .cell = parent[child], .target = target, .part = .{ .cell = child, .goals = entry.value_ptr.*, .column = @intCast(column) } });
         }
         std.mem.sortUnstable(Item, items.items, {}, Item.lessThan);
@@ -432,9 +458,10 @@ const Job = struct {
         self.climbs = climbs.items;
     }
 
-    fn run(self: *Job, arena: *memory.Arena, kept: *memory.Arena, ports: *Ports) !void {
-        const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
+    fn run(self: *Job, arena: *memory.Arena, kept: *memory.Arena, ports: *Ports, helper: bool) !bool {
+        const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped, .client = self.client };
         while (true) {
+            if (helper and self.share.left()) return true;
             const i = self.next.fetchAdd(1, .monotonic);
             const count = switch (self.round) {
                 .cells => self.groups.len,
@@ -442,7 +469,7 @@ const Job = struct {
                 .targets => self.climbs.len,
                 .done => 0,
             };
-            if (i >= count) return;
+            if (i >= count) return false;
             if (self.outer) |flag| if (flag.load(.monotonic)) return error.Cancelled;
             try control.check();
             switch (self.round) {
@@ -516,7 +543,10 @@ const Job = struct {
                         try queue.push(a, .{ .cost = way.cost, .at = arc.from });
                     }
                 }
-                for (places, 0..) |place, row| table[row * width + column] = ways[place];
+                for (places, 0..) |place, row| {
+                    table[row * width + column] = ways[place];
+                    if (row < inward.len and ways[place].way.found()) self.open(targets.items[column], 1);
+                }
                 column += 1;
                 begin = end;
             }
@@ -553,6 +583,7 @@ const Job = struct {
             self.live[source] = false;
             return;
         }
+        for (best, self.opened) |*one, level| one.closed = level < self.level;
         const below = self.level - 1;
         const border = &topology.borders[below];
         // Above the largest cells there is only the whole graph.
@@ -588,7 +619,7 @@ const Job = struct {
                 if (self.goals.get(child)) |goals| {
                     for (goals.targets, goals.row(index)) |target, rest| best[target].offer(known.way, known.tag, rest);
                 }
-                const table = self.prices.tables.row(border, below, child, index);
+                const table = self.prices.tables.row(border, child, index);
                 for (border.from(child), table.cost, table.secs, table.metres) |port, cost, secs, metres| {
                     if (known.way.cost + cost >= worst) continue;
                     try ports.offer(a, port, .{ .way = known.way.plus(cost, secs, metres), .tag = known.tag });
@@ -650,13 +681,17 @@ const Job = struct {
         return true;
     }
 
+    /// Several threads can find ways to one target, all at the same level.
+    fn open(self: *Job, target: u32, level: usize) void {
+        @atomicStore(usize, &self.opened[target], level, .monotonic);
+    }
+
     /// Carry the prices of a target back to the ports into a larger cell.
     fn climb(self: *Job, a: std.mem.Allocator, ports: *Ports, task: *const Climb, control: core.Control) !void {
         const topology = self.prices.topology;
         const below = self.level - 1;
         const border = &topology.borders[below];
         const parent = topology.partition.above[below].parent;
-        const level = &self.prices.tables.levels[below];
         defer ports.clear(a);
         for (task.parts) |part| {
             for (border.into(part.cell), 0..) |port, row| {
@@ -673,20 +708,24 @@ const Job = struct {
             if (top.cost >= self.limit) break;
             const child = topology.partition.up(topology.leaves[top.at], below);
             if (parent[child] != task.cell) continue;
-            const outward = border.from(child);
-            var entry: usize = @intCast(border.first_entry[child] + std.sort.lowerBound(u32, outward, top.at, portOrder));
+            const table = self.prices.tables.of(border, child);
+            var entry = border.column(child, top.at);
             for (border.into(child)) |port| {
-                try ports.offer(a, port, .{ .way = known.way.plus(level.cost[entry], level.secs[entry], level.metres[entry]), .tag = known.tag });
-                entry += outward.len;
+                try ports.offer(a, port, .{ .way = known.way.plus(table.cost[entry], table.secs[entry], table.metres[entry]), .tag = known.tag });
+                entry += border.from(child).len;
             }
         }
         const width = task.goals.targets.len;
-        for (topology.borders[self.level].into(task.cell), 0..) |port, row| task.goals.ways[row * width + task.column] = ports.reached.get(port);
+        for (topology.borders[self.level].into(task.cell), 0..) |port, row| {
+            const way = ports.reached.get(port);
+            task.goals.ways[row * width + task.column] = way;
+            if (way.way.found()) self.open(task.goals.targets[task.column], self.level + 1);
+        }
     }
 
     fn worstOf(best: []const Best) f32 {
         var worst: f32 = 0;
-        for (best) |one| if (!one.skip) {
+        for (best) |one| if (!one.skip and !one.closed) {
             worst = @max(worst, one.cost);
         };
         return worst;
@@ -738,10 +777,6 @@ const Job = struct {
         };
     }
 };
-
-fn portOrder(context: u32, item: u32) std.math.Order {
-    return std.math.order(context, item);
-}
 
 /// The arcs of a cell by the state that they lead to.
 const Back = struct {

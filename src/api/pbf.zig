@@ -14,6 +14,8 @@ const wire = @import("proto/options.zig");
 const common = @import("proto/common.zig");
 const Isochrone = @import("proto/isochrone.zig").Isochrone;
 const Matrix = @import("proto/matrix.zig").Matrix;
+const Status = @import("proto/status.zig").Status;
+const Expansion = @import("proto/expansion.zig").Expansion;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 const Api = @import("proto/api.zig").Api;
 const Allocator = std.mem.Allocator;
@@ -28,12 +30,16 @@ pub const Fields = struct {
     directions: bool = false,
     matrix: bool = false,
     isochrone: bool = false,
+    status: bool = false,
+    expansion: bool = false,
 
     fn usual(action: request.Action) Fields {
         return switch (action) {
             .trace_attributes => .{ .trip = true },
             .sources_to_targets => .{ .matrix = true },
             .isochrone => .{ .isochrone = true },
+            .status => .{ .status = true },
+            .expansion => .{ .expansion = true },
             else => .{ .directions = true },
         };
     }
@@ -45,6 +51,8 @@ pub const Parts = struct {
     directions: ?directions.Directions = null,
     matrix: ?Matrix.Values = null,
     isochrone: ?Isochrone.Values = null,
+    status: ?Status.Values = null,
+    expansion: ?Expansion.Values = null,
     warnings: []const Warning = &.{},
 };
 
@@ -55,6 +63,8 @@ pub fn respond(a: Allocator, res: *http.Response, options: *const request.Option
         .directions = if (fields.directions) if (parts.directions) |found| try mirror.values(a, found, deadline) else null else null,
         .matrix = if (fields.matrix) parts.matrix else null,
         .isochrone = if (fields.isochrone) parts.isochrone else null,
+        .status = if (fields.status) parts.status else null,
+        .expansion = if (fields.expansion) parts.expansion else null,
         .info = if (parts.warnings.len != 0) .{ .warnings = parts.warnings } else null,
     };
     const size = try Api.encodedSize(message, deadline);
@@ -105,6 +115,8 @@ pub fn read(a: Allocator, from_path: ?request.Action, body: []const u8, deadline
         .directions = try selected.get("directions", deadline),
         .matrix = try selected.get("matrix", deadline),
         .isochrone = try selected.get("isochrone", deadline),
+        .status = try selected.get("status", deadline),
+        .expansion = try selected.get("expansion", deadline),
     };
     return .{
         .action = action,
@@ -210,6 +222,7 @@ const option_rules = rulesOf(wire.Options, &.{
     same("linear_references"),
     same("prioritize_bidirectional"),
     same("skip_opposites"),
+    .{ "expansion_action", "action", null },
     same("reverse"),
     same("matrix_locations"),
     same("banner_instructions"),
@@ -314,6 +327,13 @@ const Reader = struct {
             try contours.append(.{ .object = contour });
         }
         if (contours.items.len != 0) try doc.put(a, "contours", .{ .array = contours });
+
+        var properties = self.list();
+        var asked = try options.get("expansion_properties", self.deadline);
+        while (try asked.next(self.deadline)) |property| {
+            if (std.enums.tagName(wire.Options_ExpansionProperties, property)) |name| try properties.append(.{ .string = name });
+        }
+        if (properties.items.len != 0) try doc.put(a, "expansion_properties", .{ .array = properties });
 
         if (try options.get("tile_xyz", self.deadline)) |tile| {
             var square: Object = .empty;

@@ -20,6 +20,7 @@ const core = @import("search.zig");
 const steps = @import("steps.zig");
 const sweep = @import("sweep.zig");
 const isochrone = @import("isochrone.zig");
+const Share = @import("../infra/crew.zig").Share;
 const View = graph.reader.View;
 const Way = overlay.Way;
 const Pending = overlay.Pending;
@@ -29,8 +30,9 @@ const none = std.math.maxInt(u32);
 
 /// The grid lives in `arena`. Null if the rules of the costing need the
 /// search over all streets. The caller makes sure that nothing depends on
-/// the time and that no edge is excluded.
-pub fn run(gpa: std.mem.Allocator, arena: *memory.Arena, view: *const View, kernel: anytype, prices: sweep.Prices, request: isochrone.Request, threads: usize, control: core.Control) !?isochrone.Result {
+/// the time and that no edge is excluded. All threads together take at most
+/// what `arena` may hold.
+pub fn run(gpa: std.mem.Allocator, arena: *memory.Arena, view: *const View, kernel: anytype, prices: sweep.Prices, request: isochrone.Request, share: Share, control: core.Control) !?isochrone.Result {
     const K = @TypeOf(kernel);
     std.debug.assert(request.direction == .forward and !request.timing.start.valid and request.excluded.len == 0);
     const limits: isochrone.Limits = try .fromContours(request.contours, control);
@@ -38,7 +40,11 @@ pub fn run(gpa: std.mem.Allocator, arena: *memory.Arena, view: *const View, kern
     errdefer arena.rewind(point);
     var grid = try isochrone.constructGrid(arena.allocator(), request, limits, control);
 
-    var shared = memory.Arena.init(gpa, arena.options);
+    var budget: memory.Budget = .{ .limit = arena.options.cap_bytes };
+    if (!budget.take(arena.reserved)) return error.OutOfMemory;
+    var most = arena.options;
+    most.budget = &budget;
+    var shared = memory.Arena.init(gpa, most);
     defer shared.deinit();
     const a = shared.allocator();
     const stepper: steps.Stepper(K) = try .init(view, kernel, control);
@@ -63,12 +69,14 @@ pub fn run(gpa: std.mem.Allocator, arena: *memory.Arena, view: *const View, kern
         .groups = groups.list.items,
         .fronts = try a.alloc([]const Front, prices.topology.partition.levels()),
         .grid = &grid,
+        .share = share,
         .deadline = control.deadline,
         .outer = control.cancel,
+        .client = control.client,
     };
-    const workers = std.math.clamp(threads, 1, Job.most);
+    const workers = std.math.clamp(share.most, 1, Job.most);
     const every = try a.alloc(Worker, workers);
-    for (every) |*worker| worker.* = .{ .kept = .init(gpa, arena.options), .scratch = .init(gpa, arena.options), .grid = null };
+    for (every) |*worker| worker.* = .{ .kept = .init(gpa, most), .scratch = .init(gpa, most), .grid = null };
     defer for (every) |*worker| {
         worker.kept.deinit();
         worker.scratch.deinit();
@@ -83,11 +91,13 @@ pub fn run(gpa: std.mem.Allocator, arena: *memory.Arena, view: *const View, kern
         var spawned: [Job.most - 1]std.Thread = undefined;
         var started: usize = 0;
         defer for (spawned[0..started]) |thread| thread.join();
-        while (started + 1 < workers) : (started += 1) {
+        const helpers = share.borrow(workers - 1);
+        while (started < helpers) : (started += 1) {
             // With fewer threads the others take more of the work.
-            spawned[started] = std.Thread.spawn(.{}, Job.work, .{ &job, &every[started + 1] }) catch break;
+            spawned[started] = std.Thread.spawn(.{}, Job.help, .{ &job, &every[started + 1] }) catch break;
         }
-        job.work(&every[0]);
+        for (started..helpers) |_| share.done();
+        _ = job.work(&every[0], false);
     }
     if (job.failure) |err| return if (err == error.Uncertain) needsSearch(arena, point) else err;
     try control.check();
@@ -143,6 +153,8 @@ const Job = struct {
     grid: *const Grid,
     deadline: @FieldType(core.Control, "deadline"),
     outer: ?*const std.atomic.Value(bool),
+    client: @FieldType(core.Control, "client"),
+    share: Share,
     stopped: std.atomic.Value(bool) = .init(false),
 
     mutex: io.Mutex = .{},
@@ -207,9 +219,16 @@ const Job = struct {
         }
     }
 
-    fn work(self: *Job, worker: *Worker) void {
-        const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
-        while (self.take()) |task| {
+    fn help(self: *Job, worker: *Worker) void {
+        if (!self.work(worker, true)) self.share.done();
+    }
+
+    /// True if a helper had to leave early.
+    fn work(self: *Job, worker: *Worker, helper: bool) bool {
+        const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped, .client = self.client };
+        while (true) {
+            if (helper and self.share.left()) return true;
+            const task = self.take() orelse return false;
             worker.children.clearRetainingCapacity();
             self.handle(worker, task, control) catch |err| self.fail(err);
             self.give(worker.children.items) catch |err| self.fail(err);
@@ -340,7 +359,7 @@ const Job = struct {
             if (self.ends(known)) continue;
             const child = topology.partition.up(topology.enters[top.at], below);
             if (!self.contains(task, child)) continue;
-            const table = self.prices.tables.row(border, below, child, border.row(child, top.at));
+            const table = self.prices.tables.row(border, child, border.row(child, top.at));
             for (border.from(child), table.cost, table.secs, table.metres) |port, cost, secs, metres| {
                 if (cost == std.math.inf(f32)) continue;
                 try ports.offer(a, port, .{ .way = known.plus(cost, secs, metres) });
