@@ -7451,6 +7451,15 @@ fn covers(geometry: std.json.ObjectMap, point: routing.geo.PointLL) bool {
     return false;
 }
 
+/// Outlines run between the centres of cells, so a place on a lone road can
+/// lie up to one cell outside.
+fn coversCell(geometry: std.json.ObjectMap, point: routing.geo.PointLL, cell: f64) bool {
+    for ([_]f64{ 0, -cell, cell }) |lat| for ([_]f64{ 0, -cell, cell }) |lng| {
+        if (covers(geometry, .init(point.lng + lng, point.lat + lat))) return true;
+    };
+    return false;
+}
+
 fn coversRings(rings: []const std.json.Value, point: routing.geo.PointLL) bool {
     var inside = false;
     for (rings) |ring| {
@@ -7522,10 +7531,12 @@ test "isochrones hold the places that a route reaches in time" {
                 }
                 const minutes = number(cell.get("time").?) / 60;
                 const km = number(cell.get("distance").?);
-                // A cell is some 100 m wide, so places near a line are left out.
+                // Places near a line are left out.
                 for (features, [_]f64{ km / 1.5, minutes / 5, minutes / 2 }) |feature, share| {
                     if (share > 0.7 and share < 1.4) continue;
-                    try testing.expectEqual(share < 1, covers(feature.object.get("geometry").?.object, point));
+                    errdefer std.debug.print("{s} from {d},{d} (reverse {}): {c} is at {d} of the contour\n", .{ mode, start.lat, start.lng, reverse, names[i], share });
+                    const outline = feature.object.get("geometry").?.object;
+                    try testing.expect(if (share < 1) coversCell(outline, point, 0.001) else !covers(outline, point));
                 }
             }
         }
