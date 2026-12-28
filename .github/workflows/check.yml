@@ -1,0 +1,67 @@
+name: Overload
+on:
+  push:
+    branches: ['check/over']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: speed
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast --prefix out 2>&1 | grep -A8 "error:" | head -40 || true
+          id=$(gh run list -b check/profgraph -s success -L 1 --json databaseId -q '.[0].databaseId'); gh run download $id -n denmark -D dl
+          mkdir d m; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; nproc
+          sudo apt-get install -y -q apache2-utils > /dev/null
+          python3 - <<'P'
+          import json
+          base={"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"service_limits":{"auto":{"max_matrix_location_pairs":1000000,"max_matrix_distance":1000000}},"zig_routing":{"bundle_path":"d/graph","admin_listen":"tcp://127.0.0.1:8003","metric_dir":"m","metric_preload":["{\"costing\":\"auto\"}"]}}
+          for name,extra in {"waits":{"max_wait_ms":0},"refuses":{},"cached":{"response_cache_bytes":67108864}}.items():
+              c=json.loads(json.dumps(base)); c["zig_routing"].update(extra); json.dump(c,open(name+".json","w"))
+          json.dump({"locations":[{"lat":55.68,"lon":12.57},{"lat":56.16,"lon":10.2}],"costing":"auto"},open("route.json","w"))
+          json.dump({"locations":[{"lat":55.68,"lon":12.57}],"costing":"auto","contours":[{"time":15}]},open("iso.json","w"))
+          P
+          up() { taskset -c 0-1 out/bin/zr --config $1.json serve --threads 2 > server.log 2>&1 & pid=$!
+            for i in $(seq 1 120); do curl -s http://127.0.0.1:8003/metrics | grep -qE "zr_metric_cache_(built|opened)_total [1-9]" && break; sleep 2; done; sleep 4; head -2 server.log; }
+          down() { kill -TERM $pid; wait $pid || echo "exit $?"; }
+          for run in waits refuses waits refuses; do up $run; taskset -c 2-3 timeout 600 python3 probe/open.py $run || true
+            curl -s http://127.0.0.1:8003/metrics | grep -E "requests_total\{action=\"route\"" || true; down; done
+          echo "== kept answers and status"
+          up cached
+          load() { echo "AB $1"; shift; taskset -c 2-3 ab -q -k "$@" 2>/dev/null | grep -E "Requests per|Failed|Non-2xx|Document Length|50%|99%|100%"; taskset -c 2-3 ab -q -k -e ab.csv "$@" > /dev/null 2>&1; grep -E "^(50|95|99|100)," ab.csv | tr '\n' ' '; echo; }
+          for what in route iso; do p=route; [ $what = iso ] && p=isochrone
+            curl -s -o /dev/null -w "$what first %{time_total} s, %{size_download} bytes\n" -d @$what.json http://127.0.0.1:8002/$p
+            load "$what kept, 1 client" -c 1 -n 20000 -p $what.json -T application/json http://127.0.0.1:8002/$p; load "$what kept, 8 clients" -c 8 -n 50000 -p $what.json -T application/json http://127.0.0.1:8002/$p; done
+          load "status, 1 client" -c 1 -n 50000 http://127.0.0.1:8002/status
+          load "status verbose, 1 client" -c 1 -n 20000 'http://127.0.0.1:8002/status?json=%7B%22verbose%22%3Atrue%7D'
+          curl -s http://127.0.0.1:8003/metrics | grep zr_response_cache || true
+          down
+          echo "== clients that leave"
+          for run in waits; do up $run; python3 - <<'P'
+          import json, random, socket, time, urllib.request
+          rng=random.Random(3); C=[(55.68,12.57),(56.16,10.20),(55.40,10.40)]
+          p=lambda: (lambda c: {'lat':round(c[0]+rng.uniform(-.3,.3),5),'lon':round(c[1]+rng.uniform(-.3,.3),5)})(rng.choice(C))
+          body=json.dumps({'sources':[p() for _ in range(1000)],'targets':[p() for _ in range(1000)],'costing':'auto','verbose':False}).encode()
+          req=b'POST /sources_to_targets HTTP/1.1\r\nHost: a\r\nContent-Length: %d\r\n\r\n'%len(body)+body
+          def full():
+              t=time.time(); s=socket.create_connection(('127.0.0.1',8002)); s.sendall(req); n=len(s.recv(100)); 
+              r=(time.time()-t)*1000; s.close(); return r
+          print('one matrix', round(full()), 'ms, again', round(full()), 'ms')
+          for _ in range(6):
+              s=socket.create_connection(('127.0.0.1',8002)); s.sendall(req); time.sleep(.1); s.close()
+          print('after six clients left', round(full()), 'ms')
+          P
+          sleep 1; curl -s http://127.0.0.1:8003/metrics | grep -E 'sources_to_targets",status' || true; down; done
