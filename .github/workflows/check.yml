@@ -1,0 +1,21 @@
+name: Reload check
+on:
+  push:
+    branches: ['check/reload']
+jobs:
+  reload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: regions
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast
+          curl -sfL --retry 20 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o r.osm.pbf https://download.geofabrik.de/europe/liechtenstein-latest.osm.pbf
+          zig-out/bin/zr build r.osm.pbf --output one --work-dir work1 --threads 4 --order nested_dissection > /dev/null
+          zig-out/bin/zr build r.osm.pbf --output two --work-dir work2 --threads 4 > /dev/null
+          python3 probe/reload.py
