@@ -55,7 +55,7 @@ test "lazy potentials equal the shortest distance to the nearest target" {
     const edges = [_]struct { head: u32 }{ .{ .head = 1 }, .{ .head = 0 } };
     var topology = try cch.build(testing.allocator, &.{ 0, 1, 2 }, &edges, 0, .none);
     defer topology.deinit();
-    var weights = try metric.customise(testing.allocator, &topology.view, &.{ 0, 1, 2 }, &edges, fixtures.Bounds{ .ticks = &.{ 1008, compiled.forbidden_tick } }, 1, .none);
+    var weights = try metric.customise(testing.allocator, &topology.view, &.{ 0, 1, 2 }, &edges, fixtures.Bounds{ .ticks = &.{ 1000 + metric.slack_ticks, compiled.forbidden_tick } }, 1, .none);
     defer weights.deinit(testing.allocator);
     counting.resetCounts();
     for (0..4) |_| {

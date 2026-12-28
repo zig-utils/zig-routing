@@ -6609,3 +6609,130 @@ test "Gurka bundles follow the requested test order" {
     try testing.expectEqual(test_order == .nested_dissection, view.dissection_cells != null);
     try testing.expectEqual(test_order == .nested_dissection, view.contraction != null);
 }
+
+/// A town of mixed streets, some of them one-way, with signals and crossings.
+fn townDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usize) !gurka.Dataset {
+    const kinds = [_][]const u8{ "primary", "secondary", "tertiary", "residential", "residential", "service", "cycleway", "footway", "motorway" };
+    const names = [_][]const u8{ "Mill Lane", "High Street", "Station Road" };
+    var nodes: std.ArrayList(gurka.OsmNode) = .empty;
+    var ways: std.ArrayList(gurka.OsmWay) = .empty;
+    for (0..height) |y| for (0..width) |x| {
+        const jitter = rng.float(f64) * 0.0004;
+        try nodes.append(a, .{
+            .id = @intCast(1 + y * width + x),
+            .label = "",
+            .location = .{ .lat = 47.1 + @as(f64, @floatFromInt(y)) * 0.0017 + jitter, .lng = 9.6 + @as(f64, @floatFromInt(x)) * 0.002 + jitter / 2 },
+            .tags = switch (rng.uintLessThan(u8, 8)) {
+                0 => &.{.{ .key = "highway", .value = "traffic_signals" }},
+                1 => &.{.{ .key = "highway", .value = "crossing" }},
+                2 => &.{.{ .key = "barrier", .value = "gate" }},
+                else => &.{},
+            },
+        });
+    };
+    for (0..height) |y| for (0..width) |x| for ([_][2]usize{ .{ 1, 0 }, .{ 0, 1 } }) |step| {
+        if (x + step[0] >= width or y + step[1] >= height) continue;
+        const from: i64 = @intCast(1 + y * width + x);
+        const to: i64 = @intCast(1 + (y + step[1]) * width + x + step[0]);
+        var tags: std.ArrayList(gurka.Tag) = .empty;
+        // Rows and columns keep their class so that some roads lead through.
+        const kind = if (rng.uintLessThan(u8, 3) == 0) kinds[rng.uintLessThan(usize, kinds.len)] else kinds[(if (step[0] == 1) y else x) % 5];
+        try tags.append(a, .{ .key = "highway", .value = kind });
+        if (rng.boolean()) try tags.append(a, .{ .key = "name", .value = names[(if (step[0] == 1) y else x) % names.len] });
+        if (rng.uintLessThan(u8, 6) == 0) try tags.append(a, .{ .key = "oneway", .value = "yes" });
+        if (rng.uintLessThan(u8, 9) == 0) try tags.append(a, .{ .key = "toll", .value = "yes" });
+        try ways.append(a, .{
+            .id = @intCast(ways.items.len + 1),
+            .label = "",
+            .refs = try a.dupe(i64, if (rng.boolean()) &.{ from, to } else &.{ to, from }),
+            .tags = tags.items,
+        });
+    };
+    return .{ .nodes = nodes.items, .ways = ways.items, .relations = &.{} };
+}
+
+/// Route between random places with and without the hierarchy. The searches
+/// also check every step they take in a debug build.
+fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool) !void {
+    const accel = routing.accel;
+    const endpoints = routing.search.endpoints;
+    const Arena = routing.infra.arena.Arena;
+    const profile = try model.Model.canonicalize(options);
+    const classes = view.classes.?;
+    const tables = try routing.costing.compiled.compileInto(model.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+    var kernel: Kernel = undefined;
+    if (@hasField(Kernel, "arena"))
+        kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} }
+    else
+        kernel = .{ .profile = &profile, .tables = &tables };
+    const bounds: accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel, .settings = .{ .fold_turns = fold_turns } };
+    const topology = &view.contraction.?;
+    var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 4, .none);
+    defer weights.deinit(testing.allocator);
+
+    var arena = Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var scratch = Arena.init(testing.allocator, .{});
+    defer scratch.deinit();
+    var engine = try search.Search(Kernel, routing.search.queue.Heap).init(testing.allocator, view);
+    defer engine.deinit();
+    var guide: accel.guide.Guide(Kernel) = .init(&scratch, topology, &weights, bounds);
+    var plain: usize = 0;
+    var guided: usize = 0;
+    var found: usize = 0;
+    for (0..120) |_| {
+        defer arena.reset();
+        var places: [2][2]routing.snap.candidates.PathEdge = undefined;
+        for (&places) |*place| for (place, 0..) |*edge, i| {
+            const share: f32 = switch (rng.uintLessThan(u8, 4)) {
+                0 => 0,
+                1 => 1,
+                else => rng.float(f32),
+            };
+            edge.* = snapEdge(@fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len))), share, @floatFromInt(i * 12));
+        };
+        const from = try endpoints.rank(arena.allocator(), snapLocation(&places[0], &.{}), mode, .{});
+        const to = try endpoints.rank(arena.allocator(), snapLocation(&places[1], &.{}), mode, .{});
+        for ([_]search.Direction{ .forward, .reverse }) |direction| {
+            const settings: endpoints.Options = .{ .costing = mode, .direction = direction };
+            const aimed = try guide.aim(direction, if (direction == .forward) to.all else from.all, .{});
+            const actual = endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, aimed, .{});
+            const expected = endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, search.Zero{}, .{}) catch |err| {
+                try testing.expectEqual(error.NoPath, err);
+                try testing.expectError(error.NoPath, actual);
+                continue;
+            };
+            const path = try actual;
+            try testing.expectEqual(expected.cost, path.cost);
+            plain += expected.settled;
+            guided += path.settled;
+            found += 1;
+        }
+    }
+    errdefer std.debug.print("{t}: {d} routes settled {d} labels, {d} unguided\n", .{ mode, found, guided, plain });
+    try testing.expect(found > 40);
+    try testing.expect(guided * 2 < plain);
+}
+
+test "a guided search costs the same as an unguided one and settles fewer labels" {
+    const costing = routing.costing;
+    const kernels = routing.match.kernel;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(96);
+    const rng = random.random();
+    var built = try Built.assembleWithOptions(try townDataset(a, rng, 18, 16), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const steady = try routing.api.json.parse(a, "{\"use_highways\":0.2,\"use_tolls\":0.1,\"maneuver_penalty\":20}");
+    for ([_]bool{ true, false }) |fold| {
+        try checkGuided(costing.auto, kernels.Motor(costing.auto), a, view, rng, try costing.auto.parse(a, .auto, .null, &warnings, .none), .auto, fold);
+        try checkGuided(costing.bicycle, kernels.Active(costing.bicycle), a, view, rng, try costing.bicycle.parse(a, .null, &warnings, .none), .bicycle, fold);
+        try checkGuided(costing.pedestrian, kernels.Active(costing.pedestrian), a, view, rng, try costing.pedestrian.parse(a, .null, &warnings, .none), .pedestrian, fold);
+    }
+    try checkGuided(costing.auto, kernels.Motor(costing.auto), a, view, rng, try costing.auto.parse(a, .auto, steady, &warnings, .none), .auto, true);
+    try checkGuided(costing.truck, kernels.Motor(costing.truck), a, view, rng, try costing.truck.parse(a, .null, &warnings, .none), .truck, true);
+    try checkGuided(costing.motorcycle, kernels.Motor(costing.motorcycle), a, view, rng, try costing.motorcycle.parse(a, .motor_scooter, .null, &warnings, .none), .motor_scooter, true);
+}

@@ -60,6 +60,18 @@ const PairPaths = struct {
 /// Find consecutive paths, keeping the arriving edge when the stop
 /// forbids reversing. Return legs and waypoints in physical travel order.
 pub fn route(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations: []const api.Location, correlations: []const snap.PathLocation, settings: Options, control: search.Control) !Route {
+    return guidedRoute(engine, arena, kernel, locations, correlations, settings, Unguided{}, control);
+}
+
+const Unguided = struct {
+    pub fn aim(_: Unguided, _: search.Direction, _: []const endpoints.Candidate, _: search.Control) !search.Zero {
+        return .{};
+    }
+};
+
+/// `guide.aim` returns the potential for a search that ends at any of the
+/// candidates. It must not take its memory from `arena`.
+pub fn guidedRoute(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations: []const api.Location, correlations: []const snap.PathLocation, settings: Options, guide: anytype, control: search.Control) !Route {
     try control.check();
     if (locations.len < 2 or locations.len != correlations.len) return error.InvalidLocations;
     const a = arena.allocator();
@@ -76,7 +88,7 @@ pub fn route(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations:
     }
     const point = arena.mark();
     var retried = false;
-    const paths = findPairs(engine, arena, kernel, locations, ranked, options, true, control) catch |err| blk: {
+    const paths = findPairs(engine, arena, kernel, locations, ranked, options, true, guide, control) catch |err| blk: {
         if (err != error.RetryReachability) return err;
         arena.rewind(point);
         const reachable = try a.dupe(endpoints.Ranked, ranked);
@@ -86,7 +98,7 @@ pub fn route(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations:
             if (ranked_location.preferred_count == 0) return error.NoPath;
         }
         retried = true;
-        break :blk try findPairs(engine, arena, kernel, locations, reachable, options, false, control);
+        break :blk try findPairs(engine, arena, kernel, locations, reachable, options, false, guide, control);
     };
     return assemble(a, engine.view, locations, ranked, paths, retried, options.search.timing.invariant, control);
 }
@@ -126,7 +138,7 @@ fn filter(a: std.mem.Allocator, input: endpoints.Ranked, condition: Filter, cont
     };
 }
 
-fn findPairs(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations: []const api.Location, candidates: []const endpoints.Ranked, options: Options, allow_reach_retry: bool, control: search.Control) !PairPaths {
+fn findPairs(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations: []const api.Location, candidates: []const endpoints.Ranked, options: Options, allow_reach_retry: bool, guide: anytype, control: search.Control) !PairPaths {
     const a = arena.allocator();
     const paths = try a.alloc(endpoints.Path, candidates.len - 1);
     const reverse = options.search.direction == .reverse;
@@ -155,7 +167,8 @@ fn findPairs(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations:
                 pair_options.forbid_initial_uturn = true;
             }
         }
-        const path = endpoints.routeRanked(engine, arena, kernel, from, to, pair_options, search.Zero{}, control) catch |err| {
+        const potential = try guide.aim(pair_options.direction, if (reverse) from.all else to.all, control);
+        const path = endpoints.routeRanked(engine, arena, kernel, from, to, pair_options, potential, control) catch |err| {
             if (err != error.NoPath or !allow_reach_retry) return err;
             if (restricted) |choice| {
                 if (choice.preferred_count != 0 and

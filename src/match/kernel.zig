@@ -186,6 +186,22 @@ pub fn Motor(comptime model: type) type {
             };
         }
 
+        /// The least price of an edge in ticks, for speeds up to the ceiling.
+        pub fn edgeLowerBound(self: Self, view: *const View, id: EdgeId, ceiling: graph.speed.Ceiling) !costing.compiled.Tick {
+            const edge = try view.edge(id);
+            const class = try view.class(edge.cls.class_id);
+            const hot = if (self.traffic.forecasts) |overlay| overlay.applyStatic(id, edge.*) else edge.*;
+            const upper = switch (ceiling) {
+                .untimed => self.profile.untimedSpeed(hot).kph,
+                .timed => graph.speed.staticBound(hot),
+                .traffic => graph.speed.upperBound(hot),
+            };
+            return if (model == costing.truck)
+                model.Kernel.edgeLowerBound(self.profile, self.tables, hot, upper)
+            else
+                model.Kernel.edgeLowerBound(self.profile, self.tables, class, hot, upper);
+        }
+
         pub fn allowedTurn(self: Self, view: *const View, movement: search.Transition, previous: search.Label, _: search.Direction) !bool {
             if (!self.allowedNode(try movement.nodeRecord(view))) return false;
             const from = try movement.incomingClass(view);
@@ -270,6 +286,16 @@ pub fn Active(comptime model: type) type {
                 model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*), .{})
             else
                 model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, .{});
+        }
+
+        /// The least price of an edge in ticks. These modes keep one speed.
+        pub fn edgeLowerBound(self: Self, view: *const View, id: EdgeId, _: graph.speed.Ceiling) !costing.compiled.Tick {
+            const edge = try view.edge(id);
+            const class = try view.class(edge.cls.class_id);
+            return if (model == costing.pedestrian)
+                model.Kernel.edgeLowerBound(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*))
+            else
+                model.Kernel.edgeLowerBound(self.profile, self.tables, class, edge.*);
         }
 
         pub fn allowedTurn(self: Self, view: *const View, movement: search.Transition, previous: search.Label, _: search.Direction) !bool {
