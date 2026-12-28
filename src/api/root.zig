@@ -10,6 +10,7 @@ pub const attributes = @import("attributes.zig");
 pub const request = @import("request.zig");
 pub const route_action = @import("route_action.zig");
 pub const route_serializer = @import("route_serializer.zig");
+pub const isochrone_action = @import("isochrone_action.zig");
 pub const matrix_action = @import("matrix_action.zig");
 pub const street_route = @import("street_route.zig");
 pub const service = @import("service.zig");

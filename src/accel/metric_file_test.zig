@@ -102,9 +102,9 @@ test "potentials over rounded weights stay admissible and drop within the roundi
         const n = rng.intRangeAtMost(usize, 4, 30);
         var fixture = try fixtures.Fixture.init(a, rng, n, n * 3);
         // Weights past 4095 lose their last bits when they are stored.
-        const ticks = try a.dupe(u32, fixture.ticks);
+        const ticks = try a.dupe(costing.compiled.Tick, fixture.ticks);
         for (ticks) |*tick| if (tick.* != costing.compiled.forbidden_tick) {
-            tick.* = rng.intRangeAtMost(u32, 5_000, 400_000);
+            tick.* = rng.intRangeAtMost(costing.compiled.Tick, 5_000, 400_000);
         };
         fixture.ticks = ticks;
         var topology = try cch.build(testing.allocator, fixture.first_edge, fixture.edges, 0, .none);
