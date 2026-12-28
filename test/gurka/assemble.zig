@@ -9635,7 +9635,7 @@ test "a matrix as an OSRM table and as protobuf" {
         }
     }
     try testing.expectEqualStrings("High Street", (try dig(table, .{ "sources", 0, "name" })).string);
-    try testing.expectEqualStrings("", (try dig(table, .{ "destinations", 2, "name" })).string);
+    try testing.expectEqualStrings("XY", (try dig(table, .{ "destinations", 2, "name" })).string);
 
     const chosen: routing.api.proto.options.Options.Values = .{
         .format = .pbf,
