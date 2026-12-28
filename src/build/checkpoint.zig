@@ -179,6 +179,7 @@ pub const Artifact = enum {
     bundle_dissection_cells,
     bundle_cch_topology,
     order_cells,
+    bike_routes,
     turn_marks,
 
     noinline fn filename(self: Artifact) [:0]const u8 {
