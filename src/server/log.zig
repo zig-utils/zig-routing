@@ -126,15 +126,8 @@ pub const Log = struct {
     }
 
     /// From any thread. Long messages are cut off.
-    pub fn message(self: *Log, level: Level, comptime format: []const u8, args: anytype) void {
+    pub fn message(self: *Log, level: Level, text: []const u8) void {
         if (!self.enabled(level)) return;
-        var text: [most_line]u8 = undefined;
-        var w: Writer = .fixed(&text);
-        w.print(format, args) catch {};
-        self.put(level, text[0..w.end]);
-    }
-
-    noinline fn put(self: *Log, level: Level, text: []const u8) void {
         for (0..1000) |_| {
             if (!self.shared.swap(true, .acquire)) break;
             std.atomic.spinLoopHint();
@@ -168,6 +161,8 @@ pub const Log = struct {
     fn run(self: *Log) void {
         var buffer: [most_written]u8 = undefined;
         var last: ?io.Deadline = null;
+        // Short while there are lines, so that busy workers do not fill their rings.
+        var idle_ms: u32 = 1;
         while (true) {
             const stopping = self.stopping.load(.acquire);
             if (stopping and last == null) last = .fromNowMs(1000);
@@ -182,9 +177,11 @@ pub const Log = struct {
             };
             if (len == 0) {
                 if (stopping) return;
-                io.sleepMs(20);
+                io.sleepMs(idle_ms);
+                idle_ms = @min(20, 2 * idle_ms);
                 continue;
             }
+            idle_ms = 1;
             while (!self.file.writable(100)) {
                 if (last == null and self.stopping.load(.acquire)) last = .fromNowMs(1000);
                 if (last) |deadline| if (deadline.expired()) {
@@ -215,13 +212,7 @@ fn writeStart(w: *Writer, level: Level) Writer.Error!void {
     const day = at.getDaySeconds();
     try w.print("{{\"time\":\"{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}Z\",\"level\":\"{s}\"", .{
         year.year,                                                                      month.month.numeric(), month.day_index + 1, day.getHoursIntoDay(), day.getMinutesIntoHour(), day.getSecondsIntoMinute(),
-        @as(u64, @intCast(@divFloor(@mod(ns, std.time.ns_per_s), std.time.ns_per_ms))),
-        switch (level) {
-            .err => "error",
-            .warn => "warning",
-            .info => "info",
-            .debug => "debug",
-        },
+        @as(u64, @intCast(@divFloor(@mod(ns, std.time.ns_per_s), std.time.ns_per_ms))), name(level),
     });
 }
 
@@ -258,9 +249,25 @@ pub var threshold: Level = .info;
 
 /// For `std.Options.logFn`.
 pub fn write(comptime level: Level, comptime scope: @EnumLiteral(), comptime format: []const u8, args: anytype) void {
-    if (active.load(.acquire)) |log| return log.message(level, format, args);
-    if (@backingInt(level) > @backingInt(threshold)) return;
-    std.log.defaultLog(level, scope, format, args);
+    var text: [4096]u8 = undefined;
+    var w: Writer = .fixed(&text);
+    w.print(if (scope == .default) format else "(" ++ @tagName(scope) ++ ") " ++ format, args) catch {};
+    send(level, text[0..w.end]);
+}
+
+/// Apart from `write`, which is compiled for every format.
+noinline fn send(level: Level, text: []const u8) void {
+    if (active.load(.acquire)) |log| return log.message(level, text);
+    if (@backingInt(level) <= @backingInt(threshold)) std.debug.print("{s}: {s}\n", .{ name(level), text });
+}
+
+fn name(level: Level) []const u8 {
+    return switch (level) {
+        .err => "error",
+        .warn => "warning",
+        .info => "info",
+        .debug => "debug",
+    };
 }
 
 const testing = std.testing;
@@ -326,11 +333,11 @@ test "log lines are JSON, filtered by level and sampled" {
     var log: Log = try .over(testing.allocator, 1, .{ .requests = 0.25, .level = .warn }, pipe.write, true);
     // Below the level: only what the server failed, whatever the share.
     for (0..8) |i| log.request(0, i, "route", &.{}, if (i == 1) 504 else 200, 0, 0);
-    log.message(.info, "not this", .{});
-    log.message(.warn, "a \"{s}\"\n\x01", .{"quoted"});
+    log.message(.info, "not this");
+    log.message(.warn, "a \"quoted\"\n\x01");
     var long: [800]u8 = undefined;
     for (0..400) |i| long[2 * i ..][0..2].* = "\u{e9}".*;
-    log.message(.err, "{s}", .{&long});
+    log.message(.err, &long);
     log.level = .info;
     for (0..8) |i| log.request(0, i, "isochrone", &.{}, 200, 12, 1_000_000);
     try log.start();
