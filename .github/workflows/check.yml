@@ -1,0 +1,37 @@
+name: Cause
+on:
+  push:
+    branches: ['check/cause']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  cause:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: tables
+      - run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          cp probe/sweep.zig src/search/sweep.zig; cp probe/bench_matrix.zig test/bench_matrix.zig
+          sed -i '/addExecutable(.{ .name = "bench-matrix"/,/addRunArtifact(bench_matrix)/s/const run_bench_matrix/b.installArtifact(bench_matrix);\n    const run_bench_matrix/' build.zig
+          zig build install -Doptimize=ReleaseFast 2>&1 | grep -A8 "error:" | head -60 || true
+          test -x zig-out/bin/bench-matrix
+          (sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) || sudo apt-get install -y linux-perf) > /dev/null 2>&1 || true
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; P=$( (find /usr/lib/linux-tools* -name perf 2>/dev/null; ls /usr/bin/perf 2>/dev/null) | head -1 || true); echo "perf: $P"
+          gh run download 52310024849 -n germany -D dl; mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; free -m; nproc
+          vmstat 5 > vm.txt & 
+          if [ -n "$P" ]; then timeout 3000 "$P" record -q -F 199 -g -o p.data zig-out/bin/bench-matrix d/graph 4 2>&1 | grep -v "^\[" || true
+          else timeout 3000 zig-out/bin/bench-matrix d/graph 4 2>&1 || true; fi
+          echo "== memory over time"; awk 'NR<3 || NR%6==0' vm.txt | tail -60
+          if [ -n "$P" ]; then echo "== profile"; "$P" report -i p.data --no-children -g none --percent-limit 0.7 --stdio 2>/dev/null | grep -v "^#" | grep -v "^$" | head -40; fi
