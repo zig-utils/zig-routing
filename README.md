@@ -123,6 +123,9 @@ to. During a change both bundles are open, and each has its own `metric_cache_by
 `zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
 their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
 
+`zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
+their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
+
 In a build configuration, `zig_routing.build` accepts `inputs`, `dem_dir`,
 `work_dir`, `bundle_path` and `threads`. Command-line values override configuration.
 
