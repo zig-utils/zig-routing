@@ -1,0 +1,54 @@
+name: Live
+on:
+  push:
+    branches: ['check/live']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: size
+      - run: |
+          set -euo pipefail
+          target=(-Dtarget=x86_64-linux-gnu -Dcpu=baseline -Doptimize=ReleaseFast)
+          for rev in origin/feat/isochrone-cells HEAD; do
+            mkdir s; git archive $rev | tar -x -C s; (cd s; zig build "${target[@]}" -Dcommit=x --prefix ../out-${rev##*/}); rm -rf s; echo "SIZE $rev"; python3 scripts/size-budget.py out-${rev##*/}/bin/zr | head -4 || true
+          done
+          sudo apt-get install -y -q apache2-utils > /dev/null
+          curl -sSL https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.linux-amd64.tar.gz | tar -xz --strip-components=1 --wildcards '*/promtool'
+          mkfifo log.pipe
+          cat > c.json <<'J'
+          {"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"zig_routing":{"admin_listen":"tcp://127.0.0.1:8003","log_destination":"log.pipe","log_requests":1}}
+          J
+          old=out-isochrone-cells/bin/zr; new=out-HEAD/bin/zr
+          $new serve --help | head -30
+          load() { ab -q -k -c 8 -n 200000 http://127.0.0.1:8002/status 2>/dev/null | grep -E "Requests per|Failed|Non-2xx|50%|99%|100%"; }
+          run() { echo "RUN $1"; shift; "$@" > server.out 2>&1 & pid=$!; sleep 2; load; load; curl -s http://127.0.0.1:8003/metrics > m.txt || true; kill -TERM $pid; time wait $pid || true; tail -3 server.out; }
+          python3 - <<'P'
+          import json
+          c=json.load(open('c.json')); z=c['zig_routing']
+          z.pop('log_destination'); z.pop('log_requests'); json.dump(c,open('off.json','w'))
+          z.update(log_destination='log.jsonl',log_requests=1); json.dump(c,open('file.json','w'))
+          P
+          run old $old serve --config off.json --threads 2
+          run "new, log off" $new serve --config off.json --threads 2
+          run "new, log to a file" $new serve --config file.json --threads 2
+          wc -l log.jsonl; tail -2 log.jsonl; python3 -c "
+          import json
+          n=0
+          for l in open('log.jsonl'): json.loads(l); n+=1
+          print('JSON lines',n)"
+          grep -E "dropped_total |requests_total\{" m.txt
+          ./promtool check metrics < m.txt && echo "PROMTOOL fine"
+          sleep 1000 < log.pipe & holder=$!
+          run "new, stalled log" $new serve --config c.json --threads 2
+          grep -E "dropped_total |requests_total\{" m.txt
+          kill $holder; cat m.txt | head -60
