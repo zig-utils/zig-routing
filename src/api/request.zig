@@ -125,6 +125,14 @@ pub const Recosting = struct {
     options: json.Value,
 };
 
+/// A line of equal travel time, equal distance, or one of each.
+pub const Contour = struct {
+    minutes: ?f32 = null,
+    km: ?f32 = null,
+    /// Six hexadecimal digits, or empty for one of the default colors.
+    color: []const u8 = "",
+};
+
 pub const Tile = struct {
     x: u32,
     y: u32,
@@ -153,6 +161,10 @@ pub const Options = struct {
     filter_closures: bool = true,
     verbose: bool = false,
     reverse: bool = false,
+    contours: []const Contour = &.{},
+    polygons: bool = false,
+    denoise: f32 = 1,
+    show_locations: bool = false,
     generalize: ?f32 = null,
     tile: ?Tile = null,
     date_time_type: DateTimeType = .no_time,
@@ -705,6 +717,7 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
         if (std.mem.eql(u8, u, "miles") or std.mem.eql(u8, u, "mi")) o.units = .miles;
     }
     o.reverse = json.get(bool, root, "/reverse", false);
+    if (try parseContours(arena, root, &o)) |failure| return failure;
     if (json.getOptional([]const u8, root, "/language")) |lang| {
         if (dictionary.isSupported(lang)) o.language = lang;
     }
@@ -882,6 +895,28 @@ fn parseLocationField(arena: Allocator, doc: json.Value, o: *Options, path: []co
         .ok => |locs| @field(o, @tagName(field)) = locs,
         .failure => |failure| return .{ .failure = if (failure.code == 0) .{ .code = code } else failure },
     }
+    return null;
+}
+
+fn parseContours(arena: Allocator, root: json.Value, o: *Options) Allocator.Error!?Result {
+    if (json.pointer(root, "/contours")) |values| if (values == .array) {
+        const contours = try arena.alloc(Contour, values.array.items.len);
+        for (values.array.items, contours) |value, *contour| {
+            contour.* = .{
+                .minutes = json.getOptional(f32, value, "/time"),
+                .km = json.getOptional(f32, value, "/distance"),
+                .color = json.getOptional([]const u8, value, "/color") orelse "",
+            };
+            if (contour.minutes == null and contour.km == null) return fail(111);
+            for ([_]?f32{ contour.minutes, contour.km }) |limit| {
+                if (limit) |set| if (!std.math.isFinite(set) or set < 0) return fail(111);
+            }
+        }
+        o.contours = contours;
+    };
+    o.polygons = json.get(bool, root, "/polygons", false);
+    o.denoise = std.math.clamp(json.get(f32, root, "/denoise", 1), 0, 1);
+    o.show_locations = json.get(bool, root, "/show_locations", false);
     return null;
 }
 

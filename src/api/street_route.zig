@@ -23,6 +23,7 @@ const multi = @import("../search/multi.zig");
 const alternates = @import("../search/alternates.zig");
 const matrix = @import("../search/matrix.zig");
 const matrix_action = @import("matrix_action.zig");
+const isochrone_action = @import("isochrone_action.zig");
 const legs = @import("../search/legs.zig");
 const tripleg = @import("../search/tripleg.zig");
 const directions_builder = @import("../narrative/directions_builder.zig");
@@ -67,10 +68,12 @@ pub const Call = struct {
     max_alternates: u32 = 0,
     /// Fill a matrix in place of finding a route.
     matrix: ?matrix_action.Query = null,
+    /// Find what is within reach in place of a route.
+    reach: ?isochrone_action.Query = null,
 };
 
 /// The first route is the best one, the others are its alternates.
-pub const Outcome = union(enum) { routes: []const model.TripRoute, matrix: matrix.Matrix, failure: errors.Failure, prepared };
+pub const Outcome = union(enum) { routes: []const model.TripRoute, matrix: matrix.Matrix, reach: isochrone_action.Reach, failure: errors.Failure, prepared };
 
 /// Build the metric for a request's costing options ahead of the first
 /// request that uses them. `body` is request JSON without the locations.
@@ -129,7 +132,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     const routes = switch (try dispatch(call, &clamped)) {
         .routes => |routes| routes,
         .failure => |failure| return failure,
-        .matrix, .prepared => unreachable,
+        .matrix, .reach, .prepared => unreachable,
     };
     const trips = try a.alloc(model.TripRoute, routes.len);
     const guidance = try a.alloc(directions.DirectionsRoute, routes.len);
@@ -287,6 +290,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     const options = call.options;
     const control = call.control;
     const K = @TypeOf(kernel);
+    if (call.reach) |query| return isochrone_action.expand(call, kernel, query);
     const settings: guide.Settings = .{ .speeds = ceiling(kernel, options) };
     const key = if (call.metrics != null) metric_file.keyOf(kernel, settings) else undefined;
     if (call.prepare) {
@@ -303,6 +307,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         .ok => |found| found,
         .failure => |failure| return .{ .failure = failure },
     };
+    try noteIgnoredFilters(a, options, correlated);
     const excluded = try snap.exclusions.resolve(view, a, options, &.{}, defaults, kernel, control.deadline);
     var engine = try search.Search(@TypeOf(kernel), queue.Heap).init(call.scratch.allocator(), view);
     defer engine.deinit();
@@ -331,6 +336,14 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     output[0] = try describe(call, kernel, travel, best, correlated);
     for (others, output[1..]) |other, *out| out.* = try describe(call, kernel, travel, other, correlated);
     return .{ .routes = output };
+}
+
+/// Warn about every location whose heading or side left no street, so that
+/// it was matched without them.
+pub fn noteIgnoredFilters(a: Allocator, options: *request.Options, correlated: []const candidates.PathLocation) !void {
+    for (correlated) |location| {
+        if (location.edges.len == 0 and location.filtered_edges.len != 0) try options.warnings.append(a, 215);
+    }
 }
 
 fn hold(call: Call, kernel: anytype, settings: guide.Settings, key: metric_file.Key) ?Cache.Lease {

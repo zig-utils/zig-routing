@@ -7715,3 +7715,165 @@ test "a matrix keeps to its limits and to the time of each source" {
     try testing.expectEqualStrings("timedistancematrix", within.get("algorithm").?.string);
     try testing.expect(within.get("warnings") == null);
 }
+
+/// Whether `point` lies in a GeoJSON polygon or multipolygon geometry.
+fn covers(geometry: std.json.ObjectMap, point: routing.geo.PointLL) bool {
+    const several = std.mem.eql(u8, geometry.get("type").?.string, "MultiPolygon");
+    const items = geometry.get("coordinates").?.array.items;
+    if (!several) return coversRings(items, point);
+    for (items) |polygon| if (coversRings(polygon.array.items, point)) return true;
+    return false;
+}
+
+/// Outlines run between the centres of cells, so a place on a lone road can
+/// lie up to one cell outside.
+fn coversCell(geometry: std.json.ObjectMap, point: routing.geo.PointLL, cell: f64) bool {
+    for ([_]f64{ 0, -cell, cell }) |lat| for ([_]f64{ 0, -cell, cell }) |lng| {
+        if (covers(geometry, .init(point.lng + lng, point.lat + lat))) return true;
+    };
+    return false;
+}
+
+fn coversRings(rings: []const std.json.Value, point: routing.geo.PointLL) bool {
+    var inside = false;
+    for (rings) |ring| {
+        const points = ring.array.items;
+        const last = points[points.len - 1].array.items;
+        for (points[0].array.items, last) |first, end| std.debug.assert(number(first) == number(end));
+        for (points[0 .. points.len - 1], points[1..]) |from, to| {
+            const x1 = number(from.array.items[0]);
+            const y1 = number(from.array.items[1]);
+            const x2 = number(to.array.items[0]);
+            const y2 = number(to.array.items[1]);
+            if ((y1 > point.lat) != (y2 > point.lat) and point.lng < x1 + (point.lat - y1) / (y2 - y1) * (x2 - x1)) inside = !inside;
+        }
+    }
+    return inside;
+}
+
+test "isochrones hold the places that a route reaches in time" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // A straight road and a side road, long enough for several cells.
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\A----B----C----D----E
+        \\          |
+        \\          |
+        \\          |
+        \\          F
+    , 200), &.{
+        .{ .label = "ABCDE", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "maxspeed", .value = "30" } } },
+        .{ .label = "CF", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "oneway", .value = "yes" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.route, routing.api.street_route.handle);
+    svc.register(.isochrone, routing.api.isochrone_action.handle);
+    svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const names = "ABCDEF";
+    var points: [names.len]routing.geo.PointLL = undefined;
+    for (names, &points) |_, *point| point.* = undefined;
+    inline for (names, 0..) |letter, i| points[i] = fixture.findNode(&.{letter}).?.location;
+
+    for ([_]bool{ false, true }) |reverse| for ([_][]const u8{ "auto", "bicycle", "pedestrian" }) |mode| {
+        for (points[0..5]) |start| {
+            const here = try placesJson(a, &.{start});
+            const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":{s},\"reverse\":{},\"polygons\":true,\"denoise\":0,\"generalize\":0,\"id\":\"i\",\"contours\":[{{\"time\":2}},{{\"distance\":1.5,\"color\":\"ff0000\"}},{{\"time\":5}}]}}", .{ mode, here, reverse });
+            const root = try endpoint.post(a, "/isochrone", body, 200);
+            try testing.expectEqualStrings("FeatureCollection", root.get("type").?.string);
+            try testing.expectEqualStrings("i", root.get("id").?.string);
+            const features = root.get("features").?.array.items;
+            try testing.expectEqual(3, features.len);
+            // By metric and then by value, the largest first.
+            for (features, [_][]const u8{ "distance", "time", "time" }, [_]f64{ 1.5, 5, 2 }, 0..) |feature, metric, value, i| {
+                const properties = feature.object.get("properties").?.object;
+                try testing.expectEqualStrings(metric, properties.get("metric").?.string);
+                try testing.expectEqual(value, number(properties.get("contour").?));
+                try testing.expectEqual(0.33, number(properties.get("fill-opacity").?));
+                if (i == 0) try testing.expectEqualStrings("#ff0000", properties.get("color").?.string);
+            }
+            const to = try placesJson(a, &points);
+            const matrix = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"sources\":{s},\"targets\":{s}}}", .{ mode, if (reverse) to else here, if (reverse) here else to });
+            const rows = (try endpoint.post(a, "/sources_to_targets", matrix, 200)).get("sources_to_targets").?.array.items;
+            for (points, 0..) |point, i| {
+                const cell = (if (reverse) rows[i].array.items[0] else rows[0].array.items[i]).object;
+                if (cell.get("time").? == .null) {
+                    try testing.expect(!covers(features[2].object.get("geometry").?.object, point));
+                    continue;
+                }
+                const minutes = number(cell.get("time").?) / 60;
+                const km = number(cell.get("distance").?);
+                // Places near a line are left out.
+                for (features, [_]f64{ km / 1.5, minutes / 5, minutes / 2 }) |feature, share| {
+                    if (share > 0.7 and share < 1.4) continue;
+                    errdefer std.debug.print("{s} from {d},{d} (reverse {}): {c} is at {d} of the contour\n", .{ mode, start.lat, start.lng, reverse, names[i], share });
+                    const outline = feature.object.get("geometry").?.object;
+                    try testing.expect(if (share < 1) coversCell(outline, point, 0.001) else !covers(outline, point));
+                }
+            }
+        }
+    };
+}
+
+test "an isochrone keeps to its limits and writes lines, places and protobuf" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C", 200), &.{
+        .{ .label = "ABC", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.isochrone, routing.api.isochrone_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const points = [_]routing.geo.PointLL{ fixture.findNode("A").?.location, fixture.findNode("B").?.location, fixture.findNode("C").?.location };
+    const one = try placesJson(a, points[1..2]);
+    const two = try placesJson(a, &.{ points[0], points[2] });
+
+    const Failure = struct { places: []const u8, rest: []const u8, code: i64 };
+    for ([_]Failure{
+        .{ .places = "[]", .rest = "\"contours\":[{\"time\":2}]", .code = 120 },
+        .{ .places = one, .rest = "\"polygons\":true", .code = 113 },
+        .{ .places = one, .rest = "\"contours\":[{\"color\":\"ff0000\"}]", .code = 111 },
+        .{ .places = one, .rest = "\"contours\":[{\"time\":1},{\"time\":2},{\"time\":3},{\"time\":4},{\"time\":5}]", .code = 152 },
+        .{ .places = one, .rest = "\"contours\":[{\"time\":121}]", .code = 151 },
+        .{ .places = one, .rest = "\"contours\":[{\"distance\":201}]", .code = 166 },
+        .{ .places = two, .rest = "\"contours\":[{\"time\":2}]", .code = 150 },
+    }) |case| {
+        const root = try endpoint.post(a, "/isochrone", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},{s}}}", .{ case.places, case.rest }), 400);
+        try testing.expectEqual(case.code, root.get("error_code").?.integer);
+    }
+    svc.limits.isochrone.max_locations = 2;
+    svc.limits.isochrone.max_distance = 500;
+    const pair = try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"locations\":{s},\"show_locations\":true,\"denoise\":0,\"contours\":[{{\"time\":3}}]}}", .{two});
+    try testing.expectEqual(154, (try endpoint.post(a, "/isochrone", pair, 400)).get("error_code").?.integer);
+    svc.limits.isochrone.max_distance = 25_000;
+
+    // Two walks that do not meet give a line each, then two features for
+    // each place.
+    const features = (try endpoint.post(a, "/isochrone", pair, 200)).get("features").?.array.items;
+    try testing.expectEqual(6, features.len);
+    for (features, [_][]const u8{ "LineString", "LineString", "MultiPoint", "Point", "MultiPoint", "Point" }) |feature, kind|
+        try testing.expectEqualStrings(kind, feature.object.get("geometry").?.object.get("type").?.string);
+    try testing.expectEqualStrings("snapped", features[4].object.get("properties").?.object.get("type").?.string);
+    try testing.expectEqual(1, features[5].object.get("properties").?.object.get("location_index").?.integer);
+    try testing.expectEqual(1, features[2].object.get("geometry").?.object.get("coordinates").?.array.items.len);
+
+    // The same contour as protobuf.
+    endpoint.arena.reset();
+    endpoint.scratch.reset();
+    var ctx: routing.server.http.Ctx = .{ .worker_id = 0, .arena = &endpoint.arena, .scratch = &endpoint.scratch, .deadline = .none };
+    const body = try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"locations\":{s},\"format\":\"pbf\",\"polygons\":true,\"denoise\":0,\"contours\":[{{\"time\":3}}]}}", .{two});
+    const req: routing.server.http.Request = .{ .method = .POST, .target = "/isochrone", .path = "/isochrone", .query = &.{}, .headers = &.{}, .body = body, .keep_alive = false };
+    var res: routing.server.http.Response = .{ .gpa = endpoint.arena.allocator() };
+    svc.handle(&ctx, &req, &res);
+    try testing.expectEqual(200, res.status);
+    try testing.expectEqualStrings("application/x-protobuf", res.content_type);
+    try testing.expect(res.body.items.len > 40);
+}

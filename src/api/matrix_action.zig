@@ -77,7 +77,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     }, &clamped)) {
         .matrix => |found| found,
         .failure => |failure| return failure,
-        .routes, .prepared => unreachable,
+        .routes, .reach, .prepared => unreachable,
     };
     defer result.deinit();
 
@@ -103,6 +103,7 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
         .failure => |failure| return .{ .failure = failure },
     };
     query.correlated.* = correlated;
+    try street_route.noteIgnoredFilters(a, options, correlated);
     const from = correlated[0..options.sources.len];
     const to = correlated[options.sources.len..];
     return .{
