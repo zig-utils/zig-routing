@@ -37,17 +37,21 @@ pub fn Bounds(comptime K: type) type {
         pub fn lowerBound(self: Self, edge: u32) compiled.Tick {
             const id: EdgeId = @fromBackingInt(edge);
             const ticks = self.edgeBound(id);
-            if (ticks == compiled.forbidden_tick or !self.enterable(id)) return compiled.forbidden_tick;
+            if (ticks == compiled.forbidden_tick or !self.leadsThrough(id)) return compiled.forbidden_tick;
             return ticks +| self.turnBound(id);
         }
 
-        /// Whether a route may pass the node an edge leaves from. No turn is
-        /// allowed at a bollard or a closed gate, not even back.
-        fn enterable(self: Self, id: EdgeId) bool {
+        /// Whether a route may have this edge in its middle. No turn is
+        /// allowed at a bollard or a closed gate, not even back, so an edge
+        /// that touches one can only be where a route starts or ends.
+        fn leadsThrough(self: Self, id: EdgeId) bool {
             const inner = self.view.oppEdge(id) catch return true;
-            const at = self.view.edge(inner) catch return true;
-            const node = self.view.node(@fromBackingInt(at.head)) catch return true;
-            return self.kernel.tables.allowedNode(node);
+            for ([_]EdgeId{ id, inner }) |towards| {
+                const edge = self.view.edge(towards) catch return true;
+                const node = self.view.node(@fromBackingInt(edge.head)) catch return true;
+                if (!self.kernel.tables.allowedNode(node)) return false;
+            }
+            return true;
         }
 
         /// An edge that cannot be read is free, which is always a bound.
