@@ -20,7 +20,8 @@ pub const Fixture = struct {
     edges: []Edge,
     ticks: []compiled.Tick,
 
-    /// Random roads with a price per direction, some of them one-way.
+    /// Random roads with a price per direction, some of them one-way. No path
+    /// reaches 4096 ticks, below which compact weights are exact.
     pub fn init(a: std.mem.Allocator, rng: std.Random, n: usize, roads: usize) !Fixture {
         const degree = try a.alloc(u32, n);
         @memset(degree, 0);
@@ -39,7 +40,7 @@ pub const Fixture = struct {
             const slot = next[pair[side]];
             next[pair[side]] += 1;
             edges[slot] = .{ .head = pair[1 - side] };
-            ticks[slot] = if (rng.uintLessThan(u8, 8) == 0) compiled.forbidden_tick else rng.uintLessThan(compiled.Tick, 5000);
+            ticks[slot] = if (rng.uintLessThan(u8, 8) == 0) compiled.forbidden_tick else rng.uintLessThan(compiled.Tick, 140);
         };
         return .{ .n = n, .first_edge = first_edge, .edges = edges, .ticks = ticks };
     }
@@ -96,10 +97,10 @@ test "customised distances equal the shortest paths, with any number of threads"
         const fixture = try Fixture.init(a, rng, n, rng.uintLessThan(usize, n * 3) + 1);
         var topology = try cch.build(testing.allocator, fixture.first_edge, fixture.edges, 0, .none);
         defer topology.deinit();
-        var one = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, Bounds{ .ticks = fixture.ticks }, 1, .none);
+        var one = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, Bounds{ .ticks = fixture.ticks }, 1, .{});
         defer one.deinit(testing.allocator);
         for ([_]usize{ 2, 8 }) |threads| {
-            var many = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, Bounds{ .ticks = fixture.ticks }, threads, .none);
+            var many = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, Bounds{ .ticks = fixture.ticks }, threads, .{});
             defer many.deinit(testing.allocator);
             try testing.expectEqualSlices(u32, one.up, many.up);
             try testing.expectEqualSlices(u32, one.down, many.down);
@@ -117,11 +118,28 @@ test "customisation stops at its deadline and refuses another graph" {
     var topology = try cch.build(testing.allocator, &first_edge, &edges, 0, .none);
     defer topology.deinit();
     const bounds: Bounds = .{ .ticks = &.{ 100, std.math.maxInt(u64) - 1 } };
-    try testing.expectError(error.DeadlineExceeded, metric.customise(testing.allocator, &topology.view, &first_edge, &edges, bounds, 2, .{ .at_ns = 0 }));
-    try testing.expectError(error.ContractionMismatch, metric.customise(testing.allocator, &topology.view, first_edge[0..2], &edges, bounds, 1, .none));
+    try testing.expectError(error.Cancelled, metric.customise(testing.allocator, &topology.view, &first_edge, &edges, bounds, 2, .{ .deadline = .{ .at_ns = 0 } }));
+    try testing.expectError(error.ContractionMismatch, metric.customise(testing.allocator, &topology.view, first_edge[0..2], &edges, bounds, 1, .{}));
     // A price that does not fit stays below the value for no path.
-    var weights = try metric.customise(testing.allocator, &topology.view, &first_edge, &edges, bounds, 1, .none);
+    var weights = try metric.customise(testing.allocator, &topology.view, &first_edge, &edges, bounds, 1, .{});
     defer weights.deinit(testing.allocator);
     try testing.expectEqual(100 - metric.slack_ticks, weights.up[0]);
-    try testing.expectEqual(metric.no_path - 1, weights.down[0]);
+    try testing.expectEqual(metric.greatest, weights.down[0]);
+}
+
+test "sums that do not fit still differ from no path" {
+    try testing.expectEqual(5, metric.add(2, 3));
+    for ([_]metric.Weight{ 0, 1, metric.greatest }) |cost| {
+        try testing.expectEqual(metric.greatest, metric.add(metric.greatest, cost));
+        try testing.expectEqual(metric.no_path, metric.add(metric.no_path, cost));
+        try testing.expectEqual(metric.no_path, metric.add(cost, metric.no_path));
+    }
+    // Two dear edges in a row, with nothing the other way.
+    const first_edge = [_]u32{ 0, 1, 2, 2 };
+    const edges = [_]Edge{ .{ .head = 1 }, .{ .head = 2 } };
+    var topology = try cch.build(testing.allocator, &first_edge, &edges, 0, .none);
+    defer topology.deinit();
+    var weights = try metric.customise(testing.allocator, &topology.view, &first_edge, &edges, Bounds{ .ticks = &.{ 1 << 40, 1 << 40 } }, 1, .{});
+    defer weights.deinit(testing.allocator);
+    for (weights.up, weights.down) |up, down| try testing.expect(up == metric.greatest and down == metric.no_path);
 }

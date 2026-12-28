@@ -116,6 +116,7 @@ const Inputs = struct {
             const settings: @import("order.zig").Ordering = .{ .kind = self.order };
             hash.update("nested-dissection-v1");
             hash.update(std.mem.asBytes(&settings.leaf_edges));
+            hash.update(std.mem.asBytes(&settings.fine_edges));
             hash.update(&.{settings.max_side_percent});
             hash.update(std.mem.asBytes(&settings.max_link_gap));
         }

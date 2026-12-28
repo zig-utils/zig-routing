@@ -170,6 +170,16 @@ fn createCommands(a: Allocator) !*Command {
         option("threads", "Parallel trace workers", .int),
         option("minimum-samples", "Minimum distinct trace samples per edge and bucket (default 3)", .int),
     }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Newline-delimited trace requests") });
+    const metrics_cmd = try command(root, "metrics", "Manage the cached metrics of a graph bundle", null, &.{}, &.{});
+    const metric_dir = option("dir", "Directory with the metric files (default: the bundle)", .string);
+    _ = try command(metrics_cmd, "list", "List metric files and whether this graph can use them", listMetrics, &.{metric_dir}, &.{arg("BUNDLE", "Graph bundle directory")});
+    _ = try command(metrics_cmd, "verify", "Check every metric file, and fail if one cannot be used", verifyMetrics, &.{metric_dir}, &.{arg("BUNDLE", "Graph bundle directory")});
+    _ = try command(metrics_cmd, "delete", "Delete metric files", deleteMetrics, &.{
+        metric_dir,
+        option("key", "Delete one metric", .string),
+        option("unusable", "Delete those that this graph cannot use", .bool),
+        option("all", "Delete all of them", .bool),
+    }, &.{arg("BUNDLE", "Graph bundle directory")});
     const geocode_cmd = try command(root, "geocode", "Manage geocoding data", null, &.{}, &.{});
     _ = try command(geocode_cmd, "build", "Extract geocoding records from OpenStreetMap", buildGeocode, &.{
         option("threads", "Number of PBF decode workers", .int),
@@ -325,6 +335,7 @@ const Runtime = struct {
     tiles: ?routing.elevation.hgt.Tiles = null,
     pack: ?routing.elevation.@"packed".Pack = null,
     source: routing.elevation.Source = undefined,
+    metrics: ?*routing.accel.cache.Cache = null,
 
     fn open(self: *Runtime, path: ?[]const u8) !void {
         self.svc.register(.status, routing.api.status_action.handle);
@@ -343,6 +354,10 @@ const Runtime = struct {
     fn close(self: *Runtime) void {
         self.stopping.store(true, .release);
         if (self.warmup) |worker| worker.join();
+        if (self.metrics) |cache| {
+            cache.deinit();
+            std.heap.c_allocator.destroy(cache);
+        }
         if (self.svc.transit_coverage) |coverage| std.heap.c_allocator.destroy(@constCast(coverage));
         if (self.bundle) |*bundle| bundle.close();
         if (self.pack) |*pack| pack.close();
@@ -366,6 +381,29 @@ const Runtime = struct {
         self.svc.register(.transit_available, routing.api.transit_available_action.handle);
         self.svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
         self.svc.register(.route, routing.api.street_route.handle);
+    }
+
+    fn openMetrics(self: *Runtime, settings: config.Config.ZigRouting) !void {
+        const bundle = if (self.bundle) |*bundle| bundle else return;
+        const topology = if (bundle.view.contraction) |*topology| topology else return;
+        if (settings.metric_cache_bytes == 0) return;
+        const defaults: routing.accel.cache.Settings = .{};
+        const cpus = std.Thread.getCpuCount() catch 2;
+        const cache = try std.heap.c_allocator.create(routing.accel.cache.Cache);
+        errdefer std.heap.c_allocator.destroy(cache);
+        cache.* = .{
+            .gpa = std.heap.c_allocator,
+            .topology = topology,
+            .settings = .{
+                .max_bytes = settings.metric_cache_bytes orelse defaults.max_bytes,
+                .threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, cpus / 2),
+            },
+            .directory = try io.Directory.open(settings.metric_dir orelse settings.bundle_path.?),
+        };
+        errdefer cache.directory.?.close();
+        try cache.start();
+        self.metrics = cache;
+        self.svc.metrics = cache;
     }
 
     fn startWarmup(self: *Runtime, lock_hot: bool) void {
@@ -397,6 +435,8 @@ fn serve(ctx: *Context) !u8 {
     const elevation = ctx.getOption("elevation") orelse loaded.config.additional_data.elevation;
     try runtime.open(elevation);
     try runtime.openGraph(ctx, loaded.config.zig_routing.bundle_path);
+    try runtime.openMetrics(loaded.config.zig_routing);
+    for (loaded.config.zig_routing.metric_preload) |body| try routing.api.street_route.prepare(&runtime.svc, std.heap.c_allocator, body);
     io.installTerminationHandler();
     var server = http.Server.init(std.heap.c_allocator, settings, runtime.svc.handler());
     try server.start();
@@ -707,6 +747,76 @@ fn inspectGraph(ctx: *Context) !u8 {
     } else {
         try inspect.write(&bundle, ctx.out.?, ctx.wantsJson(), verify, edge_id, node_id);
     }
+    return 0;
+}
+
+const metric_file = routing.accel.metric_file;
+
+fn findMetrics(ctx: *Context, payload: bool) ![]metric_file.Entry {
+    const path = ctx.getArgument(0).?;
+    var diagnostic: routing.graph.reader.Diagnostic = .{};
+    var bundle = routing.graph.reader.Bundle.openDescribed(path, &diagnostic) catch |err| return graphDiagnostic(ctx, "open", diagnostic, err);
+    defer bundle.close();
+    const topology = bundle.view.contraction orelse {
+        ctx.setDiagnostic("the bundle has no contraction topology, so it has no metrics");
+        return error.MissingContraction;
+    };
+    return metric_file.list(ctx.allocator, ctx.getOption("dir") orelse path, topology.header.topology_hash, payload, .none);
+}
+
+fn writeMetrics(ctx: *Context, entries: []const metric_file.Entry) !void {
+    const Row = struct { key: []const u8, bytes: u64, state: metric_file.State };
+    const rows = try ctx.allocator.alloc(Row, entries.len);
+    for (entries, rows) |entry, *row| row.* = .{
+        .key = try std.fmt.allocPrint(ctx.allocator, "{x}", .{&entry.key}),
+        .bytes = entry.bytes,
+        .state = entry.state,
+    };
+    if (ctx.wantsJson()) return ctx.writeJson(rows);
+    for (rows) |row| try ctx.out.?.print("{s}  {d:>14}  {t}\n", .{ row.key, row.bytes, row.state });
+}
+
+fn listMetrics(ctx: *Context) !u8 {
+    try writeMetrics(ctx, try findMetrics(ctx, false));
+    return 0;
+}
+
+fn verifyMetrics(ctx: *Context) !u8 {
+    const entries = try findMetrics(ctx, true);
+    try writeMetrics(ctx, entries);
+    for (entries) |entry| if (entry.state != .usable) return 1;
+    return 0;
+}
+
+/// A server that has a deleted file open keeps it until it lets go.
+fn deleteMetrics(ctx: *Context) !u8 {
+    const all = std.mem.eql(u8, ctx.getOption("all") orelse "false", "true");
+    const unusable = std.mem.eql(u8, ctx.getOption("unusable") orelse "false", "true");
+    var key: ?metric_file.Key = null;
+    if (ctx.getOption("key")) |text| {
+        var bytes: metric_file.Key = undefined;
+        if (text.len != bytes.len * 2) return badOption(ctx, "--key expects the 32 hex digits that zr metrics list prints");
+        _ = std.fmt.hexToBytes(&bytes, text) catch return badOption(ctx, "--key expects the 32 hex digits that zr metrics list prints");
+        key = bytes;
+    }
+    if (@as(u8, @intFromBool(all)) + @intFromBool(unusable) + @intFromBool(key != null) != 1)
+        return badOption(ctx, "choose one of --key, --unusable and --all");
+    const entries = try findMetrics(ctx, unusable);
+    const directory = try io.Directory.open(ctx.getOption("dir") orelse ctx.getArgument(0).?);
+    defer directory.close();
+    var kept: usize = 0;
+    for (entries) |entry| {
+        if (!all and (if (key) |wanted| !std.mem.eql(u8, &wanted, &entry.key) else entry.state == .usable)) continue;
+        directory.deleteFile(&metric_file.filename(entry.key)) catch |err| if (err != error.FileNotFound) return err;
+        entries[kept] = entry;
+        kept += 1;
+    }
+    if (key != null and kept == 0) {
+        ctx.setDiagnostic("no metric has this key");
+        return error.FileNotFound;
+    }
+    try directory.sync();
+    try writeMetrics(ctx, entries[0..kept]);
     return 0;
 }
 

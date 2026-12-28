@@ -126,6 +126,8 @@ pub const Service = struct {
     /// Opaque per-service state handlers can reach (elevation tiles, graph, ...).
     state: ?*anyopaque = null,
     graph: ?*const @import("../graph/reader.zig").View = null,
+    /// Metrics that guide searches, for graphs with a hierarchy.
+    metrics: ?*@import("../accel/cache.zig").Cache = null,
     transit_coverage: ?*const @import("../graph/transit_coverage.zig").Index = null,
     tileset_last_modified: u32 = 0,
     allow_status_verbose: bool = false,
