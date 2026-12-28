@@ -29,6 +29,19 @@ pub const exact_cost: f32 = 0x1p18;
 /// The search adds a turn and an edge per step.
 pub const slack_ticks = 2 * addition_ticks;
 
+/// Beyond `exact_cost` an addition can lose more than the slack. It never
+/// loses more than a share of 2^-24 of the sum though, so this share covers
+/// 2^18 additions, or a path of 131,072 more edges.
+pub const rounding_share = 0x1p-6;
+
+/// What a label that has cost `cost` still pays at least, if the prices ahead
+/// add up to `units` without rounding. `exact` is where the slack of these
+/// prices ends.
+pub fn remaining(units: f64, cost: f64, exact: f64) f64 {
+    const far = units - (cost + units) * rounding_share;
+    return @min(units, @max(0, exact - cost, far));
+}
+
 comptime {
     // Below 2^18 an f32 has a spacing of at most 2^-6.
     std.debug.assert(addition_ticks >= 0x1p-7 * @as(comptime_float, compiled.ticks_per_cost));
