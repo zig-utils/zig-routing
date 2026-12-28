@@ -8948,7 +8948,7 @@ test "a matrix from tables between cells has the same cells as a search per pair
 fn dig(value: std.json.Value, comptime path: anytype) !std.json.Value {
     var here = value;
     inline for (path) |part| {
-        if (@typeInfo(@TypeOf(part)) == .comptime_int) {
+        if (@typeInfo(@TypeOf(part)) == .comptime_int or @TypeOf(part) == usize) {
             if (here != .array or part >= here.array.items.len) return error.TestUnexpectedResult;
             here = here.array.items[part];
         } else {
