@@ -6722,7 +6722,9 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     }
     errdefer std.debug.print("{t}: {d} routes settled {d} labels, {d} unguided\n", .{ mode, found, guided, plain });
     try testing.expect(found > 40);
-    try testing.expect(guided * 2 < plain);
+    // Without the turns the bound misses most of what a drive through this
+    // town costs, so there it only has to help.
+    try testing.expect(if (fold_turns) guided * 2 < plain else guided < plain);
     try testing.expect(guided < straightened and straightened <= plain + found);
 }
 
