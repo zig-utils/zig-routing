@@ -149,7 +149,8 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
         .timing = timing,
         .excluded = try snap.exclusions.resolve(view, a, options, &.{}, defaults, kernel, control.deadline),
     };
-    if (direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
+    // On one thread the tables save nothing, and short trips take longer.
+    if (query.threads > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
         if (street_route.holdTables(call, kernel)) |held| {
             defer held.release();
             const prices: sweep.Prices = .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() };
