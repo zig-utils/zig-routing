@@ -270,9 +270,10 @@ fn Job(comptime K: type) type {
                 if (wanted.open < 2) continue;
                 wanted.limit = std.math.mul(usize, query.labels_per_place, wanted.open) catch std.math.maxInt(usize);
                 options.timing = try multi.clockAt(self.view, starts[start], places[start].date_time, query.settings, control);
-                const found = endpoints.collect(engine, arena, kernel, starts[start], &self.targets, &wanted, options, potential, control) catch |err| switch (err) {
-                    error.SeparateGoals => return,
-                    else => return err,
+                const found = endpoints.collect(engine, arena, kernel, starts[start], &self.targets, &wanted, options, potential, control) catch |err| {
+                    // Costings without closures never give this error.
+                    if (@as(anyerror, err) == error.SeparateGoals) return;
+                    return err;
                 };
                 const point = arena.mark();
                 for (0..ends.len) |goal| {
