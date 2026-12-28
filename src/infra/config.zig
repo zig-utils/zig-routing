@@ -124,7 +124,7 @@ pub const Config = struct {
         /// Heavy requests that may wait before others are refused.
         heavy_queue: usize = (http.Config{}).heavy_queue,
         /// How long others may wait for their worker while it has too much
-        /// to do. Null follows how long the slowest of them take, zero lets
+        /// to do. Null is half of what the slowest of them take, zero lets
         /// them wait.
         max_wait_ms: ?u32 = null,
         /// From where on a request is heavy.
