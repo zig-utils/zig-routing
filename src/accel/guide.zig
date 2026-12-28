@@ -71,6 +71,7 @@ pub fn Bounds(comptime K: type) type {
             const id: EdgeId = @fromBackingInt(edge);
             const ticks = self.edgeBound(id);
             if (ticks == compiled.forbidden_tick or !self.leadsThrough(id)) return compiled.forbidden_tick;
+            // Forbidden is the greatest tick, so it stays forbidden.
             return ticks +| self.turnBound(id);
         }
 
@@ -92,6 +93,8 @@ pub fn Bounds(comptime K: type) type {
             return self.kernel.edgeLowerBound(self.view, id, self.settings.speeds) catch 0;
         }
 
+        /// The cheapest way onto an edge from another one. Forbidden if there
+        /// is none, as a route can then only start there.
         fn turnBound(self: Self, id: EdgeId) compiled.Tick {
             // Without stored headings a turn reads both shapes from disk.
             if (!self.settings.fold_turns or self.view.headings == null) return 0;
@@ -130,7 +133,9 @@ pub fn Bounds(comptime K: type) type {
                 }
                 if (least <= 0) return 0;
             }
-            return if (least == std.math.inf(f64)) 0 else compiled.floorTicks(least);
+            if (least != std.math.inf(f64)) return compiled.floorTicks(least);
+            // A request may open single edges that the tables forbid.
+            return if (self.kernel.profile.may_allow_edges) 0 else compiled.forbidden_tick;
         }
 
         /// Whether a route may leave a node on the street it came by. Every
@@ -156,7 +161,11 @@ pub fn Bounds(comptime K: type) type {
             var ticks = compiled.floorTicks(compiled.costUnits(whole) * share);
             // The search turns into a destination edge but not into an
             // origin edge.
-            if (forward) ticks +|= self.turnBound(candidate.edge);
+            if (forward) {
+                const turn = self.turnBound(candidate.edge);
+                if (turn == compiled.forbidden_tick) return null;
+                ticks +|= turn;
+            }
             ticks +|= compiled.floorTicks(candidate.score);
             return .{
                 .node = node,
