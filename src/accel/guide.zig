@@ -253,8 +253,21 @@ pub fn Guide(comptime K: type) type {
             /// The bound for a route that has just travelled `edge` to `node`.
             pub fn estimateOn(self: Aimed, edge: EdgeId, node: NodeId, cost: f32) f32 {
                 const known = self.prices.get(@backingInt(edge)) orelse return self.estimateAt(node, cost);
-                const exact = search.roundedDown(@min(compiled.costUnits(known.ticks), @max(0, metric.exact_cost - cost)));
+                // One limit for both bounds keeps them comparable.
+                const limit = if (self.estimator) |estimator| estimator.exact_cost else metric.exact_cost;
+                const exact = search.roundedDown(@min(compiled.costUnits(known.ticks), @max(0, limit - cost)));
                 return if (known.settled) exact else @min(exact, self.estimateAt(node, cost));
+            }
+
+            /// The same bound in ticks, without the limit. Null if it is
+            /// infinite or may have been cut short.
+            fn remaining(self: Aimed, estimator: potential.Estimator, edge: EdgeId, node: NodeId) ?f64 {
+                const known = self.prices.get(@backingInt(edge));
+                const exact: f64 = if (known) |price| @floatFromInt(price.ticks) else std.math.inf(f64);
+                if (known) |price| if (price.settled) return exact;
+                const ticks = estimator.potential.get(@backingInt(node)) catch return null;
+                if (ticks >= metric_file.greatest) return null;
+                return @min(exact, @as(f64, @floatFromInt(ticks)) * estimator.share);
             }
 
             /// Debug searches check every step they take. A reverse search
@@ -266,13 +279,12 @@ pub fn Guide(comptime K: type) type {
                 const turn: f64 = if (self.direction == .forward) 0 else @floatFromInt(self.bounds.turnBound(edge));
                 const ticks = cost * compiled.ticks_per_cost + turn;
                 if (self.prices.count() == 0) return estimator.consistent(from, next, ticks, floor);
-                const before = self.estimateOn(last, from, 0);
-                const after = if (next) |node| self.estimateOn(edge, node, 0) else 0;
-                if (before == std.math.inf(f32) or after >= compiled.costUnits(metric_file.greatest) * estimator.share) return true;
+                const before = self.remaining(estimator, last, from) orelse return true;
+                const after = if (next) |node| self.remaining(estimator, edge, node) orelse return true else 0;
                 // Seeds are rounded down to a tick of a metric that may be
-                // scaled up, and both estimates to an f32.
-                const rounding = 4 * @max(1, estimator.share) + 0x1p-22 * compiled.ticks_per_cost * @as(f64, before);
-                return @as(f64, before) * compiled.ticks_per_cost * floor <= ticks + (@as(f64, after) / metric_file.kept_share * compiled.ticks_per_cost + rounding) * floor;
+                // scaled up, and stored weights lose their last bits.
+                const rounding = 4 * @max(1, estimator.share);
+                return before * floor <= ticks + (after / metric_file.kept_share + rounding) * floor;
             }
         };
 
