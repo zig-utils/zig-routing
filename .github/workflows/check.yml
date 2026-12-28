@@ -37,8 +37,15 @@ jobs:
           {"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"service_limits":{"auto":{"max_matrix_location_pairs":50000}},"zig_routing":{"bundle_path":"$PWD/graph","metric_preload":["{\"costing\":\"auto\"}","{\"costing\":\"bicycle\"}","{\"costing\":\"pedestrian\"}"]}}
           J
           zr config check c.json | tail -5
-          sudo systemd-run --unit zr -p MemoryMax=8G -p MemorySwapMax=0 -p CPUQuota=200% -p User=$USER -p WorkingDirectory=$PWD /usr/local/bin/zr --config c.json serve --threads 2
-          s=$SECONDS; for i in $(seq 60); do curl -sf localhost:8002/status >/dev/null && break; sleep 1; done; echo "| $N | up after | $((SECONDS-s)) s |"
-          for i in $(seq 900); do [ "$(ls graph/metric-*.bin 2>/dev/null | wc -l)" -ge 3 ] && break; sleep 1; done; echo "| $N | three metrics after | $((SECONDS-s)) s |"; ls -l graph/metric-* || true
-          python3 -I ../probe/measure.py $N; zr metrics list graph
-          journalctl -u zr --no-pager | tail -15
+          s=$SECONDS; sudo systemd-run --quiet --wait --pipe --unit build -p MemoryMax=8G -p MemorySwapMax=0 -p CPUQuota=200% -p User=$USER -p WorkingDirectory=$PWD /usr/bin/time -v /usr/local/bin/zr --config c.json metrics build graph --threads 2 2>&1 | grep -E "metric|tables|border|Maximum|Exit|error|warn" ; echo "| $N | files built in | $((SECONDS-s)) s |"
+          for G in 8 3; do
+            sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
+            sudo systemd-run --unit zr -p MemoryMax=${G}G -p MemorySwapMax=0 -p CPUQuota=200% -p User=$USER -p WorkingDirectory=$PWD /usr/local/bin/zr --config c.json serve --threads 2
+            s=$SECONDS; for i in $(seq 60); do curl -sf localhost:8002/status >/dev/null && break; sleep 1; done; echo "| $N | $G GB: up after | $((SECONDS-s)) s |"
+            sleep 60
+            python3 -I ../probe/measure.py $N || true
+            journalctl -u zr --no-pager --since "-20min" | grep -vE '"level":"info"' | tail -8
+            grep -E "^(anon|file|pgmajfault|workingset_refault_file) " /sys/fs/cgroup/system.slice/zr.service/memory.stat || true
+            sudo systemctl stop zr; sudo systemctl reset-failed zr 2>/dev/null || true
+          done
+          zr metrics list graph

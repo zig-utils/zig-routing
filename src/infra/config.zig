@@ -104,8 +104,11 @@ pub const Config = struct {
         request_memory_bytes: usize = (http.Config{}).arena_cap_bytes,
         max_header_bytes: usize = (http.Config{}).max_header_bytes,
         max_body_bytes: usize = (http.Config{}).max_body_bytes,
-        /// Memory for metrics. Zero turns the hierarchy off.
+        /// Memory for building metrics, and for those that cannot be put in
+        /// a file. Zero turns the hierarchy off.
         metric_cache_bytes: ?usize = null,
+        /// Disk space for the files in `metric_dir`.
+        metric_disk_bytes: ?u64 = null,
         /// Where metrics are kept between runs. The default is the bundle.
         metric_dir: ?[]const u8 = null,
         /// Threads that build a metric. Zero takes half of the CPUs.

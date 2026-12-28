@@ -619,7 +619,7 @@ const Job = struct {
                 if (self.goals.get(child)) |goals| {
                     for (goals.targets, goals.row(index)) |target, rest| best[target].offer(known.way, known.tag, rest);
                 }
-                const table = self.prices.tables.row(border, below, child, index);
+                const table = self.prices.tables.row(border, child, index);
                 for (border.from(child), table.cost, table.secs, table.metres) |port, cost, secs, metres| {
                     if (known.way.cost + cost >= worst) continue;
                     try ports.offer(a, port, .{ .way = known.way.plus(cost, secs, metres), .tag = known.tag });
@@ -692,7 +692,6 @@ const Job = struct {
         const below = self.level - 1;
         const border = &topology.borders[below];
         const parent = topology.partition.above[below].parent;
-        const level = &self.prices.tables.levels[below];
         defer ports.clear(a);
         for (task.parts) |part| {
             for (border.into(part.cell), 0..) |port, row| {
@@ -709,11 +708,11 @@ const Job = struct {
             if (top.cost >= self.limit) break;
             const child = topology.partition.up(topology.leaves[top.at], below);
             if (parent[child] != task.cell) continue;
-            const outward = border.from(child);
-            var entry: usize = @intCast(border.first_entry[child] + std.sort.lowerBound(u32, outward, top.at, portOrder));
+            const table = self.prices.tables.of(border, child);
+            var entry = border.column(child, top.at);
             for (border.into(child)) |port| {
-                try ports.offer(a, port, .{ .way = known.way.plus(level.cost[entry], level.secs[entry], level.metres[entry]), .tag = known.tag });
-                entry += outward.len;
+                try ports.offer(a, port, .{ .way = known.way.plus(table.cost[entry], table.secs[entry], table.metres[entry]), .tag = known.tag });
+                entry += border.from(child).len;
             }
         }
         const width = task.goals.targets.len;
@@ -778,10 +777,6 @@ const Job = struct {
         };
     }
 };
-
-fn portOrder(context: u32, item: u32) std.math.Order {
-    return std.math.order(context, item);
-}
 
 /// The arcs of a cell by the state that they lead to.
 const Back = struct {

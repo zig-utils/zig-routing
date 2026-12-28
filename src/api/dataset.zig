@@ -19,8 +19,11 @@ const Flag = std.atomic.Value(bool);
 pub const Settings = struct {
     /// The bundle directory, looked up again at each reload.
     path: []const u8,
-    /// Memory for metrics. Zero serves without them.
+    /// Memory for metrics that are in no file and for building one. Zero
+    /// serves without them.
     metric_bytes: u64 = 0,
+    /// Disk space for metrics and tables.
+    metric_file_bytes: u64 = (cache.Settings{}).max_file_bytes,
     /// Where metrics are kept. The default is the bundle.
     metric_dir: ?[]const u8 = null,
     metric_threads: usize = 1,
@@ -77,7 +80,8 @@ pub const Dataset = struct {
         metrics.* = .{
             .gpa = self.gpa,
             .topology = topology,
-            .settings = .{ .max_bytes = settings.metric_bytes, .threads = settings.metric_threads },
+            .settings = .{ .max_bytes = settings.metric_bytes, .max_file_bytes = settings.metric_file_bytes, .threads = settings.metric_threads },
+            .graph_hash = self.bundle.view.contentHash(),
             .directory = try io.Directory.open(settings.metric_dir orelse settings.path),
         };
         errdefer metrics.directory.?.close();
@@ -112,7 +116,7 @@ pub const Dataset = struct {
     }
 
     /// Have the metrics of all preloaded options, or give up on `stopping`.
-    fn prepare(self: *const Dataset, base: *const service.Service, preload: []const []const u8, stopping: *const Flag) !void {
+    pub fn prepare(self: *const Dataset, base: *const service.Service, preload: []const []const u8, stopping: *const Flag) !void {
         const metrics = self.metrics orelse return;
         var svc = base.*;
         self.apply(&svc);

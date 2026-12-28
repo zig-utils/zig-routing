@@ -87,3 +87,21 @@ Tables for a car take 0.7 s and those for a walker 1.4 s, and 50 MB each.
 They live in the metric cache under a key of their own: unlike the bounds of
 the hierarchy, exact prices also depend on what a costing only forbids, such
 as the height of a truck.
+
+## Files
+
+Tables grow with the graph: a set of options takes 938 MB for Germany. So they
+are files that are mapped, `tables-<key>.bin` beside `metric-<key>.bin`, and
+the cells with their ports are in `border-<graph>.bin`. The kernel can drop
+their pages when memory is short. They are priced right in the mapped file,
+one level after the other, so building them needs little memory either:
+12 bytes for each port and thread. The disk space is taken first, as a full
+disk would otherwise stop the process while it writes to the mapping.
+
+The prices of a cell lie together, first all costs, then all times, then all
+lengths. A search reads one row of each.
+
+All three kinds of files name the graph by the hashes of its sections, and the
+versions of what computed them. Files of another graph or release are written
+again. Metrics and borders are read once as a whole to check them. Tables are
+not, like the sections of the graph, and `zr metrics verify` does it.

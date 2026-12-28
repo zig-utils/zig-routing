@@ -153,7 +153,8 @@ pub const Config = struct {
     /// Zero lets all of them wait.
     max_wait_ms: ?u32 = null,
     /// For how long a worker has to be busy without a break before it
-    /// refuses anything. Shorter bursts are worked off.
+    /// refuses anything. Shorter bursts are worked off. It goes on refusing
+    /// until all that is asked for in as long would fit.
     patience_ms: u32 = 1000,
 };
 
@@ -720,13 +721,17 @@ const Desk = struct {
     }
 };
 
-/// How long the slowest hundredth of a worker's requests takes.
+/// How long a worker's requests take.
 const Pace = struct {
+    /// All but the slowest hundredth.
     slow_ns: u64 = 0,
+    /// On average, over about the last hundred.
+    mean_ns: u64 = 0,
 
     /// One slow request raises it as much as 99 others lower it, so it
     /// settles where one in a hundred is slower.
     fn add(self: *Pace, took_ns: u64) void {
+        self.mean_ns = if (self.mean_ns == 0) took_ns else self.mean_ns - self.mean_ns / 100 + took_ns / 100;
         if (self.slow_ns == 0) {
             self.slow_ns = took_ns;
         } else if (took_ns > self.slow_ns) {
@@ -738,25 +743,59 @@ const Pace = struct {
 /// Since when the requests of a worker may have waited, and whether it keeps
 /// up with them.
 const Queue = struct {
-    /// When the poller was last asked and had an answer.
+    /// When the poller last had an answer.
     polled_ns: u64,
     /// Whatever the poller tells of came after this.
     arrived_ns: u64,
     /// When there was nothing to do.
     idle_ns: u64,
+    /// Set while requests that waited too long are refused.
+    refusing: ?Demand = null,
     more: bool = false,
 
-    /// A poller takes less than this if it does not have to wait.
-    const at_once_ns = 50 * std.time.ns_per_us;
-
-    fn polled(self: *Queue, before: u64, now: u64, is_full: bool) void {
-        if (now - before > at_once_ns) {
+    /// `had_nothing` if the poller had to wait for an answer. How long it
+    /// took does not tell: on a busy machine it may be slow without waiting.
+    fn polled(self: *Queue, had_nothing: bool, now: u64, is_full: bool) void {
+        if (had_nothing) {
             self.idle_ns = now;
             self.arrived_ns = now;
         } else if (!self.more) self.arrived_ns = self.polled_ns;
         // There may be others that the poller did not have room for.
         self.more = is_full;
         self.polled_ns = now;
+    }
+
+    /// The work that was asked for since `began_ns`, refused or not.
+    const Demand = struct { began_ns: u64, work_ns: u64 = 0 };
+
+    /// Whether a request that may have waited since `since` is refused. It
+    /// waited longer than `most_ns`, and the worker has been busy for
+    /// `patience_ns` or was refusing others already.
+    fn refuses(self: *Queue, now: u64, since: u64, most_ns: u64, patience_ns: u64) bool {
+        if (most_ns == 0 or now -| since <= most_ns) return false;
+        if (self.refusing == null) {
+            if (now -| self.idle_ns <= patience_ns) return false;
+            self.refusing = .{ .began_ns = now };
+        }
+        return true;
+    }
+
+    /// Counts a request that took `work_ns`, or would have. Refusing takes no
+    /// time, so there is soon nothing to do even under the highest load, and
+    /// that is no reason to let the queue grow again. It ends once all that
+    /// was asked for would have fitted in the time.
+    fn count(self: *Queue, now: u64, work_ns: u64, patience_ns: u64) void {
+        const demand = if (self.refusing) |*demand| demand else return;
+        const elapsed = now -| demand.began_ns;
+        demand.work_ns +|= work_ns;
+        if (elapsed < patience_ns) return;
+        self.refusing = if (demand.work_ns < elapsed) null else .{ .began_ns = now };
+        self.idle_ns = now;
+    }
+
+    /// Whether requests may have come while the worker did something else.
+    fn isBehind(self: *const Queue) bool {
+        return self.arrived_ns != self.polled_ns;
     }
 };
 
@@ -804,10 +843,11 @@ const Worker = struct {
         self.desk.deinit();
     }
 
+    const sweep_ms = 100;
+    const sweep_ns = sweep_ms * std.time.ns_per_ms;
+
     fn run(self: *Worker) void {
         var events: [64]io.Event = undefined;
-        const sweep_ms = 100;
-        const sweep_ns = sweep_ms * std.time.ns_per_ms;
         var next_sweep = io.monotonicNs() +| sweep_ns;
         var shutdown: ?io.Deadline = null;
         while (true) {
@@ -823,10 +863,11 @@ const Worker = struct {
                 if (self.away == 0 and (self.live == 0 or expired)) return;
                 if (expired) if (self.server.heavy) |*heavy| heavy.abandoned.store(true, .release);
             }
-            const before = io.monotonicNs();
-            const ready = self.poller.wait(&events, sweep_ms) catch continue;
+            var ready = self.poller.wait(&events, 0) catch continue;
+            const had_nothing = ready.len == 0;
+            if (had_nothing) ready = self.poller.wait(&events, sweep_ms) catch continue;
             var now = io.monotonicNs();
-            self.queue.polled(before, now, ready.len == events.len);
+            self.queue.polled(had_nothing, now, ready.len == events.len);
             for (ready) |ev| {
                 if (ev.token == listener_token) {
                     self.acceptAll();
@@ -838,11 +879,9 @@ const Worker = struct {
                 }
                 const slot: usize = @intCast(ev.token);
                 const conn = (if (slot < self.conns.items.len) self.conns.items[slot] else null) orelse continue;
-                self.service(slot, conn, ev);
-                const began = now;
-                now = io.monotonicNs();
-                if (now - began > sweep_ns) self.excuse(now - began, now);
+                self.serviceTimed(slot, conn, ev);
             }
+            now = io.monotonicNs();
             if (now >= next_sweep) {
                 next_sweep = now +| sweep_ns;
                 self.sweepConnections(now);
@@ -873,7 +912,7 @@ const Worker = struct {
                 stream.close();
                 continue;
             };
-            conn.* = .{ .stream = stream, .last_active_ns = io.monotonicNs(), .waiting_ns = self.queue.arrived_ns };
+            conn.* = .{ .stream = stream, .last_active_ns = io.monotonicNs() };
             const slot = self.free_slots.pop() orelse blk: {
                 self.conns.append(self.server.gpa, null) catch {
                     self.server.gpa.destroy(conn);
@@ -885,9 +924,14 @@ const Worker = struct {
             self.conns.items[slot] = conn;
             self.live += 1;
             self.noteOpen();
-            self.poller.arm(stream.fd, slot, .read) catch self.drop(slot, conn);
             // Those that are left have waited as long.
             if (n + 1 == accept_most) self.queue.more = true;
+            if (self.queue.isBehind()) {
+                // It may have waited to be accepted with its request sent. If
+                // the poller had to tell of that, it would wait once more.
+                conn.waiting_ns = self.queue.arrived_ns;
+                self.serviceTimed(slot, conn, .{ .token = slot, .readable = true, .writable = false, .hangup = false });
+            } else self.poller.arm(stream.fd, slot, .read) catch self.drop(slot, conn);
         }
         self.poller.arm(l.fd, listener_token, .read) catch {};
     }
@@ -950,6 +994,13 @@ const Worker = struct {
         self.poller.arm(conn.stream.fd, slot, .write) catch self.drop(slot, conn);
     }
 
+    fn serviceTimed(self: *Worker, slot: usize, conn: *Conn, ev: io.Event) void {
+        const began = io.monotonicNs();
+        self.service(slot, conn, ev);
+        const now = io.monotonicNs();
+        if (now - began > sweep_ns) self.excuse(now - began, now);
+    }
+
     fn service(self: *Worker, slot: usize, conn: *Conn, ev: io.Event) void {
         conn.last_active_ns = io.monotonicNs();
         if (conn.pending.count != 0) {
@@ -965,9 +1016,12 @@ const Worker = struct {
             if (!self.readAvailable(conn)) {
                 // Peer closed: still answer what is already buffered, then close.
                 conn.close_after_flush = true;
-            } else if (ev.hangup) {
+            } else if (ev.hangup or (conn.waiting_ns != 0 and conn.stream.peerClosed())) {
+                // The poller has told, or was not asked: see `acceptAll`.
                 conn.half_closed = true;
             }
+            // It had sent nothing yet, so it has not waited.
+            if (conn.in.items.len == 0) conn.waiting_ns = 0;
         }
         self.proceed(slot, conn);
     }
@@ -1074,7 +1128,11 @@ const Worker = struct {
             const deadline: io.Deadline = if (cfg.request_timeout_ms) |ms| .{ .at_ns = since +| ms *| std.time.ns_per_ms } else .none;
             const overdue = self.isOverdue(began, since);
             const away = try self.desk.answer(conn, head, began, deadline, overdue);
-            if (!overdue and !away) self.pace.add(io.monotonicNs() - began);
+            if (!away) {
+                const now = io.monotonicNs();
+                if (!overdue) self.pace.add(now - began);
+                self.queue.count(now, if (overdue) self.pace.mean_ns else now - began, self.patienceNs());
+            }
             if (away) {
                 conn.errand = .{ .home = self, .slot = slot, .head = head, .began_ns = began, .deadline = deadline };
                 self.away += 1;
@@ -1086,11 +1144,14 @@ const Worker = struct {
         return false;
     }
 
-    fn isOverdue(self: *const Worker, now: u64, since: u64) bool {
+    fn isOverdue(self: *Worker, now: u64, since: u64) bool {
         const config = self.server.config;
         const most_ns = if (config.max_wait_ms) |ms| @as(u64, ms) * std.time.ns_per_ms else @max(self.pace.slow_ns / 2, 10 * std.time.ns_per_ms);
-        if (most_ns == 0 or now -| since <= most_ns) return false;
-        return now -| self.queue.idle_ns > @as(u64, config.patience_ms) * std.time.ns_per_ms;
+        return self.queue.refuses(now, since, most_ns, self.patienceNs());
+    }
+
+    fn patienceNs(self: *const Worker) u64 {
+        return @as(u64, self.server.config.patience_ms) * std.time.ns_per_ms;
     }
 
     /// Remove an answered request from the read buffer. False if it was the
@@ -1708,23 +1769,45 @@ test "work for a client that left is given up" {
 test "what waited too long is refused only while there is too much to do" {
     var queue: Queue = .{ .polled_ns = 1_000_000, .arrived_ns = 1_000_000, .idle_ns = 1_000_000 };
     // It waited for this one, which came just now.
-    queue.polled(1_000_000, 9_000_000, false);
+    queue.polled(true, 9_000_000, false);
+    try testing.expect(!queue.isBehind());
     try testing.expectEqual(9_000_000, queue.arrived_ns);
     // These were there already, and may have come since the last time.
-    queue.polled(20_000_000, 20_001_000, true);
+    queue.polled(false, 20_001_000, true);
+    try testing.expect(queue.isBehind());
     try testing.expectEqual(9_000_000, queue.arrived_ns);
     try testing.expectEqual(9_000_000, queue.idle_ns);
     // The poller had no room for all of them, so the rest is as old.
-    queue.polled(40_000_000, 40_001_000, false);
+    queue.polled(false, 40_001_000, false);
     try testing.expectEqual(9_000_000, queue.arrived_ns);
-    queue.polled(41_000_000, 41_001_000, false);
+    queue.polled(false, 41_001_000, false);
     try testing.expectEqual(40_001_000, queue.arrived_ns);
+
+    // Too long, but the worker has been busy for less than its patience.
+    const ms = std.time.ns_per_ms;
+    var full: Queue = .{ .polled_ns = 100 * ms, .arrived_ns = 100 * ms, .idle_ns = 100 * ms };
+    try testing.expect(!full.refuses(900 * ms, 800 * ms, 50 * ms, 1000 * ms));
+    try testing.expect(!full.refuses(1200 * ms, 1180 * ms, 50 * ms, 1000 * ms));
+    try testing.expect(full.refuses(1200 * ms, 1100 * ms, 50 * ms, 1000 * ms));
+    // Nothing to do for a moment, since the others were refused as well.
+    full.polled(true, 1210 * ms, false);
+    try testing.expect(!full.refuses(1240 * ms, 1210 * ms, 50 * ms, 1000 * ms));
+    try testing.expect(full.refuses(1300 * ms, 1210 * ms, 50 * ms, 1000 * ms));
+    // More was asked for than fits in a second, and then less.
+    full.count(1400 * ms, 1500 * ms, 1000 * ms);
+    full.count(2200 * ms, 10 * ms, 1000 * ms);
+    try testing.expect(full.refuses(2300 * ms, 2200 * ms, 50 * ms, 1000 * ms));
+    full.count(3200 * ms, 700 * ms, 1000 * ms);
+    try testing.expect(!full.refuses(3300 * ms, 3200 * ms, 50 * ms, 1000 * ms));
+    try testing.expect(!full.refuses(2600 * ms, 2400 * ms, 0, 0));
 
     var pace: Pace = .{};
     var random = std.Random.DefaultPrng.init(114);
     // Ten times as long for five in a hundred.
     for (0..20_000) |_| pace.add(if (random.random().uintLessThan(u32, 100) < 5) 50_000_000 else 5_000_000);
     try testing.expect(pace.slow_ns > 25_000_000 and pace.slow_ns <= 50_000_000);
+    // 7.25 ms.
+    try testing.expect(pace.mean_ns > 5_000_000 and pace.mean_ns < 15_000_000);
 
     const Slow = struct {
         fn handle(_: *anyopaque, ctx: *Ctx, _: *const Request, res: *Response) void {

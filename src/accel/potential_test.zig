@@ -24,7 +24,7 @@ test "lazy potentials equal the shortest distance to the nearest target" {
         defer topology.deinit();
         var weights = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, fixtures.Bounds{ .ticks = fixture.ticks }, 2, .{});
         defer weights.deinit(testing.allocator);
-        var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), .none);
+        var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), 0, .none);
         defer small.deinit();
         const distance = try fixture.distances(a);
 
@@ -60,7 +60,7 @@ test "lazy potentials equal the shortest distance to the nearest target" {
     defer topology.deinit();
     var weights = try metric.customise(testing.allocator, &topology.view, &.{ 0, 1, 2 }, &edges, fixtures.Bounds{ .ticks = &.{ 1000 + metric.slack_ticks, compiled.forbidden_tick } }, 1, .{});
     defer weights.deinit(testing.allocator);
-    var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), .none);
+    var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), 0, .none);
     defer small.deinit();
     counting.resetCounts();
     for (0..4) |_| {

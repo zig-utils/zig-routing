@@ -107,7 +107,12 @@ A bundle built with `--order nested_dissection` has a hierarchy that guides the 
 costing options needs a metric for it, which is built in the background once the options repeat
 within a minute and is kept in `metric_dir` (the bundle by default). `metric_preload` lists request
 JSON without locations, such as `{"costing":"auto"}`, to have metrics for from the start.
-`metric_cache_bytes` bounds their memory (8 GiB by default, zero turns them off) and
+They come with tables that fill matrices and isochrones. The files are mapped, so the kernel keeps in
+memory what is used. `metric_disk_bytes` bounds the files (64 GiB by default) and the ones that were
+not used for longest are deleted. `metric_cache_bytes` bounds the memory for building one, and for
+those that no file can be written for (8 GiB by default, zero turns metrics off). A server that has
+too little of it to build uses only the files that are there: `zr metrics build BUNDLE
+'{"costing":"auto"}'` makes them on another machine, for instance the one that builds the bundle.
 `metric_threads` sets how many threads build one. Routes cost the same with and without a metric.
 Until then the metric of similar options leads the search, scaled down to what the new options pay
 at least, or else the straight line to the destination.
@@ -120,7 +125,8 @@ are among them. Matrices of more than `heavy.matrix_pairs` pairs (100) and trace
 `heavy_queue` of them (64) wait for a thread. Others, and those that would wait past their deadline,
 get status 503 with error 198 and `Retry-After`. Light requests are refused the same way once their
 worker has been busy for a second without a break and they waited half as long as the slowest
-hundredth of the requests takes. `max_wait_ms` sets a fixed limit instead, and zero lets them wait.
+hundredth of the requests takes. That ends once all requests of a second, refused ones included,
+would have fitted in it. `max_wait_ms` sets a fixed limit instead, and zero lets them wait.
 Work for a client that closed its connection is given up. With `heavy_threads` at zero every worker runs what
 it gets.
 
@@ -142,7 +148,7 @@ and `response_cache_bytes`.
 `GET /metrics` on that listener has the server's counters for Prometheus, and
 `zig_routing.log_requests` turns on a log of requests. [Monitoring](docs/runbooks/monitoring.md)
 
-`zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
+`zr metrics list BUNDLE` shows the files of metrics and tables of a bundle, `zr metrics verify BUNDLE` checks
 their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
 
 In a build configuration, `zig_routing.build` accepts `inputs`, `dem_dir`,

@@ -23,7 +23,8 @@
 //! (stored administrative boundaries), `timezone-geojson`, `timezone-rules`,
 //! `datetime`, `time-domain`, `lane-tags`, `name-tags`, `geocode-bundle` and
 //! `geocode-address`, `geocode-analysis`, `geocode-index` and `geocode-query`,
-//! and `dissection-cells` (the nested-dissection cell table).
+//! `dissection-cells` (the nested-dissection cell table), and `metric-files`
+//! (cached metrics, borders of cells and tables between them).
 //!
 //! The contract for every parser: malformed input returns an error, never
 //! panics, overflows or reads out of bounds. The fuzz step builds ReleaseSafe
@@ -275,6 +276,48 @@ test "fuzz dissection-cells" {
     const tree_seed = try std.mem.concat(a, u8, &.{ &.{ 7, 0, 0, 0, 6, 0, 0, 0 }, std.mem.sliceAsBytes(&tree) });
     const leaf_seed = try std.mem.concat(a, u8, &.{ &.{ 3, 0, 0, 0, 0xff, 0xff, 0xff, 0xff }, std.mem.sliceAsBytes(&leaf) });
     try std.testing.fuzz({}, fuzzDissectionCells, .{ .corpus = try seeds(a, &.{ "", tree_seed, leaf_seed, tree_seed[0 .. tree_seed.len - 1] }) });
+}
+
+fn fuzzMetricFiles(_: void, s: *Smith) !void {
+    const accel = routing.accel;
+    var buf: [max_input]u8 align(routing.infra.io.page_size) = undefined;
+    const bytes: []align(routing.infra.io.page_size) const u8 = @alignCast(draw(s, &buf, 0x6d66_696c));
+    if (accel.metric_file.parse(bytes)) |view| {
+        try std.testing.expectEqual(view.up.len, view.down.len);
+        _ = try accel.metric_file.identify(bytes);
+    } else |_| {}
+    if (accel.overlay_file.identifyTables(bytes)) |identity| {
+        try std.testing.expect(identity.payload_at <= bytes.len);
+    } else |_| {}
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const topology = accel.overlay_file.parseBorders(arena.allocator(), bytes) catch return;
+    // Every array lies in the file, and together they fill it.
+    var size: usize = @sizeOf(accel.overlay_file.BordersHeader) + topology.ports.len * 16 + topology.partition.of_node.len * 4;
+    for (topology.borders) |border| {
+        size += 16 + border.first_entry.len * 8 + (border.first_in.len + border.in.len + border.first_out.len + border.out.len) * 4;
+    }
+    for (topology.partition.above) |level| size += (level.first.len + level.parent.len) * 4;
+    try std.testing.expectEqual(bytes.len, size);
+}
+
+test "fuzz metric-files" {
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const accel = routing.accel;
+    const key: accel.metric_file.Key = @splat(5);
+    const weights = [_]u8{ 1, 0, 2, 0 };
+    const small = try std.mem.concat(a, u8, &.{ std.mem.asBytes(&accel.metric_file.Header{ .key = key, .topology_hash = 1, .payload_hash = 2, .arc_count = 1, .graph_hash = 3 }), &weights });
+    const tables = try std.mem.concat(a, u8, &.{ std.mem.asBytes(&accel.overlay_file.TablesHeader{ .key = key, .graph_hash = 1, .borders_hash = 2, .payload_hash = 3, .price_count = 1 }), &weights });
+    // One level with one cell and no port, over one node.
+    const header: accel.overlay_file.BordersHeader = .{ .level_count = 1, .graph_hash = 1, .payload_hash = 2, .node_count = 1, .port_count = 0 };
+    const body = [_]u32{ 1, 0, 0, 0 } ++ [_]u32{ 0, 0, 0, 0 } ++ [_]u32{0} ++ [_]u32{ 0, 0 } ++ [_]u32{ 0, 0 };
+    const borders = try std.mem.concat(a, u8, &.{ std.mem.asBytes(&header), std.mem.asBytes(&body) });
+    const image = try a.alignedAlloc(u8, .fromByteUnits(routing.infra.io.page_size), borders.len);
+    @memcpy(image, borders);
+    try std.testing.expectEqual(1, (try accel.overlay_file.parseBorders(a, image)).partition.count(0));
+    try std.testing.fuzz({}, fuzzMetricFiles, .{ .corpus = try seeds(a, &.{ "", small, tables, borders, borders[0 .. borders.len - 4] }) });
 }
 
 const traffic = routing.traffic.live;

@@ -6961,7 +6961,7 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
     const topology = &view.contraction.?;
     var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 4, .{});
     defer weights.deinit(testing.allocator);
-    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), .none);
+    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), 0, .none);
     defer small.deinit();
 
     var arena = Arena.init(testing.allocator, .{});
@@ -6993,7 +6993,7 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
         if (share > 0) {
             var others = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, accel.guide.Bounds(Kernel){ .view = view, .kernel = neighbour, .settings = bounds.settings }, 4, .{});
             defer others.deinit(testing.allocator);
-            known_small = try accel.metric_file.Stored.compress(testing.allocator, &others, accel.metric_file.keyOf(neighbour, bounds.settings), .none);
+            known_small = try accel.metric_file.Stored.compress(testing.allocator, &others, accel.metric_file.keyOf(neighbour, bounds.settings), 0, .none);
             scaled = .init(&known_scratch, .{ .topology = topology, .view = known_small.?.view, .share = share }, bounds);
         }
     }
@@ -7130,7 +7130,7 @@ test "pricing the ends exactly charges for private streets with several ways in"
     const topology = &view.contraction.?;
     var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 2, .{});
     defer weights.deinit(testing.allocator);
-    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), .none);
+    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), 0, .none);
     defer small.deinit();
     var arena = Arena.init(testing.allocator, .{});
     defer arena.deinit();
@@ -7265,15 +7265,11 @@ test "a metric cache builds a repeated option set once and keeps metrics in use"
         setup.key = accel.metric_file.keyOf(setup.kernel(a), .{});
     }
     const size = @sizeOf(accel.metric_file.Header) + topology.heads.len * 4;
-    const parent = try io.Directory.open(".");
-    defer parent.close();
-    const scratch = try parent.temporaryChild();
-    defer parent.deleteDir(&scratch.name) catch {};
-    defer scratch.dir.close();
-    defer for (setups) |setup| scratch.dir.deleteFile(&accel.metric_file.filename(setup.key)) catch {};
+    const scratch: Kept = try .init();
+    defer scratch.deinit();
     {
         // Room for two of these metrics.
-        var cache: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{ .max_bytes = size * 2, .threads = 2 }, .directory = try io.Directory.open(&scratch.name) };
+        var cache: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{ .max_file_bytes = size * 2, .threads = 2 }, .directory = try io.Directory.open(&scratch.name) };
         try cache.start();
         defer cache.deinit();
         const first = &setups[0];
@@ -7306,22 +7302,174 @@ test "a metric cache builds a repeated option set once and keeps metrics in use"
         for (setups[1..]) |*setup| {
             try cache.want(view, setup.kernel(a), .{}, setup.key, true);
             cache.settle();
-            try testing.expect(cache.bytes <= size * 2);
+            try testing.expectEqual(0, cache.held()[0]);
+            try testing.expect(cache.held()[1] <= size * 2);
         }
         try testing.expectEqual(2, cache.counters.evicted.load(.monotonic));
         try testing.expectEqual(sum, checksum(lease.weights()));
         lease.release();
         try testing.expect(cache.acquire(setups[1].key) == null);
     }
-    // After a restart the files are read and nothing is built.
+    // After a restart the two files that were left are read.
     var again: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{}, .directory = try io.Directory.open(&scratch.name) };
     try again.start();
     defer again.deinit();
     for (&setups) |*setup| try again.want(view, setup.kernel(a), .{}, setup.key, true);
     again.settle();
-    try testing.expectEqual(0, again.counters.built.load(.monotonic));
-    try testing.expectEqual(setups.len, again.counters.opened.load(.monotonic));
+    try testing.expectEqual(2, again.counters.built.load(.monotonic));
+    try testing.expectEqual(2, again.counters.opened.load(.monotonic));
     for (setups) |setup| again.acquire(setup.key).?.release();
+}
+
+/// A directory for the files of a cache.
+const Kept = struct {
+    parent: io.Directory,
+    dir: io.Directory,
+    name: io.Directory.TempName,
+
+    fn init() !Kept {
+        const parent = try io.Directory.open(".");
+        errdefer parent.close();
+        const scratch = try parent.temporaryChild();
+        return .{ .parent = parent, .dir = scratch.dir, .name = scratch.name };
+    }
+
+    fn list(self: *const Kept, a: std.mem.Allocator, view: *const graph.reader.View) ![]routing.accel.files.Entry {
+        return routing.accel.files.list(a, self.dir, view.contentHash(), true, .none);
+    }
+
+    fn deinit(self: Kept) void {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const files = routing.accel.files;
+        const left = files.list(arena.allocator(), self.dir, 0, false, .none) catch &.{};
+        for (left) |entry| self.dir.deleteFile(&files.filename(entry.id.kind, entry.id.key)) catch {};
+        self.dir.close();
+        self.parent.deleteDir(&self.name) catch {};
+        self.parent.close();
+    }
+};
+
+test "tables between cells are kept in files within bounds of memory and disk" {
+    const cache_mod = routing.accel.cache;
+    const files = routing.accel.files;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(303);
+    var built = try Built.assembleWithOptions(try townDataset(a, random.random(), 12, 12), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const kept: Kept = try .init();
+    defer kept.deinit();
+
+    const Server = struct {
+        /// Ask for metrics and tables, and tell what the cache did.
+        fn run(directory: []const u8, graph_view: *const graph.reader.View, settings: cache_mod.Settings, graph_hash: u64, modes: []const []const u8) !struct { built: u64, opened: u64, failed: u64, evicted: u64, memory: u64, mapped: u64 } {
+            var cache: cache_mod.Cache = .{ .gpa = testing.allocator, .topology = &graph_view.contraction.?, .settings = settings, .graph_hash = graph_hash, .directory = try io.Directory.open(directory) };
+            try cache.start();
+            defer cache.deinit();
+            const svc: routing.api.service.Service = .{ .graph = graph_view, .metrics = &cache };
+            for (modes) |mode| {
+                var body: [64]u8 = undefined;
+                try routing.api.street_route.prepare(&svc, testing.allocator, try std.fmt.bufPrint(&body, "{{\"costing\":\"{s}\"}}", .{mode}));
+                cache.settle();
+            }
+            const memory, const mapped = cache.held();
+            const counters = &cache.counters;
+            return .{
+                .built = counters.built.load(.monotonic),
+                .opened = counters.opened.load(.monotonic),
+                .failed = counters.failed.load(.monotonic),
+                .evicted = counters.evicted.load(.monotonic),
+                .memory = memory,
+                .mapped = mapped,
+            };
+        }
+    };
+    const modes = [_][]const u8{ "auto", "pedestrian" };
+    const own = view.contentHash();
+    const first = try Server.run(&kept.name, view, .{ .threads = 2 }, own, &modes);
+    try testing.expectEqual(4, first.built);
+    try testing.expectEqual(0, first.memory);
+    const written = try kept.list(a, view);
+    // Two metrics, two sets of tables and the borders that these share.
+    try testing.expectEqual(5, written.len);
+    var total: u64 = 0;
+    for (written, [_]files.Kind{ .metric, .metric, .tables, .tables, .borders }) |entry, kind| {
+        try testing.expectEqual(kind, entry.id.kind);
+        try testing.expectEqual(files.State.usable, entry.state);
+        total += entry.bytes;
+    }
+    // The headers of tables are not counted.
+    try testing.expectEqual(total - written[4].bytes, first.mapped + 2 * @sizeOf(routing.accel.overlay_file.TablesHeader));
+
+    // A restart prices nothing again, even without memory to build in.
+    for ([_]cache_mod.Settings{ .{ .threads = 2 }, .{ .threads = 1, .max_bytes = 1 } }) |settings| {
+        const again = try Server.run(&kept.name, view, settings, own, &modes);
+        try testing.expectEqual(0, again.built);
+        try testing.expectEqual(4, again.opened);
+        try testing.expectEqual(0, again.failed);
+    }
+    const refused = try Server.run(&kept.name, view, .{ .threads = 1, .max_bytes = 1 }, own, &.{ "auto", "bicycle" });
+    try testing.expectEqual(2, refused.opened);
+    try testing.expectEqual(2, refused.failed);
+
+    // A file of another release or with a damaged header is written again.
+    for (written[2..], [_]usize{ 8, 32, 0 }, [_]files.State{ .other_release, .other_graph, .damaged }) |entry, offset, state| {
+        const name = files.filename(entry.id.kind, entry.id.key);
+        const source = try kept.dir.readFile(&name);
+        const bytes = try a.alloc(u8, @intCast(entry.bytes));
+        {
+            defer source.close();
+            try source.preadAll(bytes, 0);
+        }
+        bytes[offset] ^= 1;
+        try kept.dir.writeAtomic(&name, bytes);
+        const found = try files.inspect(kept.dir, entry.id, own, true, .none);
+        try testing.expectEqual(state, found.state);
+        const mended = try Server.run(&kept.name, view, .{ .threads = 2 }, own, &modes);
+        // The same borders come out again, so tables that name them stay.
+        try testing.expectEqual(@as(u64, if (entry.id.kind == .borders) 0 else 1), mended.built);
+        for (try kept.list(a, view)) |file| try testing.expectEqual(files.State.usable, file.state);
+    }
+
+    // Prices that are damaged are only found by reading them all.
+    {
+        const name = files.filename(written[2].id.kind, written[2].id.key);
+        const source = try kept.dir.readFile(&name);
+        const bytes = try a.alloc(u8, @intCast(written[2].bytes));
+        {
+            defer source.close();
+            try source.preadAll(bytes, 0);
+        }
+        bytes[bytes.len - 1] ^= 1;
+        try kept.dir.writeAtomic(&name, bytes);
+        try testing.expectEqual(files.State.usable, (try files.inspect(kept.dir, written[2].id, own, false, .none)).state);
+        try testing.expectEqual(files.State.damaged, (try files.inspect(kept.dir, written[2].id, own, true, .none)).state);
+        try kept.dir.deleteFile(&name);
+    }
+
+    // Nothing of another graph is used, though its streets are the same.
+    const other = try Server.run(&kept.name, view, .{ .threads = 2 }, own ^ 1, &modes);
+    try testing.expectEqual(4, other.built);
+    try testing.expectEqual(0, other.opened);
+
+    // Files give way to newer ones once they fill their space.
+    const bound = total + 200;
+    const crowded = try Server.run(&kept.name, view, .{ .threads = 2, .max_file_bytes = bound }, own, &.{ "auto", "pedestrian", "bicycle", "truck" });
+    try testing.expectEqual(8, crowded.built + crowded.opened);
+    try testing.expectEqual(0, crowded.memory);
+    try testing.expect(crowded.evicted != 0);
+    var left: u64 = 0;
+    for (try kept.list(a, view)) |entry| left += entry.bytes;
+    try testing.expect(left <= bound);
+
+    // Without room for a file, what there is stays in memory.
+    const homeless = try Server.run(&kept.name, view, .{ .threads = 2, .max_file_bytes = 1 }, own, &.{"motor_scooter"});
+    try testing.expectEqual(2, homeless.built);
+    try testing.expect(homeless.memory != 0);
+    try testing.expectEqual(0, homeless.mapped);
 }
 
 fn checksum(weights: routing.accel.metric_file.View) u64 {
@@ -9454,26 +9602,39 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
         kernel = .{ .profile = &profile, .tables = &compiled };
     const topology = try accel.overlay.build(a, testing.allocator, view, &view.contraction.?, .{ .sizes = sizes }, .{});
     try testing.expect(topology.ports.len != 0);
-    var tables = try accel.overlay.customise(testing.allocator, &topology, view, kernel, 3, .{});
-    defer tables.deinit(testing.allocator);
+    const prices = try testing.allocator.alloc(f32, accel.overlay.priceCount(&topology));
+    defer testing.allocator.free(prices);
+    try accel.overlay.fill(testing.allocator, &topology, view, kernel, 3, prices, .{});
 
     // Prices that are wrong in every cell around two edges come out as they
     // were.
     {
-        const before = try a.alloc([]const f32, tables.levels.len);
-        for (tables.levels, before) |level, *kept| kept.* = try a.dupe(f32, level.cost);
+        const before = try a.dupe(f32, prices);
         var changed: [2]u32 = undefined;
         for (&changed) |*edge| {
             edge.* = rng.uintLessThan(u32, @intCast(view.edges.len));
             const lowest = topology.partition.of_node[view.edges[edge.*].head];
             for (topology.borders, 0..) |*border, level| {
                 const cell = topology.partition.up(lowest, level);
-                for (border.into(cell), 0..) |_, i| @memset(tables.row(border, level, cell, i).cost, 0);
+                for (border.into(cell), 0..) |_, i| @memset(accel.overlay.Table([]f32).rowOf(prices, border, cell, i).cost, 0);
             }
         }
-        try accel.overlay.update(testing.allocator, &topology, view, kernel, 2, &tables, &changed, .{});
-        for (tables.levels, before) |level, kept| try testing.expectEqualSlices(f32, kept, level.cost);
+        try accel.overlay.update(testing.allocator, &topology, view, kernel, 2, prices, &changed, .{});
+        try testing.expectEqualSlices(f32, before, prices);
     }
+
+    // Everything below reads them from files, where they are the same.
+    const kept: Kept = try .init();
+    defer kept.deinit();
+    const named = view.contentHash();
+    try accel.overlay_file.saveBorders(a, kept.dir, &topology, named, .none);
+    const borders = try accel.overlay_file.Borders.open(a, kept.dir, named, .none);
+    defer borders.mapping.unmap();
+    const key: accel.metric_file.Key = @splat(3);
+    try accel.overlay_file.createTables(testing.allocator, kept.dir, &borders, view, kernel, named, key, 3, .{});
+    var tables = try accel.overlay_file.openTables(kept.dir, &borders, named, key);
+    defer tables.deinit();
+    try testing.expectEqualSlices(f32, prices, tables.prices);
 
     var places: [30]routing.snap.candidates.PathLocation = undefined;
     for (&places) |*place| {
@@ -9508,7 +9669,7 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
     };
     var plain = try matrix.fill(testing.allocator, .{}, view, kernel, query, .{});
     defer plain.deinit();
-    query.prices = .{ .topology = &topology, .tables = &tables };
+    query.prices = .{ .topology = &borders.topology, .tables = &tables };
     var swept = try matrix.fill(testing.allocator, .{}, view, kernel, query, .{});
     defer swept.deinit();
     var rival: Rival = .{};
@@ -9542,7 +9703,7 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
         try testing.expectEqual(one.begin, other.begin);
         try testing.expectEqual(one.end, other.end);
     }
-    try compareSpread(a, view, rng, kernel, mode, &topology, &tables, &places, &stats);
+    try compareSpread(a, view, rng, kernel, mode, &borders.topology, &tables, &places, &stats);
     return stats;
 }
 
@@ -9566,7 +9727,7 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
     const whole = try overlay.build(a, testing.allocator, view, &view.contraction.?, .{ .sizes = &.{std.math.maxInt(u32)} }, .{});
     try testing.expectEqual(1, whole.partition.count(0));
     var nothing = try overlay.customise(testing.allocator, &whole, view, kernel, 1, .{});
-    defer nothing.deinit(testing.allocator);
+    defer nothing.deinit();
     var engine = try iso.Isochrone(@TypeOf(kernel)).init(testing.allocator, view);
     defer engine.deinit();
     var arena: routing.infra.arena.Arena = .init(testing.allocator, .{});
