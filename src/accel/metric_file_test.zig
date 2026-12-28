@@ -89,6 +89,70 @@ test "a stored metric gives the same potentials and refuses another graph or dam
     try testing.expectError(error.InvalidMetricHeader, file.parse(damaged[0..32]));
 }
 
+test "metric files are listed with what a server would make of them" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    var random = std.Random.DefaultPrng.init(5);
+    const fixture = try fixtures.Fixture.init(a, random.random(), 24, 60);
+    var topology = try cch.build(testing.allocator, fixture.first_edge, fixture.edges, 0, .none);
+    defer topology.deinit();
+    var weights = try metric.customise(testing.allocator, &topology.view, fixture.first_edge, fixture.edges, fixtures.Bounds{ .ticks = fixture.ticks }, 1, .{});
+    defer weights.deinit(testing.allocator);
+    const hash = topology.view.header.topology_hash;
+
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const scratch = try parent.temporaryChild();
+    defer parent.deleteDir(&scratch.name) catch {};
+    defer scratch.dir.close();
+    try testing.expectEqual(0, (try file.list(a, &scratch.name, hash, true, .none)).len);
+
+    // In key order: sound, a damaged weight, another costing, another name.
+    var names: [4]file.Filename = undefined;
+    defer for (&names) |*name| scratch.dir.deleteFile(name) catch {};
+    for (&names, 0..) |*name, i| {
+        const key: file.Key = @splat(@intCast(9 - i));
+        var built = try file.Stored.compress(testing.allocator, &weights, key, .none);
+        defer built.deinit();
+        const bytes = try a.dupe(u8, built.bytes);
+        switch (i) {
+            0 => {},
+            1 => bytes[bytes.len - 1] ^= 1,
+            2 => bytes[12] ^= 1,
+            else => bytes[16] ^= 1,
+        }
+        name.* = file.filename(key);
+        const target = try scratch.dir.createFile(name);
+        defer target.close();
+        try target.writeAll(bytes);
+    }
+    const other = try scratch.dir.createFile("metric-notes.txt");
+    other.close();
+    defer scratch.dir.deleteFile("metric-notes.txt") catch {};
+
+    const Case = struct { payload: bool, hash: u64, states: [4]file.State };
+    for ([_]Case{
+        .{ .payload = true, .hash = hash, .states = .{ .damaged, .other_costing, .damaged, .usable } },
+        .{ .payload = false, .hash = hash, .states = .{ .damaged, .other_costing, .usable, .usable } },
+        .{ .payload = true, .hash = hash +% 1, .states = .{ .damaged, .other_costing, .damaged, .other_graph } },
+    }) |case| {
+        const path = try std.fmt.allocPrint(a, "{s}/", .{&scratch.name});
+        const found = try file.list(a, path, case.hash, case.payload, .none);
+        try testing.expectEqual(4, found.len);
+        for (found, case.states, 6..) |entry, wanted, first| {
+            try testing.expectEqual(first, entry.key[0]);
+            try testing.expectEqual(wanted, entry.state);
+            try testing.expectEqual(@sizeOf(file.Header) + weights.up.len * 4, entry.bytes);
+        }
+    }
+
+    const key: file.Key = @splat(0xab);
+    try testing.expectEqual(key, file.keyOfName(&file.filename(key)).?);
+    for ([_][]const u8{ "", "metric-", "metric-abababababababababababababababab.bim", "metric-ABABABABABABABABABABABABABABABAB.bin", "metric-ababababababababababababababab.bin" }) |name|
+        try testing.expectEqual(null, file.keyOfName(name));
+}
+
 test "potentials over rounded weights stay admissible and drop within the rounding" {
     var random = std.Random.DefaultPrng.init(98);
     const rng = random.random();
