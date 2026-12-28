@@ -56,7 +56,8 @@ const Content = union(enum) {
 pub const Cache = struct {
     const slot_count = 64;
     const seen_count = 256;
-    const max_queued = 8;
+    /// An option set can ask for a metric and for tables.
+    const max_queued = 16;
     /// Below this share the straight line guides about as well.
     const least_share = 0.25;
 
