@@ -30,3 +30,6 @@ tables that are priced once per set of costing options. The first requests
 with new options are answered by a search per pair, which is slower and finds
 the same cells. The server prices the options listed
 in `zig_routing.metric_preload` as soon as it starts. [How it works](../design/matrix-cells.md)
+
+All threads that fill one matrix share a memory limit of
+`request_memory_bytes`. A matrix that needs more is refused with status 413.
