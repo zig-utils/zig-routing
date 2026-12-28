@@ -44,12 +44,12 @@ jobs:
           L=$( (find -L $GITHUB_WORKSPACE/pantry -maxdepth 6 -type d -name lib 2>/dev/null || true) | sort -u | paste -sd: -)
           export PATH="$HOME/valhalla/bin:$PATH"; P="$HOME/valhalla/lib:$L"; pbf=$PWD/oracle/data/$D/extract.osm.pbf
           mkdir -p d; cd d
-          LD_LIBRARY_PATH=$P valhalla_build_config --mjolnir-tile-dir $PWD/tiles --mjolnir-tile-extract $PWD/tiles.tar --loki-use-connectivity false > v.json
+          LD_LIBRARY_PATH=$P valhalla_build_config --mjolnir-tile-dir $PWD/tiles --mjolnir-tile-extract $PWD/tiles.tar --loki-use-connectivity false --service-limits-max-distance-disable-hierarchy-culling 5000000 > v.json
           LD_LIBRARY_PATH=$P valhalla_build_tiles -c v.json $pbf > v.log 2>&1 || { tail -30 v.log; exit 1; }
           LD_LIBRARY_PATH=$P valhalla_build_extract -c v.json --overwrite >> v.log 2>&1
           LD_LIBRARY_PATH=$P nohup valhalla_service v.json 2 > vs.log 2>&1 &
           zr build $pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
-          echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8003"}},"zig_routing":{"bundle_path":"graph"}}' > z.json
+          echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8003"}},"loki":{"use_connectivity":false},"zig_routing":{"bundle_path":"graph"}}' > z.json
           nohup zr --config z.json serve > zs.log 2>&1 &
           for p in 8002 8003; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status; echo; done
           cd ..; mkdir -p worst
@@ -58,4 +58,4 @@ jobs:
             echo "### $f"; zr diff http://127.0.0.1:8003 http://127.0.0.1:8002 --corpus $f --worst worst || true
           done
           python3 -I probe/values.py corpora
-          for f in worst/*; do echo "=== $f"; head -c 1200 $f; echo; done; tail -5 d/zs.log
+          tail -5 d/zs.log

@@ -37,3 +37,38 @@ for f in sorted(glob.glob(sys.argv[1] + '/*.tsv')):
         s = stats.setdefault(mode, [0, 0]); s[0] += ok; s[1] += n
         if bad and shown < 14: shown += 1; print('  ', mode, bad, body[:260])
     print(f'VALUES {kind}:', ', '.join(f'{m} {a}/{b}' for m, (a, b) in stats.items()), flush=True)
+
+# Where routes differ, which side is cheaper by its own price?
+for f in sorted(glob.glob(sys.argv[1] + '/*.tsv')):
+    kind = f.split('/')[-1].split('.')[0]
+    if not (kind.startswith('route') or kind in ('directions', 'upstream')): continue
+    tally = {}; shown = 0; worst = []
+    for line in open(f):
+        path, body = line.rstrip('\n').split('\t'); z, v = ask(8003, path, body), ask(8002, path, body); b = json.loads(body); mode = b.get('costing')
+        if 'trip' not in z or 'trip' not in v:
+            key = 'both refuse' if 'trip' not in z and 'trip' not in v else 'only one answers'
+        else:
+            p, q = z['trip']['summary'], v['trip']['summary']; d = p['cost'] - q['cost']; tol = max(1, .002*q['cost'])
+            same = abs(p['length']-q['length']) <= max(.01, .005*q['length'])
+            key = ('same road, ' if same else 'other road, ') + ('same cost' if abs(d) <= tol else 'ours cheaper' if d < 0 else 'ours dearer')
+            if key == 'other road, ours dearer' or key.startswith('same road, ours'): worst.append((abs(d)/max(1, q['cost']), key, mode, p['cost'], q['cost'], p['length'], q['length'], p['time'], q['time'], body[:420]))
+        t2 = tally.setdefault(mode, {}); t2[key] = t2.get(key, 0) + 1
+    print(f'COST {kind}:'); [print('   ', m, t2) for m, t2 in tally.items()]
+    for w in sorted(worst, key=lambda w: -w[0])[:8]: print('    ', w)
+# The side roads along the first roundabouts whose exits are counted differently
+shown = 0
+for line in open(glob.glob(sys.argv[1] + '/directions.*.tsv')[0]):
+    path, body = line.rstrip('\n').split('\t'); z, v = ask(8003, path, body), ask(8002, path, body)
+    if 'trip' not in z or 'trip' not in v or shown == 5: continue
+    for a, b in zip(z['trip']['legs'], v['trip']['legs']):
+        if a['shape'] != b['shape']: continue
+        ra = [(m['begin_shape_index'], m['end_shape_index'], m.get('roundabout_exit_count')) for m in a['maneuvers'] if m['type'] == 26]; rb = [(m['begin_shape_index'], m['end_shape_index'], m.get('roundabout_exit_count')) for m in b['maneuvers'] if m['type'] == 26]
+        if ra == rb: continue
+        shown += 1; print('ROUNDABOUT', json.loads(body)['costing'], ra, rb); at = next(p for p, q in zip(ra, rb) if p != q)
+        for port in (8003, 8002):
+            r = ask(port, '/trace_attributes', json.dumps({'encoded_polyline': a['shape'], 'costing': json.loads(body)['costing'], 'shape_match': 'edge_walk'}))
+            for e in r.get('edges', [r]):
+                if 'begin_shape_index' in e and at[0]-1 <= e['begin_shape_index'] <= at[1]+1:
+                    print('   ', port, e['begin_shape_index'], e['end_shape_index'], 'roundabout', e.get('roundabout'), 'right', e.get('drive_on_right'), 'head', e.get('begin_heading'), e.get('end_heading'), e.get('way_id'), [(x.get('begin_heading'), x.get('driveability'), x.get('use')) for x in e['end_node'].get('intersecting_edges', [])])
+                elif 'begin_shape_index' not in e: print('   ', port, str(e)[:200])
+        break
