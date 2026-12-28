@@ -40,6 +40,8 @@ pub const Record = struct {
     /// Index into `Counters.actions`. The first is for requests that name none.
     action: u8 = 0,
     guide: Guide = .none,
+    /// The answer was kept from an earlier request.
+    cached: bool = false,
     /// Zero outside of the server, where nothing is recorded.
     last_ns: u64 = 0,
     phase_ns: [std.enums.values(Phase).len]u64 = @splat(0),

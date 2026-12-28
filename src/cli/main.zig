@@ -368,6 +368,7 @@ const Runtime = struct {
         self.datasets = routing.api.dataset.Current.init(std.heap.c_allocator, .{
             .path = settings.bundle_path orelse return,
             .metric_bytes = if (with_metrics) settings.metric_cache_bytes orelse defaults.max_bytes else 0,
+            .response_bytes = if (with_metrics) settings.response_cache_bytes else 0,
             .metric_dir = settings.metric_dir,
             .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, cpus / 2),
             .metric_preload = settings.metric_preload,

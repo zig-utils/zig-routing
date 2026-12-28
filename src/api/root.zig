@@ -23,6 +23,7 @@ pub const expansion_action = @import("expansion_action.zig");
 pub const centroid_action = @import("centroid_action.zig");
 pub const optimized_route_action = @import("optimized_route_action.zig");
 pub const street_route = @import("street_route.zig");
+pub const responses = @import("responses.zig");
 pub const service = @import("service.zig");
 pub const dataset = @import("dataset.zig");
 pub const admin = @import("admin.zig");
