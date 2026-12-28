@@ -280,7 +280,7 @@ fn diagnose(view: anytype, result: core.Result, potential: anytype, direction: c
             const last = result.labels[label.pred];
             const edge = view.edges[last.edge];
             const node = if (direction == .forward) edge.head else (view.edge(view.oppEdge(last.edgeId()) catch return) catch return).head;
-            break :at last.cost + potential.estimateAt(@fromBackingInt(node), last.cost);
+            break :at last.cost + potential.estimateOn(last.edgeId(), @fromBackingInt(node), last.cost);
         };
         if (label.pred != core.no_index) {
             first = before;
