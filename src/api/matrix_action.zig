@@ -97,18 +97,20 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
     const options = call.options;
     const defaults: candidates.Defaults = .{};
     const all = try std.mem.concat(a, request.Location, &.{ options.sources, options.targets });
-    const correlated = switch (try snap.location.route(call.view, a, all, defaults, kernel, call.control.deadline)) {
+    const correlated = switch (try snap.location.each(call.view, a, all, defaults, kernel, call.control.deadline)) {
         .ok => |found| found,
         .failure => |failure| return .{ .failure = failure },
     };
     query.correlated.* = correlated;
     try street_route.noteIgnoredFilters(a, options, correlated);
+    const from = correlated[0..options.sources.len];
+    const to = correlated[options.sources.len..];
     return .{
         .matrix = try matrix.fill(call.arena.backing, call.arena.options, call.view, kernel, .{
             .sources = options.sources,
             .targets = options.targets,
-            .from = correlated[0..options.sources.len],
-            .to = correlated[options.sources.len..],
+            .from = from,
+            .to = to,
             .settings = .{
                 .search = .{
                     .costing = options.costing,
@@ -121,6 +123,7 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             },
             .guidance = settings,
             .metric = metric,
+            .apart = try snap.location.apart(call.view, a, from, to, call.control.deadline),
             .threads = query.threads,
             .shapes = options.shape_format != .no_shape,
         }, call.control),
