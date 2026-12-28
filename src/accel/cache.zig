@@ -1,17 +1,19 @@
-//! Metrics that requests share: read from disk, built in the background when
-//! an option set repeats, and evicted under a memory bound.
+//! Metrics and tables between cells that requests share: built in the
+//! background when an option set repeats, and evicted under a memory bound.
+//! Metrics are also kept on disk. Tables are priced again after a restart.
 const std = @import("std");
 const io = @import("../infra/io.zig");
 const graph = @import("../graph/root.zig");
 const compiled = @import("../costing/compiled.zig");
 const cch = @import("cch.zig");
 const metric = @import("metric.zig");
+const overlay = @import("overlay.zig");
 const metric_file = @import("metric_file.zig");
 const guide = @import("guide.zig");
 const Key = compiled.MetricKey;
 
 pub const Settings = struct {
-    /// Memory for metrics, counting mapped files whole.
+    /// Memory for metrics and tables, counting mapped files whole.
     max_bytes: u64 = 8 * 1024 * 1024 * 1024,
     /// A new option set gets a metric once it is seen twice in this time.
     window_ns: u64 = 60 * std.time.ns_per_s,
@@ -31,10 +33,31 @@ pub const Counters = struct {
     failed: std.atomic.Value(u64) = .init(0),
 };
 
+/// What a slot can hold.
+const Content = union(enum) {
+    metric: metric_file.Stored,
+    tables: overlay.Tables,
+
+    fn bytes(self: *const Content) u64 {
+        return switch (self.*) {
+            .metric => |*stored| stored.bytes.len,
+            .tables => |*tables| tables.size(),
+        };
+    }
+
+    fn deinit(self: *Content, gpa: std.mem.Allocator) void {
+        switch (self.*) {
+            .metric => |*stored| stored.deinit(),
+            .tables => |*tables| tables.deinit(gpa),
+        }
+    }
+};
+
 pub const Cache = struct {
     const slot_count = 64;
     const seen_count = 256;
-    const max_queued = 8;
+    /// An option set can ask for a metric and for tables.
+    const max_queued = 16;
     /// Below this share the straight line guides about as well.
     const least_share = 0.25;
 
@@ -46,7 +69,8 @@ pub const Cache = struct {
         /// The first half of the key, to pass over other slots cheaply.
         prefix: std.atomic.Value(u64) = .init(0),
         last_use: std.atomic.Value(u64) = .init(0),
-        stored: metric_file.Stored = undefined,
+        key: Key = undefined,
+        content: Content = undefined,
         /// The options it was built for.
         origin: *Job = undefined,
     };
@@ -58,7 +82,11 @@ pub const Cache = struct {
         share: f64 = 1,
 
         pub fn weights(self: Lease) metric_file.View {
-            return self.slot.stored.view;
+            return self.slot.content.metric.view;
+        }
+
+        pub fn tables(self: Lease) *const overlay.Tables {
+            return &self.slot.content.tables;
         }
 
         pub fn release(self: Lease) void {
@@ -70,8 +98,8 @@ pub const Cache = struct {
         key: Key,
         /// Tells the kernels apart.
         kind: *const u8,
-        /// Builds the metric, then frees the job's own copies.
-        run: *const fn (*Job, *Cache) anyerror!metric_file.Stored,
+        content: std.meta.Tag(Content),
+        run: *const fn (*Job, *Cache) anyerror!Content,
         discard: *const fn (*Job, std.mem.Allocator) void,
     };
 
@@ -82,6 +110,9 @@ pub const Cache = struct {
     directory: ?io.Directory,
     slots: [slot_count]Slot = @splat(.{}),
     counters: Counters = .{},
+    /// Set before the first tables are ready, and kept.
+    cells: ?overlay.Topology = null,
+    cells_arena: ?std.heap.ArenaAllocator = null,
 
     mutex: io.Mutex = .{},
     changed: io.Condition = .{},
@@ -113,11 +144,12 @@ pub const Cache = struct {
             std.debug.assert(state & ~Slot.ready == 0);
             if (state & Slot.ready != 0) self.empty(slot);
         }
+        if (self.cells_arena) |*arena| arena.deinit();
         if (self.directory) |directory| directory.close();
         self.* = undefined;
     }
 
-    /// Hold a metric that is in memory. Never waits.
+    /// Hold a metric or tables that are in memory. Never waits.
     pub fn acquire(self: *Cache, key: Key) ?Lease {
         const lease = self.find(key);
         _ = (if (lease == null) &self.counters.misses else &self.counters.hits).fetchAdd(1, .monotonic);
@@ -128,7 +160,7 @@ pub const Cache = struct {
         for (&self.slots) |*slot| {
             if (slot.prefix.load(.monotonic) != prefix(key)) continue;
             const lease = hold(slot) orelse continue;
-            if (!std.mem.eql(u8, &slot.stored.view.key, &key)) {
+            if (!std.mem.eql(u8, &slot.key, &key)) {
                 lease.release();
                 continue;
             }
@@ -154,7 +186,7 @@ pub const Cache = struct {
         var best: ?Lease = null;
         for (&self.slots) |*slot| {
             var lease = hold(slot) orelse continue;
-            lease.share = if (slot.origin.kind == &Origin.kind) blk: {
+            lease.share = if (slot.content == .metric and slot.origin.kind == &Origin.kind) blk: {
                 const origin: *const Origin = @fieldParentPtr("job", slot.origin);
                 break :blk guide.boundShare(view, kernel, origin.kernel, .{ settings, origin.settings });
             } else 0;
@@ -179,8 +211,17 @@ pub const Cache = struct {
     /// asked for before within the window, or right away if `now` is set.
     /// The kernel's profile and tables are copied.
     pub fn want(self: *Cache, view: *const graph.reader.View, kernel: anytype, settings: guide.Settings, key: Key, now: bool) !void {
+        return self.order(.metric, view, kernel, settings, key, now);
+    }
+
+    /// The same for the tables between cells, by `tablesKeyOf`.
+    pub fn wantTables(self: *Cache, view: *const graph.reader.View, kernel: anytype, key: Key, now: bool) !void {
+        return self.order(.tables, view, kernel, .{}, key, now);
+    }
+
+    fn order(self: *Cache, content: std.meta.Tag(Content), view: *const graph.reader.View, kernel: anytype, settings: guide.Settings, key: Key, now: bool) !void {
         if (!self.admit(key, now)) return;
-        const job = try Build(@TypeOf(kernel)).create(self.gpa, view, kernel, settings, key);
+        const job = try Build(@TypeOf(kernel)).create(self.gpa, content, view, kernel, settings, key);
         self.mutex.lock();
         defer self.mutex.unlock();
         if (self.queued == max_queued or self.known(key)) return job.discard(job, self.gpa);
@@ -237,64 +278,80 @@ pub const Cache = struct {
             self.mutex.unlock();
             const result = self.make(job);
             self.mutex.lock();
-            if (result) |stored| {
-                self.insert(stored, job);
+            if (result) |content| {
+                self.insert(content, job);
             } else |err| {
+                if (err != error.Cancelled) std.log.warn("no {t} built ({t})", .{ job.content, err });
                 job.discard(job, self.gpa);
                 _ = self.counters.failed.fetchAdd(1, .monotonic);
-                if (err != error.Cancelled) std.log.warn("a metric was not built ({t})", .{err});
             }
             self.building = null;
             self.changed.broadcast();
         }
     }
 
-    fn make(self: *Cache, job: *Job) !metric_file.Stored {
-        const directory = self.directory orelse {
-            const stored = try job.run(job, self);
+    fn make(self: *Cache, job: *Job) !Content {
+        if (job.content == .tables or self.directory == null) {
+            const content = try job.run(job, self);
             _ = self.counters.built.fetchAdd(1, .monotonic);
-            return stored;
-        };
+            return content;
+        }
+        const directory = self.directory.?;
         if (metric_file.Stored.open(directory, job.key, self.topology.header.topology_hash, .none)) |stored| {
             _ = self.counters.opened.fetchAdd(1, .monotonic);
-            return stored;
+            return .{ .metric = stored };
         } else |err| if (err != error.FileNotFound) std.log.warn("a metric file is built again ({t})", .{err});
-        var stored = try job.run(job, self);
+        const content = try job.run(job, self);
+        var stored = content.metric;
         _ = self.counters.built.fetchAdd(1, .monotonic);
         // A mapped file can leave memory under pressure, a copy cannot.
         stored.save(directory) catch |err| {
             std.log.warn("a metric stays in memory only ({t})", .{err});
-            return stored;
+            return content;
         };
-        const mapped = metric_file.Stored.open(directory, job.key, self.topology.header.topology_hash, .none) catch return stored;
+        const mapped = metric_file.Stored.open(directory, job.key, self.topology.header.topology_hash, .none) catch return content;
         stored.deinit();
-        return mapped;
+        return .{ .metric = mapped };
+    }
+
+    /// The cells of the graph, found once by the thread that builds.
+    fn cellsOf(self: *Cache, view: *const graph.reader.View) !*const overlay.Topology {
+        if (self.cells == null) {
+            self.cells_arena = .init(self.gpa);
+            errdefer {
+                self.cells_arena.?.deinit();
+                self.cells_arena = null;
+            }
+            self.cells = try overlay.build(self.cells_arena.?.allocator(), self.gpa, view, self.topology, .{}, .{ .cancel = &self.stopping });
+        }
+        return &self.cells.?;
     }
 
     /// Put a metric in a slot, taking out the longest unused ones first when
     /// it does not fit. Metrics in use stay, so the bound can be passed.
-    fn insert(self: *Cache, stored: metric_file.Stored, origin: *Job) void {
-        const size = stored.bytes.len;
+    fn insert(self: *Cache, content: Content, origin: *Job) void {
+        const size = content.bytes();
         while (self.bytes + size > self.settings.max_bytes) if (!self.evict()) break;
         const slot = self.vacant() orelse blk: {
             _ = self.evict();
             break :blk self.vacant() orelse {
-                var unused = stored;
-                unused.deinit();
+                var unused = content;
+                unused.deinit(self.gpa);
                 origin.discard(origin, self.gpa);
                 return;
             };
         };
-        slot.stored = stored;
+        slot.content = content;
+        slot.key = origin.key;
         slot.origin = origin;
         slot.last_use.store(io.monotonicNs(), .monotonic);
-        slot.prefix.store(prefix(stored.view.key), .monotonic);
+        slot.prefix.store(prefix(origin.key), .monotonic);
         self.bytes += size;
         slot.state.store(Slot.ready, .release);
     }
 
     fn empty(self: *Cache, slot: *Slot) void {
-        slot.stored.deinit();
+        slot.content.deinit(self.gpa);
         slot.origin.discard(slot.origin, self.gpa);
     }
 
@@ -314,7 +371,7 @@ pub const Cache = struct {
             // A request may have taken it since. Then look again.
             if (slot.state.cmpxchgStrong(Slot.ready, 0, .acquire, .monotonic) != null) continue;
             slot.prefix.store(0, .monotonic);
-            self.bytes -= slot.stored.bytes.len;
+            self.bytes -= slot.content.bytes();
             self.empty(slot);
             _ = self.counters.evicted.fetchAdd(1, .monotonic);
             return true;
@@ -337,11 +394,11 @@ fn Build(comptime K: type) type {
         profile: Profile,
         tables: compiled.Compiled,
 
-        fn create(gpa: std.mem.Allocator, view: *const graph.reader.View, kernel: K, settings: guide.Settings, key: Key) !*Cache.Job {
+        fn create(gpa: std.mem.Allocator, content: std.meta.Tag(Content), view: *const graph.reader.View, kernel: K, settings: guide.Settings, key: Key) !*Cache.Job {
             const self = try gpa.create(Self);
             errdefer gpa.destroy(self);
             self.* = .{
-                .job = .{ .key = key, .kind = &kind, .run = run, .discard = discard },
+                .job = .{ .key = key, .kind = &kind, .content = content, .run = run, .discard = discard },
                 .view = view,
                 .kernel = kernel,
                 .settings = settings,
@@ -360,12 +417,19 @@ fn Build(comptime K: type) type {
             return &self.job;
         }
 
-        fn run(job: *Cache.Job, cache: *Cache) anyerror!metric_file.Stored {
+        fn run(job: *Cache.Job, cache: *Cache) anyerror!Content {
             const self: *Self = @fieldParentPtr("job", job);
+            if (job.content == .tables) {
+                const cells = try cache.cellsOf(self.view);
+                const start = io.Timer.start();
+                const tables = try overlay.customise(cache.gpa, cells, self.view, self.kernel, cache.settings.threads, .{ .cancel = &cache.stopping });
+                std.log.info("tables of {s} priced in {d} ms, {d} bytes", .{ std.fmt.bytesToHex(job.key, .lower), start.read() / std.time.ns_per_ms, tables.size() });
+                return .{ .tables = tables };
+            }
             const bounds: guide.Bounds(K) = .{ .view = self.view, .kernel = self.kernel, .settings = self.settings };
             var weights = try metric.customise(cache.gpa, cache.topology, self.view.first_edge, self.view.edges, bounds, cache.settings.threads, .{ .cancel = &cache.stopping });
             defer weights.deinit(cache.gpa);
-            return metric_file.Stored.compress(cache.gpa, &weights, job.key, .none);
+            return .{ .metric = try metric_file.Stored.compress(cache.gpa, &weights, job.key, .none) };
         }
 
         fn discard(job: *Cache.Job, gpa: std.mem.Allocator) void {

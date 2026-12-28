@@ -17,6 +17,7 @@ const queue = @import("queue.zig");
 const multi = @import("multi.zig");
 const legs = @import("legs.zig");
 const alternates = @import("alternates.zig");
+const sweep = @import("sweep.zig");
 const EdgeId = graph.format.EdgeId;
 const View = graph.reader.View;
 
@@ -46,9 +47,17 @@ pub const Query = struct {
     /// Pairs, by source and then by target, that no street connects. They
     /// are not searched.
     apart: ?[]const bool = null,
+    /// Tables of the costing. They serve requests without a time, shapes or
+    /// exclusions, and find the same cells.
+    prices: ?sweep.Prices = null,
     threads: usize = 1,
     shapes: bool = false,
 };
+
+/// Whether tables can fill the cells of a request.
+pub fn fitsTables(kernel: anytype, settings: *const multi.Options, shapes: bool) bool {
+    return !shapes and settings.date_time_type == .no_time and settings.search.excluded.len == 0 and core.linearCosts(kernel) == null;
+}
 
 /// Cells by source, then by target.
 pub const Matrix = struct {
@@ -74,6 +83,9 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
     const cells = try gpa.alloc(Cell, try std.math.mul(usize, query.sources.len, query.targets.len));
     errdefer gpa.free(cells);
     @memset(cells, .{});
+    var swept = memory.Arena.init(gpa, limits);
+    defer swept.deinit();
+    const known = if (query.prices) |prices| try sweepAll(gpa, &swept, limits, view, kernel, query, prices, cells, control) else null;
     var job: Job(@TypeOf(kernel)) = .{
         .gpa = gpa,
         .limits = limits,
@@ -81,10 +93,12 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
         .kernel = kernel,
         .query = query,
         .cells = cells,
+        .known = known,
         .deadline = control.deadline,
         .outer = control.cancel,
     };
-    const workers = std.math.clamp(query.threads, 1, job.goals());
+    const left = if (known) |done| std.mem.indexOfScalar(bool, done, false) != null else true;
+    const workers = if (left) std.math.clamp(query.threads, 1, job.goals()) else 1;
     const results = try gpa.alloc(memory.Arena, workers);
     for (results) |*arena| arena.* = memory.Arena.init(gpa, limits);
     var matrix: Matrix = .{ .cells = cells, .gpa = gpa, .results = results };
@@ -102,12 +116,33 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
             thread.* = std.Thread.spawn(.{}, Job(@TypeOf(kernel)).work, .{ &job, arena }) catch break;
             started += 1;
         }
-        job.work(&results[0]);
+        if (left) job.work(&results[0]);
     }
     if (job.failure) |err| return err;
     try control.check();
     _ = &matrix;
     return matrix;
+}
+
+/// Fill the cells from the tables, and tell which ones are done. The others
+/// need a search of their own.
+fn sweepAll(gpa: std.mem.Allocator, arena: *memory.Arena, limits: memory.ArenaOptions, view: *const View, kernel: anytype, query: Query, prices: sweep.Prices, cells: []Cell, control: core.Control) !?[]const bool {
+    const settings = &query.settings;
+    if (!fitsTables(kernel, settings, query.shapes)) return null;
+    const a = arena.allocator();
+    const from = try a.alloc(endpoints.Ranked, query.from.len);
+    for (query.from, from) |place, *ranked| ranked.* = try endpoints.rank(a, place, settings.search.costing, control);
+    const to = try a.alloc(endpoints.Ranked, query.to.len);
+    for (query.to, to) |place, *ranked| ranked.* = try endpoints.rank(a, place, settings.search.costing, control);
+    const answers = try a.alloc(sweep.Answer, cells.len);
+    try sweep.fill(gpa, limits, view, kernel, prices, from, to, query.apart, answers, query.threads, control);
+    const known = try a.alloc(bool, cells.len);
+    for (answers, cells, known) |answer, *cell, *done| {
+        done.* = answer.state != .unsure;
+        if (answer.state != .found) continue;
+        cell.* = .{ .found = true, .cost = answer.cost, .secs = answer.secs, .metres = @intFromFloat(@round(answer.metres)), .begin = answer.begin, .end = answer.end };
+    }
+    return known;
 }
 
 fn Job(comptime K: type) type {
@@ -130,6 +165,8 @@ fn Job(comptime K: type) type {
         kernel: K,
         query: Query,
         cells: []Cell,
+        /// Pairs whose cells are filled in already.
+        known: ?[]const bool,
         deadline: @FieldType(core.Control, "deadline"),
         outer: ?*const std.atomic.Value(bool),
         next: std.atomic.Value(usize) = .init(0),
@@ -181,6 +218,7 @@ fn Job(comptime K: type) type {
                     arena.reset();
                     const source = if (backwards) goal else start;
                     const target = if (backwards) start else goal;
+                    if (self.known) |known| if (known[source * query.targets.len + target]) continue;
                     self.cells[source * query.targets.len + target] = try self.cell(&engine, &arena, results, kernel, source, target, shared, control);
                 }
             }

@@ -11,6 +11,8 @@ pub const multi = @import("multi.zig");
 pub const multimodal = @import("multimodal.zig");
 pub const queue = @import("queue.zig");
 pub const search = @import("search.zig");
+pub const steps = @import("steps.zig");
+pub const sweep = @import("sweep.zig");
 pub const tripleg = @import("tripleg.zig");
 
 const std = @import("std");

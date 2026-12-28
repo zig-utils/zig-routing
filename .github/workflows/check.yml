@@ -1,36 +1,19 @@
-name: Profile
+name: Branch check
 on:
   push:
-    branches: ['check/cells']
+    branches: ['check/**']
 concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
-permissions:
-  actions: read
-  contents: read
 jobs:
-  profile:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0-dev.1857+3c46da14d
-          cache-key: prof
-      - run: |
-          set -euo pipefail
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          id=$(gh run list -b check/profgraph -s success -L 1 --json databaseId -q '.[0].databaseId'); gh run download $id -n denmark -D dl
-          mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl
-          cd d
-          echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"zig_routing":{"bundle_path":"graph","metric_preload":["{\"costing\":\"auto\"}","{\"costing\":\"pedestrian\"}"]}}' > c.json; cd ..
-          for reach in 0 256 1024 4096; do
-            sed -i "s/default_reach = [0-9]*/default_reach = $reach/" src/accel/guide.zig
-            zig build -Doptimize=ReleaseFast; echo "REACH $reach"; cd d
-            ../zig-out/bin/zr --config c.json serve --threads 2 > ../zr.log 2>&1 &
-            pid=$!; for i in $(seq 300); do [ "$(ls graph/metric-*.bin 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 1; done; sleep 2
-            python3 -I ../probe/cells.py ../zr.log; kill $pid; wait $pid || true; cd ..
-          done
+          cache-key: check
+      - run: zig build
+      - run: zig build test --summary all
+      - run: zig build bench-dataset-pin

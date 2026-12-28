@@ -258,16 +258,29 @@ pub fn keyOf(kernel: anytype, settings: @import("guide.zig").Settings) Key {
     var state = std.crypto.hash.Blake3.init(.{});
     state.update(&kernel.tables.metric_key);
     hashValue(&state, settings);
-    hashValue(&state, kernel.profile.permission.flow);
+    return finish(&state, kernel, &monotone);
+}
+
+/// The identity of the tables between cells. They hold paths and not bounds,
+/// so what forbids a step counts as well.
+pub fn tablesKeyOf(kernel: anytype) Key {
+    var state = std.crypto.hash.Blake3.init(.{});
+    state.update("tables");
+    state.update(&kernel.tables.metric_key);
+    return finish(&state, kernel, &.{});
+}
+
+fn finish(state: *std.crypto.hash.Blake3, kernel: anytype, comptime skipped: []const []const u8) Key {
+    hashValue(state, kernel.profile.permission.flow);
     if (@hasField(@TypeOf(kernel), "traffic")) {
         const forecasts: u64 = if (kernel.traffic.forecasts) |view| view.payload_hash else 0;
-        hashValue(&state, forecasts);
+        hashValue(state, forecasts);
     }
     inline for (@typeInfo(@TypeOf(kernel.profile.*)).@"struct".field_names) |name| {
-        const counts = comptime for (monotone) |other| {
+        const counts = comptime for (skipped) |other| {
             if (std.mem.eql(u8, name, other)) break false;
         } else true;
-        if (counts) hashValue(&state, @field(kernel.profile, name));
+        if (counts) hashValue(state, @field(kernel.profile, name));
     }
     var key: Key = undefined;
     state.final(&key);
@@ -285,6 +298,10 @@ fn hashValue(state: *std.crypto.hash.Blake3, value: anytype) void {
         },
         .@"enum" => hashValue(state, @as(u32, @intCast(@backingInt(value)))),
         .array => for (value) |item| hashValue(state, item),
+        .optional => {
+            state.update(&.{@intFromBool(value != null)});
+            if (value) |item| hashValue(state, item);
+        },
         .@"struct" => |info| inline for (info.field_names) |name| hashValue(state, @field(value, name)),
         else => @compileError("a metric key cannot cover " ++ @typeName(T)),
     }
