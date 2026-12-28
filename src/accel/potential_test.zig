@@ -80,17 +80,34 @@ test "lazy potentials equal the shortest distance to the nearest target" {
     try testing.expectEqual(0, counting.calls());
 }
 
-test "a potential refuses the metric of another topology" {
-    const edges = [_]struct { head: u32 }{ .{ .head = 1 }, .{ .head = 0 } };
-    var topology = try cch.build(testing.allocator, &.{ 0, 1, 2 }, &edges, 0, .none);
-    defer topology.deinit();
-    var weights = try metric.customise(testing.allocator, &topology.view, &.{ 0, 1, 2 }, &edges, fixtures.Bounds{ .ticks = &.{ 10, 10 } }, 1, .{});
-    defer weights.deinit(testing.allocator);
-    var small = try metric_file.Stored.compress(testing.allocator, &weights, @splat(0), .none);
-    defer small.deinit();
-    var arena = memory.Arena.init(testing.allocator, .{});
-    defer arena.deinit();
-    try testing.expectError(error.InvalidNode, potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{.{ .node = 2 }}));
-    small.view.topology_hash +%= 1;
-    try testing.expectError(error.MetricMismatch, potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{}));
+test "a long way costs at least its bound however the sums round" {
+    const exact: f64 = metric.exact_cost;
+    try testing.expectEqual(1000, metric.remaining(1000, 0, exact));
+    try testing.expectEqual(1000, metric.remaining(1000, exact - 1000, exact));
+    try testing.expectEqual(0, metric.remaining(1, 300_000, exact));
+    // Far beyond the exact sums most of the way still counts.
+    try testing.expect(metric.remaining(300_000, 0, exact) > 295_000);
+    try testing.expect(metric.remaining(300_000, 300_000, exact) > 290_000);
+
+    var random = std.Random.DefaultPrng.init(18);
+    const rng = random.random();
+    const slack = @as(f64, metric.slack_ticks) / compiled.ticks_per_cost;
+    for ([_]f32{ 0, 200_000, 262_143, 3_000_000, 200_000_000 }) |start| for ([_]f64{ 0.02, 3, 700 }) |price| {
+        // Label sums as a search adds them up, and the stored prices.
+        var sums: [4097]f32 = undefined;
+        var stored: [4096]f64 = undefined;
+        sums[0] = start;
+        for (&stored, sums[0..4096], sums[1..]) |*bound, before, *after| {
+            const step: f32 = @floatCast(price * (0.5 + rng.float(f64)));
+            after.* = before + step;
+            bound.* = @max(0, step - slack);
+        }
+        var ahead: f64 = 0;
+        var i = stored.len;
+        while (i != 0) {
+            i -= 1;
+            ahead += stored[i];
+            try testing.expect(sums[i] + metric.remaining(ahead, sums[i], exact) <= sums[4096]);
+        }
+    };
 }

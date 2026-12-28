@@ -38,9 +38,9 @@ pub const Finder = struct {
 
     pub fn counts(self: *Finder, id: EdgeId, costing: anytype) !Counts {
         if (self.limit == 0) return .{};
-        if (self.cached(id)) |value| return value;
         self.steps = 0;
         try self.check();
+        if (self.cached(id)) |value| return value;
         const seed = try Arc.read(self.view, id);
         var result: Counts = .{};
         if (costing.allowed(seed)) {

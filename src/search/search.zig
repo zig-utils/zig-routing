@@ -166,6 +166,8 @@ pub const Goals = struct {
     open: usize,
     /// Leave the places that are still open after this many labels.
     limit: usize = std.math.maxInt(usize),
+    /// How many more it may settle for each place it reaches.
+    earned: usize = 0,
     /// Every way was tried, so nothing leads to the places still open.
     exhausted: bool = false,
 
@@ -196,6 +198,7 @@ pub const Goals = struct {
     fn arrive(self: *Goals, goal: u32, label: u32) void {
         if (self.arrivals[goal] != no_index) return;
         self.arrivals[goal] = label;
+        self.limit +|= self.earned;
         self.open -= 1;
     }
 };

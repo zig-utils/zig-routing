@@ -42,6 +42,7 @@ pub fn main(init: std.process.Init) !void {
     if (args.next()) |arg| options.leaf_edges = try std.fmt.parseUnsigned(u32, arg, 10);
     if (args.next()) |arg| options.max_side_percent = try std.fmt.parseUnsigned(u8, arg, 10);
     if (args.next()) |arg| options.max_link_gap = try std.fmt.parseUnsigned(u32, arg, 10);
+    if (args.next()) |arg| options.fine_edges = try std.fmt.parseUnsigned(u32, arg, 10);
     if (args.next() != null) return error.InvalidPartitionBenchmarkArguments;
 
     var bundle = try routing.graph.reader.Bundle.open(path);
@@ -79,6 +80,7 @@ pub fn main(init: std.process.Init) !void {
         .directed_edges = bundle.view.edges.len,
         .threads = options.threads,
         .leaf_edges = options.leaf_edges,
+        .fine_edges = options.fine_edges,
         .max_side_percent = options.max_side_percent,
         .max_link_gap = options.max_link_gap,
         .elapsed_ns = elapsed,
