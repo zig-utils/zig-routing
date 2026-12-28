@@ -37,7 +37,21 @@ pub fn Bounds(comptime K: type) type {
         pub fn lowerBound(self: Self, edge: u32) compiled.Tick {
             const id: EdgeId = @fromBackingInt(edge);
             const ticks = self.edgeBound(id);
-            return if (ticks == compiled.forbidden_tick) ticks else ticks +| self.turnBound(id);
+            if (ticks == compiled.forbidden_tick or !self.leadsThrough(id)) return compiled.forbidden_tick;
+            return ticks +| self.turnBound(id);
+        }
+
+        /// Whether a route may have this edge in its middle. No turn is
+        /// allowed at a bollard or a closed gate, not even back, so an edge
+        /// that touches one can only be where a route starts or ends.
+        fn leadsThrough(self: Self, id: EdgeId) bool {
+            const inner = self.view.oppEdge(id) catch return true;
+            for ([_]EdgeId{ id, inner }) |towards| {
+                const edge = self.view.edge(towards) catch return true;
+                const node = self.view.node(@fromBackingInt(edge.head)) catch return true;
+                if (!self.kernel.tables.allowedNode(node)) return false;
+            }
+            return true;
         }
 
         /// An edge that cannot be read is free, which is always a bound.
@@ -101,15 +115,18 @@ pub fn Bounds(comptime K: type) type {
             const whole = self.edgeBound(candidate.edge);
             if (whole == compiled.forbidden_tick) return null;
             const forward = direction == .forward;
+            // The search has to pass the node in front of the last edge.
+            const inner = if (forward) try self.view.oppEdge(candidate.edge) else candidate.edge;
+            const node = (try self.view.edge(inner)).head;
+            if (!self.kernel.tables.allowedNode(try self.view.node(@fromBackingInt(node)))) return null;
             const share: f64 = if (forward) candidate.fraction else 1 - candidate.fraction;
             var ticks = compiled.floorTicks(compiled.costUnits(whole) * share);
             // The search turns into a destination edge but not into an
             // origin edge.
             if (forward) ticks +|= self.turnBound(candidate.edge);
             ticks +|= compiled.floorTicks(candidate.score);
-            const inner = if (forward) try self.view.oppEdge(candidate.edge) else candidate.edge;
             return .{
-                .node = (try self.view.edge(inner)).head,
+                .node = node,
                 .ticks = @intCast(@min(ticks -| (metric.slack_ticks + metric.addition_ticks), metric.greatest)),
             };
         }

@@ -251,10 +251,6 @@ pub fn routeRanked(engine: anytype, arena: *Arena, kernel: anytype, from: Ranked
         retried = true;
         break :blk try attempt(engine, arena, kernel, start, goal, options, potential, true, control);
     };
-    if (result.settled > 30000) {
-        diagnose(engine.view, result, potential, options.direction);
-        if (options.direction == .forward) flood(a, engine.view, kernel, goal, result) catch |err| std.debug.print("GAP flood {t}\n", .{err});
-    }
     const segments = try unpack(a, result, options.direction, control);
     const last = result.best();
     return .{
@@ -266,39 +262,6 @@ pub fn routeRanked(engine: anytype, arena: *Arena, kernel: anytype, from: Ranked
         .retried = retried,
         .settled = result.settled,
     };
-}
-
-fn diagnose(view: anytype, result: core.Result, potential: anytype, direction: core.Direction) void {
-    if (comptime !@hasDecl(@TypeOf(potential), "estimateAt")) return;
-    const total = result.best().cost;
-    var index = result.index;
-    var after: f32 = total;
-    var steps: usize = 0;
-    var first: f32 = 0;
-    std.debug.print("GAP settled {d} cost {d:.0} secs {d:.0} m {d} {t}\n", .{ result.settled, total, result.best().secs, result.best().dist_m, direction });
-    while (index != core.no_index) : (steps += 1) {
-        const label = result.labels[index];
-        // The estimate in front of this label belongs to its predecessor.
-        const before: f32 = if (label.pred == core.no_index) 0 else at: {
-            const last = result.labels[label.pred];
-            const edge = view.edges[last.edge];
-            const node = if (direction == .forward) edge.head else (view.edge(view.oppEdge(last.edgeId()) catch return) catch return).head;
-            break :at last.cost + potential.estimateAt(@fromBackingInt(node), last.cost);
-        };
-        if (label.pred != core.no_index) first = before;
-        if (label.pred != core.no_index and after - before > @max(5, (total * 0.004))) {
-            const edge = view.edges[label.edge];
-            const class = view.class(edge.cls.class_id) catch return;
-            const point = (view.coordinate(@fromBackingInt(edge.head)) catch return).toPoint();
-            const old = view.class(view.edges[result.labels[label.pred].edge].cls.class_id) catch return;
-            std.debug.print("GAP   +{d:.1} step {d} turn {d:.1} len {d} rc {d} use {d}->{d} dest {}->{} dead {} at {d:.5},{d:.5} flags {b}\n", .{
-                after - before, steps, label.tcost, edge.geom.len_m, class.category.road_class, old.category.use, class.category.use, old.flags.destination_only, class.flags.destination_only, class.flags.dead_end, point.lat, point.lng, label.flags,
-            });
-        }
-        after = before;
-        index = label.pred;
-    }
-    std.debug.print("GAP end {d} steps, bound at start {d:.0}, missing {d:.0}\n", .{ steps, first, total - first });
 }
 
 fn attempt(engine: anytype, arena: *Arena, kernel: anytype, start: Ranked, goal: Ranked, options: Options, potential: anytype, filtered: bool, control: core.Control) !core.Result {
@@ -334,67 +297,4 @@ fn unpack(arena: std.mem.Allocator, result: core.Result, direction: core.Directi
         index = label.pred;
     }
     return segments;
-}
-
-fn flood(a: std.mem.Allocator, view: anytype, kernel: anytype, goal: Ranked, result: core.Result) !void {
-    if (comptime !@hasDecl(@TypeOf(kernel), "allowedTurn")) return;
-    if (view.classes == null) return;
-    const last = result.best().edge;
-    var final: f32 = 0;
-    for (goal.all) |candidate| if (@backingInt(candidate.edge) == last) {
-        final = candidate.score;
-    };
-    for (goal.all, 0..) |candidate, i| {
-        if (candidate.score >= final) continue;
-        var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
-        var list: std.ArrayList(EdgeId) = .empty;
-        try list.append(a, candidate.edge);
-        try seen.put(a, @backingInt(candidate.edge), {});
-        var barred: usize = 0;
-        var back: usize = 0;
-        var row_ban: usize = 0;
-        var private: usize = 0;
-        var other: usize = 0;
-        var closed: usize = 0;
-        var k: usize = 0;
-        var example: ?graph.format.NodeId = null;
-        while (k < list.items.len and k < 5000) : (k += 1) {
-            const out = list.items[k];
-            const out_edge = try view.edge(out);
-            const at: graph.format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(out))).head);
-            const node = try view.node(at);
-            const range = try view.outEdgeRange(at);
-            for (range.first..range.end) |b| {
-                const in = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(b))));
-                const in_edge = try view.edge(in);
-                if (!kernel.tables.allowed(.{ .hot = in_edge })) {
-                    closed += 1;
-                    continue;
-                }
-                const row = (try view.turnRowAt(node, range.count(), in_edge.cls.opp_local))[out_edge.cls.local];
-                const ok = try kernel.allowedTurn(view, .{ .node = at, .incoming = in, .incoming_edge = in_edge, .outgoing = out, .outgoing_edge = out_edge, .row = row }, .{}, .forward);
-                if (ok) {
-                    if (!seen.contains(@backingInt(in))) {
-                        try seen.put(a, @backingInt(in), {});
-                        try list.append(a, in);
-                    }
-                    continue;
-                }
-                if (b == @backingInt(out)) {
-                    back += 1;
-                } else if (!kernel.allowedNode(node)) {
-                    barred += 1;
-                    example = at;
-                } else if (row & 0x80 != 0) {
-                    row_ban += 1;
-                } else if ((try view.class(out_edge.cls.class_id)).flags.destination_only) {
-                    private += 1;
-                    if (example == null) example = at;
-                } else other += 1;
-            }
-        }
-        const point = (view.coordinate(example orelse @fromBackingInt((try view.edge(candidate.edge)).head)) catch return).toPoint();
-        const class = try view.class((try view.edge(candidate.edge)).cls.class_id);
-        std.debug.print("GAP goal {d} preferred {} score {d:.0} of {d:.0} reach {d}/{d} use {d} dest {} flood {d} barred {d} rowban {d} private {d} other {d} back {d} closed {d} near {d:.5},{d:.5}\n", .{ i, i < goal.preferred_count, candidate.score, final, candidate.reach.inbound, candidate.reach.outbound, class.category.use, class.flags.destination_only, list.items.len, barred, row_ban, private, other, back, closed, point.lat, point.lng });
-    }
 }
