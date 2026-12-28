@@ -154,6 +154,8 @@ pub const Options = struct {
     banner_instructions: bool = false,
     voice_instructions: bool = false,
     guidance_views: bool = false,
+    /// Describe every edge of a route in OpenLR too.
+    linear_references: bool = false,
     costing: Costing = .none,
     /// The whole `costing_options` object, parsed later by the costing model.
     costing_options: ?json.Value = null,
@@ -767,6 +769,7 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
     o.banner_instructions = json.get(bool, root, "/banner_instructions", false);
     o.voice_instructions = json.get(bool, root, "/voice_instructions", false);
     o.guidance_views = json.get(bool, root, "/guidance_views", false);
+    o.linear_references = json.get(bool, root, "/linear_references", false);
     o.turn_lanes = json.get(bool, root, "/turn_lanes", false);
     o.admin_crossings = json.get(bool, root, "/admin_crossings", false);
 

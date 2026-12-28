@@ -78,6 +78,8 @@ pub const Segment = struct {
 pub const Leg = struct {
     segments: []const endpoints.Segment,
     steps: []const route_legs.Recost.Step,
+    /// When the leg starts, for those who price it again.
+    timing: core.Timing = .{},
     first_match: u32,
     last_match: u32,
 };
@@ -647,6 +649,7 @@ fn formPaths(a: Allocator, view: *const View, kernel: anytype, matches: []const 
         try legs.append(a, .{
             .segments = edges[first..end],
             .steps = steps[first..end],
+            .timing = timing,
             .first_match = start_match,
             .last_match = end_match,
         });

@@ -35,6 +35,7 @@ const request = @import("request.zig");
 const json = @import("json.zig");
 const serializer = @import("route_serializer.zig");
 const osrm = @import("osrm.zig");
+const recosts = @import("recosts.zig");
 const pbf = @import("pbf.zig");
 const gpx = @import("gpx.zig");
 const errors = @import("errors.zig");
@@ -71,6 +72,8 @@ pub const Call = struct {
     /// Only have the metric for these options built.
     prepare: bool = false,
     max_alternates: u32 = 0,
+    /// Those that price the routes again.
+    vehicles: []const recosts.Vehicle = &.{},
     /// Fill a matrix in place of finding a route.
     matrix: ?matrix_action.Query = null,
     /// Find what is within reach in place of a route.
@@ -122,8 +125,11 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .ok => |features| features,
         .failure => |failure| return failure,
     };
+    var others: std.ArrayList(costing.base.Warning) = .empty;
+    const vehicles = try recosts.prepare(a, view, options.recostings, &others, control);
     const call: Call = .{
         .view = view,
+        .vehicles = vehicles,
         .arena = ctx.arena,
         .scratch = scratch,
         .options = options,
@@ -139,6 +145,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .failure => |failure| return failure,
         .matrix, .reach, .prepared => unreachable,
     };
+    try clamped.appendSlice(a, others.items);
     // Upstream clears the flags on a copy of the options, so a hard
     // exclusion still applies and the response only carries the warning.
     const values = options.costing_options orelse .null;
@@ -405,9 +412,22 @@ fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Rou
             },
             .leg_id = @intCast(i),
             .leg_count = @intCast(path.legs.len),
+            .recosts = try recosted(call, path, leg),
         }, control);
     }
     return .{ .legs = output };
+}
+
+fn recosted(call: Call, path: multi.Route, leg: multi.Leg) ![]const []const model.PathCost {
+    if (call.vehicles.len == 0) return &.{};
+    const a = call.arena.allocator();
+    const starts = try a.alloc(bool, leg.segment_contexts.len);
+    for (leg.segment_contexts, starts) |context, *out| out.* = context.starts_pair;
+    return recosts.price(a, call.view, call.vehicles, .{
+        .segments = leg.segments,
+        .starts = starts,
+        .timing = .{ .start = path.waypoints[leg.origin].clock, .invariant = path.invariant_time },
+    }, call.control);
 }
 
 /// The fastest speeds this request can see on an edge.

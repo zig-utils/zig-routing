@@ -24,6 +24,7 @@ const serializer = @import("trace_serializer.zig");
 const errors = @import("errors.zig");
 const Attributes = @import("attributes.zig").Controller;
 const pbf = @import("pbf.zig");
+const recosts = @import("recosts.zig");
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 const Tracepoint = @import("osrm.zig").Tracepoint;
 const Allocator = std.mem.Allocator;
@@ -59,6 +60,8 @@ const Matching = struct {
     trip: model.Trip,
     /// Every point of the trace, for the format that lists them.
     points: ?[]const ?Tracepoint = null,
+    /// From the options of the vehicles that price the trace again.
+    warnings: []const costing.base.Warning = &.{},
 };
 
 /// Match the trace of a request. /trace_attributes gets one leg for every
@@ -124,6 +127,7 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
         .multimodal => return .{ .failure = .{ .code = 140, .extra = @tagName(options.action) } },
         .none => unreachable,
     };
+    try warnings.appendSlice(a, matching.warnings);
     const standard_warnings = options.warnings.items.len + warnings.items.len;
     const failed_lines = resolved.failed.len != 0;
     const response_warnings = try a.alloc(Warning, standard_warnings + @intFromBool(failed_lines));
@@ -282,8 +286,11 @@ fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options,
         return err;
     };
     if (results.len == 0 or results[0].segments.len == 0) return error.NoMatch;
+    var recost_warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const vehicles = try recosts.prepare(a, view, options.recostings, &recost_warnings, control);
     if (options.action == .trace_route) return .{
-        .trip = .{ .routes = try splitRoutes(a, view, results[0], attrs, travel, options, control) },
+        .warnings = recost_warnings.items,
+        .trip = .{ .routes = try splitRoutes(a, view, results[0], attrs, travel, vehicles, options, control) },
         .points = if (options.format == .osrm) try tracepoints(a, view, results[0], options.shape, control) else null,
     };
     const routes = try a.alloc(model.TripRoute, results.len);
@@ -291,9 +298,9 @@ fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options,
     for (results, routes, 0..) |result, *out, index| {
         try control.check();
         if (result.segments.len == 0) return error.NoMatch;
-        out.* = try project(a, view, result, attrs, travel, if (index == 0) 1 else best / @as(f32, @floatCast(result.score)), options, control);
+        out.* = try project(a, view, result, attrs, travel, if (index == 0) 1 else best / @as(f32, @floatCast(result.score)), vehicles, options, control);
     }
-    return .{ .trip = .{ .routes = routes } };
+    return .{ .trip = .{ .routes = routes }, .warnings = recost_warnings.items };
 }
 
 /// Where every point of a trace is on the routes made of it. A leg starts
@@ -345,7 +352,7 @@ fn tracepoints(a: Allocator, view: *const View, result: match.route.Result, shap
 
 /// One leg between any two stops. A gap in the trace starts another route,
 /// and so does every leg of an exact walk, as in Valhalla.
-fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, options: *const request.Options, control: search.Control) ![]const model.TripRoute {
+fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, vehicles: []const recosts.Vehicle, options: *const request.Options, control: search.Control) ![]const model.TripRoute {
     if (result.legs.len == 0) return error.InvalidTraceRoute;
     const walked = result.segments[0].shape_end != null;
     const built = try a.alloc(model.TripLeg, result.legs.len);
@@ -380,6 +387,7 @@ fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attr
             .travel = travel,
             .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
             .leg_id = @intCast(index - first_leg),
+            .recosts = try recosts.price(a, view, vehicles, .{ .segments = leg.segments, .timing = leg.timing }, control),
         }, control);
         out.location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance, control);
         if (walked or segments[n - 1].discontinuity or index + 1 == result.legs.len) {
@@ -390,7 +398,7 @@ fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attr
     return routes.items;
 }
 
-fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, confidence: f32, options: *const request.Options, control: search.Control) !model.TripRoute {
+fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, confidence: f32, vehicles: []const recosts.Vehicle, options: *const request.Options, control: search.Control) !model.TripRoute {
     if (result.legs.len == 0) return error.InvalidTraceRoute;
     const n = result.segments.len;
     const walked = result.segments[0].shape_end != null;
@@ -429,10 +437,13 @@ fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: A
             };
     }
 
+    const starts = try a.alloc(bool, n);
+    @memset(starts, false);
     var offset: usize = 0;
     for (result.legs) |leg| {
         try control.check();
-        if (leg.steps.len > n - offset) return error.InvalidTraceRoute;
+        if (leg.steps.len == 0 or leg.steps.len > n - offset) return error.InvalidTraceRoute;
+        starts[offset] = true;
         @memcpy(steps[offset..][0..leg.steps.len], leg.steps);
         offset += leg.steps.len;
     }
@@ -447,6 +458,7 @@ fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: A
         .attributes = attrs,
         .travel = travel,
         .trace = true,
+        .recosts = try recosts.price(a, view, vehicles, .{ .segments = path, .starts = starts, .timing = result.legs[0].timing }, control),
         .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
     }, control);
     built[0].location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance, control);

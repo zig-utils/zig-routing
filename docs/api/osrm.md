@@ -9,6 +9,8 @@
 | `banner_instructions` | `bannerInstructions` per step: the text, the exit number, the lanes |
 | `voice_instructions` | `voiceInstructions` per step, and `voiceLocale` per route |
 | `guidance_views` | `guidance_views` for the images of junctions and signs |
+| `linear_references` | `linear_references` per route: every edge in the binary OpenLR format, in base64. Valhalla's JSON has them too |
+| `recostings` | `duration_<name>` and `weight_<name>` for every route, leg and step, or null for a vehicle that may not go there |
 | `shape_format` | `polyline6`, `polyline5` or `geojson`; `no_shape` leaves out the line of the route |
 | `generalize` | `0` gives an overview of the route that still has every turn |
 
@@ -25,4 +27,3 @@ A trace gives `matchings` instead of `routes`, and `tracepoints` instead of
   `alternatives_count`, and its own matching. Valhalla forgets the first two
   for the ends of a leg, and lists only the ends of the trace for an exact
   walk (`edge_walk`).
-- `linear_references` and `recostings` are not answered yet.

@@ -8954,7 +8954,7 @@ test "a matrix from tables between cells has the same cells as a search per pair
 fn dig(value: std.json.Value, comptime path: anytype) !std.json.Value {
     var here = value;
     inline for (path) |part| {
-        if (@typeInfo(@TypeOf(part)) == .comptime_int) {
+        if (@typeInfo(@TypeOf(part)) == .comptime_int or @TypeOf(part) == usize) {
             if (here != .array or part >= here.array.items.len) return error.TestUnexpectedResult;
             here = here.array.items[part];
         } else {
@@ -9622,4 +9622,142 @@ test "a failed request answers in the format it asked for" {
 fn expectNext(rest: *[]const u8, expected: []const u8) !void {
     try testing.expectStringStartsWith(rest.*, expected);
     rest.* = rest.*[expected.len..];
+}
+
+test "routes describe their edges in OpenLR" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A----B----C
+    , 100), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "BC", .tags = &.{ .{ .key = "highway", .value = "secondary" }, .{ .key = "oneway", .value = "yes" } } },
+    }, &.{}, &.{});
+    defer town.deinit();
+    const from = town.fixture.findNode("A").?.location;
+    const to = town.fixture.findNode("C").?.location;
+    const request = try std.fmt.allocPrint(a, "\"costing\":\"auto\",\"linear_references\":true,\"locations\":{s}}}", .{try placesJson(a, &.{ from, to })});
+    const plain: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{{s}", .{request}), 200) };
+    const osrm: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"format\":\"osrm\",{s}", .{request}), 200) };
+    const references = (try dig(plain, .{ "trip", "linear_references" })).array.items;
+    const same = (try dig(osrm, .{ "routes", 0, "linear_references" })).array.items;
+    try testing.expectEqual(2, references.len);
+    try testing.expectEqual(2, same.len);
+    // A primary road for both directions, and a secondary one for one.
+    for (references, same, [_]u8{ 2 << 3 | 2, 3 << 3 | 3 }) |reference, other, attributes| {
+        try testing.expectEqualStrings(reference.string, other.string);
+        var bytes: [16]u8 = undefined;
+        try std.base64.standard.Decoder.decode(&bytes, reference.string);
+        try testing.expectEqual(attributes, bytes[7]);
+        try testing.expectEqual(attributes, bytes[14]);
+        // Eastwards, and back.
+        try testing.expect(bytes[8] & 0x1f == 7 or bytes[8] & 0x1f == 8);
+        try testing.expect(bytes[15] == 23 or bytes[15] == 24);
+    }
+}
+
+// Ported from the api case in test/gurka/test_recost.cc (Valhalla 3.9.3).
+test "a route tells what other vehicles need for it" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var town: OsrmTown = undefined;
+    const trunk: []const gurka.Tag = &.{ .{ .key = "highway", .value = "trunk" }, .{ .key = "hgv", .value = "no" } };
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A--1--B-2-3-C
+        \\      |     |
+        \\      |     |
+        \\      4     5
+        \\      |     |
+        \\      |     |
+        \\      D--6--E--7--F
+    , 10), &.{
+        .{ .label = "A1B23C", .tags = trunk },
+        .{ .label = "D6E7F", .tags = trunk },
+        .{ .label = "B4D", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "hgv", .value = "no" } } },
+        .{ .label = "C5E", .tags = trunk },
+    }, &.{}, &.{});
+    defer town.deinit();
+    const names = [_][]const u8{ "auto", "avoid_highways", "slower", "slower_still", "slowest", "nope" };
+    const vehicles =
+        \\"recostings":[{"costing":"auto"},
+        \\{"costing":"auto","name":"avoid_highways","use_highways":0.1},
+        \\{"costing":"bicycle","name":"slower"},
+        \\{"costing":"pedestrian","name":"slower_still"},
+        \\{"costing":"pedestrian","name":"slowest","walking_speed":2},
+        \\{"costing":"truck","name":"nope"}]
+    ;
+    // The same way in one leg, past a place on it, and with a stop there.
+    for ([_][]const u8{ "", "through", "via", "break" }) |middle| {
+        var places: std.ArrayList(u8) = .empty;
+        const stops: []const []const u8 = if (middle.len == 0) &.{ "1", "7" } else &.{ "1", "2", "7" };
+        for (stops, 0..) |label, i| {
+            const point = town.fixture.findNode(label).?.location;
+            try places.print(a, "{s}{{\"lat\":{d},\"lon\":{d},\"type\":\"{s}\"}}", .{ if (i == 0) "" else ",", point.lat, point.lng, if (i == 1 and middle.len != 0) middle else "break" });
+        }
+        const request = try std.fmt.allocPrint(a, "\"costing\":\"auto\",\"locations\":[{s}],{s}}}", .{ places.items, vehicles });
+        const plain: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{{s}", .{request}), 200) };
+        const osrm: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"format\":\"osrm\",{s}", .{request}), 200) };
+        const legs: usize = if (std.mem.eql(u8, middle, "break")) 2 else 1;
+
+        var parts: std.ArrayList(std.json.Value) = .empty;
+        try parts.append(a, try dig(plain, .{ "trip", "summary" }));
+        const plain_legs = (try dig(plain, .{ "trip", "legs" })).array.items;
+        try testing.expectEqual(legs, plain_legs.len);
+        for (plain_legs) |leg| {
+            try parts.append(a, try dig(leg, .{"summary"}));
+            var sums: [names.len]f64 = @splat(0);
+            for ((try dig(leg, .{"maneuvers"})).array.items) |maneuver| {
+                try parts.append(a, maneuver);
+                for (names[0..5], sums[0..5]) |name, *sum| sum.* += number(maneuver.object.get(try std.mem.concat(a, u8, &.{ "time_", name })).?);
+            }
+            for (names[0..5], sums[0..5]) |name, sum|
+                try testing.expectApproxEqAbs(sum, number((try dig(leg, .{"summary"})).object.get(try std.mem.concat(a, u8, &.{ "time_", name })).?), 0.01);
+        }
+        for (parts.items, 0..) |part, i| try expectSlower(a, part.object, "time", "time_", &names, i == 0);
+
+        const routes = (try dig(osrm, .{"routes"})).array.items;
+        try testing.expectEqual(1, routes.len);
+        for (routes) |route| {
+            try expectSlower(a, route.object, "duration", "duration_", &names, true);
+            try testing.expectApproxEqAbs(number(route.object.get("weight").?), number(route.object.get("weight_auto").?), 0.01);
+            try testing.expect(route.object.get("weight_nope").? == .null);
+            // Without the wish for highways the same way is dearer.
+            try testing.expect(number(route.object.get("weight_avoid_highways").?) > number(route.object.get("weight_auto").?));
+            for ((try dig(route, .{"legs"})).array.items) |leg| {
+                try expectSlower(a, leg.object, "duration", "duration_", &names, false);
+                for ((try dig(leg, .{"steps"})).array.items) |step| {
+                    try expectSlower(a, step.object, "duration", "duration_", &names, false);
+                    try testing.expect(step.object.get("weight_nope").? == .null);
+                }
+            }
+        }
+    }
+
+    // A matched trace is priced the same way.
+    var trace: std.ArrayList(u8) = .empty;
+    for ([_][]const u8{ "1", "B", "4", "D", "6" }, 0..) |label, i| {
+        const point = town.fixture.findNode(label).?.location;
+        try trace.print(a, "{s}{{\"lat\":{d},\"lon\":{d}}}", .{ if (i == 0) "" else ",", point.lat, point.lng });
+    }
+    for ([_][]const u8{ "map_snap", "edge_walk" }) |how| {
+        const matched: std.json.Value = .{ .object = try town.endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"{s}\",\"shape\":[{s}],{s}}}", .{ how, trace.items, vehicles }), 200) };
+        try expectSlower(a, (try dig(matched, .{ "trip", "summary" })).object, "time", "time_", &names, true);
+    }
+}
+
+/// The first vehicle is the one of the route, and the last one may not take
+/// it. For a whole route the others are slower one after another.
+fn expectSlower(a: std.mem.Allocator, part: std.json.ObjectMap, own: []const u8, prefix: []const u8, names: []const []const u8, whole: bool) !void {
+    var least = number(part.get(own).?);
+    for (names, 0..) |name, i| {
+        const value = part.get(try std.mem.concat(a, u8, &.{ prefix, name })).?;
+        if (i + 1 == names.len) return testing.expect(value == .null);
+        if (i == 0) try testing.expectApproxEqAbs(least, number(value), 0.002);
+        try testing.expect(std.math.isFinite(number(value)));
+        if (whole) try testing.expect(number(value) >= least - 0.002);
+        least = number(value);
+    }
 }
