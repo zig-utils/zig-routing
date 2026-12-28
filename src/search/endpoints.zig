@@ -251,6 +251,7 @@ pub fn routeRanked(engine: anytype, arena: *Arena, kernel: anytype, from: Ranked
         retried = true;
         break :blk try attempt(engine, arena, kernel, start, goal, options, potential, true, control);
     };
+    if (result.settled > 30000) diagnose(engine.view, result, potential, options.direction);
     const segments = try unpack(a, result, options.direction, control);
     const last = result.best();
     return .{
@@ -262,6 +263,39 @@ pub fn routeRanked(engine: anytype, arena: *Arena, kernel: anytype, from: Ranked
         .retried = retried,
         .settled = result.settled,
     };
+}
+
+fn diagnose(view: anytype, result: core.Result, potential: anytype, direction: core.Direction) void {
+    if (comptime !@hasDecl(@TypeOf(potential), "estimateAt")) return;
+    const total = result.best().cost;
+    var index = result.index;
+    var after: f32 = total;
+    var steps: usize = 0;
+    var first: f32 = 0;
+    std.debug.print("GAP settled {d} cost {d:.0} secs {d:.0} m {d} {t}\n", .{ result.settled, total, result.best().secs, result.best().dist_m, direction });
+    while (index != core.no_index) : (steps += 1) {
+        const label = result.labels[index];
+        // The estimate in front of this label belongs to its predecessor.
+        const before: f32 = if (label.pred == core.no_index) 0 else at: {
+            const last = result.labels[label.pred];
+            const edge = view.edges[last.edge];
+            const node = if (direction == .forward) edge.head else (view.edge(view.oppEdge(last.edgeId()) catch return) catch return).head;
+            break :at last.cost + potential.estimateAt(@fromBackingInt(node), last.cost);
+        };
+        if (label.pred != core.no_index) first = before;
+        if (label.pred != core.no_index and after - before > @max(5, (total * 0.004))) {
+            const edge = view.edges[label.edge];
+            const class = view.class(edge.cls.class_id) catch return;
+            const point = (view.coordinate(@fromBackingInt(edge.head)) catch return).toPoint();
+            const old = view.class(view.edges[result.labels[label.pred].edge].cls.class_id) catch return;
+            std.debug.print("GAP   +{d:.1} step {d} turn {d:.1} len {d} rc {d} use {d}->{d} dest {}->{} dead {} at {d:.5},{d:.5} flags {b}\n", .{
+                after - before, steps, label.tcost, edge.geom.len_m, class.category.road_class, old.category.use, class.category.use, old.flags.destination_only, class.flags.destination_only, class.flags.dead_end, point.lat, point.lng, label.flags,
+            });
+        }
+        after = before;
+        index = label.pred;
+    }
+    std.debug.print("GAP end {d} steps, bound at start {d:.0}, missing {d:.0}\n", .{ steps, first, total - first });
 }
 
 fn attempt(engine: anytype, arena: *Arena, kernel: anytype, start: Ranked, goal: Ranked, options: Options, potential: anytype, filtered: bool, control: core.Control) !core.Result {
