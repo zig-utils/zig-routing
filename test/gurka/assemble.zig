@@ -7631,7 +7631,7 @@ test "every matrix cell is the route between its pair" {
     for (&points) |*point| point.* = dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)].location;
     var found: usize = 0;
     // With more sources than targets the searches run backwards.
-    for ([_]usize{ 6, 9 }) |split| for ([_][]const u8{ "auto", "truck", "motor_scooter", "bicycle", "pedestrian" }) |mode| for ([_]bool{ false, true }) |with_metric| {
+    for ([_]usize{ 6, 7 }) |split| for ([_][]const u8{ "auto", "truck", "motor_scooter", "bicycle", "pedestrian" }) |mode| for ([_]bool{ false, true }) |with_metric| {
         const sources = points[0..split];
         const targets = points[split..];
         svc.metrics = if (with_metric) &cache else null;
