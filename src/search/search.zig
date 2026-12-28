@@ -1547,6 +1547,8 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 potential.estimateAt(head, label.cost)
             else
                 potential.estimate(head);
+            // The target cannot be reached from here.
+            if (base_estimate == std.math.inf(f32)) return;
             if (!std.math.isFinite(base_estimate) or base_estimate < 0) return error.InvalidPotential;
             const estimate = if (floor == 1) base_estimate else roundedDown(@as(f64, base_estimate) * floor);
             var record = label;
