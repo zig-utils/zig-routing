@@ -738,7 +738,7 @@ const Pace = struct {
 /// Since when the requests of a worker may have waited, and whether it keeps
 /// up with them.
 const Queue = struct {
-    /// When the poller was last asked and had an answer.
+    /// When the poller last had an answer.
     polled_ns: u64,
     /// Whatever the poller tells of came after this.
     arrived_ns: u64,
@@ -746,17 +746,21 @@ const Queue = struct {
     idle_ns: u64,
     more: bool = false,
 
-    /// A poller takes less than this if it does not have to wait.
-    const at_once_ns = 50 * std.time.ns_per_us;
-
-    fn polled(self: *Queue, before: u64, now: u64, is_full: bool) void {
-        if (now - before > at_once_ns) {
+    /// `had_nothing` if the poller had to wait for an answer. How long it
+    /// took does not tell: on a busy machine it may be slow without waiting.
+    fn polled(self: *Queue, had_nothing: bool, now: u64, is_full: bool) void {
+        if (had_nothing) {
             self.idle_ns = now;
             self.arrived_ns = now;
         } else if (!self.more) self.arrived_ns = self.polled_ns;
         // There may be others that the poller did not have room for.
         self.more = is_full;
         self.polled_ns = now;
+    }
+
+    /// Whether requests may have come while the worker did something else.
+    fn isBehind(self: *const Queue) bool {
+        return self.arrived_ns != self.polled_ns;
     }
 };
 
@@ -804,10 +808,11 @@ const Worker = struct {
         self.desk.deinit();
     }
 
+    const sweep_ms = 100;
+    const sweep_ns = sweep_ms * std.time.ns_per_ms;
+
     fn run(self: *Worker) void {
         var events: [64]io.Event = undefined;
-        const sweep_ms = 100;
-        const sweep_ns = sweep_ms * std.time.ns_per_ms;
         var next_sweep = io.monotonicNs() +| sweep_ns;
         var shutdown: ?io.Deadline = null;
         while (true) {
@@ -823,10 +828,11 @@ const Worker = struct {
                 if (self.away == 0 and (self.live == 0 or expired)) return;
                 if (expired) if (self.server.heavy) |*heavy| heavy.abandoned.store(true, .release);
             }
-            const before = io.monotonicNs();
-            const ready = self.poller.wait(&events, sweep_ms) catch continue;
+            var ready = self.poller.wait(&events, 0) catch continue;
+            const had_nothing = ready.len == 0;
+            if (had_nothing) ready = self.poller.wait(&events, sweep_ms) catch continue;
             var now = io.monotonicNs();
-            self.queue.polled(before, now, ready.len == events.len);
+            self.queue.polled(had_nothing, now, ready.len == events.len);
             for (ready) |ev| {
                 if (ev.token == listener_token) {
                     self.acceptAll();
@@ -838,11 +844,9 @@ const Worker = struct {
                 }
                 const slot: usize = @intCast(ev.token);
                 const conn = (if (slot < self.conns.items.len) self.conns.items[slot] else null) orelse continue;
-                self.service(slot, conn, ev);
-                const began = now;
-                now = io.monotonicNs();
-                if (now - began > sweep_ns) self.excuse(now - began, now);
+                self.serviceTimed(slot, conn, ev);
             }
+            now = io.monotonicNs();
             if (now >= next_sweep) {
                 next_sweep = now +| sweep_ns;
                 self.sweepConnections(now);
@@ -873,7 +877,7 @@ const Worker = struct {
                 stream.close();
                 continue;
             };
-            conn.* = .{ .stream = stream, .last_active_ns = io.monotonicNs(), .waiting_ns = self.queue.arrived_ns };
+            conn.* = .{ .stream = stream, .last_active_ns = io.monotonicNs() };
             const slot = self.free_slots.pop() orelse blk: {
                 self.conns.append(self.server.gpa, null) catch {
                     self.server.gpa.destroy(conn);
@@ -885,9 +889,14 @@ const Worker = struct {
             self.conns.items[slot] = conn;
             self.live += 1;
             self.noteOpen();
-            self.poller.arm(stream.fd, slot, .read) catch self.drop(slot, conn);
             // Those that are left have waited as long.
             if (n + 1 == accept_most) self.queue.more = true;
+            if (self.queue.isBehind()) {
+                // It may have waited to be accepted with its request sent. If
+                // the poller had to tell of that, it would wait once more.
+                conn.waiting_ns = self.queue.arrived_ns;
+                self.serviceTimed(slot, conn, .{ .token = slot, .readable = true, .writable = false, .hangup = stream.peerClosed() });
+            } else self.poller.arm(stream.fd, slot, .read) catch self.drop(slot, conn);
         }
         self.poller.arm(l.fd, listener_token, .read) catch {};
     }
@@ -950,6 +959,13 @@ const Worker = struct {
         self.poller.arm(conn.stream.fd, slot, .write) catch self.drop(slot, conn);
     }
 
+    fn serviceTimed(self: *Worker, slot: usize, conn: *Conn, ev: io.Event) void {
+        const began = io.monotonicNs();
+        self.service(slot, conn, ev);
+        const now = io.monotonicNs();
+        if (now - began > sweep_ns) self.excuse(now - began, now);
+    }
+
     fn service(self: *Worker, slot: usize, conn: *Conn, ev: io.Event) void {
         conn.last_active_ns = io.monotonicNs();
         if (conn.pending.count != 0) {
@@ -968,6 +984,8 @@ const Worker = struct {
             } else if (ev.hangup) {
                 conn.half_closed = true;
             }
+            // It had sent nothing yet, so it has not waited.
+            if (conn.in.items.len == 0) conn.waiting_ns = 0;
         }
         self.proceed(slot, conn);
     }
@@ -1708,16 +1726,18 @@ test "work for a client that left is given up" {
 test "what waited too long is refused only while there is too much to do" {
     var queue: Queue = .{ .polled_ns = 1_000_000, .arrived_ns = 1_000_000, .idle_ns = 1_000_000 };
     // It waited for this one, which came just now.
-    queue.polled(1_000_000, 9_000_000, false);
+    queue.polled(true, 9_000_000, false);
+    try testing.expect(!queue.isBehind());
     try testing.expectEqual(9_000_000, queue.arrived_ns);
     // These were there already, and may have come since the last time.
-    queue.polled(20_000_000, 20_001_000, true);
+    queue.polled(false, 20_001_000, true);
+    try testing.expect(queue.isBehind());
     try testing.expectEqual(9_000_000, queue.arrived_ns);
     try testing.expectEqual(9_000_000, queue.idle_ns);
     // The poller had no room for all of them, so the rest is as old.
-    queue.polled(40_000_000, 40_001_000, false);
+    queue.polled(false, 40_001_000, false);
     try testing.expectEqual(9_000_000, queue.arrived_ns);
-    queue.polled(41_000_000, 41_001_000, false);
+    queue.polled(false, 41_001_000, false);
     try testing.expectEqual(40_001_000, queue.arrived_ns);
 
     var pace: Pace = .{};
