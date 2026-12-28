@@ -10,8 +10,10 @@ const api = @import("../api/request.zig");
 const graph = @import("../graph/root.zig");
 const guide = @import("../accel/guide.zig");
 const memory = @import("../infra/arena.zig");
+const Share = @import("../infra/crew.zig").Share;
 const snap = @import("../snap/search.zig");
 const core = @import("search.zig");
+const Recorder = @import("record.zig").Recorder;
 const endpoints = @import("endpoints.zig");
 const queue = @import("queue.zig");
 const multi = @import("multi.zig");
@@ -50,8 +52,10 @@ pub const Query = struct {
     /// Tables of the costing. They serve requests without a time, shapes or
     /// exclusions, and find the same cells.
     prices: ?sweep.Prices = null,
-    threads: usize = 1,
+    share: Share = .{},
     shapes: bool = false,
+    /// Only for a single thread without `prices`.
+    recorder: ?*Recorder = null,
 };
 
 /// Whether tables can fill the cells of a request.
@@ -65,22 +69,31 @@ pub const Matrix = struct {
     gpa: std.mem.Allocator,
     /// Holds the shapes and times that one thread found.
     results: []memory.Arena,
+    budget: *memory.Budget,
 
     pub fn deinit(self: *Matrix) void {
         for (self.results) |*arena| arena.deinit();
         self.gpa.free(self.results);
         self.gpa.free(self.cells);
+        self.gpa.destroy(self.budget);
         self.* = undefined;
     }
 };
 
-/// Fill the matrix with memory from `gpa`, which all threads use. Each
-/// thread takes at most `limits` for its searches.
-pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const View, kernel: anytype, query: Query, control: core.Control) !Matrix {
+/// Fill the matrix with memory from `gpa`, which all threads use. Together
+/// they take at most what `most` allows.
+pub fn fill(gpa: std.mem.Allocator, most: memory.ArenaOptions, view: *const View, kernel: anytype, query: Query, control: core.Control) !Matrix {
     if (query.apart) |apart| if (apart.len != query.sources.len * query.targets.len) return error.InvalidLocations;
     if (query.sources.len == 0 or query.targets.len == 0 or query.sources.len != query.from.len or query.targets.len != query.to.len)
         return error.InvalidLocations;
-    const cells = try gpa.alloc(Cell, try std.math.mul(usize, query.sources.len, query.targets.len));
+    const count = try std.math.mul(usize, query.sources.len, query.targets.len);
+    const budget = try gpa.create(memory.Budget);
+    errdefer gpa.destroy(budget);
+    budget.* = .{ .limit = most.cap_bytes };
+    if (!budget.take(try std.math.mul(usize, count, @sizeOf(Cell)))) return error.OutOfMemory;
+    var limits = most;
+    limits.budget = budget;
+    const cells = try gpa.alloc(Cell, count);
     errdefer gpa.free(cells);
     @memset(cells, .{});
     var swept = memory.Arena.init(gpa, limits);
@@ -96,12 +109,13 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
         .known = known,
         .deadline = control.deadline,
         .outer = control.cancel,
+        .client = control.client,
     };
     const left = if (known) |done| std.mem.indexOfScalar(bool, done, false) != null else true;
-    const workers = if (left) std.math.clamp(query.threads, 1, job.goals()) else 1;
+    const workers = if (left) std.math.clamp(query.share.most, 1, job.goals()) else 1;
     const results = try gpa.alloc(memory.Arena, workers);
     for (results) |*arena| arena.* = memory.Arena.init(gpa, limits);
-    var matrix: Matrix = .{ .cells = cells, .gpa = gpa, .results = results };
+    var matrix: Matrix = .{ .cells = cells, .gpa = gpa, .results = results, .budget = budget };
     errdefer {
         for (results) |*arena| arena.deinit();
         gpa.free(results);
@@ -111,12 +125,14 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
         defer gpa.free(threads);
         var started: usize = 0;
         defer for (threads[0..started]) |thread| thread.join();
-        for (threads, results[1..]) |*thread, *arena| {
+        const helpers = query.share.borrow(threads.len);
+        for (threads[0..helpers], results[1..][0..helpers]) |*thread, *arena| {
             // With fewer threads the others take more of the work.
-            thread.* = std.Thread.spawn(.{}, Job(@TypeOf(kernel)).work, .{ &job, arena }) catch break;
+            thread.* = std.Thread.spawn(.{}, Job(@TypeOf(kernel)).help, .{ &job, arena }) catch break;
             started += 1;
         }
-        if (left) job.work(&results[0]);
+        for (started..helpers) |_| query.share.done();
+        if (left) _ = job.work(&results[0], false);
     }
     if (job.failure) |err| return err;
     try control.check();
@@ -135,7 +151,7 @@ fn sweepAll(gpa: std.mem.Allocator, arena: *memory.Arena, limits: memory.ArenaOp
     const to = try a.alloc(endpoints.Ranked, query.to.len);
     for (query.to, to) |place, *ranked| ranked.* = try endpoints.rank(a, place, settings.search.costing, control);
     const answers = try a.alloc(sweep.Answer, cells.len);
-    try sweep.fill(gpa, limits, view, kernel, prices, from, to, query.apart, answers, query.threads, control);
+    try sweep.fill(gpa, limits, view, kernel, prices, from, to, query.apart, answers, query.share, control);
     const known = try a.alloc(bool, cells.len);
     for (answers, cells, known) |answer, *cell, *done| {
         done.* = answer.state != .unsure;
@@ -169,6 +185,7 @@ fn Job(comptime K: type) type {
         known: ?[]const bool,
         deadline: @FieldType(core.Control, "deadline"),
         outer: ?*const std.atomic.Value(bool),
+        client: @FieldType(core.Control, "client"),
         next: std.atomic.Value(usize) = .init(0),
         stopped: std.atomic.Value(bool) = .init(false),
         /// Written by the thread that sets `stopped` first.
@@ -184,16 +201,21 @@ fn Job(comptime K: type) type {
             return if (self.reverse()) self.query.sources.len else self.query.targets.len;
         }
 
-        fn work(self: *Self, results: *memory.Arena) void {
-            self.run(results) catch |err| {
-                if (self.stopped.swap(true, .acq_rel)) return;
-                self.failure = err;
+        fn help(self: *Self, results: *memory.Arena) void {
+            if (!self.work(results, true)) self.query.share.done();
+        }
+
+        /// True if a helper had to leave early.
+        fn work(self: *Self, results: *memory.Arena, helper: bool) bool {
+            return self.run(results, helper) catch |err| {
+                if (!self.stopped.swap(true, .acq_rel)) self.failure = err;
+                return false;
             };
         }
 
-        fn run(self: *Self, results: *memory.Arena) !void {
+        fn run(self: *Self, results: *memory.Arena, helper: bool) !bool {
             const query = &self.query;
-            const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
+            const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped, .client = self.client };
             var arena = memory.Arena.init(self.gpa, self.limits);
             defer arena.deinit();
             var scratch = memory.Arena.init(self.gpa, self.limits);
@@ -203,12 +225,14 @@ fn Job(comptime K: type) type {
             if (@hasField(K, "control")) kernel.control = control;
             var engine = try core.Search(K, queue.Heap).init(scratch.allocator(), self.view);
             defer engine.deinit();
+            if (query.recorder) |recorder| engine.watch = .{ .recording = recorder };
             var aim: guide.Guide(K) = .init(&scratch, query.metric, .{ .view = self.view, .kernel = kernel, .settings = query.guidance });
             const backwards = self.reverse();
             const starts = if (backwards) query.targets.len else query.sources.len;
             while (true) {
+                if (helper and query.share.left()) return true;
                 const goal = self.next.fetchAdd(1, .monotonic);
-                if (goal >= self.goals()) return;
+                if (goal >= self.goals()) return false;
                 arena.reset();
                 const place = if (backwards) query.from[goal] else query.to[goal];
                 const ranked = try endpoints.rank(arena.allocator(), place, query.settings.search.costing, control);
@@ -219,6 +243,7 @@ fn Job(comptime K: type) type {
                     const source = if (backwards) goal else start;
                     const target = if (backwards) start else goal;
                     if (self.known) |known| if (known[source * query.targets.len + target]) continue;
+                    if (query.recorder) |recorder| recorder.tree = @intCast(start);
                     self.cells[source * query.targets.len + target] = try self.cell(&engine, &arena, results, kernel, source, target, shared, control);
                 }
             }

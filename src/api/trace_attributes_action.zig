@@ -74,7 +74,7 @@ const Matching = struct {
 /// path, with its gaps, and /trace_route gets routes with their legs.
 pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options) !Matched {
     const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     if (try validate(a, options, svc.limits.trace, svc.trace.default.breakage_distance, control)) |failure| return .{ .failure = failure };
     const resolved: linear_snap.Resolved = if (options.linear_cost_factors.len == 0)
         .{}
@@ -133,6 +133,7 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
         .multimodal => return .{ .failure = .{ .code = 140, .extra = @tagName(options.action) } },
         .none => unreachable,
     };
+    ctx.record.mark(.search);
     try warnings.appendSlice(a, matching.warnings);
     const standard_warnings = options.warnings.items.len + warnings.items.len;
     const failed_lines = resolved.failed.len != 0;
@@ -154,7 +155,7 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
 
 fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
     const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     const trip, const response_warnings = switch (try matched(svc, view, ctx, options)) {
         .trip => |found| .{ found.trip, found.warnings },
         .failure => |failure| return failure,

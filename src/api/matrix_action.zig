@@ -14,6 +14,7 @@ const http = @import("../server/http.zig");
 const io = @import("../infra/io.zig");
 const Arena = @import("../infra/arena.zig").Arena;
 const search = @import("../search/search.zig");
+const Recorder = @import("../search/record.zig").Recorder;
 const matrix = @import("../search/matrix.zig");
 const sweep = @import("../search/sweep.zig");
 const service = @import("service.zig");
@@ -26,18 +27,19 @@ const proto = @import("proto/matrix.zig");
 const street_route = @import("street_route.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
+const Share = @import("../infra/crew.zig").Share;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
 
 pub const Query = struct {
-    threads: usize,
+    share: Share,
     /// Every source, then every target. Filled by the search.
     correlated: *[]const candidates.PathLocation,
 };
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, res: *http.Response) Allocator.Error!?errors.Failure {
     const view = svc.graph orelse return .{ .code = 171 };
-    return run(svc, view, ctx, options, res) catch |err| switch (err) {
+    return run(svc, view, ctx, options, res, null) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Cancelled, error.DeadlineExceeded => blk: {
             res.body.clearRetainingCapacity();
@@ -52,9 +54,9 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
     };
 }
 
-fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
     const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     if (try validate(a, options, svc.limits, control)) |failure| return failure;
     if (!street_route.served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
     switch (options.format) {
@@ -62,31 +64,12 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         else => return .{ .code = 107, .extra = @tagName(options.format) },
     }
 
-    var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
-    defer local_scratch.deinit();
-    const scratch = ctx.scratch orelse &local_scratch;
-    const resolved: linear_snap.Resolved = if (options.linear_cost_factors.len == 0)
-        .{}
-    else switch (try linear_snap.resolve(view, a, scratch, options.linear_cost_factors, svc.limits.linear_costs, control)) {
-        .ok => |features| features,
+    var found = switch (try compute(svc, view, ctx, options, recorder, control)) {
+        .ok => |found| found,
         .failure => |failure| return failure,
     };
-    var clamped: std.ArrayList(costing.base.Warning) = .empty;
-    var correlated: []const candidates.PathLocation = &.{};
-    var result = switch (try street_route.dispatch(.{
-        .view = view,
-        .arena = ctx.arena,
-        .scratch = scratch,
-        .options = options,
-        .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
-        .metrics = svc.metrics,
-        .control = control,
-        .matrix = .{ .threads = svc.matrix_threads, .correlated = &correlated },
-    }, &clamped)) {
-        .matrix => |found| found,
-        .failure => |failure| return failure,
-        .routes, .reach, .prepared => unreachable,
-    };
+    const correlated = found.correlated;
+    const result = &found.matrix;
     defer result.deinit();
 
     const algorithm = Algorithm.of(options);
@@ -96,7 +79,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         } else try nearest(a, result.cells, count);
     }
     if (!svc.limits.allow_hard_exclusions and street_route.hardExclusion(options.costing_options orelse .null)) try options.warnings.append(a, 208);
-    const warnings = try street_route.responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control);
+    const warnings = try street_route.responseWarnings(a, options.warnings.items, found.clamped, found.failed_lines, control);
     switch (options.format) {
         .osrm => {
             const from = try places(a, view, options.sources, correlated[0..options.sources.len], control);
@@ -107,6 +90,49 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         else => try json(a, &res.body, options, result.cells, correlated, algorithm, warnings, control),
     }
     return null;
+}
+
+pub const Computed = struct {
+    /// The caller frees it.
+    matrix: matrix.Matrix,
+    /// Every source, then every target.
+    correlated: []const candidates.PathLocation,
+    clamped: []const costing.base.Warning,
+    failed_lines: []const u8,
+};
+
+/// Fill the matrix of a request that keeps to its limits.
+pub fn compute(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, recorder: ?*Recorder, control: search.Control) !union(enum) { ok: Computed, failure: errors.Failure } {
+    const a = ctx.arena.allocator();
+    var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
+    defer local_scratch.deinit();
+    const scratch = ctx.scratch orelse &local_scratch;
+    const resolved: linear_snap.Resolved = if (options.linear_cost_factors.len == 0)
+        .{}
+    else switch (try linear_snap.resolve(view, a, scratch, options.linear_cost_factors, svc.limits.linear_costs, control)) {
+        .ok => |features| features,
+        .failure => |failure| return .{ .failure = failure },
+    };
+    var clamped: std.ArrayList(costing.base.Warning) = .empty;
+    var correlated: []const candidates.PathLocation = &.{};
+    const result = switch (try street_route.dispatch(.{
+        .view = view,
+        .arena = ctx.arena,
+        .scratch = scratch,
+        .options = options,
+        .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
+        .metrics = svc.metrics,
+        .control = control,
+        .record = &ctx.record,
+        .recorder = recorder,
+        .matrix = .{ .share = svc.share(ctx), .correlated = &correlated },
+    }, &clamped)) {
+        .matrix => |found| found,
+        .failure => |failure| return .{ .failure = failure },
+        .routes, .reach, .prepared => unreachable,
+    };
+    ctx.record.mark(.search);
+    return .{ .ok = .{ .matrix = result, .correlated = correlated, .clamped = clamped.items, .failed_lines = resolved.failed } };
 }
 
 /// Called with the kernel of the request's costing.
@@ -123,6 +149,9 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
     try street_route.noteIgnoredFilters(a, options, correlated);
     const from = correlated[0..options.sources.len];
     const to = correlated[options.sources.len..];
+    const excluded = try snap.exclusions.resolve(call.view, a, options, &.{}, defaults, kernel, call.control.deadline);
+    const apart = try snap.location.apart(call.view, a, from, to, call.control.deadline);
+    call.mark(.locate);
     return .{
         .matrix = try matrix.fill(call.arena.backing, call.arena.options, call.view, kernel, .{
             .sources = options.sources,
@@ -132,7 +161,7 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             .settings = .{
                 .search = .{
                     .costing = options.costing,
-                    .excluded = try snap.exclusions.resolve(call.view, a, options, &.{}, defaults, kernel, call.control.deadline),
+                    .excluded = excluded,
                 },
                 .defaults = defaults,
                 .date_time_type = options.date_time_type,
@@ -142,8 +171,9 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             .guidance = settings,
             .metric = metric,
             .prices = prices,
-            .apart = try snap.location.apart(call.view, a, from, to, call.control.deadline),
-            .threads = query.threads,
+            .apart = apart,
+            .share = if (call.recorder == null) query.share else .{},
+            .recorder = call.recorder,
             .shapes = options.shape_format != .no_shape,
         }, call.control),
     };

@@ -106,6 +106,31 @@ test "explicit internal-intersection tags survive builds with inference disabled
     }
 }
 
+// Ported from the opposing edge pass in src/mjolnir/graphvalidator.cc.
+test "a road that is internal in one direction is internal in the other" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const oneway: gurka.Tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "oneway", .value = "yes" } };
+    const crossing: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    // Only the direction from B to E meets a one-way road at both ends: no
+    // one-way road leaves B.
+    const fixture = try gurka.Map.init(arena.allocator(), try gurka.mapToCoordinates("D---E---F\n    |\nA---B\n    |\n    G", 10), &.{
+        .{ .label = "FED", .tags = oneway },
+        .{ .label = "AB", .tags = oneway },
+        .{ .label = "EB", .tags = crossing },
+        .{ .label = "BG", .tags = crossing },
+    }, &.{}, &.{});
+    var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for ([_][2][]const u8{ .{ "B", "E" }, .{ "E", "B" } }) |pair| {
+        const edge = try view.edge(try directedBetween(view, &fixture, pair[0], pair[1]));
+        try testing.expect((try view.class(edge.cls.class_id)).flags.internal);
+    }
+    const outside = try view.edge(try directedBetween(view, &fixture, "B", "G"));
+    try testing.expect(!(try view.class(outside.cls.class_id)).flags.internal);
+}
+
 test "valhalla loop fixtures retain edge counts and opposing involution" {
     const motorway: gurka.Tags = &.{.{ .key = "highway", .value = "motorway" }};
     const cases = [_]struct { map: []const u8, way: []const u8, directed: usize }{
@@ -6845,6 +6870,78 @@ test "staged nested-dissection builds resume after the order stage with identica
     try testing.expectEqual(@as(usize, 0), blank.view.dissection_cells.?.len);
 }
 
+// The networks of graphbuilder.cc's loop over bike_relations (Valhalla 3.9.3).
+test "a road is on the bike networks of its cycle routes, also after a resumed build" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const a = memory.allocator();
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const scratch = try parent.temporaryChild();
+    defer parent.deleteDir(&scratch.name) catch {};
+    defer scratch.dir.close();
+    defer {
+        for ([_][:0]const u8{ "full", "resumed" }) |name| deleteNamedBundle(scratch.dir, name);
+        for ([_][:0]const u8{ "work-full", "work-resumed" }) |name| deleteStagedWork(scratch.dir, name);
+        scratch.dir.deleteFile("town.osm.pbf") catch {};
+    }
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const route: gurka.Tag = .{ .key = "type", .value = "route" };
+    const layout = try gurka.mapToCoordinates("A---B---C---D---E", 100);
+    const fixture = try gurka.Map.init(a, layout, &.{
+        .{ .label = "AB", .tags = &.{road} },
+        .{ .label = "BC", .tags = &.{ road, .{ .key = "lcn", .value = "yes" } } },
+        .{ .label = "CD", .tags = &.{road} },
+        .{ .label = "DE", .tags = &.{road} },
+    }, &.{}, &.{
+        .{
+            .members = &.{ .{ .kind = .way, .ref = "AB", .role = "" }, .{ .kind = .way, .ref = "BC", .role = "forward" } },
+            .tags = &.{ route, .{ .key = "route", .value = "bicycle" }, .{ .key = "network", .value = "ncn" } },
+        },
+        .{
+            .members = &.{ .{ .kind = .way, .ref = "BC", .role = "" }, .{ .kind = .way, .ref = "CD", .role = "" } },
+            .tags = &.{ route, .{ .key = "route", .value = "mtb" }, .{ .key = "network", .value = "lcn" } },
+        },
+        .{
+            .members = &.{.{ .kind = .way, .ref = "DE", .role = "" }},
+            .tags = &.{ route, .{ .key = "route", .value = "road" }, .{ .key = "network", .value = "ncn" } },
+        },
+    });
+    const input = try std.fs.path.join(a, &.{ &scratch.name, "town.osm.pbf" });
+    try fixture.osm.writePbf(a, input);
+    const full = try std.fs.path.join(a, &.{ &scratch.name, "full" });
+    const resumed = try std.fs.path.join(a, &.{ &scratch.name, "resumed" });
+    const work = try std.fs.path.join(a, &.{ &scratch.name, "work-resumed" });
+    var diagnostic: build.driver.Diagnostic = .{};
+    for ([_]build.driver.Options{
+        .{ .inputs = &.{input}, .work_dir = try std.fs.path.join(a, &.{ &scratch.name, "work-full" }), .output = full, .workers = 2 },
+        .{ .inputs = &.{input}, .work_dir = work, .output = resumed, .workers = 1, .to = .node_store },
+        .{ .inputs = &.{input}, .work_dir = work, .output = resumed, .workers = 2, .from = .edges },
+    }) |options| {
+        const stats = try build.driver.run(testing.allocator, options, null, &diagnostic);
+        stats.deinit(testing.allocator);
+    }
+    const Network = graph.constants.BikeNetwork;
+    const expected = [_]struct { from: []const u8, to: []const u8, network: Network }{
+        .{ .from = "A", .to = "B", .network = .{ .ncn = true } },
+        .{ .from = "B", .to = "C", .network = .{ .ncn = true, .lcn = true, .mtb = true } },
+        .{ .from = "C", .to = "D", .network = .{ .mtb = true } },
+        .{ .from = "D", .to = "E", .network = .{} },
+    };
+    for ([_][]const u8{ full, resumed }) |path| {
+        var bundle = try graph.reader.Bundle.openVerified(path, .none, null);
+        defer bundle.close();
+        const view = &bundle.view;
+        for (expected) |edge| {
+            for ([_]format.EdgeId{ try directedBetween(view, &fixture, edge.from, edge.to), try directedBetween(view, &fixture, edge.to, edge.from) }) |id| {
+                const class = try view.class((try view.edge(id)).cls.class_id);
+                try testing.expectEqual(edge.network, @as(Network, @bitCast(@as(u8, class.category.bike_network))));
+                try testing.expectEqual(@as(u8, @bitCast(edge.network)) != 0, class.onBikeNetwork());
+            }
+        }
+    }
+}
+
 test "Gurka bundles follow the requested test order" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -6961,7 +7058,7 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
     const topology = &view.contraction.?;
     var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 4, .{});
     defer weights.deinit(testing.allocator);
-    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), .none);
+    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), 0, .none);
     defer small.deinit();
 
     var arena = Arena.init(testing.allocator, .{});
@@ -6993,7 +7090,7 @@ fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocat
         if (share > 0) {
             var others = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, accel.guide.Bounds(Kernel){ .view = view, .kernel = neighbour, .settings = bounds.settings }, 4, .{});
             defer others.deinit(testing.allocator);
-            known_small = try accel.metric_file.Stored.compress(testing.allocator, &others, accel.metric_file.keyOf(neighbour, bounds.settings), .none);
+            known_small = try accel.metric_file.Stored.compress(testing.allocator, &others, accel.metric_file.keyOf(neighbour, bounds.settings), 0, .none);
             scaled = .init(&known_scratch, .{ .topology = topology, .view = known_small.?.view, .share = share }, bounds);
         }
     }
@@ -7130,7 +7227,7 @@ test "pricing the ends exactly charges for private streets with several ways in"
     const topology = &view.contraction.?;
     var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 2, .{});
     defer weights.deinit(testing.allocator);
-    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), .none);
+    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), 0, .none);
     defer small.deinit();
     var arena = Arena.init(testing.allocator, .{});
     defer arena.deinit();
@@ -7265,15 +7362,11 @@ test "a metric cache builds a repeated option set once and keeps metrics in use"
         setup.key = accel.metric_file.keyOf(setup.kernel(a), .{});
     }
     const size = @sizeOf(accel.metric_file.Header) + topology.heads.len * 4;
-    const parent = try io.Directory.open(".");
-    defer parent.close();
-    const scratch = try parent.temporaryChild();
-    defer parent.deleteDir(&scratch.name) catch {};
-    defer scratch.dir.close();
-    defer for (setups) |setup| scratch.dir.deleteFile(&accel.metric_file.filename(setup.key)) catch {};
+    const scratch: Kept = try .init();
+    defer scratch.deinit();
     {
         // Room for two of these metrics.
-        var cache: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{ .max_bytes = size * 2, .threads = 2 }, .directory = try io.Directory.open(&scratch.name) };
+        var cache: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{ .max_file_bytes = size * 2, .threads = 2 }, .directory = try io.Directory.open(&scratch.name) };
         try cache.start();
         defer cache.deinit();
         const first = &setups[0];
@@ -7306,22 +7399,174 @@ test "a metric cache builds a repeated option set once and keeps metrics in use"
         for (setups[1..]) |*setup| {
             try cache.want(view, setup.kernel(a), .{}, setup.key, true);
             cache.settle();
-            try testing.expect(cache.bytes <= size * 2);
+            try testing.expectEqual(0, cache.held()[0]);
+            try testing.expect(cache.held()[1] <= size * 2);
         }
         try testing.expectEqual(2, cache.counters.evicted.load(.monotonic));
         try testing.expectEqual(sum, checksum(lease.weights()));
         lease.release();
         try testing.expect(cache.acquire(setups[1].key) == null);
     }
-    // After a restart the files are read and nothing is built.
+    // After a restart the two files that were left are read.
     var again: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{}, .directory = try io.Directory.open(&scratch.name) };
     try again.start();
     defer again.deinit();
     for (&setups) |*setup| try again.want(view, setup.kernel(a), .{}, setup.key, true);
     again.settle();
-    try testing.expectEqual(0, again.counters.built.load(.monotonic));
-    try testing.expectEqual(setups.len, again.counters.opened.load(.monotonic));
+    try testing.expectEqual(2, again.counters.built.load(.monotonic));
+    try testing.expectEqual(2, again.counters.opened.load(.monotonic));
     for (setups) |setup| again.acquire(setup.key).?.release();
+}
+
+/// A directory for the files of a cache.
+const Kept = struct {
+    parent: io.Directory,
+    dir: io.Directory,
+    name: io.Directory.TempName,
+
+    fn init() !Kept {
+        const parent = try io.Directory.open(".");
+        errdefer parent.close();
+        const scratch = try parent.temporaryChild();
+        return .{ .parent = parent, .dir = scratch.dir, .name = scratch.name };
+    }
+
+    fn list(self: *const Kept, a: std.mem.Allocator, view: *const graph.reader.View) ![]routing.accel.files.Entry {
+        return routing.accel.files.list(a, self.dir, view.contentHash(), true, .none);
+    }
+
+    fn deinit(self: Kept) void {
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const files = routing.accel.files;
+        const left = files.list(arena.allocator(), self.dir, 0, false, .none) catch &.{};
+        for (left) |entry| self.dir.deleteFile(&files.filename(entry.id.kind, entry.id.key)) catch {};
+        self.dir.close();
+        self.parent.deleteDir(&self.name) catch {};
+        self.parent.close();
+    }
+};
+
+test "tables between cells are kept in files within bounds of memory and disk" {
+    const cache_mod = routing.accel.cache;
+    const files = routing.accel.files;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(303);
+    var built = try Built.assembleWithOptions(try townDataset(a, random.random(), 12, 12), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const kept: Kept = try .init();
+    defer kept.deinit();
+
+    const Server = struct {
+        /// Ask for metrics and tables, and tell what the cache did.
+        fn run(directory: []const u8, graph_view: *const graph.reader.View, settings: cache_mod.Settings, graph_hash: u64, modes: []const []const u8) !struct { built: u64, opened: u64, failed: u64, evicted: u64, memory: u64, mapped: u64 } {
+            var cache: cache_mod.Cache = .{ .gpa = testing.allocator, .topology = &graph_view.contraction.?, .settings = settings, .graph_hash = graph_hash, .directory = try io.Directory.open(directory) };
+            try cache.start();
+            defer cache.deinit();
+            const svc: routing.api.service.Service = .{ .graph = graph_view, .metrics = &cache };
+            for (modes) |mode| {
+                var body: [64]u8 = undefined;
+                try routing.api.street_route.prepare(&svc, testing.allocator, try std.fmt.bufPrint(&body, "{{\"costing\":\"{s}\"}}", .{mode}));
+                cache.settle();
+            }
+            const memory, const mapped = cache.held();
+            const counters = &cache.counters;
+            return .{
+                .built = counters.built.load(.monotonic),
+                .opened = counters.opened.load(.monotonic),
+                .failed = counters.failed.load(.monotonic),
+                .evicted = counters.evicted.load(.monotonic),
+                .memory = memory,
+                .mapped = mapped,
+            };
+        }
+    };
+    const modes = [_][]const u8{ "auto", "pedestrian" };
+    const own = view.contentHash();
+    const first = try Server.run(&kept.name, view, .{ .threads = 2 }, own, &modes);
+    try testing.expectEqual(4, first.built);
+    try testing.expectEqual(0, first.memory);
+    const written = try kept.list(a, view);
+    // Two metrics, two sets of tables and the borders that these share.
+    try testing.expectEqual(5, written.len);
+    var total: u64 = 0;
+    for (written, [_]files.Kind{ .metric, .metric, .tables, .tables, .borders }) |entry, kind| {
+        try testing.expectEqual(kind, entry.id.kind);
+        try testing.expectEqual(files.State.usable, entry.state);
+        total += entry.bytes;
+    }
+    // The headers of tables are not counted.
+    try testing.expectEqual(total - written[4].bytes, first.mapped + 2 * @sizeOf(routing.accel.overlay_file.TablesHeader));
+
+    // A restart prices nothing again, even without memory to build in.
+    for ([_]cache_mod.Settings{ .{ .threads = 2 }, .{ .threads = 1, .max_bytes = 1 } }) |settings| {
+        const again = try Server.run(&kept.name, view, settings, own, &modes);
+        try testing.expectEqual(0, again.built);
+        try testing.expectEqual(4, again.opened);
+        try testing.expectEqual(0, again.failed);
+    }
+    const refused = try Server.run(&kept.name, view, .{ .threads = 1, .max_bytes = 1 }, own, &.{ "auto", "bicycle" });
+    try testing.expectEqual(2, refused.opened);
+    try testing.expectEqual(2, refused.failed);
+
+    // A file of another release or with a damaged header is written again.
+    for (written[2..], [_]usize{ 8, 32, 0 }, [_]files.State{ .other_release, .other_graph, .damaged }) |entry, offset, state| {
+        const name = files.filename(entry.id.kind, entry.id.key);
+        const source = try kept.dir.readFile(&name);
+        const bytes = try a.alloc(u8, @intCast(entry.bytes));
+        {
+            defer source.close();
+            try source.preadAll(bytes, 0);
+        }
+        bytes[offset] ^= 1;
+        try kept.dir.writeAtomic(&name, bytes);
+        const found = try files.inspect(kept.dir, entry.id, own, true, .none);
+        try testing.expectEqual(state, found.state);
+        const mended = try Server.run(&kept.name, view, .{ .threads = 2 }, own, &modes);
+        // The same borders come out again, so tables that name them stay.
+        try testing.expectEqual(@as(u64, if (entry.id.kind == .borders) 0 else 1), mended.built);
+        for (try kept.list(a, view)) |file| try testing.expectEqual(files.State.usable, file.state);
+    }
+
+    // Prices that are damaged are only found by reading them all.
+    {
+        const name = files.filename(written[2].id.kind, written[2].id.key);
+        const source = try kept.dir.readFile(&name);
+        const bytes = try a.alloc(u8, @intCast(written[2].bytes));
+        {
+            defer source.close();
+            try source.preadAll(bytes, 0);
+        }
+        bytes[bytes.len - 1] ^= 1;
+        try kept.dir.writeAtomic(&name, bytes);
+        try testing.expectEqual(files.State.usable, (try files.inspect(kept.dir, written[2].id, own, false, .none)).state);
+        try testing.expectEqual(files.State.damaged, (try files.inspect(kept.dir, written[2].id, own, true, .none)).state);
+        try kept.dir.deleteFile(&name);
+    }
+
+    // Nothing of another graph is used, though its streets are the same.
+    const other = try Server.run(&kept.name, view, .{ .threads = 2 }, own ^ 1, &modes);
+    try testing.expectEqual(4, other.built);
+    try testing.expectEqual(0, other.opened);
+
+    // Files give way to newer ones once they fill their space.
+    const bound = total + 200;
+    const crowded = try Server.run(&kept.name, view, .{ .threads = 2, .max_file_bytes = bound }, own, &.{ "auto", "pedestrian", "bicycle", "truck" });
+    try testing.expectEqual(8, crowded.built + crowded.opened);
+    try testing.expectEqual(0, crowded.memory);
+    try testing.expect(crowded.evicted != 0);
+    var left: u64 = 0;
+    for (try kept.list(a, view)) |entry| left += entry.bytes;
+    try testing.expect(left <= bound);
+
+    // Without room for a file, what there is stays in memory.
+    const homeless = try Server.run(&kept.name, view, .{ .threads = 2, .max_file_bytes = 1 }, own, &.{"motor_scooter"});
+    try testing.expectEqual(2, homeless.built);
+    try testing.expect(homeless.memory != 0);
+    try testing.expectEqual(0, homeless.mapped);
 }
 
 fn checksum(weights: routing.accel.metric_file.View) u64 {
@@ -7599,6 +7844,7 @@ const Endpoint = struct {
     svc: *routing.api.service.Service,
     arena: routing.infra.arena.Arena,
     scratch: routing.infra.arena.Arena,
+    client: ?*io.Client = null,
 
     fn init(svc: *routing.api.service.Service) Endpoint {
         return .{ .svc = svc, .arena = .init(testing.allocator, .{}), .scratch = .init(testing.allocator, .{}) };
@@ -7617,14 +7863,24 @@ const Endpoint = struct {
 
     /// Post a request. The answer stays valid until the next one.
     pub fn send(self: *Endpoint, path: []const u8, headers: []const routing.server.http.Header, body: []const u8, status: u16) !routing.server.http.Response {
+        const res = try self.ask(path, headers, body);
+        errdefer std.debug.print("{s} {s}\n{d} {s}\n", .{ path, body, res.status, res.body.items });
+        try testing.expectEqual(status, res.status);
+        return res;
+    }
+
+    fn ask(self: *Endpoint, path: []const u8, headers: []const routing.server.http.Header, body: []const u8) !routing.server.http.Response {
         self.arena.reset();
         self.scratch.reset();
-        var ctx: routing.server.http.Ctx = .{ .worker_id = 0, .arena = &self.arena, .scratch = &self.scratch, .deadline = .none };
+        var ctx: routing.server.http.Ctx = .{ .worker_id = 0, .arena = &self.arena, .scratch = &self.scratch, .client = self.client, .deadline = .none };
         const req: routing.server.http.Request = .{ .method = .POST, .target = path, .path = path, .query = &.{}, .headers = headers, .body = body, .keep_alive = false };
         var res: routing.server.http.Response = .{ .gpa = self.arena.allocator() };
         self.svc.handle(&ctx, &req, &res);
-        errdefer std.debug.print("{s} {s}\n{d} {s}\n", .{ path, body, res.status, res.body.items });
-        try testing.expectEqual(status, res.status);
+        if (res.held) |held| {
+            defer held.release(held.context);
+            try res.body.appendSlice(res.gpa, held.body);
+            res.held = null;
+        }
         return res;
     }
 };
@@ -7634,6 +7890,112 @@ fn placesJson(a: std.mem.Allocator, points: []const routing.geo.PointLL) ![]cons
     for (points, 0..) |point, i| try out.print(a, "{s}{{\"lat\":{d},\"lon\":{d}}}", .{ if (i == 0) "[" else ",", point.lat, point.lng });
     try out.append(a, ']');
     return out.items;
+}
+
+test "an answer that was kept has the bytes of a new one" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(173);
+    const rng = random.random();
+    const dataset = try townDataset(a, rng, 8, 8);
+    var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var kept: routing.api.responses.Cache = .{ .gpa = testing.allocator, .max_bytes = 64 << 20, .least_ns = 0 };
+    defer kept.deinit();
+    var services: [2]routing.api.service.Service = @splat(.{ .graph = view, .matrix_threads = 2 });
+    services[1].responses = &kept;
+    var endpoints: [2]Endpoint = undefined;
+    for (&services, &endpoints) |*svc, *endpoint| {
+        svc.register(.route, routing.api.street_route.handle);
+        svc.register(.isochrone, routing.api.isochrone_action.handle);
+        svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        svc.register(.trace_route, routing.api.trace_route_action.handle);
+        svc.register(.locate, routing.api.locate_action.handle);
+        endpoint.* = .init(svc);
+    }
+    defer for (&endpoints) |*endpoint| endpoint.deinit();
+
+    const Asked = struct { path: []const u8, body: []const u8, kept: bool = true };
+    var asked: std.ArrayList(Asked) = .empty;
+    for (0..12) |i| {
+        var places: [4]routing.geo.PointLL = undefined;
+        for (&places) |*place| place.* = (try view.coordinate(@fromBackingInt(rng.uintLessThan(u32, @intCast(view.nodes.len))))).toPoint();
+        const two = try placesJson(a, places[0..2]);
+        const all = try placesJson(a, &places);
+        const written = ([_][]const u8{ "json", "osrm", "pbf", "gpx" })[i % 4];
+        try asked.append(a, .{ .path = "/route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},\"format\":\"{s}\",\"id\":\"{d}\"}}", .{ two, written, i }) });
+        try asked.append(a, .{ .path = "/route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},\"date_time\":{{\"type\":1,\"value\":\"2026-12-28T08:{d:0>2}\"}}}}", .{ two, i }) });
+        try asked.append(a, .{ .path = "/sources_to_targets", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"sources\":{s},\"targets\":{s}}}", .{ two, all }) });
+        try asked.append(a, .{ .path = "/isochrone", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"bicycle\",\"locations\":{s},\"contours\":[{{\"time\":{d}}}]}}", .{ try placesJson(a, places[0..1]), i + 1 }) });
+        // A refusal.
+        try asked.append(a, .{ .path = "/route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{try placesJson(a, places[0..1])}) });
+        // The time of day changes these, and the last one is not worth it.
+        try asked.append(a, .{ .kept = false, .path = "/route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},\"date_time\":{{\"type\":0}}}}", .{two}) });
+        try asked.append(a, .{ .kept = false, .path = "/locate", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{two}) });
+    }
+    const seen = try a.alloc(bool, asked.items.len);
+    @memset(seen, false);
+    for (0..500) |_| {
+        const i = rng.uintLessThan(usize, asked.items.len);
+        const one = asked.items[i];
+        const hits = kept.counters.hits.load(.monotonic);
+        const fresh = try endpoints[0].ask(one.path, &.{}, one.body);
+        const again = try endpoints[1].send(one.path, &.{}, one.body, fresh.status);
+        try testing.expect(fresh.status == 200 or fresh.status == 400);
+        const found = kept.counters.hits.load(.monotonic) != hits;
+        try testing.expectEqual(one.kept and seen[i], found);
+        seen[i] = true;
+        // The same minute may have passed between the two.
+        if (!one.kept) continue;
+        try testing.expectEqualStrings(fresh.body.items, again.body.items);
+        try testing.expectEqualStrings(fresh.content_type, again.content_type);
+        try testing.expectEqual(fresh.extra_headers.items.len, again.extra_headers.items.len);
+        for (fresh.extra_headers.items, again.extra_headers.items) |x, y| try testing.expectEqualStrings(x, y);
+    }
+}
+
+test "searches stop once their client has left" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(114);
+    var built = try Built.assembleWithOptions(try townDataset(a, random.random(), 24, 24), .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var svc: routing.api.service.Service = .{ .graph = view, .matrix_threads = 3 };
+    svc.register(.route, routing.api.street_route.handle);
+    svc.register(.isochrone, routing.api.isochrone_action.handle);
+    svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const corners = [_]routing.geo.PointLL{
+        (try view.coordinate(@fromBackingInt(@as(u32, 0)))).toPoint(),
+        (try view.coordinate(@fromBackingInt(@as(u32, @intCast(view.nodes.len - 1))))).toPoint(),
+    };
+    const places = try placesJson(a, &corners);
+    const listener = try io.Listener.listen(.loopback_any_port, .{});
+    defer listener.close();
+    const there = try io.Stream.connect(.loopback(try listener.port()));
+    const here = try listener.accept();
+    defer here.close();
+    for ([_]struct { path: []const u8, body: []const u8 }{
+        .{ .path = "/route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{places}) },
+        .{ .path = "/isochrone", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},\"contours\":[{{\"time\":30}}]}}", .{try placesJson(a, corners[0..1])}) },
+        .{ .path = "/sources_to_targets", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":{s},\"targets\":{s}}}", .{ places, places }) },
+    }, 0..) |asked, i| {
+        // The first look is due at once.
+        var client: io.Client = .{ .stream = here, .look_ns = .init(1) };
+        endpoint.client = &client;
+        if (i == 0) {
+            _ = try endpoint.send(asked.path, &.{}, asked.body, 200);
+            there.close();
+            client.look_ns.store(1, .monotonic);
+        }
+        _ = try endpoint.send(asked.path, &.{}, asked.body, 504);
+        try testing.expect(client.gone.load(.monotonic));
+    }
 }
 
 test "every matrix cell is the route between its pair" {
@@ -7907,6 +8269,20 @@ test "a new graph takes over without an error, and a broken one is refused" {
             try testing.expectEqual(32, root.get("dataset").?.string.len);
             if (call.status == 500) try testing.expectEqualStrings("FileNotFound", root.get("error").?.string) else try testing.expect(root.get("error") == null);
         }
+
+        // The counters of the graph that is served come with the server's own.
+        const metrics = routing.server.metrics;
+        var counters: metrics.Counters = try .init(testing.allocator, 1, &routing.api.service.action_names);
+        defer counters.deinit(testing.allocator);
+        admin.counters = &counters;
+        arena.reset();
+        var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = null, .deadline = .none };
+        const req: http.Request = .{ .method = .GET, .target = "/metrics", .path = "/metrics", .query = &.{}, .headers = &.{}, .body = "", .keep_alive = false };
+        var res: http.Response = .{ .gpa = arena.allocator() };
+        handler.handle(handler.context, &ctx, &req, &res);
+        try testing.expectEqual(200, res.status);
+        const samples = try metrics.parseText(a, res.body.items);
+        try testing.expect(samples.get("zr_dataset_reloads_total").? > 0);
     }
     try testing.expectEqual(0, wrong.load(.monotonic));
     for (&answers) |*count| try testing.expect(count.load(.monotonic) >= 25 * worker_count);
@@ -8019,6 +8395,445 @@ test "a matrix keeps to its limits and to the time of each source" {
     const within = try endpoint.post(a, "/sources_to_targets", timed, 200);
     try testing.expectEqualStrings("timedistancematrix", within.get("algorithm").?.string);
     try testing.expect(within.get("warnings") == null);
+}
+
+test "the status tells what the graph has data for" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C", 100), &.{
+        .{ .label = "ABC", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+    }, &.{}, &.{});
+    var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false, .dataset_id = 1001 });
+    defer built.deinit();
+    var plain = built.bundle.view;
+    plain.admin_index = null;
+    plain.tz_rules = null;
+    var svc: routing.api.service.Service = .{ .graph = &plain, .tileset_last_modified = 1_700_000_000 };
+    svc.register(.status, routing.api.status_action.handle);
+    svc.register(.route, routing.api.street_route.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+
+    // Only the three facts, unless the server allows more.
+    const verbose = "{\"verbose\":true}";
+    for ([_][]const u8{ "{}", verbose }) |body| {
+        const short = try endpoint.post(a, "/status", body, 200);
+        try testing.expectEqual(3, short.count());
+        try testing.expectEqualStrings(routing.version, short.get("version").?.string);
+        try testing.expectEqual(1_700_000_000, short.get("tileset_last_modified").?.integer);
+        try testing.expectEqual(2, short.get("available_actions").?.array.items.len);
+    }
+    svc.allow_status_verbose = true;
+    try testing.expectEqual(3, (try endpoint.post(a, "/status", "{}", 200)).count());
+
+    const flags = [_][]const u8{ "has_tiles", "has_admins", "has_timezones", "has_live_traffic", "has_transit_tiles" };
+    const bare = try endpoint.post(a, "/status", verbose, 200);
+    for (flags, 0..) |flag, i| try testing.expectEqual(i == 0, bare.get(flag).?.bool);
+    try testing.expectEqual(1001, bare.get("osm_changeset").?.integer);
+    try testing.expect(bare.get("attributions") == null);
+    const ring = bare.get("bbox").?.object.get("features").?.array.items[0].object.get("geometry").?.object.get("coordinates").?.array.items[0].array.items;
+    const first = fixture.findNode("A").?.location;
+    const last = fixture.findNode("C").?.location;
+    try testing.expectEqual(5, ring.len);
+    try testing.expectApproxEqAbs(first.lng, number(ring[0].array.items[0]), 1e-6);
+    try testing.expectApproxEqAbs(first.lat, number(ring[0].array.items[1]), 1e-6);
+    try testing.expectApproxEqAbs(last.lng, number(ring[2].array.items[0]), 1e-6);
+
+    // The same graph with the other data.
+    var rich = plain;
+    rich.dataset_id = null;
+    rich.coverage = null;
+    rich.tz_rules = try routing.graph.timezone.Rules.parse(&routing.graph.timezone.bundled_rules);
+    rich.live_traffic = @as(@typeInfo(@TypeOf(rich.live_traffic)).optional.child, undefined);
+    rich.transit_stops = &.{undefined};
+    svc.graph = &rich;
+    const full = try endpoint.post(a, "/status", verbose, 200);
+    for (flags) |flag| try testing.expectEqual(!std.mem.eql(u8, flag, "has_admins"), full.get(flag).?.bool);
+    for ([_][]const u8{ "osm_changeset", "bbox" }) |missing| try testing.expect(full.get(missing) == null);
+    try testing.expectEqualStrings(routing.graph.timezone.attribution, full.get("attributions").?.array.items[0].string);
+
+    // As protobuf, and without a graph.
+    svc.graph = &plain;
+    const none: io.Deadline = .none;
+    const res = try endpoint.send("/status", &.{}, "{\"verbose\":true,\"format\":\"pbf\"}", 200);
+    try testing.expectEqualStrings("application/x-protobuf", res.content_type);
+    const status = (try (try routing.api.proto.Api.decode(res.body.items, none)).get("status", none)).?;
+    try testing.expectEqualStrings(routing.version, try status.get("version", none));
+    try testing.expectEqual(@as(?bool, true), try status.get("has_tiles", none));
+    try testing.expectEqual(@as(?bool, false), try status.get("has_transit_tiles", none));
+    try testing.expectEqual(@as(?u64, 1001), try status.get("osm_changeset", none));
+    try testing.expect(std.mem.startsWith(u8, (try status.get("bbox", none)).?, "{\"type\":\"FeatureCollection\""));
+    svc.graph = null;
+    const empty = try endpoint.post(a, "/status", verbose, 200);
+    for (flags) |flag| try testing.expect(!empty.get(flag).?.bool);
+    try testing.expectEqual(3 + flags.len, empty.count());
+}
+
+test "a centroid is the street that the last of several places reaches first" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(167);
+    const rng = random.random();
+    var built = try Built.assemble(try townDataset(a, rng, 10, 10), 2);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const core = routing.search.search;
+    var engine = try core.Search(SearchTestCost, routing.search.queue.Heap).init(testing.allocator, view);
+    defer engine.deinit();
+    var workspace = routing.infra.arena.Arena.init(testing.allocator, .{});
+    defer workspace.deinit();
+    const Reached = struct {
+        view: *const routing.graph.reader.View,
+        costs: []f32,
+
+        pub fn visit(self: *@This(), event: core.ExpansionVisit) !core.ExpansionDecision {
+            if (event.cut.begin > 0.5) return .expand;
+            const opposite = @backingInt(try self.view.oppEdge(@fromBackingInt(event.label.edge)));
+            const known = &self.costs[@min(event.label.edge, opposite)];
+            known.* = @min(known.*, event.label.cost);
+            return .expand;
+        }
+    };
+    var met: usize = 0;
+    for (0..60) |round| {
+        workspace.reset();
+        const kernel: SearchTestCost = .{ .seed = @intCast(round) };
+        const origins = try a.alloc(routing.search.centroid.Origin, 2 + round % 4);
+        // The most that any of the places pays for a street, by its smaller edge.
+        const most = try a.alloc(f32, view.edges.len);
+        @memset(most, 0);
+        for (origins) |*origin| {
+            origin.* = .{ .seeds = try a.dupe(routing.search.endpoints.Candidate, &.{.{
+                .edge = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len))),
+                .fraction = rng.float(f32),
+                .score = 0,
+                .begin_node = false,
+                .end_node = false,
+            }}) };
+            var reached: Reached = .{ .view = view, .costs = try a.alloc(f32, view.edges.len) };
+            @memset(reached.costs, std.math.inf(f32));
+            _ = try engine.expand(&workspace, kernel, .{ .partial_origins = &.{origin.seeds} }, &reached, .{});
+            workspace.reset();
+            for (most, reached.costs) |*highest, cost| highest.* = @max(highest.*, cost);
+        }
+        const least = std.mem.indexOfMin(f32, most);
+        const guess: f32 = ([_]f32{ 0, 500, 1e9 })[round % 3];
+        errdefer std.debug.print("round {d}, edge {d}\n", .{ round, least });
+        const found = routing.search.centroid.find(&engine, &workspace, kernel, origins, &.{}, guess, core.Zero{}, .{});
+        if (most[least] == std.math.inf(f32)) {
+            try testing.expectError(error.NoPath, found);
+            continue;
+        }
+        met += 1;
+        // The two searches add up in a different order.
+        try testing.expectApproxEqRel(most[least], most[@backingInt(try found)], 1e-5);
+    }
+    try testing.expect(met > 30);
+}
+
+test "places meet in the middle and get a route each" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // test/gurka/test_centroid.cc: minimal, with another road and a third place.
+    const map =
+        \\A-----B--1--C-----D
+        \\
+        \\
+        \\X--Y
+    ;
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(map, 10), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "BC", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "XY", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.centroid, routing.api.centroid_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const spot = struct {
+        fn body(gpa: std.mem.Allocator, from: anytype, names: []const u8, head: []const u8) ![]const u8 {
+            const points = try gpa.alloc(routing.geo.PointLL, names.len);
+            for (names, points) |*name, *point| point.* = from.layout.get(name[0..1]).?;
+            return std.fmt.allocPrint(gpa, "{{{s},\"locations\":{s}}}", .{ head, try placesJson(gpa, points) });
+        }
+    }.body;
+    const middle = fixture.layout.get("1").?;
+    for ([_][]const u8{ "pedestrian", "bicycle", "auto" }) |costing| for ([_][]const u8{ "AD", "ADB" }) |names| {
+        errdefer std.debug.print("{s} {s}\n", .{ costing, names });
+        const root = try endpoint.post(a, "/centroid", try spot(a, fixture, names, try std.fmt.allocPrint(a, "\"costing\":\"{s}\"", .{costing})), 200);
+        const others = root.get("alternates").?.array.items;
+        try testing.expectEqual(names.len - 1, others.len);
+        for (names, 0..) |*name, i| {
+            const trip = (if (i == 0) root else others[i - 1].object).get("trip").?.object;
+            const stops = trip.get("locations").?.array.items;
+            const begin = fixture.findNode(name[0..1]).?.location;
+            try testing.expectEqual(2, stops.len);
+            try testing.expectEqual(1, trip.get("legs").?.array.items.len);
+            try testing.expectEqual(@as(i64, @intCast(i)), stops[0].object.get("original_index").?.integer);
+            try testing.expectApproxEqAbs(begin.lng, number(stops[0].object.get("lon").?), 1e-6);
+            try testing.expectApproxEqAbs(middle.lng, number(stops[1].object.get("lon").?), 1e-6);
+            try testing.expectApproxEqAbs(middle.lat, number(stops[1].object.get("lat").?), 1e-6);
+            const straight = begin.distance(middle) / 1000;
+            try testing.expectApproxEqAbs(straight, number(trip.get("summary").?.object.get("length").?), 0.002);
+        }
+    };
+
+    const walk = "\"costing\":\"pedestrian\"";
+    for ([_]struct { names: []const u8, head: []const u8 = walk, code: i64, status: u16 = 400 }{
+        .{ .names = "A", .code = 120 },
+        .{ .names = "ABCDAB", .code = 150 },
+        .{ .names = "AD", .head = "\"costing\":\"multimodal\"", .code = 107, .status = 501 },
+        .{ .names = "AD", .head = walk ++ ",\"date_time\":{\"type\":2,\"value\":\"2026-12-28T08:00\"}", .code = 107, .status = 501 },
+        .{ .names = "AX", .code = 170 },
+    }) |case| {
+        const root = try endpoint.post(a, "/centroid", try spot(a, fixture, case.names, case.head), case.status);
+        try testing.expectEqual(case.code, root.get("error_code").?.integer);
+    }
+    svc.limits.centroid.max_distance = 50;
+    try testing.expectEqual(154, (try endpoint.post(a, "/centroid", try spot(a, fixture, "AD", walk), 400)).get("error_code").?.integer);
+}
+
+test "an expansion shows the edges that a search looked at" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // test/gurka/test_expansion.cc: five streets for both directions and a
+    // oneway, so eleven edges.
+    const map =
+        \\        B  F--G
+        \\        |  |
+        \\     E--A--C--H
+        \\        |
+        \\        D
+    ;
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(map, 10), &.{
+        .{ .label = "DAB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "EACH", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "CFG", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "oneway", .value = "yes" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view, .matrix_threads = 4 };
+    svc.register(.expansion, routing.api.expansion_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const spots = struct {
+        fn of(gpa: std.mem.Allocator, from: anytype, names: []const u8) ![]const u8 {
+            const points = try gpa.alloc(routing.geo.PointLL, names.len);
+            for (names, points) |*name, *point| point.* = from.findNode(name[0..1]).?.location;
+            return placesJson(gpa, points);
+        }
+    }.of;
+    const watched = [_]struct { name: []const u8, body: []const u8, algorithm: []const u8 }{
+        .{ .name = "isochrone", .algorithm = "dijkstras", .body = try std.fmt.allocPrint(a, "\"locations\":{s},\"contours\":[{{\"time\":10}},{{\"time\":20}}]", .{try spots(a, fixture, "A")}) },
+        .{ .name = "route", .algorithm = "unidirectional_astar", .body = try std.fmt.allocPrint(a, "\"locations\":{s}", .{try spots(a, fixture, "EH")}) },
+        .{ .name = "sources_to_targets", .algorithm = "unidirectional_astar", .body = try std.fmt.allocPrint(a, "\"sources\":{s},\"targets\":{s}", .{ try spots(a, fixture, "EB"), try spots(a, fixture, "HD") }) },
+    };
+    const none: io.Deadline = .none;
+    for (watched) |asked| for ([_]bool{ false, true }) |skip| for ([_]bool{ false, true }) |dedupe| {
+        errdefer std.debug.print("{s}, skip {}, dedupe {}\n", .{ asked.name, skip, dedupe });
+        const head = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"action\":\"{s}\",\"skip_opposites\":{},\"dedupe\":{},{s}", .{ asked.name, skip, dedupe, asked.body });
+        const bare = try endpoint.post(a, "/expansion", try std.fmt.allocPrint(a, "{s}}}", .{head}), 200);
+        try testing.expectEqualStrings("FeatureCollection", bare.get("type").?.string);
+        try testing.expectEqualStrings(asked.algorithm, bare.get("properties").?.object.get("algorithm").?.string);
+        const lines = bare.get("features").?.array.items;
+        // Only the search of an isochrone is the same as Valhalla's.
+        if (lines.len == 0 or (asked.algorithm[0] == 'd' and lines.len != @as(usize, if (skip) 6 else 11))) return error.WrongEdgeCount;
+        for (lines) |line| {
+            const geometry = line.object.get("geometry").?.object;
+            try testing.expectEqualStrings("LineString", geometry.get("type").?.string);
+            try testing.expect(geometry.get("coordinates").?.array.items.len >= 2);
+            try testing.expectEqual(0, line.object.get("properties").?.object.count());
+        }
+
+        for ([_][]const []const u8{
+            &.{"edge_status"},
+            &.{ "distance", "duration", "pred_edge_id", "expansion_type" },
+            &.{ "edge_id", "cost" },
+            &.{ "edge_id", "travel_mode" },
+            &.{ "expansion_index", "expansion_type" },
+            &.{"flow_sources"},
+        }) |properties| {
+            const list = try std.mem.join(a, "\",\"", properties);
+            const root = try endpoint.post(a, "/expansion", try std.fmt.allocPrint(a, "{s},\"expansion_properties\":[\"{s}\"]}}", .{ head, list }), 200);
+            const features = root.get("features").?.array.items;
+            try testing.expectEqual(lines.len, features.len);
+            for (features) |feature| {
+                const found = feature.object.get("properties").?.object;
+                if (std.mem.eql(u8, properties[0], "flow_sources")) {
+                    try testing.expectEqual(4, found.count());
+                    for ([_][]const u8{ "current", "predicted", "free_flow", "constrained" }) |source|
+                        try testing.expect(!found.get(try std.fmt.allocPrint(a, "flow_mask_{s}", .{source})).?.bool);
+                    continue;
+                }
+                try testing.expectEqual(properties.len, found.count());
+                for (properties) |property| try testing.expect(found.contains(property));
+            }
+            const res = try endpoint.send("/expansion", &.{}, try std.fmt.allocPrint(a, "{s},\"format\":\"pbf\",\"expansion_properties\":[\"{s}\"]}}", .{ head, list }), 200);
+            const expansion = (try (try routing.api.proto.Api.decode(res.body.items, none)).get("expansion", none)).?;
+            var shapes = try expansion.get("geometries", none);
+            for (lines) |_| try testing.expect((try shapes.next(none)) != null);
+            try testing.expect((try shapes.next(none)) == null);
+            inline for (.{
+                .{ "costs", "cost" },
+                .{ "durations", "duration" },
+                .{ "distances", "distance" },
+                .{ "edge_status", "edge_status" },
+                .{ "edge_id", "edge_id" },
+                .{ "pred_edge_id", "pred_edge_id" },
+                .{ "expansion_type", "expansion_type" },
+                .{ "flow_sources", "flow_sources" },
+                .{ "travel_modes", "travel_mode" },
+                .{ "expansion_index", "expansion_index" },
+            }) |pair| {
+                var wanted: usize = 0;
+                for (properties) |property| if (std.mem.eql(u8, property, pair[1])) {
+                    wanted = lines.len;
+                };
+                var values = try expansion.get(pair[0], none);
+                var count: usize = 0;
+                while (try values.next(none)) |_| count += 1;
+                try testing.expectEqual(wanted, count);
+            }
+        }
+
+        const root = try endpoint.post(a, "/expansion", try std.fmt.allocPrint(a, "{s},\"expansion_properties\":[\"edge_id\",\"pred_edge_id\",\"edge_status\",\"cost\",\"expansion_index\"]}}", .{head}), 200);
+        const view = &built.bundle.view;
+        var known: std.AutoHashMapUnmanaged(u32, void) = .empty;
+        var settled: usize = 0;
+        for (root.get("features").?.array.items) |feature| {
+            const found = feature.object.get("properties").?.object;
+            const edge: u32 = @intCast(found.get("edge_id").?.integer);
+            const before = found.get("pred_edge_id").?.integer;
+            // An edge that two searches of a matrix looked at is shown once,
+            // at its first place and as the later search left it.
+            if (!skip and !dedupe) try testing.expect(before == 0x3fffffffffff or known.contains(@intCast(before)));
+            if (skip) try testing.expect(!known.contains(@backingInt(try view.oppEdge(@fromBackingInt(edge)))));
+            if (dedupe) try testing.expect(!known.contains(edge));
+            try known.put(a, edge, {});
+            settled += @intFromBool(found.get("edge_status").?.string[0] == 's');
+            const tree = found.get("expansion_index").?.integer;
+            try testing.expect(tree == 0 or (tree == 1 and asked.name[0] == 's'));
+        }
+        try testing.expect(settled != 0);
+    };
+
+    // From the end of a oneway nothing leads back. The route fails, and what
+    // it looked at is still shown.
+    svc.register(.route, routing.api.street_route.handle);
+    const stuck = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"action\":\"route\",\"locations\":{s}}}", .{try spots(a, fixture, "GE")});
+    try testing.expectEqual(442, (try endpoint.post(a, "/route", stuck, 400)).get("error_code").?.integer);
+    try testing.expectEqualStrings("FeatureCollection", (try endpoint.post(a, "/expansion", stuck, 200)).get("type").?.string);
+
+    const place = try spots(a, fixture, "A");
+    for ([_]struct { head: []const u8, code: i64 }{
+        .{ .head = "\"contours\":[{\"distance\":0.05}]", .code = 115 },
+        .{ .head = "\"action\":\"status\"", .code = 144 },
+        .{ .head = "\"action\":\"route\",\"expansion_properties\":[\"foo\",\"bar\"]", .code = 168 },
+        // The limits are those of the endpoint that is watched.
+        .{ .head = "\"action\":\"route\"", .code = 120 },
+        .{ .head = "\"action\":\"isochrone\"", .code = 113 },
+    }) |case| {
+        const root = try endpoint.post(a, "/expansion", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},{s}}}", .{ place, case.head }), 400);
+        try testing.expectEqual(case.code, root.get("error_code").?.integer);
+    }
+}
+
+test "an optimized route visits its places in the best order" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const map =
+        \\A----B----C----D----E----F
+        \\
+        \\
+        \\X----Y
+    ;
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(map, 100), &.{
+        .{ .label = "ABCDEF", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "Main" } } },
+        .{ .label = "XY", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view, .matrix_threads = 2 };
+    svc.register(.optimized_route, routing.api.optimized_route_action.handle);
+    svc.register(.route, routing.api.street_route.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const spots = struct {
+        fn json(gpa: std.mem.Allocator, from: anytype, names: []const u8) ![]const u8 {
+            const points = try gpa.alloc(routing.geo.PointLL, names.len);
+            for (names, points) |*name, *point| point.* = from.findNode(name[0..1]).?.location;
+            return placesJson(gpa, points);
+        }
+    }.json;
+
+    // Asked as A E C B D F, and there is a round trip too.
+    const Case = struct { names: []const u8, costing: []const u8 = "auto", extra: []const u8 = "", order: []const i64 };
+    const cases = [_]Case{
+        .{ .names = "AECBDF", .order = &.{ 0, 3, 2, 4, 1, 5 } },
+        .{ .names = "AECBDF", .costing = "pedestrian", .order = &.{ 0, 3, 2, 4, 1, 5 } },
+        .{ .names = "ACBD", .costing = "bicycle", .order = &.{ 0, 2, 1, 3 } },
+        .{ .names = "ACB", .order = &.{ 0, 1, 2 } },
+        .{ .names = "AF", .order = &.{ 0, 1 } },
+        .{ .names = "AECBDF", .extra = ",\"date_time\":{\"type\":1,\"value\":\"2026-12-28T08:00\"}", .order = &.{ 0, 3, 2, 4, 1, 5 } },
+        .{ .names = "AECBDF", .extra = ",\"date_time\":{\"type\":2,\"value\":\"2026-12-28T08:00\"}", .order = &.{ 0, 3, 2, 4, 1, 5 } },
+        .{ .names = "AECBDF", .extra = ",\"date_time\":{\"type\":3,\"value\":\"2026-12-28T08:00\"}", .order = &.{ 0, 3, 2, 4, 1, 5 } },
+    };
+    // The default limit ignores times, and this one does not.
+    for ([_]u32{ 0, 50_000 }) |limit| {
+        svc.limits.max_timedep_distance_matrix = limit;
+        for (cases) |case| {
+            errdefer std.debug.print("{s} {s}{s}\n", .{ case.names, case.costing, case.extra });
+            const sorted = try a.alloc(u8, case.order.len);
+            for (case.order, sorted) |visit, *name| name.* = case.names[@intCast(visit)];
+            const form = "{{\"costing\":\"{s}\"{s},\"locations\":{s}}}";
+            const trip = (try endpoint.post(a, "/optimized_route", try std.fmt.allocPrint(a, form, .{ case.costing, case.extra, try spots(a, fixture, case.names) }), 200)).get("trip").?.object;
+            for (trip.get("locations").?.array.items, case.order) |stop, visit| try testing.expectEqual(visit, stop.object.get("original_index").?.integer);
+            // It is the route through the places in that order.
+            const plain = (try endpoint.post(a, "/route", try std.fmt.allocPrint(a, form, .{ case.costing, if (limit == 0) "" else case.extra, try spots(a, fixture, sorted) }), 200)).get("trip").?.object;
+            for (trip.get("legs").?.array.items, plain.get("legs").?.array.items) |leg, same|
+                try testing.expectEqualStrings(same.object.get("shape").?.string, leg.object.get("shape").?.string);
+            for ([_][]const u8{ "length", "time" }) |field|
+                try testing.expectApproxEqAbs(number(plain.get("summary").?.object.get(field).?), number(trip.get("summary").?.object.get(field).?), 0.002);
+            const times = if (trip.get("locations").?.array.items[0].object.get("date_time")) |_| true else false;
+            if (limit != 0 and case.extra.len != 0) try testing.expect(times);
+        }
+    }
+
+    // OSRM keeps the order of the request and tells where each place went.
+    const osrm = try endpoint.post(a, "/optimized_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"format\":\"osrm\",\"locations\":{s}}}", .{try spots(a, fixture, "AECBDF")}), 200);
+    const waypoints = osrm.get("waypoints").?.array.items;
+    try testing.expectEqual(6, waypoints.len);
+    for (waypoints, "AECBDF", [_]i64{ 0, 4, 2, 1, 3, 5 }) |waypoint, name, visit| {
+        try testing.expectEqual(visit, waypoint.object.get("waypoint_index").?.integer);
+        try testing.expectEqual(0, waypoint.object.get("trips_index").?.integer);
+        try testing.expectApproxEqAbs(fixture.findNode(&.{name}).?.location.lng, number(waypoint.object.get("location").?.array.items[0]), 1e-5);
+    }
+
+    const good = try spots(a, fixture, "AECF");
+    const Failure = struct { costing: []const u8 = "auto", places: []const u8, code: i64, status: u16 = 400 };
+    for ([_]Failure{
+        .{ .places = try spots(a, fixture, "A"), .code = 120 },
+        .{ .costing = "multimodal", .places = good, .code = 140 },
+        .{ .costing = "bikeshare", .places = good, .code = 107, .status = 501 },
+        .{ .places = try spots(a, fixture, "ACXF"), .code = 170 },
+    }) |case| {
+        const root = try endpoint.post(a, "/optimized_route", try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":{s}}}", .{ case.costing, case.places }), case.status);
+        try testing.expectEqual(case.code, root.get("error_code").?.integer);
+    }
+    const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{good});
+    svc.limits.route.auto.max_matrix_location_pairs = 15;
+    try testing.expectEqual(150, (try endpoint.post(a, "/optimized_route", body, 400)).get("error_code").?.integer);
+    svc.limits.route.auto.max_matrix_location_pairs = 16;
+    svc.limits.route.auto.max_matrix_distance = 2_000;
+    try testing.expectEqual(154, (try endpoint.post(a, "/optimized_route", body, 400)).get("error_code").?.integer);
 }
 
 /// Whether `point` lies in a GeoJSON polygon or multipolygon geometry.
@@ -8838,6 +9653,37 @@ fn restrictPaths(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
 
 const Swept = struct { found: usize = 0, none: usize = 0, direct: usize = 0, painted: usize = 0, apart: usize = 0, beside: usize = 0 };
 
+/// Another request that asks for a thread again and again, so that the
+/// helpers of the one at hand keep leaving.
+const Rival = struct {
+    crew: routing.infra.crew.Crew = .{ .size = 3 },
+    over: std.atomic.Value(bool) = .init(false),
+    thread: ?std.Thread = null,
+
+    fn start(self: *Rival) !routing.infra.crew.Share {
+        self.crew.enter();
+        self.thread = try std.Thread.spawn(.{}, run, .{self});
+        return .{ .most = 3, .crew = &self.crew };
+    }
+
+    fn run(self: *Rival) void {
+        while (!self.over.load(.acquire)) {
+            self.crew.enter();
+            self.crew.exit();
+            std.Thread.yield() catch {};
+        }
+    }
+
+    fn stop(self: *Rival) !void {
+        self.over.store(true, .release);
+        if (self.thread) |thread| thread.join();
+        self.thread = null;
+        self.crew.exit();
+        // All places were given back.
+        try testing.expectEqual(0, self.crew.busy);
+    }
+};
+
 /// Every cell has to be the same whether it comes from the tables or from a
 /// search of its own.
 fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, sizes: []const u32) !Swept {
@@ -8853,26 +9699,39 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
         kernel = .{ .profile = &profile, .tables = &compiled };
     const topology = try accel.overlay.build(a, testing.allocator, view, &view.contraction.?, .{ .sizes = sizes }, .{});
     try testing.expect(topology.ports.len != 0);
-    var tables = try accel.overlay.customise(testing.allocator, &topology, view, kernel, 3, .{});
-    defer tables.deinit(testing.allocator);
+    const prices = try testing.allocator.alloc(f32, accel.overlay.priceCount(&topology));
+    defer testing.allocator.free(prices);
+    try accel.overlay.fill(testing.allocator, &topology, view, kernel, 3, prices, .{});
 
     // Prices that are wrong in every cell around two edges come out as they
     // were.
     {
-        const before = try a.alloc([]const f32, tables.levels.len);
-        for (tables.levels, before) |level, *kept| kept.* = try a.dupe(f32, level.cost);
+        const before = try a.dupe(f32, prices);
         var changed: [2]u32 = undefined;
         for (&changed) |*edge| {
             edge.* = rng.uintLessThan(u32, @intCast(view.edges.len));
             const lowest = topology.partition.of_node[view.edges[edge.*].head];
             for (topology.borders, 0..) |*border, level| {
                 const cell = topology.partition.up(lowest, level);
-                for (border.into(cell), 0..) |_, i| @memset(tables.row(border, level, cell, i).cost, 0);
+                for (border.into(cell), 0..) |_, i| @memset(accel.overlay.Table([]f32).rowOf(prices, border, cell, i).cost, 0);
             }
         }
-        try accel.overlay.update(testing.allocator, &topology, view, kernel, 2, &tables, &changed, .{});
-        for (tables.levels, before) |level, kept| try testing.expectEqualSlices(f32, kept, level.cost);
+        try accel.overlay.update(testing.allocator, &topology, view, kernel, 2, prices, &changed, .{});
+        try testing.expectEqualSlices(f32, before, prices);
     }
+
+    // Everything below reads them from files, where they are the same.
+    const kept: Kept = try .init();
+    defer kept.deinit();
+    const named = view.contentHash();
+    try accel.overlay_file.saveBorders(a, kept.dir, &topology, named, .none);
+    const borders = try accel.overlay_file.Borders.open(a, kept.dir, named, .none);
+    defer borders.mapping.unmap();
+    const key: accel.metric_file.Key = @splat(3);
+    try accel.overlay_file.createTables(testing.allocator, kept.dir, &borders, view, kernel, named, key, 3, .{});
+    var tables = try accel.overlay_file.openTables(kept.dir, &borders, named, key);
+    defer tables.deinit();
+    try testing.expectEqualSlices(f32, prices, tables.prices);
 
     var places: [30]routing.snap.candidates.PathLocation = undefined;
     for (&places) |*place| {
@@ -8903,13 +9762,28 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
         .to = to,
         .settings = .{ .search = .{ .costing = mode } },
         .guidance = .{},
-        .threads = 2,
+        .share = .{ .most = 2 },
     };
     var plain = try matrix.fill(testing.allocator, .{}, view, kernel, query, .{});
     defer plain.deinit();
-    query.prices = .{ .topology = &topology, .tables = &tables };
+    query.prices = .{ .topology = &borders.topology, .tables = &tables };
     var swept = try matrix.fill(testing.allocator, .{}, view, kernel, query, .{});
     defer swept.deinit();
+    var rival: Rival = .{};
+    query.share = try rival.start();
+    const pressed = matrix.fill(testing.allocator, .{}, view, kernel, query, .{});
+    try rival.stop();
+    var hurried = try pressed;
+    defer hurried.deinit();
+    for (swept.cells, hurried.cells) |calm, other| {
+        try testing.expectEqual(calm.found, other.found);
+        try testing.expectEqual(calm.cost, other.cost);
+        try testing.expectEqual(calm.end, other.end);
+    }
+    query.share = .{ .most = 2 };
+    // All threads share one limit.
+    try testing.expect(swept.budget.peak.load(.monotonic) > 0);
+    try testing.expectError(error.OutOfMemory, matrix.fill(testing.allocator, .{ .cap_bytes = 40_000 }, view, kernel, query, .{}));
     var stats: Swept = .{};
     for (plain.cells, swept.cells, 0..) |one, other, i| {
         errdefer std.debug.print("{t} pair {d}: {any}\n{any}\n", .{ mode, i, one, other });
@@ -8926,7 +9800,7 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
         try testing.expectEqual(one.begin, other.begin);
         try testing.expectEqual(one.end, other.end);
     }
-    try compareSpread(a, view, rng, kernel, mode, &topology, &tables, &places, &stats);
+    try compareSpread(a, view, rng, kernel, mode, &borders.topology, &tables, &places, &stats);
     return stats;
 }
 
@@ -8950,7 +9824,7 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
     const whole = try overlay.build(a, testing.allocator, view, &view.contraction.?, .{ .sizes = &.{std.math.maxInt(u32)} }, .{});
     try testing.expectEqual(1, whole.partition.count(0));
     var nothing = try overlay.customise(testing.allocator, &whole, view, kernel, 1, .{});
-    defer nothing.deinit(testing.allocator);
+    defer nothing.deinit();
     var engine = try iso.Isochrone(@TypeOf(kernel)).init(testing.allocator, view);
     defer engine.deinit();
     var arena: routing.infra.arena.Arena = .init(testing.allocator, .{});
@@ -8971,8 +9845,13 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
             .mode = if (@hasField(@TypeOf(kernel), "arena")) .motor else .pedestrian,
         };
         const plain = (try engine.run(&arena, kernel, query, .{})).grid;
-        const single = (try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = &whole, .tables = &nothing }, query, 1, .{})).?.grid;
-        const cells = (try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = topology, .tables = tables }, query, 3, .{})).?.grid;
+        const single = (try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = &whole, .tables = &nothing }, query, .{}, .{})).?.grid;
+        const cells = (try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = topology, .tables = tables }, query, .{ .most = 3 }, .{})).?.grid;
+        var rival: Rival = .{};
+        const share = try rival.start();
+        const pressed = spread.run(testing.allocator, &arena, view, kernel, .{ .topology = topology, .tables = tables }, query, share, .{});
+        try rival.stop();
+        for (cells.data, (try pressed).?.grid.data) |calm, hurried| try testing.expectApproxEqAbs(calm[0], hurried[0], 0.001);
         for (plain.data, single.data, cells.data, 0..) |old, one, other, i| {
             if (@min(one[0], other[0], old[0]) > minutes) continue;
             errdefer std.debug.print("{t} {d} minutes, grid cell {d}: search {any}, one cell {any}, cells {any}\n", .{ mode, minutes, i, old, one, other });
@@ -8986,6 +9865,11 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
             stats.painted += 1;
             stats.apart += @intFromBool(@abs(old[0] - other[0]) > 0.001);
         }
+        // The grid takes all that the request may hold, so nothing is left for the threads.
+        const all = std.mem.sliceAsBytes(cells.data).len + 64 * 1024;
+        var tight: routing.infra.arena.Arena = .init(testing.allocator, .{ .cap_bytes = all, .first_chunk_bytes = all });
+        defer tight.deinit();
+        try testing.expectError(error.OutOfMemory, spread.run(testing.allocator, &tight, view, kernel, .{ .topology = topology, .tables = tables }, query, .{ .most = 3 }, .{}));
     }
 }
 

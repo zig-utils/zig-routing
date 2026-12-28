@@ -8,6 +8,7 @@
 //!
 //! Reference: Delling, Goldberg, Pajor and Werneck, Customizable Route Planning.
 const std = @import("std");
+const io = @import("../infra/io.zig");
 const graph = @import("../graph/root.zig");
 const compiled = @import("../costing/compiled.zig");
 const automaton = @import("../graph/restriction_automaton.zig");
@@ -26,6 +27,7 @@ pub const Borders = struct {
     in: []const u32,
     first_out: []const u32,
     out: []const u32,
+    /// Where the table of each cell begins, counted over all levels.
     first_entry: []const u64,
 
     pub fn into(self: *const Borders, cell: u32) []const u32 {
@@ -40,6 +42,11 @@ pub const Borders = struct {
     pub fn row(self: *const Borders, cell: u32, port: u32) usize {
         return std.sort.lowerBound(u32, self.into(cell), port, order);
     }
+
+    /// Where a port out of the cell has its column.
+    pub fn column(self: *const Borders, cell: u32, port: u32) usize {
+        return std.sort.lowerBound(u32, self.from(cell), port, order);
+    }
 };
 
 /// What all costings share.
@@ -51,10 +58,10 @@ pub const Topology = struct {
     leaves: []const u32,
     borders: []const Borders,
 
+    /// Of the tables of all levels.
     pub fn entries(self: *const Topology) u64 {
-        var sum: u64 = 0;
-        for (self.borders) |one| sum += one.first_entry[one.first_entry.len - 1];
-        return sum;
+        const highest = self.borders[self.borders.len - 1].first_entry;
+        return highest[highest.len - 1];
     }
 };
 
@@ -119,6 +126,7 @@ pub fn build(a: std.mem.Allocator, gpa: std.mem.Allocator, view: *const View, co
     defer gpa.free(into);
     const out = try gpa.dupe(u32, leaves);
     defer gpa.free(out);
+    var entry: u64 = 0;
     for (borders, 0..) |*border, level| {
         try control.check();
         if (level != 0) {
@@ -132,10 +140,11 @@ pub fn build(a: std.mem.Allocator, gpa: std.mem.Allocator, view: *const View, co
         const inward = try crossing(a, gpa, into, out, into, count);
         const outward = try crossing(a, gpa, into, out, out, count);
         const first = try a.alloc(u64, count + 1);
-        first[0] = 0;
+        first[0] = entry;
         for (0..count) |cell| {
             const rows: u64 = inward.first[cell + 1] - inward.first[cell];
-            first[cell + 1] = first[cell] + rows * (outward.first[cell + 1] - outward.first[cell]);
+            entry += rows * (outward.first[cell + 1] - outward.first[cell]);
+            first[cell + 1] = entry;
         }
         border.* = .{ .first_in = inward.first, .in = inward.items, .first_out = outward.first, .out = outward.items, .first_entry = first };
     }
@@ -165,37 +174,59 @@ fn order(context: u32, item: u32) std.math.Order {
     return std.math.order(context, item);
 }
 
-/// The prices of one costing, level by level. An entry without a way has an
-/// infinite cost.
+/// The prices of one costing. The table of a cell has all of its costs, then
+/// all times, then all lengths, so what a search reads lies together. An
+/// entry without a way has an infinite cost.
 pub const Tables = struct {
-    pub const Level = struct { cost: []f32, secs: []f32, metres: []f32 };
-    levels: []Level,
+    prices: []const f32,
+    source: union(enum) { memory: std.mem.Allocator, mapping: io.Mapping },
 
-    pub fn deinit(self: *Tables, gpa: std.mem.Allocator) void {
-        for (self.levels) |level| {
-            gpa.free(level.cost);
-            gpa.free(level.secs);
-            gpa.free(level.metres);
+    /// Prices per entry.
+    pub const width = 3;
+
+    pub fn deinit(self: *Tables) void {
+        switch (self.source) {
+            .memory => |gpa| gpa.free(self.prices),
+            .mapping => |mapping| mapping.unmap(),
         }
-        gpa.free(self.levels);
         self.* = undefined;
     }
 
     pub fn size(self: *const Tables) u64 {
-        var sum: u64 = 0;
-        for (self.levels) |level| sum += level.cost.len * 3 * @sizeOf(f32);
-        return sum;
+        return std.mem.sliceAsBytes(self.prices).len;
     }
 
-    pub const Row = struct { cost: []f32, secs: []f32, metres: []f32 };
+    pub fn of(self: *const Tables, borders: *const Borders, cell: u32) Table([]const f32) {
+        return .of(self.prices, borders, cell);
+    }
 
-    pub fn row(self: *const Tables, borders: *const Borders, level: usize, cell: u32, index: usize) Row {
-        const width = borders.first_out[cell + 1] - borders.first_out[cell];
-        const begin: usize = @intCast(borders.first_entry[cell] + index * width);
-        const one = &self.levels[level];
-        return .{ .cost = one.cost[begin..][0..width], .secs = one.secs[begin..][0..width], .metres = one.metres[begin..][0..width] };
+    pub fn row(self: *const Tables, borders: *const Borders, cell: u32, index: usize) Table([]const f32) {
+        return .rowOf(self.prices, borders, cell, index);
     }
 };
+
+/// The prices of one cell, or one row of them.
+pub fn Table(comptime Prices: type) type {
+    return struct {
+        cost: Prices,
+        secs: Prices,
+        metres: Prices,
+
+        fn of(prices: Prices, borders: *const Borders, cell: u32) @This() {
+            const begin: usize = @intCast(borders.first_entry[cell]);
+            const count = @as(usize, @intCast(borders.first_entry[cell + 1])) - begin;
+            const all = prices[begin * Tables.width ..][0 .. count * Tables.width];
+            return .{ .cost = all[0..count], .secs = all[count..][0..count], .metres = all[count * 2 ..] };
+        }
+
+        pub fn rowOf(prices: Prices, borders: *const Borders, cell: u32, index: usize) @This() {
+            const table = of(prices, borders, cell);
+            const columns = borders.first_out[cell + 1] - borders.first_out[cell];
+            const begin = index * columns;
+            return .{ .cost = table.cost[begin..][0..columns], .secs = table.secs[begin..][0..columns], .metres = table.metres[begin..][0..columns] };
+        }
+    };
+}
 
 pub const Way = struct {
     cost: f32 = std.math.inf(f32),
@@ -329,24 +360,31 @@ pub const Explorer = struct {
 /// Price the tables of a costing, from the lowest level up. Memory for them
 /// comes from `gpa`, which every thread uses.
 pub fn customise(gpa: std.mem.Allocator, topology: *const Topology, view: *const View, kernel: anytype, threads: usize, control: core.Control) !Tables {
-    const levels = try gpa.alloc(Tables.Level, topology.borders.len);
-    @memset(levels, .{ .cost = &.{}, .secs = &.{}, .metres = &.{} });
-    var tables: Tables = .{ .levels = levels };
-    errdefer tables.deinit(gpa);
-    for (levels, topology.borders) |*level, border| {
-        const size: usize = @intCast(border.first_entry[border.first_entry.len - 1]);
-        level.cost = try gpa.alloc(f32, size);
-        level.secs = try gpa.alloc(f32, size);
-        level.metres = try gpa.alloc(f32, size);
-    }
-    try price(gpa, topology, .init(view, &topology.partition, &kernel), threads, &tables, null, control);
-    return tables;
+    const prices = try gpa.alloc(f32, priceCount(topology));
+    errdefer gpa.free(prices);
+    try fill(gpa, topology, view, kernel, threads, prices, control);
+    return .{ .prices = prices, .source = .{ .memory = gpa } };
+}
+
+/// How many prices the tables of a costing have.
+pub fn priceCount(topology: *const Topology) usize {
+    return @intCast(topology.entries() * Tables.width);
+}
+
+/// The same into memory of the caller.
+pub fn fill(gpa: std.mem.Allocator, topology: *const Topology, view: *const View, kernel: anytype, threads: usize, prices: []f32, control: core.Control) !void {
+    return price(gpa, topology, .init(view, &topology.partition, &kernel), threads, prices, null, control);
+}
+
+/// The memory that pricing needs besides the tables.
+pub fn scratchBytes(topology: *const Topology, threads: usize) u64 {
+    return @as(u64, topology.ports.len) * @sizeOf(Way) * std.math.clamp(threads, 1, Job.most);
 }
 
 /// Price the tables again that a change of these edges can reach. The rest
-/// keep their prices, and nobody may read the tables meanwhile. After an
+/// keep their prices, and nobody may read `prices` meanwhile. After an
 /// error they are not fit for use.
-pub fn update(gpa: std.mem.Allocator, topology: *const Topology, view: *const View, kernel: anytype, threads: usize, tables: *Tables, edges: []const u32, control: core.Control) !void {
+pub fn update(gpa: std.mem.Allocator, topology: *const Topology, view: *const View, kernel: anytype, threads: usize, prices: []f32, edges: []const u32, control: core.Control) !void {
     const partition = &topology.partition;
     const stale = try gpa.alloc([]bool, partition.levels());
     defer gpa.free(stale);
@@ -369,13 +407,13 @@ pub fn update(gpa: std.mem.Allocator, topology: *const Topology, view: *const Vi
             }
         }
     }
-    return price(gpa, topology, .init(view, partition, &kernel), threads, tables, stale, control);
+    return price(gpa, topology, .init(view, partition, &kernel), threads, prices, stale, control);
 }
 
-fn price(gpa: std.mem.Allocator, topology: *const Topology, explorer: Explorer, threads: usize, tables: *const Tables, stale: ?[]const []const bool, control: core.Control) !void {
+fn price(gpa: std.mem.Allocator, topology: *const Topology, explorer: Explorer, threads: usize, prices: []f32, stale: ?[]const []const bool, control: core.Control) !void {
     const workers = std.math.clamp(threads, 1, Job.most);
-    for (0..tables.levels.len) |level| {
-        var job: Job = .{ .gpa = gpa, .topology = topology, .explorer = explorer, .tables = tables, .level = level, .stale = if (stale) |all| all[level] else null, .deadline = control.deadline, .outer = control.cancel };
+    for (0..topology.borders.len) |level| {
+        var job: Job = .{ .gpa = gpa, .topology = topology, .explorer = explorer, .prices = prices, .level = level, .stale = if (stale) |all| all[level] else null, .deadline = control.deadline, .outer = control.cancel };
         {
             var spawned: [Job.most - 1]std.Thread = undefined;
             var started: usize = 0;
@@ -397,7 +435,7 @@ const Job = struct {
     gpa: std.mem.Allocator,
     topology: *const Topology,
     explorer: Explorer,
-    tables: *const Tables,
+    prices: []f32,
     level: usize,
     /// The cells to price, or all.
     stale: ?[]const bool,
@@ -457,7 +495,7 @@ const Job = struct {
                 ways.items[index] = .{ .cost = 0 };
                 try queue.push(a, .{ .cost = 0, .at = @intCast(index) });
                 try inside.drive(a, &queue, ways.items, control);
-                const row = self.tables.row(border, 0, cell, index);
+                const row: Table([]f32) = .rowOf(self.prices, border, cell, index);
                 for (places.items, row.cost, row.secs, row.metres) |place, *cost, *secs, *metres| {
                     const way: Way = if (place == cells.none) .{} else ways.items[place];
                     cost.* = way.cost;
@@ -481,7 +519,7 @@ const Job = struct {
             if (top.cost != way.cost) continue;
             const child = topology.partition.up(topology.enters[top.at], self.level - 1);
             if (topology.partition.above[self.level - 1].parent[child] != cell) continue;
-            const row = self.tables.row(below, self.level - 1, child, below.row(child, top.at));
+            const row: Table([]f32) = .rowOf(self.prices, below, child, below.row(child, top.at));
             for (below.from(child), row.cost, row.secs, row.metres) |port, cost, secs, metres| {
                 const next = way.plus(cost, secs, metres);
                 // An entry without a way is never cheaper.
@@ -491,7 +529,7 @@ const Job = struct {
                 try queue.push(a, .{ .cost = next.cost, .at = port });
             }
         }
-        const row = self.tables.row(border, self.level, cell, index);
+        const row: Table([]f32) = .rowOf(self.prices, border, cell, index);
         for (border.from(cell), row.cost, row.secs, row.metres) |port, *cost, *secs, *metres| {
             cost.* = ways[port].cost;
             secs.* = ways[port].secs;
