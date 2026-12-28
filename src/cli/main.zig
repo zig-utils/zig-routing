@@ -521,7 +521,7 @@ fn route(ctx: *Context) !u8 {
     defer runtime.close();
     try runtime.open(loaded.config.additional_data.elevation);
     const open_graph = switch (action) {
-        .locate, .route, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
+        .locate, .route, .optimized_route, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
         .status => runtime.svc.allow_status_verbose,
         else => false,
     };
