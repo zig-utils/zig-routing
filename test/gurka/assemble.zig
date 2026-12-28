@@ -7599,6 +7599,7 @@ const Endpoint = struct {
     svc: *routing.api.service.Service,
     arena: routing.infra.arena.Arena,
     scratch: routing.infra.arena.Arena,
+    client: ?*io.Client = null,
 
     fn init(svc: *routing.api.service.Service) Endpoint {
         return .{ .svc = svc, .arena = .init(testing.allocator, .{}), .scratch = .init(testing.allocator, .{}) };
@@ -7626,7 +7627,7 @@ const Endpoint = struct {
     fn ask(self: *Endpoint, path: []const u8, headers: []const routing.server.http.Header, body: []const u8) !routing.server.http.Response {
         self.arena.reset();
         self.scratch.reset();
-        var ctx: routing.server.http.Ctx = .{ .worker_id = 0, .arena = &self.arena, .scratch = &self.scratch, .deadline = .none };
+        var ctx: routing.server.http.Ctx = .{ .worker_id = 0, .arena = &self.arena, .scratch = &self.scratch, .client = self.client, .deadline = .none };
         const req: routing.server.http.Request = .{ .method = .POST, .target = path, .path = path, .query = &.{}, .headers = headers, .body = body, .keep_alive = false };
         var res: routing.server.http.Response = .{ .gpa = self.arena.allocator() };
         self.svc.handle(&ctx, &req, &res);
@@ -7707,6 +7708,48 @@ test "an answer that was kept has the bytes of a new one" {
         try testing.expectEqualStrings(fresh.content_type, again.content_type);
         try testing.expectEqual(fresh.extra_headers.items.len, again.extra_headers.items.len);
         for (fresh.extra_headers.items, again.extra_headers.items) |x, y| try testing.expectEqualStrings(x, y);
+    }
+}
+
+test "searches stop once their client has left" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(114);
+    var built = try Built.assembleWithOptions(try townDataset(a, random.random(), 24, 24), .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var svc: routing.api.service.Service = .{ .graph = view, .matrix_threads = 3 };
+    svc.register(.route, routing.api.street_route.handle);
+    svc.register(.isochrone, routing.api.isochrone_action.handle);
+    svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const corners = [_]routing.geo.PointLL{
+        (try view.coordinate(@fromBackingInt(@as(u32, 0)))).toPoint(),
+        (try view.coordinate(@fromBackingInt(@as(u32, @intCast(view.nodes.len - 1))))).toPoint(),
+    };
+    const places = try placesJson(a, &corners);
+    const listener = try io.Listener.listen(.loopback_any_port, .{});
+    defer listener.close();
+    const there = try io.Stream.connect(.loopback(try listener.port()));
+    const here = try listener.accept();
+    defer here.close();
+    for ([_]struct { path: []const u8, body: []const u8 }{
+        .{ .path = "/route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{places}) },
+        .{ .path = "/isochrone", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},\"contours\":[{{\"time\":30}}]}}", .{try placesJson(a, corners[0..1])}) },
+        .{ .path = "/sources_to_targets", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":{s},\"targets\":{s}}}", .{ places, places }) },
+    }, 0..) |asked, i| {
+        // The first look is due at once.
+        var client: io.Client = .{ .stream = here, .look_ns = .init(1) };
+        endpoint.client = &client;
+        if (i == 0) {
+            _ = try endpoint.send(asked.path, &.{}, asked.body, 200);
+            there.close();
+            client.look_ns.store(1, .monotonic);
+        }
+        _ = try endpoint.send(asked.path, &.{}, asked.body, 504);
+        try testing.expect(client.gone.load(.monotonic));
     }
 }
 

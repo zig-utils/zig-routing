@@ -123,6 +123,10 @@ pub const Config = struct {
         heavy_threads: ?usize = null,
         /// Heavy requests that may wait before others are refused.
         heavy_queue: usize = (http.Config{}).heavy_queue,
+        /// How long others may wait for their worker while it has too much
+        /// to do. Null follows how long the slowest of them take, zero lets
+        /// them wait.
+        max_wait_ms: ?u32 = null,
         /// From where on a request is heavy.
         heavy: service.Heaviness = .{},
     };
@@ -141,6 +145,7 @@ pub const Config = struct {
             .max_body_bytes = self.zig_routing.max_body_bytes,
             .heavy_threads = self.zig_routing.heavy_threads orelse heavyThreads(std.Thread.getCpuCount() catch 2),
             .heavy_queue = self.zig_routing.heavy_queue,
+            .max_wait_ms = self.zig_routing.max_wait_ms,
         };
     }
 

@@ -25,7 +25,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
 
 fn run(svc: *const service.Service, view: *const graph.reader.View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
     const a = ctx.arena.allocator();
-    const control: Control = .{ .deadline = ctx.deadline };
+    const control: Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     if (try validate(a, options, svc.limits, control)) |failure| return failure;
     if (options.locations.len > 3) {
         const costs = switch (try times(svc, view, ctx, options, control)) {

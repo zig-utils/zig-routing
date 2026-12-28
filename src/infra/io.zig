@@ -1090,6 +1090,29 @@ pub const Stream = struct {
     }
 };
 
+/// The client that a request is worked on for. Any thread may ask about it.
+pub const Client = struct {
+    stream: Stream,
+    look_ns: std.atomic.Value(u64) = .init(0),
+    gone: std.atomic.Value(bool) = .init(false),
+
+    /// About what a search takes for 1024 labels, and far more than a look.
+    const interval_ns = 200 * std.time.ns_per_us;
+
+    /// Whether it closed its connection, a moment ago at most. The first
+    /// call only sets the time of the first look, so that short requests do
+    /// without.
+    pub fn left(self: *Client, now: u64) bool {
+        if (self.gone.load(.monotonic)) return true;
+        const due = self.look_ns.load(.monotonic);
+        if (now < due) return false;
+        self.look_ns.store(now +| interval_ns, .monotonic);
+        if (due == 0 or !self.stream.peerClosed()) return false;
+        self.gone.store(true, .monotonic);
+        return true;
+    }
+};
+
 // ---------------------------------------------------------------------------
 // Readiness polling (kqueue on macOS, epoll on Linux)
 // ---------------------------------------------------------------------------

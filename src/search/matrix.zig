@@ -109,6 +109,7 @@ pub fn fill(gpa: std.mem.Allocator, most: memory.ArenaOptions, view: *const View
         .known = known,
         .deadline = control.deadline,
         .outer = control.cancel,
+        .client = control.client,
     };
     const left = if (known) |done| std.mem.indexOfScalar(bool, done, false) != null else true;
     const workers = if (left) std.math.clamp(query.share.most, 1, job.goals()) else 1;
@@ -184,6 +185,7 @@ fn Job(comptime K: type) type {
         known: ?[]const bool,
         deadline: @FieldType(core.Control, "deadline"),
         outer: ?*const std.atomic.Value(bool),
+        client: @FieldType(core.Control, "client"),
         next: std.atomic.Value(usize) = .init(0),
         stopped: std.atomic.Value(bool) = .init(false),
         /// Written by the thread that sets `stopped` first.
@@ -213,7 +215,7 @@ fn Job(comptime K: type) type {
 
         fn run(self: *Self, results: *memory.Arena, helper: bool) !bool {
             const query = &self.query;
-            const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
+            const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped, .client = self.client };
             var arena = memory.Arena.init(self.gpa, self.limits);
             defer arena.deinit();
             var scratch = memory.Arena.init(self.gpa, self.limits);
