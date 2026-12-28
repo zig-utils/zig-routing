@@ -2269,6 +2269,7 @@ noinline fn enhanceGraph(gpa: Allocator, shared: *const Shared, plan: *const Lay
             if (!class.flags.node_connector) {
                 class.flags.not_thru = result & not_thru_flag != 0;
                 class.flags.internal = class.flags.internal or result & internal_flag != 0;
+                marks[slot].inferred = result & internal_flag != 0;
                 class.flags.stop_sign = result & stop_flag != 0;
                 class.flags.yield_sign = result & yield_flag != 0;
                 class.flags.traffic_signal = result & signal_flag != 0;
