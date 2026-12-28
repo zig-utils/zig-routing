@@ -70,7 +70,6 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         else => {},
     }
     if (options.format != .json) return .{ .code = 107, .extra = @tagName(options.format) };
-    if (options.directions_type != .none) return .{ .code = 107, .extra = "directions_type other than none" };
 
     var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
     defer local_scratch.deinit();
@@ -115,9 +114,17 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     };
 
     const described = try a.alloc(directions.DirectionsLeg, route.legs.len);
-    for (route.legs, described) |*leg, *out| {
+    const guided = try a.alloc(model.TripLeg, route.legs.len);
+    for (route.legs, guided, described) |*leg, *trip_leg, *out| {
         try control.check();
-        out.* = try directions_builder.summarize(leg, options.units, control.deadline);
+        const result = try directions_builder.build(a, leg, .{
+            .type = options.directions_type,
+            .language = options.language,
+            .roundabout_exits = options.roundabout_exits,
+            .units = options.units,
+        }, control.deadline);
+        trip_leg.* = result.trip_leg;
+        out.* = result.directions;
     }
     // Upstream clears the flags on a copy of the options, so a hard
     // exclusion still applies and the response only carries the warning.
@@ -125,7 +132,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     try serializer.json(
         a,
         &res.body,
-        .{ .routes = &.{route} },
+        .{ .routes = &.{.{ .legs = guided }} },
         .{ .routes = &.{.{ .legs = described }} },
         options,
         try responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control),
