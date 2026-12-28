@@ -27,6 +27,35 @@ pub const Limits = struct {
     linear_costs: @import("../snap/linear.zig").Limits = .{},
     tile: TileLimits = .{},
     trace: TraceLimits = .{},
+    route: RouteLimits = .{},
+    allow_hard_exclusions: bool = false,
+};
+
+pub const CostingLimits = struct {
+    max_distance: f32 = 500_000,
+    max_locations: usize = 50,
+};
+
+pub const RouteLimits = struct {
+    auto: CostingLimits = .{ .max_distance = 5_000_000, .max_locations = 20 },
+    bus: CostingLimits = .{ .max_distance = 5_000_000 },
+    taxi: CostingLimits = .{ .max_distance = 5_000_000, .max_locations = 20 },
+    truck: CostingLimits = .{ .max_distance = 5_000_000, .max_locations = 20 },
+    pedestrian: CostingLimits = .{ .max_distance = 250_000 },
+    bicycle: CostingLimits = .{},
+    motor_scooter: CostingLimits = .{},
+    motorcycle: CostingLimits = .{},
+    transit: CostingLimits = .{},
+    multimodal: CostingLimits = .{},
+    bikeshare: CostingLimits = .{},
+
+    pub fn of(self: RouteLimits, costing: request.Costing) CostingLimits {
+        return switch (costing) {
+            .none => .{},
+            .auto_pedestrian => .{ .max_distance = 5_000_000, .max_locations = 2 },
+            inline else => |mode| @field(self, @tagName(mode)),
+        };
+    }
 };
 
 pub const TileLimits = struct {

@@ -52,6 +52,18 @@ pub const Config = struct {
         tile: struct { allow_verbose: bool = false } = .{},
         trace: service.TraceLimits = .{},
         status: struct { allow_verbose: bool = false } = .{},
+        allow_hard_exclusions: bool = false,
+        auto: service.CostingLimits = (service.RouteLimits{}).auto,
+        bus: service.CostingLimits = (service.RouteLimits{}).bus,
+        taxi: service.CostingLimits = (service.RouteLimits{}).taxi,
+        truck: service.CostingLimits = (service.RouteLimits{}).truck,
+        pedestrian: service.CostingLimits = (service.RouteLimits{}).pedestrian,
+        bicycle: service.CostingLimits = (service.RouteLimits{}).bicycle,
+        motor_scooter: service.CostingLimits = (service.RouteLimits{}).motor_scooter,
+        motorcycle: service.CostingLimits = (service.RouteLimits{}).motorcycle,
+        transit: service.CostingLimits = (service.RouteLimits{}).transit,
+        multimodal: service.CostingLimits = (service.RouteLimits{}).multimodal,
+        bikeshare: service.CostingLimits = (service.RouteLimits{}).bikeshare,
     };
 
     pub const HttpService = struct {
@@ -114,6 +126,20 @@ pub const Config = struct {
                     .max_edges = self.service_limits.max_linear_cost_edges,
                 },
                 .trace = self.service_limits.trace,
+                .route = .{
+                    .auto = self.service_limits.auto,
+                    .bus = self.service_limits.bus,
+                    .taxi = self.service_limits.taxi,
+                    .truck = self.service_limits.truck,
+                    .pedestrian = self.service_limits.pedestrian,
+                    .bicycle = self.service_limits.bicycle,
+                    .motor_scooter = self.service_limits.motor_scooter,
+                    .motorcycle = self.service_limits.motorcycle,
+                    .transit = self.service_limits.transit,
+                    .multimodal = self.service_limits.multimodal,
+                    .bikeshare = self.service_limits.bikeshare,
+                },
+                .allow_hard_exclusions = self.service_limits.allow_hard_exclusions,
                 .tile = .{
                     .min_zoom = self.loki.service_defaults.mvt_min_zoom_road_class,
                     .max_age = self.loki.service_defaults.mvt_max_age,
@@ -156,6 +182,10 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
         return error.InvalidExcludePolygonsLength;
     if (!std.math.isFinite(config.service_limits.min_linear_cost_factor) or config.service_limits.min_linear_cost_factor < 0)
         return error.InvalidLinearCostFactor;
+    inline for (comptime std.meta.fieldNames(service.RouteLimits)) |mode| {
+        const distance = @field(config.service_limits, mode).max_distance;
+        if (!std.math.isFinite(distance) or distance < 0) return error.InvalidRouteDistance;
+    }
     const trace = config.service_limits.trace;
     const matcher = config.meili.default;
     for ([_]f32{ trace.max_distance, matcher.max_search_radius, matcher.sigma_z, matcher.beta, matcher.breakage_distance, matcher.interpolation_distance, matcher.max_route_distance_factor, matcher.max_route_time_factor }) |value| {
@@ -225,7 +255,7 @@ test "environment overrides file, which overrides typed defaults" {
     try env.put("ZR_ZIG_ROUTING_THREADS", "4");
     try env.put("ZR_LOKI_ACTIONS", "status,height");
     const loaded = try decode(state.allocator(),
-        \\{"service_limits":{"max_timedep_distance":1,"skadi":{"max_shape":100,"min_resample":15},"auto":{}},"httpd":{"service":{
+        \\{"service_limits":{"max_timedep_distance":1,"skadi":{"max_shape":100,"min_resample":15},"auto":{"max_locations":3},"centroid":{}},"httpd":{"service":{
         \\"listen":"tcp://127.0.0.1:0","timeout_seconds":3,"drain_seconds":5,"loopback":"ipc://x"}}}
     , "valhalla.json", &env, null);
     const svc = loaded.config.serviceConfig();
@@ -241,7 +271,9 @@ test "environment overrides file, which overrides typed defaults" {
     try testing.expectEqual(512 * 1024 * 1024, server.arena_cap_bytes);
     try testing.expectEqual(2, loaded.ignored_keys.len);
     try testing.expectEqualStrings("httpd.service.loopback", loaded.ignored_keys[0]);
-    try testing.expectEqualStrings("service_limits.auto", loaded.ignored_keys[1]);
+    try testing.expectEqualStrings("service_limits.centroid", loaded.ignored_keys[1]);
+    try testing.expectEqual(3, svc.limits.route.of(.auto).max_locations);
+    try testing.expectEqual(5_000_000, svc.limits.route.of(.auto).max_distance);
     var diagnostic: Diagnostic = .{};
     try env.put("ZR_SERVICE_LIMITS_SKADI_MAX_SHAPE", "invalid");
     try testing.expectError(error.ConfigSchemaViolation, decode(state.allocator(), "{}", "valhalla.json", &env, &diagnostic));
