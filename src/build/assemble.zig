@@ -1900,6 +1900,9 @@ const Job = struct {
                     const motorroad = way.attr.motorroad and (!is_ferry or way.attr.ferry_duration);
                     country_access.apply(&class, from_country.rules, access_tags, motorroad);
                 }
+                // As upstream's enhancer: past the country rules, a pedestrian street is a footway.
+                if (class.category.use == @backingInt(graph.constants.Use.pedestrian))
+                    class.category.use = @backingInt(graph.constants.Use.footway);
                 if (class.access.forward == 0) class.detail.access_restriction = 0;
                 const encoded_len = try encodeLength(segment.length_m);
                 const curvature = try computeCurvature(try segmentShape(shared.shape_points, segment), shared.deadline);
