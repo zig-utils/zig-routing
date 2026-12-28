@@ -225,6 +225,7 @@ fn writeRequest(w: *Writer, worker: usize, action: []const u8, record: *const me
         try writeMs(w, ns);
     };
     if (record.guide != .none) try w.print(",\"guide\":\"{t}\"", .{record.guide});
+    if (record.cached) try w.writeAll(",\"cached\":true");
     try w.writeAll("}\n");
 }
 

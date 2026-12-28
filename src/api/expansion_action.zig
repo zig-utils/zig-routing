@@ -38,7 +38,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
 
 fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
     const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     var storage = Arena.init(ctx.arena.backing, ctx.arena.options);
     defer storage.deinit();
     // An isochrone settles every edge that it can reach.

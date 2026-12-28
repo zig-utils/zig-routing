@@ -88,8 +88,14 @@ pub const Admin = struct {
         defer pinned.release();
         var bound = self.svc.*;
         pinned.dataset.apply(&bound);
+        // Counters start again at zero with every graph, as they may.
+        if (bound.responses) |cache| {
+            try metrics.value(w, "zr_response_cache_hits_total", "counter", "Requests answered with an earlier answer.", cache.counters.hits.load(.monotonic));
+            try metrics.value(w, "zr_response_cache_misses_total", "counter", "Requests that could have been, but came first.", cache.counters.misses.load(.monotonic));
+            try metrics.value(w, "zr_response_cache_evicted_total", "counter", "Answers given up for others.", cache.counters.evicted.load(.monotonic));
+            try metrics.value(w, "zr_response_cache_bytes", "gauge", "Memory of the kept answers and their requests.", cache.used());
+        }
         const cache = bound.metrics orelse return;
-        // They start again at zero with every graph, as counters may.
         inline for (.{
             .{ "hits", "Requests that found their metric." },
             .{ "misses", "Requests that did not." },

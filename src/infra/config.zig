@@ -113,6 +113,8 @@ pub const Config = struct {
         /// Costing options to have metrics for from the start, each the JSON
         /// of a request without locations, like {"costing":"auto"}.
         metric_preload: []const []const u8 = &.{},
+        /// Memory for answers to requests that come again. Zero keeps none.
+        response_cache_bytes: usize = 0,
         /// Threads that one matrix may use. Zero takes half of the CPUs.
         matrix_threads: usize = 0,
         /// Threads for heavy requests, all of their helpers included. Null
@@ -121,6 +123,10 @@ pub const Config = struct {
         heavy_threads: ?usize = null,
         /// Heavy requests that may wait before others are refused.
         heavy_queue: usize = (http.Config{}).heavy_queue,
+        /// How long others may wait for their worker while it has too much
+        /// to do. Null follows how long the slowest of them take, zero lets
+        /// them wait.
+        max_wait_ms: ?u32 = null,
         /// From where on a request is heavy.
         heavy: service.Heaviness = .{},
     };
@@ -139,6 +145,7 @@ pub const Config = struct {
             .max_body_bytes = self.zig_routing.max_body_bytes,
             .heavy_threads = self.zig_routing.heavy_threads orelse heavyThreads(std.Thread.getCpuCount() catch 2),
             .heavy_queue = self.zig_routing.heavy_queue,
+            .max_wait_ms = self.zig_routing.max_wait_ms,
         };
     }
 

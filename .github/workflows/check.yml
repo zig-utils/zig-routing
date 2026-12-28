@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rev: [metrics, optimized-route, status, centroid, expansion, scheduling]
+        rev: [metrics, optimized-route, status, centroid, expansion, scheduling, response-cache, overload]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -51,13 +51,13 @@ jobs:
           set -euo pipefail
           id=$(gh run list -b check/profgraph -s success -L 1 --json databaseId -q '.[0].databaseId'); gh run download $id -n denmark -D dl
           mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; ls d
-          for rev in centroid expansion; do
+          for rev in status scheduling overload; do
             mkdir s-$rev; git archive origin/feat/$rev | tar -x -C s-$rev
             (cd s-$rev; zig build bench-search -- ../d/graph 1 1000 82 > /dev/null 2>&1 || true)
-            find s-$rev/.zig-cache -name bench-search -type f -size +100k | xargs ls -t | head -1 | xargs -I{} cp {} ./bench-$rev
+            new=$(find "${ZIG_LOCAL_CACHE_DIR:-s-$rev/.zig-cache}" -name bench-search -type f -size +100k -printf '%T@ %p\n' | sort -rn | sed -n '1s/^[^ ]* //p'); cp "$new" ./bench-$rev
           done
           ls -l bench-*
-          for round in 1 2 3 4 5 6; do for rev in centroid expansion; do echo "RUN $rev"; ./bench-$rev d/graph 10 1000000 $((80+round)) 2>&1 | tail -12; done; done
+          for round in 1 2 3 4 5 6; do for rev in status scheduling overload; do echo "RUN $rev"; ./bench-$rev d/graph 10 1000000 $((80+round)) 2>&1 | tail -12; done; done
   growth:
     needs: size
     if: always()
@@ -68,7 +68,7 @@ jobs:
           pattern: syms-*
           merge-multiple: true
       - run: |
-          set -- metrics optimized-route status centroid expansion scheduling
+          set -- scheduling response-cache overload
           while [ $# -gt 1 ]; do
             echo "GROWTH $1 -> $2"
             join -t$'\t' -a1 -a2 -e0 -o 0,1.2,2.2 $1.txt $2.txt | awk -F'\t' '{d=$3-$2; if(d>1500||d<-1500) printf "SYM %d %s\n",d,substr($1,1,140)}' | sort -k2,2nr | head -30

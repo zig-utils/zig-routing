@@ -142,7 +142,7 @@ pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, optio
 /// Find the route of a request that keeps to its limits, and write it.
 pub fn answer(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
     const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
     defer local_scratch.deinit();
     const scratch = ctx.scratch orelse &local_scratch;
