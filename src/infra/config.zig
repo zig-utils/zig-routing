@@ -115,6 +115,14 @@ pub const Config = struct {
         metric_preload: []const []const u8 = &.{},
         /// Threads that one matrix may use. Zero takes half of the CPUs.
         matrix_threads: usize = 0,
+        /// Threads for heavy requests, all of their helpers included. Null
+        /// leaves a quarter of the CPUs to others. With zero there are no
+        /// classes, and each worker runs what it gets.
+        heavy_threads: ?usize = null,
+        /// Heavy requests that may wait before others are refused.
+        heavy_queue: usize = (http.Config{}).heavy_queue,
+        /// From where on a request is heavy.
+        heavy: service.Heaviness = .{},
     };
 
     pub fn httpConfig(self: Config) !http.Config {
@@ -129,6 +137,8 @@ pub const Config = struct {
             .arena_cap_bytes = self.zig_routing.request_memory_bytes,
             .max_header_bytes = self.zig_routing.max_header_bytes,
             .max_body_bytes = self.zig_routing.max_body_bytes,
+            .heavy_threads = self.zig_routing.heavy_threads orelse heavyThreads(std.Thread.getCpuCount() catch 2),
+            .heavy_queue = self.zig_routing.heavy_queue,
         };
     }
 
@@ -137,7 +147,12 @@ pub const Config = struct {
         var settings = try self.httpConfig();
         settings.address = try parseListen(self.zig_routing.admin_listen orelse return null);
         settings.threads = 1;
+        settings.heavy_threads = 0;
         return settings;
+    }
+
+    fn heavyThreads(cpus: usize) usize {
+        return @max(1, cpus - @max(1, cpus / 4));
     }
 
     pub fn serviceConfig(self: Config) service.Service {
@@ -179,6 +194,7 @@ pub const Config = struct {
                     .allow_verbose = self.service_limits.tile.allow_verbose,
                 },
             },
+            .heaviness = self.zig_routing.heavy,
             .actions = self.loki.actions,
             .trace = self.meili,
             .matrix_threads = if (self.zig_routing.matrix_threads != 0) self.zig_routing.matrix_threads else @max(1, (std.Thread.getCpuCount() catch 2) / 2),

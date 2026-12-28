@@ -113,6 +113,14 @@ Until then the metric of similar options leads the search, scaled down to what t
 at least, or else the straight line to the destination.
 `matrix_threads` bounds the threads of one matrix (half of the CPUs by default).
 
+Heavy requests have threads of their own, so that a large matrix keeps no route waiting.
+`heavy_threads` sets how many (three quarters of the CPUs by default), and the helpers of a matrix
+are among them. Matrices of more than `heavy.matrix_pairs` pairs (100) and traces of more than
+`heavy.trace_points` points (1000) are heavy, as are all isochrones, centroids and expansions. Up to
+`heavy_queue` of them (64) wait for a thread. Others, and those that would wait past their deadline,
+get status 503 with error 198 and `Retry-After`. With `heavy_threads` at zero every worker runs what
+it gets.
+
 A running server changes to a newer bundle on SIGHUP, or on `POST /reload` to the listener that
 `zig_routing.admin_listen` names (off by default, in the form of `httpd.service.listen`; keep it
 away from the public). `GET /status` there tells which dataset is served. The new bundle is checked

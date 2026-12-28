@@ -26,11 +26,12 @@ const proto = @import("proto/isochrone.zig");
 const pbf = @import("pbf.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
+const Share = @import("../infra/crew.zig").Share;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
 const Interval = isochrone.Interval;
 
-pub const Query = struct { intervals: []const Interval, threads: usize = 1 };
+pub const Query = struct { intervals: []const Interval, share: Share = .{} };
 
 /// When and how far every cell around the locations is reached.
 pub const Reach = struct {
@@ -87,7 +88,7 @@ pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, optio
         .control = control,
         .record = &ctx.record,
         .recorder = recorder,
-        .reach = .{ .intervals = intervals, .threads = svc.matrix_threads },
+        .reach = .{ .intervals = intervals, .share = svc.share(ctx) },
     }, &clamped)) {
         .reach => |found| found,
         .failure => |failure| return failure,
@@ -155,11 +156,11 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     };
     call.mark(.locate);
     // On one thread the tables save nothing, and short trips take longer.
-    if (call.recorder == null and query.threads > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
+    if (call.recorder == null and query.share.most > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
         if (street_route.holdTables(call, kernel)) |held| {
             defer held.release();
             const prices: sweep.Prices = .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() };
-            if (try spread.run(call.arena.backing, call.arena, view, kernel, prices, wanted, query.threads, control)) |result|
+            if (try spread.run(call.arena.backing, call.arena, view, kernel, prices, wanted, query.share, control)) |result|
                 return .{ .reach = .{ .grid = result.grid, .correlated = correlated } };
         }
     }
