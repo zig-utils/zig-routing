@@ -215,7 +215,7 @@ fn Job(comptime K: type) type {
             if (@hasField(K, "control")) kernel.control = control;
             var engine = try core.Search(K, queue.Heap).init(scratch.allocator(), self.view);
             defer engine.deinit();
-            engine.recorder = query.recorder;
+            if (query.recorder) |recorder| engine.watch = .{ .recording = recorder };
             var aim: guide.Guide(K) = .init(&scratch, query.metric, .{ .view = self.view, .kernel = kernel, .settings = query.guidance });
             const backwards = self.reverse();
             const starts = if (backwards) query.targets.len else query.sources.len;

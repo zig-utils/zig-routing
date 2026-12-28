@@ -165,7 +165,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     }
     var engine = try isochrone.Isochrone(@TypeOf(kernel)).init(call.scratch.allocator(), view);
     defer engine.deinit();
-    engine.engine.search.recorder = call.recorder;
+    if (call.recorder) |recorder| engine.engine.search.watch = .{ .recording = recorder };
     const result = try engine.run(call.arena, kernel, wanted, control);
     return .{ .reach = .{ .grid = result.grid, .correlated = correlated } };
 }
