@@ -181,7 +181,7 @@ test "potentials over rounded weights stay admissible and drop within the roundi
         const target = rng.uintLessThan(u32, @intCast(n));
         arena.reset();
         var guide = try potential.Potential.init(&arena, &topology.view, small.view, .to_target, &.{.{ .node = target }});
-        const estimator = guide.estimator();
+        const estimator = guide.estimator(1);
         for (0..n) |tail| {
             const bound = try guide.get(@intCast(tail));
             try testing.expect(bound <= distance[tail * n + target]);

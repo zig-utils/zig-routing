@@ -9,6 +9,10 @@ const paged = @import("../search/paged.zig");
 const Deadline = @import("../infra/io.zig").Deadline;
 const Allocator = std.mem.Allocator;
 
+/// Places share what is known about the reach of streets until it takes more
+/// than this.
+const kept_bytes = 4 * 1024 * 1024;
+
 pub const Result = union(enum) {
     ok: []const candidates.PathLocation,
     failure: errors.Failure,
@@ -61,15 +65,25 @@ pub fn each(view: *const graph.reader.View, arena: Allocator, locations: []const
         const limits = candidates.thresholds(location, defaults);
         limit = @max(limit, limits.inbound, limits.outbound);
     }
-    var finder: reach.Finder = .{ .view = view, .arena = arena, .limit = limit, .deadline = deadline };
     const results = try arena.alloc(candidates.PathLocation, locations.len);
+    // A place far from any street looks through tens of thousands of cells,
+    // so what the search for a place leaves behind is taken back.
+    var scratch: std.heap.ArenaAllocator = .init(arena);
+    defer scratch.deinit();
+    var finder: reach.Finder = .{ .view = view, .arena = scratch.allocator(), .limit = limit, .deadline = deadline };
     for (locations, results) |location, *result| {
+        if (scratch.queryCapacity() > kept_bytes) {
+            _ = scratch.reset(.retain_capacity);
+            finder = .{ .view = view, .arena = scratch.allocator(), .limit = limit, .deadline = deadline };
+        }
         result.* = candidates.searchWithReach(&finder, location, defaults, costing) catch |err| switch (err) {
             error.InvalidCoordinate => return .{ .failure = .{ .code = 171 } },
             else => return err,
         };
         if (result.edges.len == 0 and result.filtered_edges.len == 0)
             return .{ .failure = .{ .code = 171 } };
+        result.edges = try arena.dupe(candidates.PathEdge, result.edges);
+        result.filtered_edges = try arena.dupe(candidates.PathEdge, result.filtered_edges);
     }
     return .{ .ok = results };
 }

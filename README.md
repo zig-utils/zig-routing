@@ -109,6 +109,8 @@ within a minute and is kept in `metric_dir` (the bundle by default). `metric_pre
 JSON without locations, such as `{"costing":"auto"}`, to have metrics for from the start.
 `metric_cache_bytes` bounds their memory (8 GiB by default, zero turns them off) and
 `metric_threads` sets how many threads build one. Routes cost the same with and without a metric.
+Until then the metric of similar options leads the search, scaled down to what the new options pay
+at least, or else the straight line to the destination.
 `matrix_threads` bounds the threads of one matrix (half of the CPUs by default).
 
 A running server changes to a newer bundle on SIGHUP, or on `POST /reload` to the listener that
@@ -119,6 +121,9 @@ the old one is closed after its last request. If the new bundle is refused, the 
 serving and the reason is logged and returned. Put the new bundle in a directory of its own and make
 `bundle_path` a symbolic link that you replace: files that are being served must never be written
 to. During a change both bundles are open, and each has its own `metric_cache_bytes`.
+
+`zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
+their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
 
 `zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
 their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.

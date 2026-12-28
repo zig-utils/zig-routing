@@ -26,35 +26,13 @@ def profile(name, work, seconds=12):
         print('\n'.join(l[:210] for l in out.splitlines() if l.strip() and not l.startswith('#'))[:5000], flush=True)
 pairs = [(a, b) for a in C for b in C if a != b]; far = sorted(pairs, key=lambda p: abs(km(*p)-430))[:14]
 trips = [(near(a), near(b)) for a, b in (random.choice(far) for _ in range(150))]
-for radius in (0, 200, 2000):
-    for extra in ({}, {'directions_type': 'none'}):
-        times, bad, worst = [], 0, []
-        for a, b in trips:
-            body = dict({'locations': [loc(a, radius), loc(b, radius)], 'costing': 'auto'}, **extra); ms, r = ask('route', body)
-            times.append(ms); bad += 'error' in r; worst.append((ms, body, str(r)[:80]))
-        show(f'route radius {radius} {extra}', times, bad)
-        if not extra: print('   slowest', [(round(w[0]), w[1]['locations'], w[2][:60]) for w in sorted(worst, key=lambda w: -w[0])[:3]])
-    bodies = [{'locations': [loc(a, radius), loc(b, radius)], 'costing': 'auto', 'directions_type': 'none'} for a, b in trips]
-    profile(f'routes with radius {radius}', lambda: ask('route', random.choice(bodies)))
-times, slow = [], []
-for i in range(40):
-    c = random.choice(C); s = [loc(near(c), 2000) for _ in range(25)]; t = [loc(near(c), 2000) for _ in range(25)]
-    body = {'sources': s, 'targets': t, 'costing': 'auto'}; ms, r = ask('sources_to_targets', body); times.append(ms)
-    missing = sum(x['time'] is None for row in r.get('sources_to_targets', []) for x in row) if 'error' not in r else -1
-    slow.append((ms, missing, c, body))
-show('matrix 25x25', times, 0); slow.sort(key=lambda x: -x[0])
-print('   slowest', [(round(a), b, c) for a, b, c, _ in slow[:10]], 'fastest', [(round(a), b, c) for a, b, c, _ in slow[-5:]])
-# the slowest pair of the slowest matrix
-body = slow[0][3]; cells = []
-for i, s in enumerate(body['sources'][:25]):
-    ms, r = ask('sources_to_targets', {'sources': [s], 'targets': body['targets'], 'costing': 'auto'}); cells.append((round(ms), sum(x['time'] is None for x in r['sources_to_targets'][0]) if 'sources_to_targets' in r else str(r)[:80], s))
-print('   by source', sorted(cells, key=lambda c: -c[0])[:6])
-s = max(cells, key=lambda c: c[0])[2]; cells = []
-for t in body['targets']:
-    ms, r = ask('route', {'locations': [s, t], 'costing': 'auto', 'directions_type': 'none'}); cells.append((round(ms), str(r.get('trip', {}).get('summary', r))[:120], t))
-print('   by target'); [print('     ', c) for c in sorted(cells, key=lambda c: -c[0])[:6]]
-worst = max(cells, key=lambda c: c[0])[2]
-profile('the slowest matrix pair', lambda: ask('route', {'locations': [s, worst], 'costing': 'auto', 'directions_type': 'none'}))
-mid = slow[len(slow)//2][3]; profile('a median matrix', lambda: ask('sources_to_targets', mid))
-one = [{'locations': [loc(near(random.choice(C)), 0)], 'costing': 'auto', 'contours': [{'time': 30}]} for _ in range(30)]
-times = [ask('isochrone', b)[0] for b in one]; show('isochrone 30 min', times, 0); profile('isochrones', lambda: ask('isochrone', random.choice(one)))
+bodies = [{'locations': [loc(a, 200), loc(b, 200)], 'costing': 'auto', 'directions_type': 'none'} for a, b in trips]
+times = [ask('route', b)[0] for b in bodies]; show('route', times, 0); profile('routes', lambda: ask('route', random.choice(bodies)))
+for mode in ('auto', 'pedestrian'):
+    r = 0.05 if mode == 'auto' else 0.03
+    city = [{'sources': [loc(near(c, r), 200) for _ in range(50)], 'targets': [loc(near(c, r), 200) for _ in range(50)], 'costing': mode} for c in C[:4] for _ in range(3)]
+    times = [ask('sources_to_targets', b)[0] for b in city]; show('urban 50x50 ' + mode, times, 0)
+    rows = [{'sources': b['sources'][:1], 'targets': b['targets'], 'costing': mode} for b in city]; show('urban 1x50 ' + mode, [ask('sources_to_targets', b)[0] for b in rows], 0)
+    cols = [{'sources': b['sources'], 'targets': b['targets'][:1], 'costing': mode} for b in city]; show('urban 50x1 ' + mode, [ask('sources_to_targets', b)[0] for b in cols], 0)
+    one = [{'locations': [b['sources'][k], b['targets'][k]], 'costing': mode, 'directions_type': 'none'} for b in city for k in range(20)]; show('urban routes ' + mode, [ask('route', b)[0] for b in one], 0)
+    profile('urban 50x50 ' + mode, lambda: ask('sources_to_targets', random.choice(city)))
