@@ -223,83 +223,108 @@ pub const Pending = struct {
 };
 
 /// The steps inside one cell of the lowest level.
-pub fn Inside(comptime K: type) type {
-    return struct {
-        const Self = @This();
-        pub const Arc = struct { to: u32, turn: Cost, edge: Cost, metres: f32 };
+pub const Inside = struct {
+    pub const Arc = struct { to: u32, turn: Cost, edge: Cost, metres: f32 };
 
-        stepper: steps.Stepper(K),
-        partition: *const cells.Partition,
-        index: std.AutoHashMapUnmanaged(u64, u32) = .empty,
-        states: std.ArrayList(State) = .empty,
-        /// The arcs of a state. One that has left the cell has none.
-        first: std.ArrayList(u32) = .empty,
-        arcs: std.ArrayList(Arc) = .empty,
-        after: std.ArrayList(steps.Step) = .empty,
+    index: std.AutoHashMapUnmanaged(u64, u32) = .empty,
+    states: std.ArrayList(State) = .empty,
+    /// The arcs of a state. One that has left the cell has none.
+    first: std.ArrayList(u32) = .empty,
+    arcs: std.ArrayList(Arc) = .empty,
+    after: std.ArrayList(steps.Step) = .empty,
 
-        pub fn init(stepper: steps.Stepper(K), partition: *const cells.Partition) Self {
-            return .{ .stepper = stepper, .partition = partition };
-        }
-
-        /// Find every state that can follow the given ones. They get the
-        /// first places, in their order. The same memory serves every cell.
-        pub fn explore(self: *Self, a: std.mem.Allocator, cell: u32, roots: []const State) !void {
-            self.index.clearRetainingCapacity();
-            self.states.clearRetainingCapacity();
-            self.first.clearRetainingCapacity();
-            self.arcs.clearRetainingCapacity();
-            for (roots) |root| _ = try self.place(a, root);
-            var i: usize = 0;
-            while (i < self.states.items.len) : (i += 1) {
-                if (i % 256 == 0) try self.stepper.tracker.access.control.check();
-                try self.first.append(a, @intCast(self.arcs.items.len));
-                const state = self.states.items[i];
-                if (self.partition.of_node[self.stepper.view.edges[state.edge].head] != cell) continue;
-                self.after.clearRetainingCapacity();
-                try self.stepper.after(a, state, &self.after);
-                for (self.after.items) |step| {
-                    try self.arcs.append(a, .{ .to = try self.place(a, step.to), .turn = step.turn, .edge = step.edge, .metres = @floatFromInt(step.metres) });
-                }
-            }
+    /// Find every state that can follow the given ones. They get the first
+    /// places, in their order. The same memory serves every cell.
+    fn explore(self: *Inside, a: std.mem.Allocator, stepper: anytype, partition: *const cells.Partition, cell: u32, roots: []const State, control: core.Control) !void {
+        self.index.clearRetainingCapacity();
+        self.states.clearRetainingCapacity();
+        self.first.clearRetainingCapacity();
+        self.arcs.clearRetainingCapacity();
+        for (roots) |root| _ = try self.place(a, root);
+        var i: usize = 0;
+        while (i < self.states.items.len) : (i += 1) {
+            if (i % 256 == 0) try control.check();
             try self.first.append(a, @intCast(self.arcs.items.len));
-        }
-
-        fn place(self: *Self, a: std.mem.Allocator, state: State) !u32 {
-            const slot = try self.index.getOrPut(a, state.key());
-            if (!slot.found_existing) {
-                slot.value_ptr.* = @intCast(self.states.items.len);
-                try self.states.append(a, state);
+            const state = self.states.items[i];
+            if (partition.of_node[stepper.view.edges[state.edge].head] != cell) continue;
+            self.after.clearRetainingCapacity();
+            try stepper.after(a, state, &self.after);
+            for (self.after.items) |step| {
+                try self.arcs.append(a, .{ .to = try self.place(a, step.to), .turn = step.turn, .edge = step.edge, .metres = @floatFromInt(step.metres) });
             }
-            return slot.value_ptr.*;
         }
+        try self.first.append(a, @intCast(self.arcs.items.len));
+    }
 
-        pub fn find(self: *const Self, state: State) ?u32 {
-            return self.index.get(state.key());
+    noinline fn place(self: *Inside, a: std.mem.Allocator, state: State) !u32 {
+        const slot = try self.index.getOrPut(a, state.key());
+        if (!slot.found_existing) {
+            slot.value_ptr.* = @intCast(self.states.items.len);
+            try self.states.append(a, state);
         }
+        return slot.value_ptr.*;
+    }
 
-        pub fn from(self: *const Self, state: usize) []const Arc {
-            return self.arcs.items[self.first.items[state]..self.first.items[state + 1]];
+    pub fn find(self: *const Inside, state: State) ?u32 {
+        return self.index.get(state.key());
+    }
+
+    pub fn from(self: *const Inside, state: usize) []const Arc {
+        return self.arcs.items[self.first.items[state]..self.first.items[state + 1]];
+    }
+
+    /// The cheapest way to every state from what `queue` starts with.
+    /// `ways` holds the prices of those starts.
+    pub fn drive(self: *const Inside, a: std.mem.Allocator, queue: *Pending.Queue, ways: []Way, control: core.Control) !void {
+        var popped: usize = 0;
+        while (queue.pop()) |top| {
+            popped += 1;
+            if (popped % 1024 == 0) try control.check();
+            const way = ways[top.at];
+            if (top.cost != way.cost) continue;
+            for (self.from(top.at)) |arc| {
+                const next = way.plus(arc.turn.cost + arc.edge.cost, arc.turn.secs + arc.edge.secs, arc.metres);
+                if (next.cost >= ways[arc.to].cost) continue;
+                ways[arc.to] = next;
+                try queue.push(a, .{ .cost = next.cost, .at = arc.to });
+            }
         }
+    }
+};
 
-        /// The cheapest way to every state from what `queue` starts with.
-        /// `ways` holds the prices of those starts.
-        pub fn drive(self: *const Self, a: std.mem.Allocator, queue: *Pending.Queue, ways: []Way) !void {
-            var popped: usize = 0;
-            while (queue.pop()) |top| {
-                popped += 1;
-                if (popped % 1024 == 0) try self.stepper.tracker.access.control.check();
-                const way = ways[top.at];
-                if (top.cost != way.cost) continue;
-                for (self.from(top.at)) |arc| {
-                    const next = way.plus(arc.turn.cost + arc.edge.cost, arc.turn.secs + arc.edge.secs, arc.metres);
-                    if (next.cost >= ways[arc.to].cost) continue;
-                    ways[arc.to] = next;
-                    try queue.push(a, .{ .cost = next.cost, .at = arc.to });
+/// Looks at the streets of a cell for one costing. Only this is compiled for
+/// every costing: what follows works on the prices that it finds. It is
+/// called once per cell, so the pointer costs nothing.
+pub const Explorer = struct {
+    view: *const View,
+    partition: *const cells.Partition,
+    kernel: *const anyopaque,
+    call: *const fn (self: *const Explorer, a: std.mem.Allocator, scratch: std.mem.Allocator, inside: *Inside, cell: u32, roots: []const State, control: core.Control) anyerror!void,
+
+    /// `kernel` points to the kernel, which has to outlive the explorer.
+    pub fn init(view: *const View, partition: *const cells.Partition, kernel: anytype) Explorer {
+        const K = std.meta.Child(@TypeOf(kernel));
+        return .{
+            .view = view,
+            .partition = partition,
+            .kernel = kernel,
+            .call = struct {
+                fn call(self: *const Explorer, a: std.mem.Allocator, scratch: std.mem.Allocator, inside: *Inside, cell: u32, roots: []const State, control: core.Control) anyerror!void {
+                    var own: K = @as(*const K, @ptrCast(@alignCast(self.kernel))).*;
+                    if (@hasField(K, "arena")) own.arena = scratch;
+                    if (@hasField(K, "control")) own.control = control;
+                    const stepper: steps.Stepper(K) = try .init(self.view, own, control);
+                    return inside.explore(a, &stepper, self.partition, cell, roots, control);
                 }
-            }
-        }
-    };
-}
+            }.call,
+        };
+    }
+
+    /// What the kernel reads for the cell goes to `scratch`.
+    pub fn explore(self: *const Explorer, a: std.mem.Allocator, scratch: std.mem.Allocator, inside: *Inside, cell: u32, roots: []const State, control: core.Control) !void {
+        return self.call(self, a, scratch, inside, cell, roots, control);
+    }
+};
 
 /// Price the tables of a costing, from the lowest level up. Memory for them
 /// comes from `gpa`, which every thread uses.
@@ -314,7 +339,7 @@ pub fn customise(gpa: std.mem.Allocator, topology: *const Topology, view: *const
         level.secs = try gpa.alloc(f32, size);
         level.metres = try gpa.alloc(f32, size);
     }
-    try price(gpa, topology, view, kernel, threads, &tables, null, control);
+    try price(gpa, topology, .init(view, &topology.partition, &kernel), threads, &tables, null, control);
     return tables;
 }
 
@@ -344,21 +369,20 @@ pub fn update(gpa: std.mem.Allocator, topology: *const Topology, view: *const Vi
             }
         }
     }
-    return price(gpa, topology, view, kernel, threads, tables, stale, control);
+    return price(gpa, topology, .init(view, partition, &kernel), threads, tables, stale, control);
 }
 
-fn price(gpa: std.mem.Allocator, topology: *const Topology, view: *const View, kernel: anytype, threads: usize, tables: *const Tables, stale: ?[]const []const bool, control: core.Control) !void {
-    const Work = Job(@TypeOf(kernel));
-    const workers = std.math.clamp(threads, 1, Work.most);
+fn price(gpa: std.mem.Allocator, topology: *const Topology, explorer: Explorer, threads: usize, tables: *const Tables, stale: ?[]const []const bool, control: core.Control) !void {
+    const workers = std.math.clamp(threads, 1, Job.most);
     for (0..tables.levels.len) |level| {
-        var job: Work = .{ .gpa = gpa, .topology = topology, .view = view, .kernel = kernel, .tables = tables, .level = level, .stale = if (stale) |all| all[level] else null, .deadline = control.deadline, .outer = control.cancel };
+        var job: Job = .{ .gpa = gpa, .topology = topology, .explorer = explorer, .tables = tables, .level = level, .stale = if (stale) |all| all[level] else null, .deadline = control.deadline, .outer = control.cancel };
         {
-            var spawned: [Work.most - 1]std.Thread = undefined;
+            var spawned: [Job.most - 1]std.Thread = undefined;
             var started: usize = 0;
             defer for (spawned[0..started]) |thread| thread.join();
             while (started + 1 < workers) : (started += 1) {
                 // With fewer threads the others take more of the work.
-                spawned[started] = std.Thread.spawn(.{}, Work.work, .{&job}) catch break;
+                spawned[started] = std.Thread.spawn(.{}, Job.work, .{&job}) catch break;
             }
             job.work();
         }
@@ -367,119 +391,112 @@ fn price(gpa: std.mem.Allocator, topology: *const Topology, view: *const View, k
     }
 }
 
-fn Job(comptime K: type) type {
-    return struct {
-        const Self = @This();
-        const most = 64;
+const Job = struct {
+    const most = 64;
 
-        gpa: std.mem.Allocator,
-        topology: *const Topology,
-        view: *const View,
-        kernel: K,
-        tables: *const Tables,
-        level: usize,
-        /// The cells to price, or all.
-        stale: ?[]const bool,
-        deadline: @FieldType(core.Control, "deadline"),
-        outer: ?*const std.atomic.Value(bool),
-        next: std.atomic.Value(usize) = .init(0),
-        stopped: std.atomic.Value(bool) = .init(false),
-        /// Written by the thread that sets `stopped` first.
-        failure: ?anyerror = null,
+    gpa: std.mem.Allocator,
+    topology: *const Topology,
+    explorer: Explorer,
+    tables: *const Tables,
+    level: usize,
+    /// The cells to price, or all.
+    stale: ?[]const bool,
+    deadline: @FieldType(core.Control, "deadline"),
+    outer: ?*const std.atomic.Value(bool),
+    next: std.atomic.Value(usize) = .init(0),
+    stopped: std.atomic.Value(bool) = .init(false),
+    /// Written by the thread that sets `stopped` first.
+    failure: ?anyerror = null,
 
-        fn work(self: *Self) void {
-            self.run() catch |err| {
-                if (self.stopped.swap(true, .acq_rel)) return;
-                self.failure = err;
-            };
+    fn work(self: *Job) void {
+        self.run() catch |err| {
+            if (self.stopped.swap(true, .acq_rel)) return;
+            self.failure = err;
+        };
+    }
+
+    fn run(self: *Job) !void {
+        // What a kernel reads for one cell goes when the next begins.
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        var kept: std.heap.ArenaAllocator = .init(self.gpa);
+        defer kept.deinit();
+        const a = kept.allocator();
+        const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
+        const partition = &self.topology.partition;
+        var inside: Inside = .{};
+        var queue: Pending.Queue = .initContext({});
+        var roots: std.ArrayList(State) = .empty;
+        var places: std.ArrayList(u32) = .empty;
+        var ways: std.ArrayList(Way) = .empty;
+        if (self.level != 0) {
+            try ways.resize(a, self.topology.ports.len);
+            @memset(ways.items, .{});
         }
-
-        fn run(self: *Self) !void {
-            // What a kernel reads for one cell goes when the next begins.
-            var arena: std.heap.ArenaAllocator = .init(self.gpa);
-            defer arena.deinit();
-            var kept: std.heap.ArenaAllocator = .init(self.gpa);
-            defer kept.deinit();
-            const a = kept.allocator();
-            const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
-            var kernel = self.kernel;
-            if (@hasField(K, "arena")) kernel.arena = arena.allocator();
-            if (@hasField(K, "control")) kernel.control = control;
-            const partition = &self.topology.partition;
-            var inside: Inside(K) = .init(try .init(self.view, kernel, control), partition);
-            var queue: Pending.Queue = .initContext({});
-            var roots: std.ArrayList(State) = .empty;
-            var places: std.ArrayList(u32) = .empty;
-            var ways: std.ArrayList(Way) = .empty;
+        const border = &self.topology.borders[self.level];
+        while (true) {
+            const i = self.next.fetchAdd(1, .monotonic);
+            if (i >= partition.count(self.level)) return;
+            if (self.stale) |stale| if (!stale[i]) continue;
+            if (self.outer) |flag| if (flag.load(.monotonic)) return error.Cancelled;
+            try control.check();
+            _ = arena.reset(.retain_capacity);
+            const cell: u32 = @intCast(i);
             if (self.level != 0) {
-                try ways.resize(a, self.topology.ports.len);
+                for (border.into(cell), 0..) |port, index| try self.cross(a, border, cell, port, index, ways.items, &places, &queue);
+                continue;
+            }
+            roots.clearRetainingCapacity();
+            for (border.into(cell)) |port| try roots.append(a, self.topology.ports[port]);
+            try self.explorer.explore(a, arena.allocator(), &inside, cell, roots.items, control);
+            places.clearRetainingCapacity();
+            for (border.from(cell)) |port| try places.append(a, inside.find(self.topology.ports[port]) orelse cells.none);
+            try ways.resize(a, inside.states.items.len);
+            for (roots.items, 0..) |_, index| {
                 @memset(ways.items, .{});
-            }
-            const border = &self.topology.borders[self.level];
-            while (true) {
-                const i = self.next.fetchAdd(1, .monotonic);
-                if (i >= partition.count(self.level)) return;
-                if (self.stale) |stale| if (!stale[i]) continue;
-                if (self.outer) |flag| if (flag.load(.monotonic)) return error.Cancelled;
-                try control.check();
-                _ = arena.reset(.retain_capacity);
-                const cell: u32 = @intCast(i);
-                if (self.level != 0) {
-                    for (border.into(cell), 0..) |port, index| try self.cross(a, border, cell, port, index, ways.items, &places, &queue);
-                    continue;
-                }
-                roots.clearRetainingCapacity();
-                for (border.into(cell)) |port| try roots.append(a, self.topology.ports[port]);
-                try inside.explore(a, cell, roots.items);
-                places.clearRetainingCapacity();
-                for (border.from(cell)) |port| try places.append(a, inside.find(self.topology.ports[port]) orelse cells.none);
-                try ways.resize(a, inside.states.items.len);
-                for (roots.items, 0..) |_, index| {
-                    @memset(ways.items, .{});
-                    ways.items[index] = .{ .cost = 0 };
-                    try queue.push(a, .{ .cost = 0, .at = @intCast(index) });
-                    try inside.drive(a, &queue, ways.items);
-                    const row = self.tables.row(border, 0, cell, index);
-                    for (places.items, row.cost, row.secs, row.metres) |place, *cost, *secs, *metres| {
-                        const way: Way = if (place == cells.none) .{} else ways.items[place];
-                        cost.* = way.cost;
-                        secs.* = way.secs;
-                        metres.* = way.metres;
-                    }
+                ways.items[index] = .{ .cost = 0 };
+                try queue.push(a, .{ .cost = 0, .at = @intCast(index) });
+                try inside.drive(a, &queue, ways.items, control);
+                const row = self.tables.row(border, 0, cell, index);
+                for (places.items, row.cost, row.secs, row.metres) |place, *cost, *secs, *metres| {
+                    const way: Way = if (place == cells.none) .{} else ways.items[place];
+                    cost.* = way.cost;
+                    secs.* = way.secs;
+                    metres.* = way.metres;
                 }
             }
         }
+    }
 
-        /// One row of a higher cell, over the tables of the cells in it.
-        fn cross(self: *Self, a: std.mem.Allocator, border: *const Borders, cell: u32, start: u32, index: usize, ways: []Way, touched: *std.ArrayList(u32), queue: *Pending.Queue) !void {
-            const topology = self.topology;
-            const below = &topology.borders[self.level - 1];
-            touched.clearRetainingCapacity();
-            ways[start] = .{ .cost = 0 };
-            try touched.append(a, start);
-            try queue.push(a, .{ .cost = 0, .at = start });
-            while (queue.pop()) |top| {
-                const way = ways[top.at];
-                if (top.cost != way.cost) continue;
-                const child = topology.partition.up(topology.enters[top.at], self.level - 1);
-                if (topology.partition.above[self.level - 1].parent[child] != cell) continue;
-                const row = self.tables.row(below, self.level - 1, child, below.row(child, top.at));
-                for (below.from(child), row.cost, row.secs, row.metres) |port, cost, secs, metres| {
-                    const next = way.plus(cost, secs, metres);
-                    // An entry without a way is never cheaper.
-                    if (next.cost >= ways[port].cost) continue;
-                    if (!ways[port].found()) try touched.append(a, port);
-                    ways[port] = next;
-                    try queue.push(a, .{ .cost = next.cost, .at = port });
-                }
+    /// One row of a higher cell, over the tables of the cells in it.
+    fn cross(self: *Job, a: std.mem.Allocator, border: *const Borders, cell: u32, start: u32, index: usize, ways: []Way, touched: *std.ArrayList(u32), queue: *Pending.Queue) !void {
+        const topology = self.topology;
+        const below = &topology.borders[self.level - 1];
+        touched.clearRetainingCapacity();
+        ways[start] = .{ .cost = 0 };
+        try touched.append(a, start);
+        try queue.push(a, .{ .cost = 0, .at = start });
+        while (queue.pop()) |top| {
+            const way = ways[top.at];
+            if (top.cost != way.cost) continue;
+            const child = topology.partition.up(topology.enters[top.at], self.level - 1);
+            if (topology.partition.above[self.level - 1].parent[child] != cell) continue;
+            const row = self.tables.row(below, self.level - 1, child, below.row(child, top.at));
+            for (below.from(child), row.cost, row.secs, row.metres) |port, cost, secs, metres| {
+                const next = way.plus(cost, secs, metres);
+                // An entry without a way is never cheaper.
+                if (next.cost >= ways[port].cost) continue;
+                if (!ways[port].found()) try touched.append(a, port);
+                ways[port] = next;
+                try queue.push(a, .{ .cost = next.cost, .at = port });
             }
-            const row = self.tables.row(border, self.level, cell, index);
-            for (border.from(cell), row.cost, row.secs, row.metres) |port, *cost, *secs, *metres| {
-                cost.* = ways[port].cost;
-                secs.* = ways[port].secs;
-                metres.* = ways[port].metres;
-            }
-            for (touched.items) |port| ways[port] = .{};
         }
-    };
-}
+        const row = self.tables.row(border, self.level, cell, index);
+        for (border.from(cell), row.cost, row.secs, row.metres) |port, *cost, *secs, *metres| {
+            cost.* = ways[port].cost;
+            secs.* = ways[port].secs;
+            metres.* = ways[port].metres;
+        }
+        for (touched.items) |port| ways[port] = .{};
+    }
+};
