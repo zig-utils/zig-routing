@@ -45,8 +45,8 @@ pub const Potential = struct {
     climb: []const metric_file.Small,
     descend: []const metric_file.Small,
     pool: memory.PagePool(16 * 1024),
-    /// Both store the distance plus one, so that zero is unknown. The value
-    /// for no path is stored one tick lower, which keeps it a lower bound.
+    /// Both store the distance plus one, so that zero is unknown. No path
+    /// keeps the largest value, which no distance reaches.
     swept: Memo,
     known: Memo,
     stack: []u32,
@@ -79,7 +79,7 @@ pub const Potential = struct {
                 for (topology.first_up[node]..topology.first_up[node + 1]) |arc| {
                     self.counters.arcs += 1;
                     const weight = metric_file.unpack(self.descend[arc]);
-                    if (weight != metric.no_path) try self.improve(topology.heads[arc], here +| weight);
+                    if (weight != metric.no_path) try self.improve(topology.heads[arc], metric.add(here, weight));
                 }
             }
         }
@@ -88,16 +88,24 @@ pub const Potential = struct {
 
     fn improve(self: *Potential, node: u32, ticks: metric.Weight) !void {
         const slot = try self.swept.at(&self.pool, node);
-        const stored = @min(ticks, metric.no_path - 1) + 1;
+        const stored = store(@min(ticks, metric.greatest));
         if (slot.* == 0 or stored < slot.*) slot.* = stored;
     }
 
     fn read(memo: *const Memo, node: u32) ?metric.Weight {
         const stored = memo.get(node);
-        return if (stored == 0) null else stored - 1;
+        return if (stored == 0) null else load(stored);
     }
 
-    /// The least cost in ticks, or `no_path - 1` when there is no path.
+    fn store(ticks: metric.Weight) u32 {
+        return ticks +| 1;
+    }
+
+    fn load(stored: u32) metric.Weight {
+        return if (stored == metric.no_path) metric.no_path else stored - 1;
+    }
+
+    /// The least cost in ticks, or `metric.no_path`.
     pub fn get(self: *Potential, node: u32) !metric.Weight {
         if (read(&self.known, node)) |ticks| {
             self.counters.hits += 1;
@@ -112,19 +120,19 @@ pub const Potential = struct {
             self.stack[depth] = unknown;
             depth += 1;
         }
-        var result: metric.Weight = metric.no_path - 1;
+        var result: metric.Weight = metric.no_path;
         while (depth > 0) {
             depth -= 1;
             const at = self.stack[depth];
             const first = self.topology.first_up[at];
             const end = self.topology.first_up[at + 1];
-            result = read(&self.swept, at) orelse metric.no_path - 1;
+            result = read(&self.swept, at) orelse metric.no_path;
             for (self.topology.heads[first..end], self.climb[first..end]) |head, weight| {
-                result = @min(result, metric_file.unpack(weight) +| (self.known.get(head) - 1));
+                result = @min(result, metric.add(metric_file.unpack(weight), load(self.known.get(head))));
             }
             self.counters.nodes += 1;
             self.counters.arcs += end - first;
-            (try self.known.at(&self.pool, at)).* = result + 1;
+            (try self.known.at(&self.pool, at)).* = store(result);
         }
         return result;
     }
@@ -143,10 +151,12 @@ pub const Estimator = struct {
     }
 
     /// The metric bounds label sums only up to `exact_cost`. A path beyond
-    /// it still costs at least what is left up to there.
+    /// it still costs at least what is left up to there. Without a path the
+    /// estimate is infinite, and the search does not go there.
     pub fn estimateAt(self: Estimator, node: NodeId, cost: f32) f32 {
         // Without memory for the memo, zero is still a valid estimate.
         const ticks = self.potential.get(@backingInt(node)) catch return 0;
+        if (ticks == metric.no_path) return std.math.inf(f32);
         const units = @as(f64, @floatFromInt(ticks)) / compiled.ticks_per_cost;
         const bound = @min(units, @max(0, @as(f64, metric.exact_cost) - cost));
         return search.roundedDown(bound);
@@ -163,7 +173,7 @@ pub const Estimator = struct {
         const before = self.potential.get(@backingInt(from)) catch return true;
         const after = if (next) |node| self.potential.get(@backingInt(node)) catch return true else 0;
         // A weight that was capped can have lost any amount.
-        if (after >= metric_file.greatest) return true;
+        if (after >= metric_file.greatest or before == metric.no_path) return true;
         return @as(f64, before) * floor <= ticks + @as(f64, after) / metric_file.kept_share * floor;
     }
 };

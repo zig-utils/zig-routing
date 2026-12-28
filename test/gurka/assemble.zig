@@ -7385,6 +7385,53 @@ test "every matrix cell is the route between its pair" {
     try testing.expect(found > 200);
 }
 
+test "a matrix answers for the pairs that streets connect" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const map =
+        \\A----B
+        \\
+        \\
+        \\C----D
+        \\
+        \\
+        \\E----F
+    ;
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(map, 100), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "EF", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "oneway", .value = "yes" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    try testing.expect(built.bundle.view.components != null);
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view, .matrix_threads = 2 };
+    svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    svc.register(.route, routing.api.street_route.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    var places: std.ArrayList(u8) = .empty;
+    for ("ABCDEF", 0..) |name, i| {
+        const spot = fixture.findNode(&.{name}).?.location;
+        try places.print(a, "{s}{{\"lat\":{d},\"lon\":{d},\"minimum_reachability\":0}}", .{ if (i == 0) "" else ",", spot.lat, spot.lng });
+    }
+    const rows = (try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":[{s}],\"targets\":[{s}]}}", .{ places.items, places.items }), 200)).get("sources_to_targets").?.array.items;
+    for (rows, 0..) |row, i| for (row.array.items, 0..) |cell, j| {
+        // F to E would have to go against the one-way street.
+        const reachable = i / 2 == j / 2 and !(i == 5 and j == 4);
+        try testing.expectEqual(reachable, cell.object.get("time").? != .null);
+        try testing.expectEqual(reachable, cell.object.get("distance").? != .null);
+    };
+    // No pair at all is an answer too, but a route has none to give.
+    const ends = try placesJson(a, &.{ fixture.findNode("A").?.location, fixture.findNode("C").?.location });
+    const none = (try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":{s},\"targets\":{s}}}", .{
+        try placesJson(a, &.{fixture.findNode("A").?.location}), try placesJson(a, &.{fixture.findNode("C").?.location}),
+    }), 200)).get("sources_to_targets").?.array.items;
+    try testing.expect(none[0].array.items[0].object.get("time").? == .null);
+    try testing.expectEqual(170, (try endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{ends}), 400)).get("error_code").?.integer);
+}
+
 test "a matrix keeps to its limits and to the time of each source" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();

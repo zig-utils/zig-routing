@@ -100,7 +100,7 @@ pub fn Bounds(comptime K: type) type {
             const inner = if (forward) try self.view.oppEdge(candidate.edge) else candidate.edge;
             return .{
                 .node = (try self.view.edge(inner)).head,
-                .ticks = @intCast(@min(ticks -| (metric.slack_ticks + metric.addition_ticks), metric.no_path - 1)),
+                .ticks = @intCast(@min(ticks -| (metric.slack_ticks + metric.addition_ticks), metric.greatest)),
             };
         }
     };
