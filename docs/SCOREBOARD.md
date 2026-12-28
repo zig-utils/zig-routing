@@ -63,6 +63,13 @@ for both servers. [Raw HGT comparison](../oracle/README.md#usdach-height-through
 | US+DACH | 269,702 | 5,956 | 33,935 |
 | Utrecht | 75,189 | 519,426 | 2,236,665 |
 
+## Matrices
+
+A search per pair misses the pass line of experiment E6: 50x50 car matrices
+in German cities take 1.2 s at the median on two cores, and 200x200 in a
+region 24 s. Tables between cells come first for that reason.
+[Numbers and breakdown](experiments/matrix-v1.md)
+
 ## Startup, resident memory and build
 
 | Dataset | Startup through first `/status` | Process RSS after soak |
