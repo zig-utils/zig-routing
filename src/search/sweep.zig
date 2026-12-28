@@ -1,10 +1,13 @@
-//! A matrix from one search per source, over tables between cell borders.
+//! A matrix from tables between cell borders.
 //!
-//! A search drives out of the source's cell once, then crosses whole cells
-//! by their tables, each as large as it can be without a target in it. From
-//! the ports of a target's cell the rest of the way is known from one small
-//! search back from the target.
+//! Prices climb the levels of cells from both sides. For a source they lead
+//! to the ports out of the cell around it, for a target they come from the
+//! ports into the cell around that. Where the two are in different cells of
+//! a level, a small search over the tables of the cells between them joins
+//! both. Each level so costs a search or two per place, however many places
+//! there are on the other side.
 const std = @import("std");
+const io = @import("../infra/io.zig");
 const graph = @import("../graph/root.zig");
 const memory = @import("../infra/arena.zig");
 const overlay = @import("../accel/overlay.zig");
@@ -47,7 +50,6 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
     var shared = memory.Arena.init(gpa, limits);
     defer shared.deinit();
     const a = shared.allocator();
-    const partition = &prices.topology.partition;
 
     var job: Job(K) = .{
         .gpa = gpa,
@@ -75,41 +77,35 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
     }
     job.starts = starts;
     job.groups = groups.list.items;
-    job.group_at = groups.at;
-    const marks = try a.alloc([]bool, partition.levels());
-    for (marks, 0..) |*mark, level| {
-        mark.* = try a.alloc(bool, partition.count(level));
-        @memset(mark.*, false);
-    }
-    for (job.groups) |group| if (group.ends.items.len != 0) {
-        var cell = group.cell;
-        for (marks, 0..) |mark, level| {
-            if (level != 0) cell = partition.above[level - 1].parent[cell];
-            mark[cell] = true;
-        }
-    };
-    job.marks = marks;
+    const pairs = try std.math.mul(usize, from.len, to.len);
+    job.best = try a.alloc(Best, pairs);
+    @memset(job.best, .{});
+    job.fronts = try a.alloc([]const Front, from.len);
+    @memset(job.fronts, &.{});
+    job.worst = try a.alloc(f32, from.len);
+    @memset(job.worst, std.math.inf(f32));
+    job.live = try a.alloc(bool, from.len);
+    @memset(job.live, true);
+    job.a = a;
 
-    // What the threads find in the first round is read in the second.
+    // Memory of the prices that one round finds for the next ones.
     const workers = std.math.clamp(threads, 1, Job(K).most);
     var kept: [Job(K).most]memory.Arena = undefined;
     for (kept[0..workers]) |*arena| arena.* = memory.Arena.init(gpa, limits);
     defer for (kept[0..workers]) |*arena| arena.deinit();
-    for ([_]Job(K).Round{ .cells, .sources }) |round| {
-        job.next.store(0, .monotonic);
-        var spawned: [Job(K).most - 1]std.Thread = undefined;
-        var started: usize = 0;
-        {
-            defer for (spawned[0..started]) |thread| thread.join();
-            const useful = @min(workers, if (round == .cells) job.groups.len else from.len);
-            while (started + 1 < useful) : (started += 1) {
-                spawned[started] = std.Thread.spawn(.{}, Job(K).work, .{ &job, round, &kept[started + 1] }) catch break;
-            }
-            job.work(round, &kept[0]);
+    var spawned: [Job(K).most - 1]std.Thread = undefined;
+    var started: usize = 0;
+    {
+        defer for (spawned[0..started]) |thread| thread.join();
+        while (started + 1 < workers) : (started += 1) {
+            // With fewer threads the others take more of the work.
+            spawned[started] = std.Thread.spawn(.{}, Job(K).work, .{ &job, &kept[started + 1] }) catch break;
         }
-        if (job.failure) |err| return err;
-        try control.check();
+        job.admit(started + 1);
+        job.work(&kept[0]);
     }
+    if (job.failure) |err| return err;
+    try control.check();
 }
 
 /// A way to begin: a place on an edge, driven to the edge's end.
@@ -132,12 +128,54 @@ const Group = struct {
     /// By target.
     ends: std.ArrayList(End) = .empty,
     /// The ways to each target, from every port in and then every start.
-    goals: []const Goal = &.{},
+    goals: Goals = .{},
     /// The way from each start to every port out.
     outward: []const Way = &.{},
 };
 
-const Goal = struct { target: u32, ways: []const Tagged };
+/// The ways to the targets in a cell, by port in and then by target.
+const Goals = struct {
+    targets: []const u32 = &.{},
+    ways: []Tagged = &.{},
+
+    fn row(self: *const Goals, index: usize) []const Tagged {
+        return self.ways[index * self.targets.len ..][0..self.targets.len];
+    }
+};
+
+/// The ways of a source to the ports out of a cell around it.
+const Front = struct { cell: u32, ways: []const Tagged };
+
+/// A target whose prices climb into `cell`, and the smaller cells that have
+/// some of them.
+const Climb = struct {
+    const Part = struct { cell: u32, goals: *const Goals, column: u32 };
+
+    cell: u32,
+    goals: *Goals,
+    column: u32,
+    parts: []const Part,
+};
+
+const Best = struct {
+    cost: f32 = std.math.inf(f32),
+    secs: f32 = 0,
+    metres: f32 = 0,
+    begin: u32 = no_tag,
+    end: u32 = no_tag,
+    skip: bool = false,
+    unsure: bool = false,
+
+    inline fn offer(self: *Best, way: Way, begin: u32, rest: Tagged) void {
+        const cost = way.cost + rest.way.cost;
+        if (cost >= self.cost) return;
+        self.cost = cost;
+        self.secs = way.secs + rest.way.secs;
+        self.metres = way.metres + rest.way.metres;
+        self.begin = begin;
+        self.end = rest.tag;
+    }
+};
 
 const Groups = struct {
     list: std.ArrayList(Group) = .empty,
@@ -157,7 +195,9 @@ fn Job(comptime K: type) type {
     return struct {
         const Self = @This();
         const most = 64;
-        const Round = enum { cells, sources };
+        /// The lowest cells first. Then sources and targets take turns, a
+        /// level higher each time.
+        const Round = enum { cells, sources, targets, done };
 
         gpa: std.mem.Allocator,
         limits: memory.ArenaOptions,
@@ -170,15 +210,36 @@ fn Job(comptime K: type) type {
         answers: []Answer,
         starts: []const []const Start = &.{},
         groups: []Group = &.{},
-        group_at: std.AutoHashMapUnmanaged(u32, u32) = .empty,
-        /// The cells of each level that have a target in them.
-        marks: []const []const bool = &.{},
+        /// By source, then by target.
+        best: []Best = &.{},
+        /// By source: its ways out of the cells below the level at hand, the
+        /// price past which none of them matters, and whether one is left.
+        fronts: [][]const Front = &.{},
+        worst: []f32 = &.{},
+        live: []bool = &.{},
+        /// Written between rounds only: the level that prices climb to, the
+        /// targets in the cells below it, and the work of targets.
+        a: std.mem.Allocator = undefined,
+        round: Round = .cells,
+        level: usize = 0,
+        goals: std.AutoHashMapUnmanaged(u32, *Goals) = .empty,
+        climbs: []const Climb = &.{},
+        climbed: std.AutoHashMapUnmanaged(u32, *Goals) = .empty,
+        /// No source looks further than this.
+        limit: f32 = std.math.inf(f32),
         deadline: @FieldType(core.Control, "deadline"),
         outer: ?*const std.atomic.Value(bool),
         next: std.atomic.Value(usize) = .init(0),
         stopped: std.atomic.Value(bool) = .init(false),
         /// Written by the thread that sets `stopped` first.
         failure: ?anyerror = null,
+
+        mutex: io.Mutex = .{},
+        changed: io.Condition = .{},
+        // Guarded by the mutex.
+        workers: usize = std.math.maxInt(usize),
+        arrived: usize = 0,
+        turns: usize = 0,
 
         fn startsOf(self: *const Self, a: std.mem.Allocator, stepper: *const steps.Stepper(K), ranked: endpoints.Ranked, groups: *Groups, control: core.Control) ![]const Start {
             const candidates = ranked.candidates(false);
@@ -227,32 +288,147 @@ fn Job(comptime K: type) type {
             return true;
         }
 
-        fn work(self: *Self, round: Round, kept: *memory.Arena) void {
-            self.run(round, kept) catch |err| {
-                if (self.stopped.swap(true, .acq_rel)) return;
-                self.failure = err;
-            };
+        /// Say how many threads there are, before the last of them works.
+        fn admit(self: *Self, workers: usize) void {
+            self.mutex.lock();
+            defer self.mutex.unlock();
+            self.workers = workers;
         }
 
-        fn run(self: *Self, round: Round, kept: *memory.Arena) !void {
-            const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
+        fn work(self: *Self, kept: *memory.Arena) void {
             var arena = memory.Arena.init(self.gpa, self.limits);
             defer arena.deinit();
+            var ports: Ports = .{};
+            while (self.round != .done) {
+                self.run(&arena, kept, &ports) catch |err| self.fail(err);
+                self.meet();
+            }
+        }
+
+        fn fail(self: *Self, err: anyerror) void {
+            if (self.stopped.swap(true, .acq_rel)) return;
+            self.failure = err;
+        }
+
+        /// Wait for the other threads. The last one prepares the next round.
+        fn meet(self: *Self) void {
+            self.mutex.lock();
+            defer self.mutex.unlock();
+            self.arrived += 1;
+            if (self.arrived == self.workers) {
+                self.turn() catch |err| self.fail(err);
+                if (self.stopped.load(.acquire)) self.round = .done;
+                self.next.store(0, .monotonic);
+                self.arrived = 0;
+                self.turns += 1;
+                return self.changed.broadcast();
+            }
+            const seen = self.turns;
+            while (self.turns == seen) self.changed.wait(&self.mutex);
+        }
+
+        fn turn(self: *Self) !void {
+            switch (self.round) {
+                .cells => {
+                    for (self.groups) |*group| if (group.goals.targets.len != 0) try self.goals.put(self.a, group.cell, &group.goals);
+                    self.level = 1;
+                    self.round = .sources;
+                },
+                .sources => {
+                    self.limit = 0;
+                    var left = false;
+                    for (self.live, self.worst) |live, worst| if (live) {
+                        left = true;
+                        self.limit = @max(self.limit, worst);
+                    };
+                    if (!left) {
+                        self.round = .done;
+                        return;
+                    }
+                    try self.raise();
+                    self.round = .targets;
+                },
+                .targets => {
+                    self.goals = self.climbed;
+                    self.climbed = .empty;
+                    self.level += 1;
+                    self.round = .sources;
+                },
+                .done => {},
+            }
+        }
+
+        /// List the targets of every cell of the level, with the cells below
+        /// that have prices for them.
+        fn raise(self: *Self) !void {
+            const a = self.a;
+            const parent = self.prices.topology.partition.above[self.level - 1].parent;
+            const Item = struct {
+                cell: u32,
+                target: u32,
+                part: Climb.Part,
+
+                fn lessThan(_: void, left: @This(), right: @This()) bool {
+                    if (left.cell != right.cell) return left.cell < right.cell;
+                    if (left.target != right.target) return left.target < right.target;
+                    return left.part.cell < right.part.cell;
+                }
+            };
+            var items: std.ArrayList(Item) = .empty;
+            var known = self.goals.iterator();
+            while (known.next()) |entry| {
+                const child = entry.key_ptr.*;
+                for (entry.value_ptr.*.targets, 0..) |target, column|
+                    try items.append(a, .{ .cell = parent[child], .target = target, .part = .{ .cell = child, .goals = entry.value_ptr.*, .column = @intCast(column) } });
+            }
+            std.mem.sortUnstable(Item, items.items, {}, Item.lessThan);
+            const parts = try a.alloc(Climb.Part, items.items.len);
+            for (items.items, parts) |item, *part| part.* = item.part;
+            var climbs: std.ArrayList(Climb) = .empty;
+            var begin: usize = 0;
+            while (begin < parts.len) {
+                const cell = items.items[begin].cell;
+                const goals = try a.create(Goals);
+                var targets: std.ArrayList(u32) = .empty;
+                while (begin < parts.len and items.items[begin].cell == cell) {
+                    const target = items.items[begin].target;
+                    var end = begin + 1;
+                    while (end < parts.len and items.items[end].cell == cell and items.items[end].target == target) end += 1;
+                    try climbs.append(a, .{ .cell = cell, .goals = goals, .column = @intCast(targets.items.len), .parts = parts[begin..end] });
+                    try targets.append(a, target);
+                    begin = end;
+                }
+                const ways = try a.alloc(Tagged, self.prices.topology.borders[self.level].into(cell).len * targets.items.len);
+                goals.* = .{ .targets = targets.items, .ways = ways };
+                try self.climbed.put(a, cell, goals);
+            }
+            self.climbs = climbs.items;
+        }
+
+        fn run(self: *Self, arena: *memory.Arena, kept: *memory.Arena, ports: *Ports) !void {
+            const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
             var kernel = self.kernel;
             if (@hasField(K, "arena")) kernel.arena = arena.allocator();
             if (@hasField(K, "control")) kernel.control = control;
-            var ports: Ports = .{};
             while (true) {
                 const i = self.next.fetchAdd(1, .monotonic);
-                if (i >= if (round == .cells) self.groups.len else self.from.len) return;
+                const count = switch (self.round) {
+                    .cells => self.groups.len,
+                    .sources => self.from.len,
+                    .targets => self.climbs.len,
+                    .done => 0,
+                };
+                if (i >= count) return;
                 if (self.outer) |flag| if (flag.load(.monotonic)) return error.Cancelled;
                 try control.check();
-                switch (round) {
+                switch (self.round) {
                     .cells => {
                         arena.reset();
                         try self.within(arena.allocator(), kept.allocator(), try .init(self.view, kernel, control), &self.groups[i]);
                     },
-                    .sources => try self.sweep(arena.allocator(), &ports, i, control),
+                    .sources => if (self.live[i]) try self.drive(arena.allocator(), kept.allocator(), ports, i, control),
+                    .targets => try self.climb(arena.allocator(), ports, &self.climbs[i], control),
+                    .done => unreachable,
                 }
             }
         }
@@ -276,7 +452,13 @@ fn Job(comptime K: type) type {
             var queue: Pending.Queue = .initContext({});
             if (group.ends.items.len != 0) {
                 const back: Back = try .init(a, inside.first.items, inside.arcs.items);
-                var goals: std.ArrayList(Goal) = .empty;
+                var targets: std.ArrayList(u32) = .empty;
+                for (group.ends.items) |end| {
+                    if (targets.items.len == 0 or targets.items[targets.items.len - 1] != end.target) try targets.append(kept, end.target);
+                }
+                const width = targets.items.len;
+                const table = try kept.alloc(Tagged, places.len * width);
+                var column: usize = 0;
                 var begin: usize = 0;
                 while (begin < group.ends.items.len) {
                     var end = begin + 1;
@@ -310,12 +492,11 @@ fn Job(comptime K: type) type {
                             try queue.push(a, .{ .cost = way.cost, .at = arc.from });
                         }
                     }
-                    const out = try kept.alloc(Tagged, places.len);
-                    for (places, out) |place, *way| way.* = ways[place];
-                    try goals.append(kept, .{ .target = group.ends.items[begin].target, .ways = out });
+                    for (places, 0..) |place, row| table[row * width + column] = ways[place];
+                    column += 1;
                     begin = end;
                 }
-                group.goals = goals.items;
+                group.goals = .{ .targets = targets.items, .ways = table };
             }
 
             try self.leave(a, kept, &inside, group, inward.len, places, ways, &queue);
@@ -345,83 +526,159 @@ fn Job(comptime K: type) type {
             reached: paged.Array(Tagged, .{}) = .{},
             touched: std.ArrayList(u32) = .empty,
             queue: Pending.Queue = .initContext({}),
-            best: []Best = &.{},
+
+            fn clear(self: *Ports, a: std.mem.Allocator) void {
+                for (self.touched.items) |port| (self.reached.at(a, port) catch unreachable).* = .{};
+                self.touched.clearRetainingCapacity();
+                self.queue.items.len = 0;
+            }
         };
 
-        fn sweep(self: *Self, a: std.mem.Allocator, ports: *Ports, source: usize, control: core.Control) !void {
+        /// Drive a source on through the cells of its next larger cell.
+        fn drive(self: *Self, a: std.mem.Allocator, kept: std.mem.Allocator, ports: *Ports, source: usize, control: core.Control) !void {
             const topology = self.prices.topology;
-            const partition = &topology.partition;
-            const row = self.answers[source * self.to.len ..][0..self.to.len];
-            if (ports.best.len == 0) ports.best = try a.alloc(Best, self.to.len);
-            const best = ports.best;
-            @memset(best, .{});
+            const best = self.best[source * self.to.len ..][0..self.to.len];
+            if (self.level == 1 and !try self.depart(kept, source, best, control)) {
+                self.live[source] = false;
+                return;
+            }
+            const below = self.level - 1;
+            const border = &topology.borders[below];
+            // Above the largest cells there is only the whole graph.
+            const parents: ?[]const u32 = if (self.level < topology.partition.levels()) topology.partition.above[below].parent else null;
+            var next: std.ArrayList(Front) = .empty;
+            const fronts = self.fronts[source];
+            var worst = worstOf(best);
+            for (fronts, 0..) |first, at| {
+                const cell = if (parents) |of| of[first.cell] else 0;
+                const seen = for (fronts[0..at]) |other| {
+                    if ((if (parents) |of| of[other.cell] else 0) == cell) break true;
+                } else false;
+                if (seen) continue;
+                defer ports.clear(a);
+                for (fronts[at..]) |front| {
+                    if ((if (parents) |of| of[front.cell] else 0) != cell) continue;
+                    for (border.from(front.cell), front.ways) |port, way| if (way.way.found()) try self.reach(a, ports, port, way);
+                }
+                var popped: usize = 0;
+                while (ports.queue.pop()) |top| {
+                    const known = ports.reached.get(top.at);
+                    if (top.cost != known.way.cost) continue;
+                    if (popped % 32 == 0) {
+                        try control.check();
+                        worst = worstOf(best);
+                    }
+                    popped += 1;
+                    // Nothing further on can improve an answer.
+                    if (top.cost >= worst) break;
+                    const child = topology.partition.up(topology.enters[top.at], below);
+                    if (parents) |of| if (of[child] != cell) continue;
+                    const index = border.row(child, top.at);
+                    if (self.goals.get(child)) |goals| {
+                        for (goals.targets, goals.row(index)) |target, rest| best[target].offer(known.way, known.tag, rest);
+                    }
+                    const table = self.prices.tables.row(border, below, child, index);
+                    for (border.from(child), table.cost, table.secs, table.metres) |port, cost, secs, metres| {
+                        if (known.way.cost + cost >= worst) continue;
+                        try self.reach(a, ports, port, .{ .way = known.way.plus(cost, secs, metres), .tag = known.tag });
+                    }
+                }
+                worst = worstOf(best);
+                if (parents == null) continue;
+                const outward = topology.borders[self.level].from(cell);
+                const ways = try kept.alloc(Tagged, outward.len);
+                var nearest = std.math.inf(f32);
+                for (outward, ways) |port, *way| {
+                    way.* = ports.reached.get(port);
+                    nearest = @min(nearest, way.way.cost);
+                }
+                if (nearest < worst) try next.append(kept, .{ .cell = cell, .ways = ways });
+            }
+            self.fronts[source] = next.items;
+            self.worst[source] = worst;
+            self.live[source] = next.items.len != 0;
+            if (self.live[source]) return;
+            for (self.answers[source * self.to.len ..][0..self.to.len], best, self.to) |*answer, one, ranked| answer.* = self.settle(source, ranked, one);
+        }
+
+        /// The ways of a source within and out of its lowest cells. False if
+        /// it has no target to find.
+        fn depart(self: *Self, kept: std.mem.Allocator, source: usize, best: []Best, control: core.Control) !bool {
+            const border = &self.prices.topology.borders[0];
             var awaited: usize = 0;
             for (best, 0..) |*one, target| {
                 one.skip = if (self.apart) |apart| apart[source * self.to.len + target] else false;
                 awaited += @intFromBool(!one.skip);
             }
-            if (awaited == 0) return;
-            defer {
-                for (ports.touched.items) |port| (ports.reached.at(a, port) catch unreachable).* = .{};
-                ports.touched.clearRetainingCapacity();
-                while (ports.queue.pop()) |_| {}
-            }
-            for (self.starts[source]) |start| {
+            if (awaited == 0) return false;
+            var fronts: std.ArrayList(Front) = .empty;
+            const starts = self.starts[source];
+            for (starts, 0..) |start, i| {
                 const group = &self.groups[start.group];
-                const ports_in = topology.borders[0].into(group.cell).len;
-                for (group.goals) |goal| best[goal.target].offer(start.way, start.candidate, goal.ways[ports_in + start.root]);
-                const outward = topology.borders[0].from(group.cell);
-                for (outward, group.outward[start.root * outward.len ..][0..outward.len]) |port, way| {
-                    if (!way.found()) continue;
-                    try self.reach(a, ports, port, .{ .way = start.way.plus(way.cost, way.secs, way.metres), .tag = start.candidate });
+                const outward = border.from(group.cell);
+                for (group.goals.targets, if (group.goals.targets.len != 0) group.goals.row(border.into(group.cell).len + start.root) else &.{}) |target, rest|
+                    best[target].offer(start.way, start.candidate, rest);
+                const front = for (starts[0..i]) |other| {
+                    if (other.group != start.group) continue;
+                    break for (fronts.items) |*one| {
+                        if (one.cell == group.cell) break one;
+                    } else unreachable;
+                } else blk: {
+                    const ways = try kept.alloc(Tagged, outward.len);
+                    @memset(ways, .{});
+                    try fronts.append(kept, .{ .cell = group.cell, .ways = ways });
+                    break :blk &fronts.items[fronts.items.len - 1];
+                };
+                for (@constCast(front.ways), group.outward[start.root * outward.len ..][0..outward.len]) |*known, way| {
+                    if (start.way.cost + way.cost >= known.way.cost) continue;
+                    known.* = .{ .way = start.way.plus(way.cost, way.secs, way.metres), .tag = start.candidate };
                 }
             }
             for (self.to, best) |ranked, *one| try self.direct(source, ranked, one, control);
+            self.fronts[source] = fronts.items;
+            return true;
+        }
 
+        /// Carry the prices of a target back to the ports into a larger cell.
+        fn climb(self: *Self, a: std.mem.Allocator, ports: *Ports, task: *const Climb, control: core.Control) !void {
+            const topology = self.prices.topology;
+            const below = self.level - 1;
+            const border = &topology.borders[below];
+            const parent = topology.partition.above[below].parent;
+            const level = &self.prices.tables.levels[below];
+            defer ports.clear(a);
+            for (task.parts) |part| {
+                for (border.into(part.cell), 0..) |port, row| {
+                    const way = part.goals.row(row)[part.column];
+                    if (way.way.found()) try self.reach(a, ports, port, way);
+                }
+            }
             var popped: usize = 0;
-            var worst: f32 = std.math.inf(f32);
             while (ports.queue.pop()) |top| {
                 const known = ports.reached.get(top.at);
                 if (top.cost != known.way.cost) continue;
-                if (popped % 32 == 0) {
-                    try control.check();
-                    worst = 0;
-                    for (best) |one| if (!one.skip) {
-                        worst = @max(worst, one.cost);
-                    };
-                }
+                if (popped % 32 == 0) try control.check();
                 popped += 1;
-                // Nothing further on can improve an answer.
-                if (top.cost >= worst) break;
-                const enters = topology.enters[top.at];
-                if (self.marks[0][enters]) {
-                    const group = &self.groups[self.group_at.get(enters).?];
-                    const at = topology.borders[0].row(enters, top.at);
-                    for (group.goals) |goal| best[goal.target].offer(known.way, known.tag, goal.ways[at]);
-                }
-                // The largest cell that this port enters and that has no
-                // target in it.
-                var level: usize = 0;
-                var cell = enters;
-                {
-                    var next = enters;
-                    var left = topology.leaves[top.at];
-                    for (partition.above, 1..) |above, i| {
-                        next = above.parent[next];
-                        left = above.parent[left];
-                        if (next == left or self.marks[i][next]) break;
-                        level = i;
-                        cell = next;
-                    }
-                }
-                const border = &topology.borders[level];
-                const table = self.prices.tables.row(border, level, cell, border.row(cell, top.at));
-                for (border.from(cell), table.cost, table.secs, table.metres) |port, cost, secs, metres| {
-                    if (known.way.cost + cost >= worst) continue;
-                    try self.reach(a, ports, port, .{ .way = known.way.plus(cost, secs, metres), .tag = known.tag });
+                if (top.cost >= self.limit) break;
+                const child = topology.partition.up(topology.leaves[top.at], below);
+                if (parent[child] != task.cell) continue;
+                const outward = border.from(child);
+                var entry: usize = @intCast(border.first_entry[child] + std.sort.lowerBound(u32, outward, top.at, portOrder));
+                for (border.into(child)) |port| {
+                    try self.reach(a, ports, port, .{ .way = known.way.plus(level.cost[entry], level.secs[entry], level.metres[entry]), .tag = known.tag });
+                    entry += outward.len;
                 }
             }
-            for (row, best, self.to) |*answer, one, ranked| answer.* = self.settle(source, ranked, one);
+            const width = task.goals.targets.len;
+            for (topology.borders[self.level].into(task.cell), 0..) |port, row| task.goals.ways[row * width + task.column] = ports.reached.get(port);
+        }
+
+        fn worstOf(best: []const Best) f32 {
+            var worst: f32 = 0;
+            for (best) |one| if (!one.skip) {
+                worst = @max(worst, one.cost);
+            };
+            return worst;
         }
 
         inline fn reach(_: *Self, a: std.mem.Allocator, ports: *Ports, port: u32, way: Tagged) !void {
@@ -431,26 +688,6 @@ fn Job(comptime K: type) type {
             slot.* = way;
             try ports.queue.push(a, .{ .cost = way.way.cost, .at = port });
         }
-
-        const Best = struct {
-            cost: f32 = std.math.inf(f32),
-            secs: f32 = 0,
-            metres: f32 = 0,
-            begin: u32 = no_tag,
-            end: u32 = no_tag,
-            skip: bool = false,
-            unsure: bool = false,
-
-            inline fn offer(self: *Best, way: Way, begin: u32, rest: Tagged) void {
-                const cost = way.cost + rest.way.cost;
-                if (cost >= self.cost) return;
-                self.cost = cost;
-                self.secs = way.secs + rest.way.secs;
-                self.metres = way.metres + rest.way.metres;
-                self.begin = begin;
-                self.end = rest.tag;
-            }
-        };
 
         /// Paths that never leave their first edge.
         fn direct(self: *Self, source: usize, ranked: endpoints.Ranked, best: *Best, control: core.Control) !void {
@@ -501,6 +738,10 @@ fn Job(comptime K: type) type {
             };
         }
     };
+}
+
+fn portOrder(context: u32, item: u32) std.math.Order {
+    return std.math.order(context, item);
 }
 
 /// The arcs of a cell by the state that they lead to.
