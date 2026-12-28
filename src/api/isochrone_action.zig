@@ -183,7 +183,7 @@ fn validate(a: Allocator, options: *request.Options, limits: service.IsochroneLi
     return null;
 }
 
-fn over(a: Allocator, code: u16, limit: u64) !errors.Failure {
+fn over(a: Allocator, code: u16, limit: u64) Allocator.Error!?errors.Failure {
     return .{ .code = code, .extra = try std.fmt.allocPrint(a, "{d}", .{limit}) };
 }
 
