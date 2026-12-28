@@ -38,7 +38,10 @@ pub fn main(init: std.process.Init) !void {
     _ = args.skip();
     const path = args.next() orelse return error.MissingBundle;
     var options: partition.Options = .{};
-    if (args.next()) |arg| options.threads = try std.fmt.parseUnsigned(usize, arg, 10);
+    if (args.next()) |arg| {
+        if (std.mem.eql(u8, arg, "own")) return measureOwnOrder(init, path);
+        options.threads = try std.fmt.parseUnsigned(usize, arg, 10);
+    }
     if (args.next()) |arg| options.leaf_edges = try std.fmt.parseUnsigned(u32, arg, 10);
     if (args.next()) |arg| options.max_side_percent = try std.fmt.parseUnsigned(u8, arg, 10);
     if (args.next()) |arg| options.max_link_gap = try std.fmt.parseUnsigned(u32, arg, 10);
@@ -95,6 +98,23 @@ pub fn main(init: std.process.Init) !void {
         .dissection_order_and_tree_xxh3 = std.fmt.hex(dissection_hash),
         .order_and_tree_xxh3 = std.fmt.hex(orderHash(order)),
         .levels = levels.items,
+    }, .{}, &stdout.interface);
+    try stdout.interface.writeByte('\n');
+    try stdout.interface.flush();
+}
+
+/// Only how near neighbours are in the order that the bundle was built in.
+fn measureOwnOrder(init: std.process.Init, path: []const u8) !void {
+    var bundle = try routing.graph.reader.Bundle.open(path);
+    defer bundle.close();
+    const distance = try adjacent_id_distance.summary(init.gpa, &bundle.view, null);
+    var buffer: [1024]u8 = undefined;
+    var stdout = io.stdoutWriter(init.io, &buffer);
+    try std.json.Stringify.value(.{
+        .dataset_uuid = std.fmt.bytesToHex(bundle.view.dataset_uuid, .lower),
+        .nodes = bundle.view.nodes.len,
+        .directed_edges = bundle.view.edges.len,
+        .adjacent_id_distance = distance,
     }, .{}, &stdout.interface);
     try stdout.interface.writeByte('\n');
     try stdout.interface.flush();
