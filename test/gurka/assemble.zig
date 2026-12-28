@@ -7907,6 +7907,20 @@ test "a new graph takes over without an error, and a broken one is refused" {
             try testing.expectEqual(32, root.get("dataset").?.string.len);
             if (call.status == 500) try testing.expectEqualStrings("FileNotFound", root.get("error").?.string) else try testing.expect(root.get("error") == null);
         }
+
+        // The counters of the graph that is served come with the server's own.
+        const metrics = routing.server.metrics;
+        var counters: metrics.Counters = try .init(testing.allocator, 1, &service.action_names);
+        defer counters.deinit(testing.allocator);
+        admin.counters = &counters;
+        arena.reset();
+        var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = null, .deadline = .none };
+        const req: http.Request = .{ .method = .GET, .target = "/metrics", .path = "/metrics", .query = &.{}, .headers = &.{}, .body = "", .keep_alive = false };
+        var res: http.Response = .{ .gpa = arena.allocator() };
+        handler.handle(handler.context, &ctx, &req, &res);
+        try testing.expectEqual(200, res.status);
+        const samples = try metrics.parseText(a, res.body.items);
+        try testing.expect(samples.get("zr_dataset_reloads_total").? > 0);
     }
     try testing.expectEqual(0, wrong.load(.monotonic));
     for (&answers) |*count| try testing.expect(count.load(.monotonic) >= 25 * worker_count);

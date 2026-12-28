@@ -30,6 +30,9 @@ const tripleg = @import("../search/tripleg.zig");
 const directions_builder = @import("../narrative/directions_builder.zig");
 const directions = @import("directions.zig");
 const service = @import("service.zig");
+const Record = @import("../server/metrics.zig").Record;
+const Phase = @import("../server/metrics.zig").Phase;
+const Guided = @import("../server/metrics.zig").Guide;
 const model = @import("trip.zig");
 const request = @import("request.zig");
 const json = @import("json.zig");
@@ -69,6 +72,7 @@ pub const Call = struct {
     metrics: ?*Cache,
     blocks: ?*graph.blocks.Blocks = null,
     control: search.Control = .{},
+    record: ?*Record = null,
     /// Only have the metric for these options built.
     prepare: bool = false,
     max_alternates: u32 = 0,
@@ -79,6 +83,14 @@ pub const Call = struct {
     matrix: ?matrix_action.Query = null,
     /// Find what is within reach in place of a route.
     reach: ?isochrone_action.Query = null,
+
+    pub fn mark(self: Call, phase: Phase) void {
+        if (self.record) |record| record.mark(phase);
+    }
+
+    fn guidedBy(self: Call, guided: Guided) void {
+        if (self.record) |record| record.guide = guided;
+    }
 };
 
 /// The first route is the best one, the others are its alternates.
@@ -139,6 +151,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .metrics = svc.metrics,
         .blocks = svc.blocks,
         .control = control,
+        .record = &ctx.record,
         .max_alternates = svc.limits.max_alternates,
     };
     var clamped: std.ArrayList(costing.base.Warning) = .empty;
@@ -337,6 +350,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     };
     try noteIgnoredFilters(a, options, correlated);
     const excluded = try snap.exclusions.resolve(view, a, options, &.{}, defaults, kernel, control.deadline);
+    call.mark(.locate);
     var engine = try search.Search(@TypeOf(kernel), queue.Heap).init(call.scratch.allocator(), view);
     defer engine.deinit();
     const lease = hold(call, kernel, settings, key);
@@ -360,6 +374,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         .settings = path_options,
         .count = @min(options.alternates, call.max_alternates),
     }, &aim, control);
+    call.mark(.search);
     const output = try a.alloc(model.TripRoute, 1 + others.len);
     output[0] = try describe(call, kernel, travel, best, correlated);
     for (others, output[1..]) |other, *out| out.* = try describe(call, kernel, travel, other, correlated);
@@ -376,17 +391,25 @@ pub fn noteIgnoredFilters(a: Allocator, options: *request.Options, correlated: [
 
 fn hold(call: Call, kernel: anytype, settings: guide.Settings, key: metric_file.Key) ?Cache.Lease {
     const cache = call.metrics orelse return null;
-    if (cache.acquire(key)) |lease| return lease;
+    if (cache.acquire(key)) |lease| {
+        call.guidedBy(.metric);
+        return lease;
+    }
     // This request makes do with another metric or none, and the next ones
     // may not have to.
     cache.want(call.view, kernel, settings, key, false) catch |err| std.log.warn("a metric was not queued ({t})", .{err});
-    return cache.nearest(call.view, kernel, settings);
+    const lease = cache.nearest(call.view, kernel, settings) orelse return null;
+    call.guidedBy(.scaled);
+    return lease;
 }
 
 pub fn holdTables(call: Call, kernel: anytype) ?Cache.Lease {
     const cache = call.metrics orelse return null;
     const key = metric_file.tablesKeyOf(kernel);
-    if (cache.acquire(key)) |lease| return lease;
+    if (cache.acquire(key)) |lease| {
+        call.guidedBy(.tables);
+        return lease;
+    }
     cache.wantTables(call.view, kernel, key, false) catch |err| std.log.warn("tables were not queued ({t})", .{err});
     return null;
 }

@@ -144,6 +144,13 @@ pub const ActionFn = *const fn (svc: *Service, ctx: *http.Ctx, options: *Options
 /// order is visible in error 106's message.
 pub const action_order = [_]Action{ .locate, .route, .height, .sources_to_targets, .optimized_route, .isochrone, .trace_route, .trace_attributes, .transit_available, .expansion, .centroid, .status, .tile };
 
+/// The names of all actions by their number, for the log and `/metrics`.
+pub const action_names = blk: {
+    var names: [std.enums.values(Action).len][]const u8 = undefined;
+    for (std.enums.values(Action)) |action| names[@backingInt(action)] = if (action == .no_action) "none" else @tagName(action);
+    break :blk names;
+};
+
 pub const Service = struct {
     limits: Limits = .{},
     actions: []const Action = &action_order,
@@ -203,6 +210,8 @@ pub const Service = struct {
 
     fn dispatch(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) Allocator.Error!void {
         const a = res.gpa;
+        defer ctx.record.mark(.answer);
+        ctx.record.action = @backingInt(request.Action.fromPath(req.path) orelse .no_action);
         if (req.method != .GET and req.method != .POST) return writeError(a, res, .{ .code = 101 }, .json);
 
         const encoded = if (req.header("Content-Type")) |ct| std.mem.eql(u8, ct, pbf.mime_type) else false;
@@ -228,6 +237,8 @@ pub const Service = struct {
             },
             .ok => |o| o,
         };
+        ctx.record.action = @backingInt(options.action);
+        ctx.record.mark(.parse);
         if (std.mem.indexOfScalar(Action, self.actions, options.action) == null)
             return writeError(a, res, .{ .code = 106, .extra = try supportedList(a, self.actions) }, options.format);
         if ((options.exclude_polygons.len != 0 or options.exclude_locations.len != 0) and usesGraphCosting(options.action)) {

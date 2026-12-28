@@ -81,6 +81,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
         .metrics = svc.metrics,
         .control = control,
+        .record = &ctx.record,
         .matrix = .{ .threads = svc.matrix_threads, .correlated = &correlated },
     }, &clamped)) {
         .matrix => |found| found,
@@ -88,6 +89,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .routes, .reach, .prepared => unreachable,
     };
     defer result.deinit();
+    ctx.record.mark(.search);
 
     const algorithm = Algorithm.of(options);
     if (options.matrix_locations) |count| {
@@ -123,6 +125,9 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
     try street_route.noteIgnoredFilters(a, options, correlated);
     const from = correlated[0..options.sources.len];
     const to = correlated[options.sources.len..];
+    const excluded = try snap.exclusions.resolve(call.view, a, options, &.{}, defaults, kernel, call.control.deadline);
+    const apart = try snap.location.apart(call.view, a, from, to, call.control.deadline);
+    call.mark(.locate);
     return .{
         .matrix = try matrix.fill(call.arena.backing, call.arena.options, call.view, kernel, .{
             .sources = options.sources,
@@ -132,7 +137,7 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             .settings = .{
                 .search = .{
                     .costing = options.costing,
-                    .excluded = try snap.exclusions.resolve(call.view, a, options, &.{}, defaults, kernel, call.control.deadline),
+                    .excluded = excluded,
                 },
                 .defaults = defaults,
                 .date_time_type = options.date_time_type,
@@ -142,7 +147,7 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             .guidance = settings,
             .metric = metric,
             .prices = prices,
-            .apart = try snap.location.apart(call.view, a, from, to, call.control.deadline),
+            .apart = apart,
             .threads = query.threads,
             .shapes = options.shape_format != .no_shape,
         }, call.control),
