@@ -170,6 +170,16 @@ fn createCommands(a: Allocator) !*Command {
         option("threads", "Parallel trace workers", .int),
         option("minimum-samples", "Minimum distinct trace samples per edge and bucket (default 3)", .int),
     }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Newline-delimited trace requests") });
+    const metrics_cmd = try command(root, "metrics", "Manage the cached metrics of a graph bundle", null, &.{}, &.{});
+    const metric_dir = option("dir", "Directory with the metric files (default: the bundle)", .string);
+    _ = try command(metrics_cmd, "list", "List metric files and whether this graph can use them", listMetrics, &.{metric_dir}, &.{arg("BUNDLE", "Graph bundle directory")});
+    _ = try command(metrics_cmd, "verify", "Check every metric file, and fail if one cannot be used", verifyMetrics, &.{metric_dir}, &.{arg("BUNDLE", "Graph bundle directory")});
+    _ = try command(metrics_cmd, "delete", "Delete metric files", deleteMetrics, &.{
+        metric_dir,
+        option("key", "Delete one metric", .string),
+        option("unusable", "Delete those that this graph cannot use", .bool),
+        option("all", "Delete all of them", .bool),
+    }, &.{arg("BUNDLE", "Graph bundle directory")});
     const geocode_cmd = try command(root, "geocode", "Manage geocoding data", null, &.{}, &.{});
     _ = try command(geocode_cmd, "build", "Extract geocoding records from OpenStreetMap", buildGeocode, &.{
         option("threads", "Number of PBF decode workers", .int),
@@ -739,6 +749,76 @@ fn inspectGraph(ctx: *Context) !u8 {
     } else {
         try inspect.write(&bundle, ctx.out.?, ctx.wantsJson(), verify, edge_id, node_id);
     }
+    return 0;
+}
+
+const metric_file = routing.accel.metric_file;
+
+fn findMetrics(ctx: *Context, payload: bool) ![]metric_file.Entry {
+    const path = ctx.getArgument(0).?;
+    var diagnostic: routing.graph.reader.Diagnostic = .{};
+    var bundle = routing.graph.reader.Bundle.openDescribed(path, &diagnostic) catch |err| return graphDiagnostic(ctx, "open", diagnostic, err);
+    defer bundle.close();
+    const topology = bundle.view.contraction orelse {
+        ctx.setDiagnostic("the bundle has no contraction topology, so it has no metrics");
+        return error.MissingContraction;
+    };
+    return metric_file.list(ctx.allocator, ctx.getOption("dir") orelse path, topology.header.topology_hash, payload, .none);
+}
+
+fn writeMetrics(ctx: *Context, entries: []const metric_file.Entry) !void {
+    const Row = struct { key: []const u8, bytes: u64, state: metric_file.State };
+    const rows = try ctx.allocator.alloc(Row, entries.len);
+    for (entries, rows) |entry, *row| row.* = .{
+        .key = try std.fmt.allocPrint(ctx.allocator, "{x}", .{&entry.key}),
+        .bytes = entry.bytes,
+        .state = entry.state,
+    };
+    if (ctx.wantsJson()) return ctx.writeJson(rows);
+    for (rows) |row| try ctx.out.?.print("{s}  {d:>14}  {t}\n", .{ row.key, row.bytes, row.state });
+}
+
+fn listMetrics(ctx: *Context) !u8 {
+    try writeMetrics(ctx, try findMetrics(ctx, false));
+    return 0;
+}
+
+fn verifyMetrics(ctx: *Context) !u8 {
+    const entries = try findMetrics(ctx, true);
+    try writeMetrics(ctx, entries);
+    for (entries) |entry| if (entry.state != .usable) return 1;
+    return 0;
+}
+
+/// A server that has a deleted file open keeps it until it lets go.
+fn deleteMetrics(ctx: *Context) !u8 {
+    const all = std.mem.eql(u8, ctx.getOption("all") orelse "false", "true");
+    const unusable = std.mem.eql(u8, ctx.getOption("unusable") orelse "false", "true");
+    var key: ?metric_file.Key = null;
+    if (ctx.getOption("key")) |text| {
+        var bytes: metric_file.Key = undefined;
+        if (text.len != bytes.len * 2) return badOption(ctx, "--key expects the 32 hex digits that zr metrics list prints");
+        _ = std.fmt.hexToBytes(&bytes, text) catch return badOption(ctx, "--key expects the 32 hex digits that zr metrics list prints");
+        key = bytes;
+    }
+    if (@as(u8, @intFromBool(all)) + @intFromBool(unusable) + @intFromBool(key != null) != 1)
+        return badOption(ctx, "choose one of --key, --unusable and --all");
+    const entries = try findMetrics(ctx, unusable);
+    const directory = try io.Directory.open(ctx.getOption("dir") orelse ctx.getArgument(0).?);
+    defer directory.close();
+    var kept: usize = 0;
+    for (entries) |entry| {
+        if (!all and (if (key) |wanted| !std.mem.eql(u8, &wanted, &entry.key) else entry.state == .usable)) continue;
+        directory.deleteFile(&metric_file.filename(entry.key)) catch |err| if (err != error.FileNotFound) return err;
+        entries[kept] = entry;
+        kept += 1;
+    }
+    if (key != null and kept == 0) {
+        ctx.setDiagnostic("no metric has this key");
+        return error.FileNotFound;
+    }
+    try directory.sync();
+    try writeMetrics(ctx, entries[0..kept]);
     return 0;
 }
 
