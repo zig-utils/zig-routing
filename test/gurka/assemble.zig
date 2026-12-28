@@ -7651,6 +7651,7 @@ test "every matrix cell is the route between its pair" {
     defer cache.deinit();
     var svc: routing.api.service.Service = .{ .graph = view, .matrix_threads = 3 };
     svc.register(.route, routing.api.street_route.handle);
+    svc.register(.isochrone, routing.api.isochrone_action.handle);
     svc.register(.sources_to_targets, routing.api.matrix_action.handle);
     var endpoint: Endpoint = .init(&svc);
     defer endpoint.deinit();
@@ -7660,6 +7661,7 @@ test "every matrix cell is the route between its pair" {
     const sources = points[0..6];
     const targets = points[6..];
     var found: usize = 0;
+    var isochrones: [2]std.json.Value = undefined;
     for ([_][]const u8{ "auto", "truck", "motor_scooter", "bicycle", "pedestrian" }) |mode| for ([_]bool{ false, true }) |with_metric| {
         svc.metrics = if (with_metric) &cache else null;
         if (with_metric) {
@@ -7686,6 +7688,11 @@ test "every matrix cell is the route between its pair" {
             };
         }
         try testing.expectEqualStrings("m", slim.get("id").?.string);
+        // Tables fill isochrones as well, and the lines stay where they are.
+        isochrones[@intFromBool(with_metric)] = (try endpoint.post(a, "/isochrone", try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":{s},\"polygons\":true,\"denoise\":0,\"generalize\":0,\"contours\":[{{\"time\":1}},{{\"time\":3}},{{\"distance\":0.6}}]}}", .{ mode, try placesJson(a, sources[0..2]) }), 200)).get("features").?;
+        if (with_metric) for (isochrones[0].array.items, isochrones[1].array.items) |one, other| for (points) |point| {
+            try testing.expectEqual(covers(one.object.get("geometry").?.object, point), covers(other.object.get("geometry").?.object, point));
+        };
         try testing.expectEqual(sources.len, full.get("sources").?.array.items.len);
         try testing.expectEqual(targets.len, full.get("targets").?.array.items.len);
         const rows = full.get("sources_to_targets").?.array.items;
