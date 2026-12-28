@@ -733,10 +733,12 @@ const Encoder = struct {
             try w.field("id", @as([]const u8, std.fmt.bufPrint(&id, "{d}", .{meta.id}) catch unreachable));
             inline for (.{ "type", "impact" }) |key| {
                 // An unknown impact is not worth a word.
-                if (comptime std.mem.eql(u8, key, "impact")) if (meta.impact == .UNKNOWN) continue;
-                var text: [32]u8 = undefined;
-                const name = std.enums.tagName(@TypeOf(@field(meta, key)), @field(meta, key)) orelse return error.InvalidRoute;
-                try w.field(key, @as([]const u8, std.ascii.lowerString(&text, name)));
+                const unknown = if (comptime std.mem.eql(u8, key, "impact")) meta.impact == .UNKNOWN else false;
+                if (!unknown) {
+                    var text: [32]u8 = undefined;
+                    const name = std.enums.tagName(@TypeOf(@field(meta, key)), @field(meta, key)) orelse return error.InvalidRoute;
+                    try w.field(key, @as([]const u8, std.ascii.lowerString(&text, name)));
+                }
             }
             inline for (.{ "iso_3166_1_alpha2", "iso_3166_1_alpha3", "description", "long_description", "sub_type", "sub_type_description", "clear_lanes" }) |key| {
                 if (@field(meta, key).len != 0) try w.field(key, @field(meta, key));
