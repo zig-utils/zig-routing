@@ -63,6 +63,7 @@ pub fn Bounds(comptime K: type) type {
                 const incoming = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back))));
                 const incoming_edge = try view.edge(incoming);
                 if (!self.kernel.tables.allowed(.{ .hot = incoming_edge })) continue;
+                if (back == @backingInt(id) and !try self.turnsBack(incoming_edge, range.count())) continue;
                 const row = try view.turnRowAt(node, range.count(), incoming_edge.cls.opp_local);
                 // A measured speed on the edge before changes the penalty.
                 for ([_]bool{ false, true }) |measured| {
@@ -85,6 +86,15 @@ pub fn Bounds(comptime K: type) type {
             return if (least == std.math.inf(f64)) 0 else compiled.floorTicks(least);
         }
 
+        /// Whether a route may leave a node on the street it came by. Every
+        /// kernel allows that at dead ends only, and a street never charges
+        /// for the way onto itself, so counting it elsewhere would hide what
+        /// every other way in has to pay.
+        fn turnsBack(self: Self, incoming: *const graph.format.EdgeHot, degree: usize) !bool {
+            if (degree == 1 or self.kernel.profile.may_allow_edges or self.view.classes == null) return true;
+            return (try self.view.class(incoming.cls.class_id)).flags.dead_end;
+        }
+
         /// Where the search ends, priced from the node before the last edge
         /// to the end of the route.
         fn seed(self: Self, candidate: endpoints.Candidate, direction: search.Direction) !?potential.Seed {
@@ -100,7 +110,7 @@ pub fn Bounds(comptime K: type) type {
             const inner = if (forward) try self.view.oppEdge(candidate.edge) else candidate.edge;
             return .{
                 .node = (try self.view.edge(inner)).head,
-                .ticks = @intCast(@min(ticks -| (metric.slack_ticks + metric.addition_ticks), metric.no_path - 1)),
+                .ticks = @intCast(@min(ticks -| (metric.slack_ticks + metric.addition_ticks), metric.greatest)),
             };
         }
     };

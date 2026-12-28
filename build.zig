@@ -311,6 +311,14 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "routing", .module = lib_mod }},
         }),
     });
+    const bench_dataset_pin = b.addExecutable(.{ .name = "bench-dataset-pin", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/bench_dataset_pin.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "routing", .module = lib_mod }},
+    }) });
+    b.step("bench-dataset-pin", "Check that pinning the graph for a request does not contend").dependOn(&b.addRunArtifact(bench_dataset_pin).step);
+
     const install_echo = b.addInstallArtifact(echo_server, .{});
     b.step("echo-server", "Install the standalone HTTP benchmark fixture").dependOn(&install_echo.step);
 

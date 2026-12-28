@@ -76,6 +76,7 @@ pub const Bundle = struct {
             files.set(kind, mapping.bytes);
         }
         result.view = try View.parseWithDeadline(files, diagnostic, deadline);
+        note(diagnostic, null);
         if (try live.Reader.open(dir, result.view.dataset_uuid, result.view.edges.len, deadline)) |overlay| {
             result.live_overlay = overlay;
             result.view.live_traffic = overlay.view;

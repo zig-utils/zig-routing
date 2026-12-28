@@ -43,6 +43,9 @@ pub const Query = struct {
     settings: multi.Options,
     guidance: guide.Settings,
     metric: ?guide.Weights = null,
+    /// Pairs, by source and then by target, that no street connects. They
+    /// are not searched.
+    apart: ?[]const bool = null,
     threads: usize = 1,
     shapes: bool = false,
 };
@@ -65,6 +68,7 @@ pub const Matrix = struct {
 /// Fill the matrix with memory from `gpa`, which all threads use. Each
 /// thread takes at most `limits` for its searches.
 pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const View, kernel: anytype, query: Query, control: core.Control) !Matrix {
+    if (query.apart) |apart| if (apart.len != query.sources.len * query.targets.len) return error.InvalidLocations;
     if (query.sources.len == 0 or query.targets.len == 0 or query.sources.len != query.from.len or query.targets.len != query.to.len)
         return error.InvalidLocations;
     const cells = try gpa.alloc(Cell, try std.math.mul(usize, query.sources.len, query.targets.len));
@@ -184,6 +188,7 @@ fn Job(comptime K: type) type {
 
         fn cell(self: *Self, engine: anytype, arena: *memory.Arena, results: *memory.Arena, kernel: K, source: usize, target: usize, shared: Shared, control: core.Control) !Cell {
             const query = &self.query;
+            if (query.apart) |apart| if (apart[source * query.targets.len + target]) return .{};
             const a = arena.allocator();
             var locations = [_]api.Location{ query.sources[source], query.targets[target] };
             for (&locations) |*location| location.type = .@"break";
