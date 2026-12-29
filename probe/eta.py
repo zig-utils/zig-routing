@@ -55,14 +55,3 @@ for w in sorted([w for w in worst if w[2]], reverse=True)[:5] + sorted(dear, rev
 
 print('CRASHES', len(crashes)); [print('CRASHED', c, x[0], x[1][:400]) for x, c in collections.Counter(crashes).most_common(4)]
 
-import datetime
-for w in sorted([w for w in worst if w[2] and w[1] == 'arrive'], reverse=True)[:4]:
-    body = json.loads(w[-1]); body['directions_type'] = 'maneuvers'; at = datetime.datetime.fromisoformat(body['date_time']['value'])
-    print('STEPS', w[3], body['date_time'], json.dumps(body['locations']))
-    for m in range(-12, 13):
-        for kind in (2, 1):
-            body['date_time'] = {'type': kind, 'value': (at + datetime.timedelta(minutes=m)).isoformat(timespec='minutes')}
-            a, b = ask(ours, '/route', body), ask(theirs, '/route', body)
-            if 'trip' not in a or 'trip' not in b: continue
-            x, y = parts(a)[:-1], parts(b)[:-1]
-            print('STEPS', kind, body['date_time']['value'], 'ours', [p[3] for p in (x[::-1] if kind == 2 else x)][:4], 'theirs', [p[3] for p in (y[::-1] if kind == 2 else y)][:4], round(total(a)), round(total(b)))
