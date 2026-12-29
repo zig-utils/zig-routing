@@ -29,7 +29,6 @@ pub const Settings = struct {
     /// Add what the turns around an edge cost at least to its weight.
     fold_turns: bool = true,
     no_exits: bool = false,
-    exits_first: bool = false,
 };
 
 /// Enough for the private streets around most doors. In Danish cities larger
@@ -122,8 +121,7 @@ pub fn Bounds(comptime K: type) type {
             for (range.first..range.end) |back| {
                 const incoming = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back))));
                 if (!self.kernel.tables.allowed(.{ .hot = try view.edge(incoming) })) continue;
-                const turn = try self.turnTicks(at, node, range, incoming, id) orelse continue;
-                least = @min(least, if (self.settings.exits_first) turn -| self.cheapestExit(incoming, false) else turn);
+                least = @min(least, try self.turnTicks(at, node, range, incoming, id) orelse continue);
                 if (least == 0) return 0;
             }
             if (least != compiled.forbidden_tick) return least;
@@ -136,7 +134,7 @@ pub fn Bounds(comptime K: type) type {
         /// before it, and `turnBound` for the one behind it.
         pub fn exitBound(self: Self, id: EdgeId) compiled.Tick {
             if (self.settings.no_exits) return 0;
-            return self.cheapestExit(id, !self.settings.exits_first);
+            return self.cheapestExit(id, true);
         }
 
         /// The cheapest way off an edge. Zero if there is none, as a route
@@ -153,15 +151,22 @@ pub fn Bounds(comptime K: type) type {
             const at: NodeId = @fromBackingInt((try view.edge(id)).head);
             const node = try view.node(at);
             const range = try view.outEdgeRange(at);
-            var least: compiled.Tick = compiled.forbidden_tick;
-            for (range.first..range.end) |index| {
+            // Most edges have a free way off. That is found out before the
+            // ways onto the next edges are looked at.
+            var turns: [16]?compiled.Tick = undefined;
+            if (range.count() > turns.len) return 0;
+            for (range.first..range.end, turns[0..range.count()]) |index, *turn| {
                 const next: EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
-                if (!self.kernel.tables.allowed(.{ .hot = try view.edge(next) })) continue;
-                const turn = try self.turnTicks(at, node, range, id, next) orelse continue;
-                if (turn == 0) return 0;
-                const counted = if (beyond) self.turnBound(next) else 0;
+                const allowed = self.kernel.tables.allowed(.{ .hot = try view.edge(next) });
+                turn.* = if (allowed) try self.turnTicks(at, node, range, id, next) else null;
+                if (turn.* == 0) return 0;
+            }
+            var least: compiled.Tick = compiled.forbidden_tick;
+            for (range.first..range.end, turns[0..range.count()]) |index, turn| {
+                const price = turn orelse continue;
+                const counted = if (beyond) self.turnBound(@fromBackingInt(@as(u32, @intCast(index)))) else 0;
                 if (counted == compiled.forbidden_tick) continue;
-                least = @min(least, turn -| counted);
+                least = @min(least, price -| counted);
                 if (least == 0) return 0;
             }
             return least;

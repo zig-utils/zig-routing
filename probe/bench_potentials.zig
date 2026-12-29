@@ -84,7 +84,7 @@ const Setup = struct {
         const Bound = struct { name: []const u8, bounds: accel.guide.Bounds(Kernel), stored: accel.metric_file.Stored, share: f64 };
         var list: std.ArrayList(Bound) = .empty;
         defer for (list.items) |*bound| bound.stored.deinit();
-        for ([_]accel.guide.Settings{ .{ .no_exits = true }, .{}, .{ .exits_first = true } }, [_][]const u8{ "turns on", "turns on and off", "off first" }) |settings, name| {
+        for ([_]accel.guide.Settings{ .{ .no_exits = true }, .{} }, [_][]const u8{ "turns on", "turns on and off" }) |settings, name| {
             const bounds: accel.guide.Bounds(Kernel) = .{ .view = self.view, .kernel = kernel, .settings = settings };
             try list.append(a, .{ .name = name, .bounds = bounds, .stored = try self.price(bounds), .share = 1 });
         }
