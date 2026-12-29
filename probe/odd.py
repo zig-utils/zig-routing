@@ -6,9 +6,11 @@ def post(port, path, body):
     r = urllib.request.Request(f'http://127.0.0.1:{port}{path}', data=body.encode(), headers={'content-type': 'application/json'})
     try: return json.load(urllib.request.urlopen(r, timeout=60))
     except urllib.error.HTTPError as e: return json.loads(e.read() or b'{}')
+    except Exception as e: return {'error_code': type(e).__name__, 'error': str(e)[:80]}
 def cost(d): return d['trip']['summary']['cost'] if 'trip' in d else (d.get('error_code'), d.get('error'))
 def walk(port, shape, q, how='edge_walk'):
-    b = {'encoded_polyline': shape, 'shape_match': how, 'costing': q['costing'], 'directions_type': 'none'}
+    b = {'encoded_polyline': shape, 'shape_match': how, 'costing': q['costing']}
+    if port == ours: b['directions_type'] = 'none'
     if 'costing_options' in q: b['costing_options'] = q['costing_options']
     return cost(post(port, '/trace_route', json.dumps(b)))
 def ways(port, shape, q):

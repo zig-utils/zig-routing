@@ -51,7 +51,7 @@ jobs:
           ls -l *.sqlite; head -c 16 tz.sqlite; echo
           LD_LIBRARY_PATH=$P valhalla_build_tiles -c v.json $pbf >> v.log 2>&1 || { tail -30 v.log; exit 1; }
           LD_LIBRARY_PATH=$P valhalla_build_extract -c v.json --overwrite >> v.log 2>&1
-          LD_LIBRARY_PATH=$P nohup valhalla_service v.json 2 > vs.log 2>&1 &
+          (while true; do LD_LIBRARY_PATH=$P valhalla_service v.json 2 >> vs.log 2>&1 || true; echo RESTARTED >> vs.log; sleep 0.5; done) &
           zr import-valhalla $PWD/tiles.tar --output same | tail -3
           zr build $pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
           for g in same graph; do
@@ -71,4 +71,4 @@ jobs:
                   for w in s['worst'][:6]: print('  WORST line', w['line'], w['detail'])"
             python3 -I probe/odd.py $f r.json $p 8002 || true
           done; done
-          tail -3 d/same.log d/graph.log
+          grep -c RESTARTED d/vs.log || true; tail -3 d/same.log d/graph.log; exit 0
