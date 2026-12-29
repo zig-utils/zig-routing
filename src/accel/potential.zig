@@ -35,6 +35,30 @@ pub const Counters = struct {
     arcs: usize = 0,
 };
 
+/// Near the root the nodes of a separator have consecutive IDs, and an arc to
+/// each of them, so most arcs can be done several at a time.
+const lanes = 8;
+const Row = @Vector(lanes, u32);
+const no_paths: Row = @splat(metric.no_path);
+
+/// Whether the next heads follow one another in the same page. They ascend.
+inline fn rowAt(heads: []const u32, i: usize) bool {
+    if (heads.len - i < lanes) return false;
+    const last = heads[i + lanes - 1];
+    return last - heads[i] == lanes - 1 and Potential.Memo.samePage(heads[i], last);
+}
+
+/// `metric_file.unpack` for a row.
+inline fn unpackRow(small: @Vector(lanes, metric_file.Small)) Row {
+    const wide: Row = small;
+    const one: Row = @splat(1);
+    const shifts = @max(wide >> @splat(12), one) - one;
+    const mantissas = wide & @as(Row, @splat(0xfff)) | @as(Row, @splat(0x1000));
+    const shifted = mantissas << @as(@Vector(lanes, u5), @intCast(shifts));
+    const values = @select(u32, wide < @as(Row, @splat(1 << 12)), wide, shifted);
+    return @select(u32, wide == @as(Row, @splat(metric_file.no_path)), no_paths, values);
+}
+
 /// Distances for one set of targets. All memory comes from the request arena
 /// and is gone when it rewinds.
 pub const Potential = struct {
@@ -87,17 +111,62 @@ pub const Potential = struct {
             const first = topology.first_up[node];
             const end = topology.first_up[node + 1];
             self.counters.arcs += end - first;
-            for (topology.heads[first..end], self.descend[first..end]) |head, weight| {
-                const ticks = metric_file.unpack(weight);
-                if (ticks != metric.no_path) try self.improve(head, metric.add(here, ticks));
-            }
+            try self.improveAll(topology.heads[first..end], self.descend[first..end], here);
         }
         return self;
+    }
+
+    /// The metric may have been read again since. Its weights are the same.
+    pub fn use(self: *Potential, weights: metric_file.View, direction: Direction) void {
+        self.climb = if (direction == .to_target) weights.up else weights.down;
+        self.descend = if (direction == .to_target) weights.down else weights.up;
     }
 
     fn improve(self: *Potential, node: u32, ticks: metric.Weight) !void {
         const slot = try self.swept.at(&self.pool, node);
         slot.* = @min(slot.*, store(@min(ticks, metric.greatest)));
+    }
+
+    /// `improve` for the ends of all arcs of a node that costs `here`. All of
+    /// them are on the way up from a seed, so they have a slot.
+    fn improveAll(self: *Potential, heads: []const u32, weights: []const metric_file.Small, here: metric.Weight) !void {
+        var i: usize = 0;
+        while (i < heads.len) {
+            if (rowAt(heads, i)) {
+                const slots: *[lanes]u32 = @ptrCast(try self.swept.at(&self.pool, heads[i]));
+                const ticks = unpackRow(weights[i..][0..lanes].*);
+                const sums = @min(@as(Row, @splat(here)) +| ticks, @as(Row, @splat(metric.greatest))) + @as(Row, @splat(1));
+                const before: Row = slots.*;
+                slots.* = @select(u32, ticks == no_paths, before, @min(before, sums));
+                i += lanes;
+            } else {
+                const ticks = metric_file.unpack(weights[i]);
+                if (ticks != metric.no_path) try self.improve(heads[i], metric.add(here, ticks));
+                i += 1;
+            }
+        }
+    }
+
+    /// The least cost over an arc to a node that is known.
+    fn leastOver(self: *const Potential, heads: []const u32, weights: []const metric_file.Small) metric.Weight {
+        var least = no_paths;
+        var rest: metric.Weight = metric.no_path;
+        var i: usize = 0;
+        while (i < heads.len) {
+            if (rowAt(heads, i)) {
+                const slots: *const [lanes]u32 = @ptrCast(self.known.slot(heads[i]).?);
+                const stored: Row = slots.*;
+                const behind = @select(u32, stored == no_paths, no_paths, stored -% @as(Row, @splat(1)));
+                const ticks = unpackRow(weights[i..][0..lanes].*);
+                const sums = @min(ticks +| behind, @as(Row, @splat(metric.greatest)));
+                least = @min(least, @select(u32, @max(ticks, behind) == no_paths, no_paths, sums));
+                i += lanes;
+            } else {
+                rest = @min(rest, metric.add(metric_file.unpack(weights[i]), load(self.known.get(heads[i]))));
+                i += 1;
+            }
+        }
+        return @min(rest, @reduce(.Min, least));
     }
 
     fn read(memo: *const Memo, node: u32) ?metric.Weight {
@@ -135,9 +204,7 @@ pub const Potential = struct {
             const first = self.topology.first_up[at];
             const end = self.topology.first_up[at + 1];
             result = read(&self.swept, at) orelse metric.no_path;
-            for (self.topology.heads[first..end], self.climb[first..end]) |head, weight| {
-                result = @min(result, metric.add(metric_file.unpack(weight), load(self.known.get(head))));
-            }
+            result = @min(result, self.leastOver(self.topology.heads[first..end], self.climb[first..end]));
             self.counters.nodes += 1;
             self.counters.arcs += end - first;
             (try self.known.at(&self.pool, at)).* = store(result);
@@ -192,3 +259,60 @@ pub const Estimator = struct {
         return @as(f64, before) * scale <= ticks + @as(f64, after) / metric_file.kept_share * scale;
     }
 };
+
+test "a row of weights unpacks like one after the other" {
+    var small: u32 = 0;
+    while (small < 1 << 16) : (small += lanes) {
+        var row: [lanes]metric_file.Small = undefined;
+        for (&row, 0..) |*weight, i| weight.* = @intCast(small + i);
+        const values: [lanes]u32 = unpackRow(row);
+        for (row, values) |weight, value| try std.testing.expectEqual(metric_file.unpack(weight), value);
+    }
+}
+
+test "arcs in rows give what one arc after the other gives" {
+    const t = std.testing;
+    var arena: memory.Arena = .init(t.allocator, .{});
+    defer arena.deinit();
+    var prng: std.Random.DefaultPrng = .init(100);
+    const random = prng.random();
+    for (0..200) |round| {
+        arena.reset();
+        const a = arena.allocator();
+        var self: Potential = undefined;
+        self.pool = .init(&arena);
+        self.swept = try .init(a, 3 * 4096);
+        self.known = try .init(a, 3 * 4096);
+        var heads: std.ArrayList(u32) = .empty;
+        var weights: std.ArrayList(metric_file.Small) = .empty;
+        // Rows of many lengths, some of them over the end of a page.
+        var next: u32 = 4060 + random.uintLessThan(u32, 30);
+        while (heads.items.len < 90) : (next += 1 + @as(u32, if (random.uintLessThan(u8, 12) == 0) random.uintLessThan(u32, 50) else 0)) {
+            try heads.append(a, next);
+            try weights.append(a, switch (random.uintLessThan(u8, 8)) {
+                0 => metric_file.no_path,
+                1 => metric_file.no_path - 1,
+                else => random.int(metric_file.Small),
+            });
+            for ([_]*Potential.Memo{ &self.swept, &self.known }) |memo| (try memo.at(&self.pool, next)).* = Potential.store(switch (random.uintLessThan(u8, 6)) {
+                0 => metric.no_path,
+                1 => metric.greatest,
+                else => random.int(u32) >> 4,
+            });
+        }
+        var expected: metric.Weight = metric.no_path;
+        for (heads.items, weights.items) |head, weight|
+            expected = @min(expected, metric.add(metric_file.unpack(weight), Potential.load(self.known.get(head))));
+        try t.expectEqual(expected, self.leastOver(heads.items, weights.items));
+
+        const here: metric.Weight = if (round % 5 == 0) metric.greatest - 3 else random.int(u32) >> 3;
+        var wanted: [128]u32 = undefined;
+        for (heads.items, weights.items, wanted[0..heads.items.len]) |head, weight, *slot| {
+            const ticks = metric_file.unpack(weight);
+            slot.* = self.swept.get(head);
+            if (ticks != metric.no_path) slot.* = @min(slot.*, Potential.store(metric.add(here, ticks)));
+        }
+        try self.improveAll(heads.items, weights.items, here);
+        for (heads.items, wanted[0..heads.items.len]) |head, slot| try t.expectEqual(slot, self.swept.get(head));
+    }
+}

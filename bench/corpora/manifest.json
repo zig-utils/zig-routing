@@ -112,6 +112,57 @@
       "rejected": []
     },
     {
+      "file": "matrix-urban.liechtenstein.tsv",
+      "dataset": "liechtenstein",
+      "source": "generated",
+      "description": "/sources_to_targets by car, on foot and by bicycle, 10x10 to 50x50 places within 5 km",
+      "requests": 100,
+      "endpoints": {
+        "/sources_to_targets": 100
+      },
+      "costing": {
+        "auto": 57,
+        "bicycle": 22,
+        "pedestrian": 21
+      },
+      "bytes": 232395,
+      "sha256": "da5136d6073be13267035119021312cceee74d8bcb0e6a2271e392752cb417e1"
+    },
+    {
+      "file": "matrix-urban.us-dach.tsv",
+      "dataset": "us-dach",
+      "source": "generated",
+      "description": "/sources_to_targets by car, on foot and by bicycle, 10x10 to 50x50 places within 5 km",
+      "requests": 100,
+      "endpoints": {
+        "/sources_to_targets": 100
+      },
+      "costing": {
+        "auto": 50,
+        "bicycle": 24,
+        "pedestrian": 26
+      },
+      "bytes": 220588,
+      "sha256": "dc02084400daf9369dbca340b122a79e05ed6fd3bc8c2f1f199d441cdae19e61"
+    },
+    {
+      "file": "matrix-urban.utrecht.tsv",
+      "dataset": "utrecht",
+      "source": "generated",
+      "description": "/sources_to_targets by car, on foot and by bicycle, 10x10 to 50x50 places within 5 km",
+      "requests": 100,
+      "endpoints": {
+        "/sources_to_targets": 100
+      },
+      "costing": {
+        "auto": 57,
+        "bicycle": 22,
+        "pedestrian": 21
+      },
+      "bytes": 210686,
+      "sha256": "05dbe4a147340e8c91c42c633c23f6faa62d8705e5c704ec948e3b8387d58ef1"
+    },
+    {
       "file": "route-auto-1000km.us-dach.tsv",
       "dataset": "us-dach",
       "source": "generated",

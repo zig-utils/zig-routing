@@ -311,6 +311,24 @@ function footBikeRequest(r: Rand, ds: Dataset): Line {
   return ['/route', body]
 }
 
+/** Places within 5 km of one point, as an app asks for them that ranks what is nearby. */
+function matrixRequest(r: Rand, ds: Dataset): Line {
+  const size = weighted(r, [[30, 10], [30, 25], [40, 50]] as const)
+  const costing = weighted(r, [[50, 'auto'], [25, 'pedestrian'], [25, 'bicycle']] as const)
+  const centre = startPoint(r, ds, 5000)
+  const places = () => {
+    const pts: LL[] = []
+    while (pts.length < size) {
+      const [e, n] = direction(r)
+      const p = offset(centre, e, n, Math.sqrt(r()) * 5000)
+      if (!ds.bbox || inBox(p, ds.bbox))
+        pts.push(p)
+    }
+    return pts.map(loc)
+  }
+  return ['/sources_to_targets', { sources: places(), targets: places(), costing }]
+}
+
 function heightRequest(r: Rand, ds: Dataset): Line {
   // The training client samples a route at 400 points for climb and up to 1200 for its profile.
   const n = r() < 0.3 ? 400 : Math.round(logUniform(r, 2, 1200))
@@ -546,6 +564,17 @@ for (const ds of datasets) {
     gen: () => {
       const r = rng(`height.${ds.name}`)
       return forever(() => heightRequest(r, ds))
+    },
+  })
+  corpora.push({
+    file: `matrix-urban.${ds.name}.tsv`,
+    dataset: ds.name,
+    source: 'generated',
+    description: '/sources_to_targets by car, on foot and by bicycle, 10x10 to 50x50 places within 5 km',
+    count: 100,
+    gen: () => {
+      const r = rng(`matrix-urban.${ds.name}`)
+      return forever(() => matrixRequest(r, ds))
     },
   })
   const buckets = ds.bbox ? [10] : [10, 200, 1000, 4000]

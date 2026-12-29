@@ -125,8 +125,8 @@ are among them. Matrices of more than `heavy.matrix_pairs` pairs (100) and trace
 `heavy.trace_points` points (1000) are heavy, as are all isochrones, centroids and expansions. Up to
 `heavy_queue` of them (64) wait for a thread. Others, and those that would wait past their deadline,
 get status 503 with error 198 and `Retry-After`. Light requests are refused the same way once their
-worker has been busy for a second without a break and they waited half as long as the slowest
-hundredth of the requests takes. That ends once all requests of a second, refused ones included,
+worker has been busy for a second without a break, and they waited for at least three others and
+half as long as the slowest hundredth of the requests takes. That ends once all requests of a second, refused ones included,
 would have fitted in it. `max_wait_ms` sets a fixed limit instead, and zero lets them wait.
 Work for a client that closed its connection is given up. With `heavy_threads` at zero every worker runs what
 it gets.
@@ -136,6 +136,11 @@ answer is kept with its request and is sent again only if the path, the query, t
 traffic are the same, so it has the very bytes that were computed for it. Requests for the current
 time are never answered that way.
 
+A destination that is asked for again gets a guide that later routes to it share, whichever worker
+they come to. The search then starts with what the others learned about the way there.
+`guide_cache_bytes` is the memory for these guides (256 MB by default, zero keeps none). Routes and
+costs stay the same.
+
 A running server changes to a newer bundle on SIGHUP, or on `POST /reload` to the listener that
 `zig_routing.admin_listen` names (off by default, in the form of `httpd.service.listen`; keep it
 away from the public). `GET /status` there tells which dataset is served. The new bundle is checked
@@ -143,8 +148,8 @@ and its `metric_preload` metrics are built beside the old one, then new requests
 the old one is closed after its last request. If the new bundle is refused, the old one goes on
 serving and the reason is logged and returned. Put the new bundle in a directory of its own and make
 `bundle_path` a symbolic link that you replace: files that are being served must never be written
-to. During a change both bundles are open, and each has its own `metric_cache_bytes`
-and `response_cache_bytes`.
+to. During a change both bundles are open, and each has its own `metric_cache_bytes`,
+`response_cache_bytes` and `guide_cache_bytes`.
 
 `zr refresh` does all of that with newer map data: it downloads the extracts, builds and checks the
 bundle, replaces the link and has the server reload. `zr refresh --rollback` goes back.

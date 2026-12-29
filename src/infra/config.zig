@@ -145,6 +145,9 @@ pub const Config = struct {
         metric_preload: []const []const u8 = &.{},
         /// Memory for answers to requests that come again. Zero keeps none.
         response_cache_bytes: usize = 0,
+        /// Memory for guides to places that many routes go to. Zero keeps
+        /// none.
+        guide_cache_bytes: usize = 256 << 20,
         /// Threads that one matrix may use. Zero takes half of the CPUs.
         matrix_threads: usize = 0,
         /// Threads for heavy requests, all of their helpers included. Null

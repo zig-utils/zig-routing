@@ -46,6 +46,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoCandidates => .{ .code = 171 },
         else => blk: {
             std.log.err("/sources_to_targets failed ({t})", .{err});
