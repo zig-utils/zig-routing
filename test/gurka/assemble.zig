@@ -6181,6 +6181,7 @@ test "Gurka route endpoint serves street costings without directions" {
     };
     const Case = struct { costing: []const u8, stops: usize, extra: []const u8 = "", status: u16 = 200, code: i64 = 0 };
     const cases = [_]Case{
+        .{ .costing = "auto", .stops = 0, .status = 400, .code = 110 },
         .{ .costing = "auto", .stops = 1, .status = 400, .code = 120 },
         .{ .costing = "bikeshare", .stops = 3, .status = 501, .code = 107 },
         .{ .costing = "auto", .stops = 3, .extra = ",\"costing_options\":{\"auto\":{\"exclude_tolls\":true}}" },
@@ -8675,8 +8676,8 @@ test "a matrix keeps to its limits and to the time of each source" {
 
     const Failure = struct { body: []const u8, code: i64, status: u16 = 400 };
     for ([_]Failure{
-        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"targets\":{s}}}", .{all}), .code = 121 },
-        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":{s}}}", .{all}), .code = 122 },
+        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"targets\":{s}}}", .{all}), .code = 112 },
+        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":{s}}}", .{all}), .code = 112 },
         .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"multimodal\",\"sources\":{s},\"targets\":{s}}}", .{ all, all }), .code = 140 },
     }) |case| {
         const root = try endpoint.post(a, "/sources_to_targets", case.body, case.status);
@@ -9137,6 +9138,7 @@ test "an optimized route visits its places in the best order" {
     const good = try spots(a, fixture, "AECF");
     const Failure = struct { costing: []const u8 = "auto", places: []const u8, code: i64, status: u16 = 400 };
     for ([_]Failure{
+        .{ .places = "[]", .code = 112 },
         .{ .places = try spots(a, fixture, "A"), .code = 120 },
         .{ .costing = "multimodal", .places = good, .code = 140 },
         .{ .costing = "bikeshare", .places = good, .code = 107, .status = 501 },
@@ -9275,7 +9277,7 @@ test "an isochrone keeps to its limits and writes lines, places and protobuf" {
 
     const Failure = struct { places: []const u8, rest: []const u8, code: i64 };
     for ([_]Failure{
-        .{ .places = "[]", .rest = "\"contours\":[{\"time\":2}]", .code = 120 },
+        .{ .places = "[]", .rest = "\"contours\":[{\"time\":2}]", .code = 110 },
         .{ .places = one, .rest = "\"polygons\":true", .code = 113 },
         .{ .places = one, .rest = "\"contours\":[{\"color\":\"ff0000\"}]", .code = 111 },
         .{ .places = one, .rest = "\"contours\":[{\"time\":1},{\"time\":2},{\"time\":3},{\"time\":4},{\"time\":5}]", .code = 152 },
@@ -11008,7 +11010,7 @@ test "a failed request answers in the format it asked for" {
     // One fails while the options are read, the other one afterwards.
     for ([_]struct { []const u8, u64, []const u8 }{
         .{ "{\"format\":\"pbf\",\"costing\":\"auto\",\"locations\":[{\"lat\":91,\"lon\":0}]}", 130, "route.warn.loki.location_parse_failed" },
-        .{ "{\"format\":\"pbf\",\"costing\":\"auto\",\"locations\":[]}", 120, "route.warn.loki." },
+        .{ "{\"format\":\"pbf\",\"costing\":\"auto\",\"locations\":[]}", 110, "route.warn.loki." },
     }) |case| {
         const res = try town.endpoint.send("/route", &.{}, case[0], 400);
         try testing.expectEqualStrings("application/x-protobuf", res.content_type);
