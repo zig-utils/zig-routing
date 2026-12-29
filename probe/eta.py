@@ -9,7 +9,7 @@ def ask(server, path, body):
     except Exception as e: return {'error': str(e)}
 def total(r, key='time'): return sum(l['summary'][key] for l in r['trip']['legs'])
 def shapes(r): return [l['shape'] for l in r['trip']['legs']]
-rows, bad = [], collections.Counter(); worst = []
+rows, bad = [], collections.Counter(); worst = []; dear = []
 kinds = collections.defaultdict(list)
 for f in corpora:
     for line in open(f):
@@ -33,10 +33,20 @@ for f in corpora:
                 w = [ask(s, '/trace_route', walk) for s in (ours, theirs)]
                 if all('trip' in x for x in w): walked = total(w[0]) / max(total(w[1]), 1e-9); kinds[kind + ', their path walked'].append((True, walked, total(w[0], 'cost') / max(total(w[1], 'cost'), 1e-9)))
                 else: bad[(kind, 'walk refused')] += 1
-            if abs(ratio - 1) > .01: worst.append((abs(ratio - 1), kind, same, round(ratio, 4), walked and round(walked, 4), round(total(a), 1), round(total(b), 1), json.dumps(body)[:420]))
+            if abs(ratio - 1) > .01: worst.append((abs(ratio - 1), kind, same, round(ratio, 4), walked and round(walked, 4), round(total(a), 1), round(total(b), 1), json.dumps(body)))
+            cr = total(a, 'cost') / max(total(b, 'cost'), 1e-9)
+            if same and kind != 'none': dear.append((abs(cr - 1), kind, same, round(cr, 4), None, total(a, 'cost'), total(b, 'cost'), json.dumps(body)))
 for kind, rows in kinds.items():
     within = lambda i, tol, of: sum(abs(r[i] - 1) <= tol for r in of)
     same = [r for r in rows if r[0]]
     print(f'ETA | {kind} | {len(rows)} | within 1% {within(1, .01, rows)} | same path {len(same)} | of them within 1% {within(1, .01, same)}, 0.1% {within(1, .001, same)}, 0.01% {within(1, .0001, same)} | cost within 0.01% {within(2, .0001, rows)} | ours dearer by more {sum(r[2] > 1.0001 for r in rows)}, theirs {sum(r[2] < .9999 for r in rows)}')
 print('REFUSED', dict((str(k), v) for k, v in bad.items() if k[1] != 'shown'))
 for w in [w for w in sorted(worst, reverse=True) if w[2]][:6] + sorted(worst, reverse=True)[:8]: print('WORST', *w[1:])
+
+def parts(r): return [(m.get('street_names') or m.get('begin_street_names') or [''], m['type'], m['length'], m['time'], m['cost']) for l in r['trip']['legs'] for m in l['maneuvers']]
+for w in sorted([w for w in worst if w[2]], reverse=True)[:5] + sorted(dear, reverse=True)[:5]:
+    body = json.loads(w[-1]); body['directions_type'] = 'maneuvers'
+    a, b = ask(ours, '/route', body), ask(theirs, '/route', body)
+    print('PARTS', w[1], w[3], body['date_time'], w[5], w[6])
+    if 'trip' in a and 'trip' in b:
+        for x, y in zip(parts(a), parts(b)): print('PARTS   ', '*' if abs(x[3] - y[3]) > .02 * max(1, y[3]) else ' ', x[0][0][:24], x[1], x[2], 'time', x[3], y[3], 'cost', x[4], y[4])
