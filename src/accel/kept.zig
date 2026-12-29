@@ -29,7 +29,7 @@ pub const Key = struct {
         var state: std.hash.Wyhash = .init(self.reach *% 2 +% @intFromBool(self.direction == .reverse));
         for (&self.options) |*key| state.update(key);
         for (self.ends) |end| {
-            const words = [2]u32{ @backingInt(end.edge), end.ticks };
+            const words = [2]u64{ @backingInt(end.edge), end.ticks };
             state.update(std.mem.asBytes(&words));
         }
         // Zero is no place.
@@ -205,7 +205,7 @@ pub const Cache = struct {
 const testing = std.testing;
 
 fn keyOf(place: u32, ends: *[1]near.End) Key {
-    ends[0] = .{ .edge = @fromBackingInt(place), .ticks = place * 3 };
+    ends[0] = .{ .edge = @fromBackingInt(place), .ticks = @as(u64, place) * 3 };
     return .{ .options = @splat(@splat(7)), .direction = .forward, .reach = 256, .ends = ends };
 }
 
