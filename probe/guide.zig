@@ -1,0 +1,485 @@
+//! Guides the exact search with potentials over the contraction hierarchy.
+const std = @import("std");
+const graph = @import("../graph/root.zig");
+const memory = @import("../infra/arena.zig");
+const compiled = @import("../costing/compiled.zig");
+const search = @import("../search/search.zig");
+const endpoints = @import("../search/endpoints.zig");
+const cch = @import("cch.zig");
+const metric = @import("metric.zig");
+const kept = @import("kept.zig");
+const metric_file = @import("metric_file.zig");
+const near = @import("near.zig");
+const potential = @import("potential.zig");
+const vias = @import("vias.zig");
+const EdgeId = graph.format.EdgeId;
+const NodeId = graph.format.NodeId;
+
+pub const Weights = struct {
+    topology: *const cch.View,
+    view: metric_file.View,
+    /// One for the metric of the same prices. Another metric is a bound once
+    /// it is scaled by `boundShare`.
+    share: f64 = 1,
+};
+
+pub const Settings = struct {
+    /// The fastest speeds the metric has to allow for.
+    speeds: graph.speed.Ceiling = .untimed,
+    /// Add the cheapest turn into an edge to its weight.
+    fold_turns: bool = true,
+    fold_exits: bool = false,
+    label_exits: bool = false,
+};
+
+/// Enough for the private streets around most doors. In Danish cities larger
+/// ones saved too few labels to pay for themselves.
+pub const default_reach = 256;
+
+/// A share says no more than this, however much dearer the asked options are.
+const greatest_share = 1024;
+
+/// How much of the known options' bound the asked ones pay at least for every
+/// edge and the turn into it. Zero if they may use a road, a node or a way
+/// back that the known options' metric leaves out.
+pub fn boundShare(view: *const graph.reader.View, asked: anytype, known: @TypeOf(asked), settings: [2]Settings) f64 {
+    const classes = view.classes orelse return 0;
+    const prices = [2]*const compiled.Compiled{ asked.tables, known.tables };
+    if (!std.meta.eql(settings[0], settings[1]) or prices[0].class_factor.len != classes.len or prices[1].class_factor.len != classes.len) return 0;
+    if (asked.profile.may_allow_edges and !known.profile.may_allow_edges) return 0;
+    const masks = [2]u16{ prices[0].node_access_mask, prices[1].node_access_mask };
+    if (masks[1] != 0 and (masks[0] == 0 or masks[0] & ~masks[1] != 0)) return 0;
+    if (@hasField(@TypeOf(asked), "traffic")) {
+        const forecasts = [2]u64{ forecastHash(asked), forecastHash(known) };
+        if (forecasts[0] != forecasts[1]) return 0;
+    }
+    for (prices[0].class_factor, prices[1].class_factor) |first, second| {
+        if (first != std.math.inf(f32) and second == std.math.inf(f32)) return 0;
+    }
+    const Model = @TypeOf(asked).Model;
+    const turns = settings[0].fold_turns and view.headings != null;
+    // The prices are f32 products and sums with a few roundings each.
+    return @min(greatest_share, Model.Kernel.boundShare(asked.profile, known.profile, prices, classes, turns) * (1 - 0x1p-18));
+}
+
+fn forecastHash(kernel: anytype) u64 {
+    return if (kernel.traffic.forecasts) |forecasts| forecasts.payload_hash else 0;
+}
+
+/// Lower bounds of a kernel's prices, for `metric.customise`. Several threads
+/// may share one.
+pub fn Bounds(comptime K: type) type {
+    return struct {
+        const Self = @This();
+
+        view: *const graph.reader.View,
+        kernel: K,
+        settings: Settings = .{},
+
+        pub fn lowerBound(self: Self, edge: u32) compiled.Tick {
+            const id: EdgeId = @fromBackingInt(edge);
+            const ticks = self.edgeBound(id);
+            if (ticks == compiled.forbidden_tick or !self.leadsThrough(id)) return compiled.forbidden_tick;
+            // Forbidden is the greatest tick, so it stays forbidden.
+            return ticks +| self.turnBound(id) +| (if (self.settings.fold_exits) self.exitBound(id) else 0);
+        }
+
+        /// What the cheapest turn out of an edge costs beyond the cheapest
+        /// turn into the edge it leads to.
+        pub fn exitBound(self: Self, id: EdgeId) compiled.Tick {
+            if (!self.settings.fold_turns or self.view.headings == null) return 0;
+            return self.cheapestExit(id) catch 0;
+        }
+
+        fn cheapestExit(self: Self, id: EdgeId) !compiled.Tick {
+            const view = self.view;
+            const at: NodeId = @fromBackingInt((try view.edge(id)).head);
+            const node = try view.node(at);
+            const range = try view.outEdgeRange(at);
+            var least: compiled.Tick = compiled.forbidden_tick;
+            for (range.first..range.end) |index| {
+                const next: EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
+                if (!self.kernel.tables.allowed(.{ .hot = try view.edge(next) })) continue;
+                const turn = try self.turnTicks(at, node, range, id, next) orelse continue;
+                const cheapest = self.turnBound(next);
+                if (cheapest == compiled.forbidden_tick) continue;
+                least = @min(least, turn -| cheapest);
+                if (least == 0) return 0;
+            }
+            if (least != compiled.forbidden_tick) return least;
+            return if (self.kernel.profile.may_allow_edges) 0 else compiled.forbidden_tick;
+        }
+
+        /// Whether a route may have this edge in its middle. No turn is
+        /// allowed at a bollard or a closed gate, not even back, so an edge
+        /// that touches one can only be where a route starts or ends.
+        pub fn leadsThrough(self: Self, id: EdgeId) bool {
+            const inner = self.view.oppEdge(id) catch return true;
+            for ([_]EdgeId{ id, inner }) |towards| {
+                const edge = self.view.edge(towards) catch return true;
+                const node = self.view.node(@fromBackingInt(edge.head)) catch return true;
+                if (!self.kernel.tables.allowedNode(node)) return false;
+            }
+            return true;
+        }
+
+        /// An edge that cannot be read is free, which is always a bound.
+        pub fn edgeBound(self: Self, id: EdgeId) compiled.Tick {
+            return self.kernel.edgeLowerBound(self.view, id, self.settings.speeds) catch 0;
+        }
+
+        /// The cheapest way onto an edge from another one. Forbidden if there
+        /// is none, as a route can then only start there.
+        pub fn turnBound(self: Self, id: EdgeId) compiled.Tick {
+            // Without stored headings a turn reads both shapes from disk.
+            if (!self.settings.fold_turns or self.view.headings == null) return 0;
+            return self.cheapestTurn(id) catch 0;
+        }
+
+        fn cheapestTurn(self: Self, id: EdgeId) !compiled.Tick {
+            const view = self.view;
+            const at: NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
+            const node = try view.node(at);
+            const range = try view.outEdgeRange(at);
+            var least: compiled.Tick = compiled.forbidden_tick;
+            for (range.first..range.end) |back| {
+                const incoming = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back))));
+                if (!self.kernel.tables.allowed(.{ .hot = try view.edge(incoming) })) continue;
+                least = @min(least, try self.turnTicks(at, node, range, incoming, id) orelse continue);
+                if (least == 0) return 0;
+            }
+            if (least != compiled.forbidden_tick) return least;
+            // A request may open single edges that the tables forbid.
+            return if (self.kernel.profile.may_allow_edges) 0 else compiled.forbidden_tick;
+        }
+
+        /// The least price of a turn, or null if no route may take it.
+        pub fn turnTicks(self: Self, at: NodeId, node: *const graph.format.NodeHot, range: graph.reader.View.EdgeRange, incoming: EdgeId, outgoing: EdgeId) !?compiled.Tick {
+            const view = self.view;
+            const from = try view.edge(incoming);
+            const to = try view.edge(outgoing);
+            if (from.cls.opp_local == to.cls.local and !try self.turnsBack(from, range.count())) return null;
+            const row = try view.turnRowAt(node, range.count(), from.cls.opp_local);
+            const outgoing_class = try view.class(to.cls.class_id);
+            var least = std.math.inf(f64);
+            // A measured speed on the edge before changes the penalty.
+            for ([_]bool{ false, true }) |measured| {
+                const cost = try self.kernel.turnCost(view, .{
+                    .node = at,
+                    .incoming = incoming,
+                    .incoming_edge = from,
+                    .outgoing = outgoing,
+                    .outgoing_edge = to,
+                    .row = row[to.cls.local],
+                    .measured_speed = measured,
+                    .node_record = node,
+                    .edge_range = range,
+                    .outgoing_class = outgoing_class,
+                }, .{}, .forward);
+                least = @min(least, cost.cost);
+            }
+            if (least == std.math.inf(f64)) return null;
+            return compiled.floorTicks(@max(0, least));
+        }
+
+        /// The node that the search has to pass before the last edge.
+        pub fn front(self: Self, edge: EdgeId, direction: search.Direction) !u32 {
+            const inner = if (direction == .forward) try self.view.oppEdge(edge) else edge;
+            return (try self.view.edge(inner)).head;
+        }
+
+        /// Whether a route may leave a node on the street it came by. Every
+        /// kernel allows that at dead ends only, and a street never charges
+        /// for the way onto itself, so counting it elsewhere would hide what
+        /// every other way in has to pay.
+        fn turnsBack(self: Self, incoming: *const graph.format.EdgeHot, degree: usize) !bool {
+            if (degree == 1 or self.kernel.profile.may_allow_edges or self.view.classes == null) return true;
+            return (try self.view.class(incoming.cls.class_id)).flags.dead_end;
+        }
+
+        /// Where the search ends, priced from the node before the last edge
+        /// to the end of the route, without the turn into that edge.
+        fn end(self: Self, candidate: endpoints.Candidate, direction: search.Direction) !?near.End {
+            const whole = self.edgeBound(candidate.edge);
+            if (whole == compiled.forbidden_tick) return null;
+            const node = try self.front(candidate.edge, direction);
+            if (!self.kernel.tables.allowedNode(try self.view.node(@fromBackingInt(node)))) return null;
+            const share: f64 = if (direction == .forward) candidate.fraction else 1 - candidate.fraction;
+            const ticks = compiled.floorTicks(compiled.costUnits(whole) * share) +| compiled.floorTicks(candidate.score);
+            return .{ .edge = candidate.edge, .ticks = ticks -| (metric.slack_ticks + metric.addition_ticks) };
+        }
+
+        fn seed(self: Self, last: near.End, direction: search.Direction) !?potential.Seed {
+            // The search turns into a destination edge but not into an
+            // origin edge.
+            const turn = if (direction == .forward) self.turnBound(last.edge) else 0;
+            if (turn == compiled.forbidden_tick) return null;
+            return .{ .node = try self.front(last.edge, direction), .ticks = @intCast(@min(last.ticks +| turn, metric.greatest)) };
+        }
+    };
+}
+
+/// The bound without a metric: the straight line to the nearest place where
+/// the search may end, at the least price of a metre.
+const Straight = struct {
+    /// Every destination lies within `radius` metres of the first one.
+    line: ?search.L2 = null,
+    radius: f64 = 0,
+
+    fn init(view: *const graph.reader.View, seeds: []const potential.Seed, cost_per_metre: f32) !Straight {
+        if (seeds.len == 0 or view.coordinates == null) return .{};
+        const first: NodeId = @fromBackingInt(seeds[0].node);
+        const centre = (try view.coordinate(first)).toPoint();
+        var radius: f64 = 0;
+        for (seeds[1..]) |seed| {
+            const other = (try view.coordinate(@fromBackingInt(seed.node))).toPoint();
+            radius = @max(radius, centre.distance(other));
+        }
+        return .{ .line = try .init(view, first, cost_per_metre), .radius = radius };
+    }
+
+    fn estimateAt(self: Straight, node: NodeId, cost: f32) f32 {
+        const line = self.line orelse return 0;
+        const spare = self.radius * line.cost_per_metre;
+        return search.roundedDown(@max(0, line.estimateAt(node, cost) - spare) * (1 - 0x1p-20));
+    }
+
+    /// Whether the line gets no shorter over a step than the step costs. The
+    /// allowance for rounding depends on the size of the bound and not on the
+    /// step, so the bound is taken without it.
+    fn consistent(self: Straight, from: NodeId, next: ?NodeId, cost: f64, floor: f32) bool {
+        const line = self.line orelse return true;
+        const before = self.exactly(line, from);
+        const after = if (next) |node| self.exactly(line, node) else 0;
+        return (before - after) * floor <= cost * (1 + 0x1p-20) + before * 0x1p-40;
+    }
+
+    fn exactly(self: Straight, line: search.L2, node: NodeId) f64 {
+        return @max(0, line.metresFrom(node) - self.radius) * line.cost_per_metre;
+    }
+};
+
+const nowhere: Straight = .{};
+const no_prices: near.Prices = .empty;
+
+/// Ways over single nodes, and which candidates their ends are.
+pub const Between = struct {
+    vias: vias.Vias,
+    starts: []const u32,
+    goals: []const u32,
+};
+
+/// Where guides are kept, and for which prices.
+pub const Source = struct {
+    cache: *kept.Cache,
+    /// See `kept.Key`.
+    options: [2]compiled.MetricKey,
+};
+
+/// Potentials for one route after another. The memory of the last one is
+/// taken back when the next is aimed, so nothing else may stay in `arena`.
+/// Without a hierarchy or a metric the straight line is the bound, which
+/// makes the search slower and the routes no different.
+pub fn Guide(comptime K: type) type {
+    return struct {
+        const Self = @This();
+
+        arena: *memory.Arena,
+        start: memory.Arena.Mark,
+        metric: ?Weights,
+        bounds: Bounds(K),
+        /// How many edges around the ends are priced exactly.
+        reach: usize = default_reach,
+        straight: Straight = .{},
+        current: potential.Potential = undefined,
+        prices: near.Prices = .empty,
+        /// Set to use the guides that others filled in. Then `deinit` has to
+        /// be called.
+        source: ?Source = null,
+        held: ?*kept.Slot = null,
+
+        /// The potential the search core runs with.
+        pub const Aimed = struct {
+            estimator: ?potential.Estimator,
+            straight: *const Straight,
+            bounds: *const Bounds(K),
+            direction: search.Direction,
+            prices: *const near.Prices,
+
+            pub fn estimate(self: Aimed, node: NodeId) f32 {
+                return self.estimateAt(node, 0);
+            }
+
+            pub fn estimateAt(self: Aimed, node: NodeId, cost: f32) f32 {
+                const estimator = self.estimator orelse return self.straight.estimateAt(node, cost);
+                return estimator.estimateAt(node, cost);
+            }
+
+            /// The bound for a route that has just travelled `edge` to `node`.
+            pub fn estimateOn(self: Aimed, edge: EdgeId, node: NodeId, cost: f32) f32 {
+                const known = self.prices.get(@backingInt(edge)) orelse {
+                    const plain = self.estimateAt(node, cost);
+                    if (!self.bounds.settings.label_exits or self.estimator == null) return plain;
+                    const exit = self.bounds.exitBound(edge);
+                    if (exit == compiled.forbidden_tick) return plain;
+                    return search.roundedDown(plain + compiled.costUnits(exit) * (1 - 0x1p-10));
+                };
+                // One limit for both bounds keeps them comparable.
+                const limit = if (self.estimator) |estimator| estimator.exact_cost else metric.exact_cost;
+                const exact = search.roundedDown(metric.remaining(compiled.costUnits(known.ticks), cost, limit));
+                return if (known.settled) exact else @min(exact, self.estimateAt(node, cost));
+            }
+
+            /// The same bound in ticks, without the limit. Null if it is
+            /// infinite or may have been cut short.
+            fn remaining(self: Aimed, estimator: potential.Estimator, edge: EdgeId, node: NodeId) ?f64 {
+                const known = self.prices.get(@backingInt(edge));
+                const exact: f64 = if (known) |price| @floatFromInt(price.ticks) else std.math.inf(f64);
+                if (known) |price| if (price.settled) return exact;
+                const ticks = estimator.potential.get(@backingInt(node)) catch return null;
+                if (ticks >= metric_file.greatest) return null;
+                return @min(exact, @as(f64, @floatFromInt(ticks)) * estimator.share);
+            }
+
+            /// Debug searches check every step they take. A reverse search
+            /// pays the turn into an edge one step after the edge itself, so
+            /// there the potential may drop by that much more. It is still
+            /// admissible, and the search reopens a label where it has to.
+            pub fn consistent(self: Aimed, last: EdgeId, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) bool {
+                const estimator = self.estimator orelse return self.straight.consistent(from, next, cost, floor);
+                const turn: f64 = if (self.direction == .forward) 0 else @floatFromInt(self.bounds.turnBound(edge));
+                const ticks = cost * compiled.ticks_per_cost + turn;
+                if (self.prices.count() == 0) return estimator.consistent(from, next, ticks, floor);
+                const before = self.remaining(estimator, last, from) orelse return true;
+                const after = if (next) |node| self.remaining(estimator, edge, node) orelse return true else 0;
+                // Seeds are rounded down to a tick of a metric that may be
+                // scaled up, and stored weights lose their last bits.
+                const rounding = 4 * @max(1, estimator.share);
+                return before * floor <= ticks + (after / metric_file.kept_share + rounding) * floor;
+            }
+        };
+
+        pub fn init(arena: *memory.Arena, weights: ?Weights, bounds: Bounds(K)) Self {
+            return .{ .arena = arena, .start = arena.mark(), .metric = weights, .bounds = bounds };
+        }
+
+        pub fn deinit(self: *Self) void {
+            self.release();
+            self.* = undefined;
+        }
+
+        fn release(self: *Self) void {
+            const slot = self.held orelse return;
+            self.held = null;
+            self.source.?.cache.release(slot);
+        }
+
+        /// For a search that ends nowhere in particular.
+        pub fn unaimed(self: *const Self) Aimed {
+            return .{ .estimator = null, .straight = &nowhere, .bounds = &self.bounds, .direction = .forward, .prices = &no_prices };
+        }
+
+        /// The ways over every node that both ends may lead over, with their
+        /// memory in `arena`. Null without a metric. A way joins the seeds of
+        /// `starts` and `goals`, which `Between` maps to the candidates.
+        pub fn between(self: *const Self, arena: *memory.Arena, starts: []const endpoints.Candidate, goals: []const endpoints.Candidate, stretch: f64, control: search.Control) !?Between {
+            const weights = self.metric orelse return null;
+            const a = arena.allocator();
+            var seeds: [2]std.ArrayList(potential.Seed) = .{ .empty, .empty };
+            var places: [2]std.ArrayList(u32) = .{ .empty, .empty };
+            for ([_][]const endpoints.Candidate{ starts, goals }, [_]search.Direction{ .reverse, .forward }, &seeds, &places) |candidates, direction, *list, *from| {
+                for (candidates, 0..) |candidate, i| {
+                    try control.check();
+                    const last = try self.bounds.end(candidate, direction) orelse continue;
+                    var seed = try self.bounds.seed(last, direction) orelse continue;
+                    seed.ticks = @intFromFloat(@min(@as(f64, @floatFromInt(seed.ticks)) / weights.share, metric.greatest));
+                    try list.append(a, seed);
+                    try from.append(a, @intCast(i));
+                }
+            }
+            return .{
+                .vias = try .init(arena, weights.topology, weights.view, seeds[0].items, seeds[1].items, stretch, control),
+                .starts = places[0].items,
+                .goals = places[1].items,
+            };
+        }
+
+        /// `goal` holds every place where a search in this direction may end.
+        pub fn aim(self: *Self, direction: search.Direction, goal: []const endpoints.Candidate, control: search.Control) !Aimed {
+            self.release();
+            self.arena.rewind(self.start);
+            self.prices = .empty;
+            var ends: std.ArrayList(near.End) = .empty;
+            try ends.ensureTotalCapacityPrecise(self.arena.allocator(), goal.len);
+            for (goal) |candidate| {
+                try control.check();
+                if (try self.bounds.end(candidate, direction)) |end| ends.appendAssumeCapacity(end);
+            }
+            const weights = self.metric orelse {
+                const seeds = try self.seedsOf(self.arena, &self.prices, direction, ends.items, control);
+                self.straight = try .init(self.bounds.view, seeds, self.bounds.kernel.metreLowerBound());
+                return .{ .estimator = null, .straight = &self.straight, .bounds = &self.bounds, .direction = direction, .prices = &self.prices };
+            };
+            const towards: potential.Direction = if (direction == .forward) .to_target else .from_source;
+            const source = self.source orelse return self.fill(self.arena, &self.current, &self.prices, weights, direction, ends.items, control);
+            const slot = source.cache.acquire(.{ .options = source.options, .direction = direction, .reach = self.reach, .ends = ends.items }) orelse
+                return self.fill(self.arena, &self.current, &self.prices, weights, direction, ends.items, control);
+            self.held = slot;
+            if (slot.filled) {
+                slot.potential.use(weights.view, towards);
+                return self.aimed(&slot.potential, &slot.prices, weights, direction);
+            }
+            const result = try self.fill(&slot.arena, &slot.potential, &slot.prices, weights, direction, ends.items, control);
+            slot.filled = true;
+            return result;
+        }
+
+        fn fill(self: *Self, arena: *memory.Arena, current: *potential.Potential, prices: *near.Prices, weights: Weights, direction: search.Direction, ends: []const near.End, control: search.Control) !Aimed {
+            const seeds = try self.seedsOf(arena, prices, direction, ends, control);
+            // The ends are priced for this request, so they take the scale of
+            // the metric first.
+            if (weights.share != 1) {
+                for (seeds) |*seed| seed.ticks = @intFromFloat(@min(@as(f64, @floatFromInt(seed.ticks)) / weights.share, metric.greatest));
+            }
+            current.* = try .init(arena, weights.topology, weights.view, if (direction == .forward) .to_target else .from_source, seeds);
+            return self.aimed(current, prices, weights, direction);
+        }
+
+        fn aimed(self: *const Self, current: *potential.Potential, prices: *const near.Prices, weights: Weights, direction: search.Direction) Aimed {
+            return .{ .estimator = current.estimator(weights.share), .straight = &self.straight, .bounds = &self.bounds, .direction = direction, .prices = prices };
+        }
+
+        /// Prices the edges around the ends, if that is worth it, and returns
+        /// where the way up starts.
+        fn seedsOf(self: *const Self, arena: *memory.Arena, prices: *near.Prices, direction: search.Direction, ends: []const near.End, control: search.Control) ![]potential.Seed {
+            const a = arena.allocator();
+            var seeds: std.ArrayList(potential.Seed) = .empty;
+            // Without stored headings a turn reads both shapes from disk.
+            const exact = self.metric != null and self.reach != 0 and self.bounds.view.headings != null;
+            if (exact) {
+                prices.* = try near.explore(a, self.bounds, direction, ends, self.reach, &seeds, control);
+            } else for (ends) |last| {
+                if (try self.bounds.seed(last, direction)) |seed| try seeds.append(a, seed);
+            }
+            return seeds.items;
+        }
+    };
+}
+
+test "a straight line that promises too much is found" {
+    const t = std.testing;
+    // 111 m along the equator, which count as 74 m.
+    const points = [_]graph.format.Coordinate{ .{ .lng = 0, .lat = 0 }, .{ .lng = 10_000, .lat = 0 } };
+    const from: NodeId = @fromBackingInt(0);
+    const goal: NodeId = @fromBackingInt(1);
+    var straight: Straight = .{ .line = .{ .coordinates = &points, .goal = points[1], .cost_per_metre = 1 } };
+    try t.expect(straight.consistent(from, goal, 75, 1));
+    try t.expect(straight.consistent(from, null, 75, 1));
+    try t.expect(!straight.consistent(from, goal, 73, 1));
+    try t.expect(!straight.consistent(from, null, 73, 1));
+    try t.expect(straight.consistent(from, goal, 73, 0.9));
+    // Nothing is promised about a step away from the goal.
+    try t.expect(straight.consistent(goal, from, 0, 1));
+    straight.radius = 2;
+    try t.expect(straight.consistent(from, goal, 73, 1));
+}
