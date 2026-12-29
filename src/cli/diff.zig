@@ -985,20 +985,30 @@ fn walk(gpa: Allocator, arena: Allocator, servers: [2]*Client, both: bool, line:
         walked.same = false;
         // Without these it is not known which location an end belongs to.
         if (locations.len != shapes[0].len + 1) return .{ .alike = alike };
-        // The walk may end on the first inch of the next street and charge
-        // for the turn into it, so A's own price is the one it answered.
-        const costs = [2]f64{
-            numberOf(json.pointer(own[i], "/summary/cost") orelse return null) orelse return null,
-            try drive(gpa, arena, servers[0], line, request, theirs) orelse return .{ .alike = alike },
-        };
-        walked.cost.? += costs[1] - costs[0];
         if (ours.len == 0 or theirs.len == 0) return .{ .alike = alike };
+        const theirs_cost = try drive(gpa, arena, servers[0], line, request, theirs) orelse return .{ .alike = alike };
+        // A walk may stop before the turn at its last junction, or charge for
+        // the first inch of the next street. It does so alike for two routes
+        // that begin and end on the same streets. Otherwise A's own price is
+        // the one it answered.
+        const driven = if (sameEnds(ours, theirs)) try drive(gpa, arena, servers[0], line, request, ours) else null;
+        const ours_cost = driven orelse numberOf(json.pointer(own[i], "/summary/cost") orelse return null) orelse return null;
+        walked.cost.? += theirs_cost - ours_cost;
         for ([_]Snapped{ .between(locations[i], ours[0], theirs[0], most), .between(locations[i + 1], ours[ours.len - 1], theirs[theirs.len - 1], most) }) |end| {
             walked.cost.? += end.cost;
             walked.doubt += end.doubt;
         }
     }
     return walked;
+}
+
+/// Whether two routes have their first and their last stretch in common.
+fn sameEnds(a: []const PointLL, b: []const PointLL) bool {
+    if (a.len < 2 or b.len < 2) return false;
+    for (a[0..2], b[0..2], a[a.len - 2 ..], b[b.len - 2 ..]) |a_first, b_first, a_last, b_last| {
+        if (!a_first.eql(b_first) or !a_last.eql(b_last)) return false;
+    }
+    return true;
 }
 
 /// Whether both servers charge the same for every leg of the route of A.
@@ -1557,6 +1567,16 @@ test "the gate for matrices counts cells" {
     var smaller = try scoreBodies("/sources_to_targets", "{}", 200, "{\"sources_to_targets\":[[{\"time\":1}]]}", 200, "{\"sources_to_targets\":[]}");
     defer smaller.deinit(testing.allocator);
     try testing.expectEqual(1, tally(&smaller, "matrix-times").failed);
+}
+
+test "routes that begin and end on the same streets" {
+    const around: [4]PointLL = .{ .init(0, 0), .init(1, 0), .init(2, 1), .init(3, 1) };
+    const across: [5]PointLL = .{ .init(0, 0), .init(1, 0), .init(1, 5), .init(2, 1), .init(3, 1) };
+    const other: [4]PointLL = .{ .init(0, 0), .init(1, 0), .init(3, 0), .init(3, 1) };
+    try testing.expect(sameEnds(&around, &across));
+    // The last point alone does not tell which street led there.
+    try testing.expect(!sameEnds(&around, &other));
+    try testing.expect(!sameEnds(&around, around[0..1]));
 }
 
 test "an end farther from its location costs more, up to a limit" {
