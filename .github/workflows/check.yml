@@ -1,0 +1,46 @@
+name: Join
+on:
+  push:
+    branches: ['check/join']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: join-test
+      - run: zig build test --summary all
+      - run: zig build test -Dtest-order=nested_dissection --summary all
+  build:
+    name: ${{ matrix.region }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        region: [europe/luxembourg, europe/denmark, europe/germany/baden-wuerttemberg]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: join
+      - run: |
+          set -euo pipefail
+          mkdir -p d; curl -sfL --retry 8 --retry-all-errors --retry-delay 20 -o d/r.osm.pbf https://download.geofabrik.de/${{ matrix.region }}-260101.osm.pbf
+          lscpu | grep 'Model name'
+          cp src/accel/partition.zig after.zig
+          for v in before after; do
+            if [ $v = before ]; then cp probe/partition_before.zig src/accel/partition.zig; else cp after.zig src/accel/partition.zig; fi
+            zig build -Doptimize=ReleaseFast
+            s=$SECONDS; zig-out/bin/zr build d/r.osm.pbf --output d/$v --work-dir d/work --threads 4 --order nested_dissection > d/log.txt 2>&1 || { tail -30 d/log.txt; exit 1; }
+            echo "RESULT ${{ matrix.region }} $v build $((SECONDS-s)) s, $(du -sb d/$v | cut -f1) bytes"; rm -rf d/work
+            zig-out/bin/zr inspect d/$v --verify > d/log.txt 2>&1 || { tail -30 d/log.txt; exit 1; }
+            zig build bench-partition -Doptimize=ReleaseFast -- $PWD/d/$v own | sed "s/^/RESULT $v /"
+          done
