@@ -946,7 +946,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 .has_exclusions = has_exclusions,
                 .linear_costs = features,
                 .keep_time = keep_time,
-                .exact_time = distance_only,
+                .exact_time = true,
                 .pareto = distance_only and keep_time and !query.timing.start.valid,
             } else {};
             const tracker = if (with_restrictions) &restrictions else null;
