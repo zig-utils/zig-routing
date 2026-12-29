@@ -7877,3 +7877,150 @@ test "an isochrone keeps to its limits and writes lines, places and protobuf" {
     try testing.expectEqualStrings("application/x-protobuf", res.content_type);
     try testing.expect(res.body.items.len > 40);
 }
+
+test "a trace of a route gives the route back with its maneuvers" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\A----B----C
+        \\     |    |
+        \\     |    |
+        \\     D----E----F
+    , 60), &.{
+        .{ .label = "ABC", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "High Street" } } },
+        .{ .label = "BD", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = "Mill Lane" } } },
+        .{ .label = "CE", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = "School Lane" } } },
+        .{ .label = "DEF", .tags = &.{ .{ .key = "highway", .value = "secondary" }, .{ .key = "name", .value = "Station Road" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.route, routing.api.street_route.handle);
+    svc.register(.trace_route, routing.api.trace_route_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const ends = [_]routing.geo.PointLL{ fixture.findNode("A").?.location, fixture.findNode("F").?.location };
+    const via = fixture.findNode("D").?.location;
+    const wanted = (try endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d},\"type\":\"through\"}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ ends[0].lat, ends[0].lng, via.lat, via.lng, ends[1].lat, ends[1].lng }), 200)).get("trip").?.object;
+    const leg = wanted.get("legs").?.array.items[0].object;
+    const maneuvers = leg.get("maneuvers").?.array.items;
+    try testing.expect(maneuvers.len >= 4);
+    const line = leg.get("shape").?.string;
+    const escaped = try std.json.Stringify.valueAlloc(a, line, .{});
+
+    for ([_][]const u8{ "edge_walk", "map_snap", "walk_or_snap" }) |mode| {
+        const root = try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"{s}\",\"encoded_polyline\":{s},\"id\":\"t\"}}", .{ mode, escaped }), 200);
+        try testing.expectEqualStrings("t", root.get("id").?.string);
+        try testing.expect(root.get("alternates") == null);
+        const trip = root.get("trip").?.object;
+        try testing.expectEqual(1, trip.get("legs").?.array.items.len);
+        const actual = trip.get("legs").?.array.items[0].object;
+        try testing.expectEqualStrings(line, actual.get("shape").?.string);
+        try testing.expectApproxEqAbs(number(leg.get("summary").?.object.get("length").?), number(actual.get("summary").?.object.get("length").?), 0.002);
+        const steps = actual.get("maneuvers").?.array.items;
+        try testing.expectEqual(maneuvers.len, steps.len);
+        for (maneuvers, steps) |expected, step| {
+            try testing.expectEqual(expected.object.get("type").?.integer, step.object.get("type").?.integer);
+            try testing.expectEqualStrings(expected.object.get("instruction").?.string, step.object.get("instruction").?.string);
+        }
+        try testing.expectEqual(2, trip.get("locations").?.array.items.len);
+    }
+
+    // Points a few metres beside the streets, with a stop at D.
+    var shape: std.ArrayList(u8) = .empty;
+    const corners = [_]routing.geo.PointLL{ ends[0], fixture.findNode("B").?.location, via, fixture.findNode("E").?.location, ends[1] };
+    for (corners[0 .. corners.len - 1], corners[1..], 0..) |from, to, part| for (0..4) |i| {
+        const share = (@as(f64, @floatFromInt(i)) + 0.5) / 4;
+        const stop = part == 1 and i == 3;
+        try shape.print(a, "{s}{{\"lat\":{d},\"lon\":{d},\"type\":\"{s}\"}}", .{ if (shape.items.len == 0) "" else ",", from.lat + (to.lat - from.lat) * share + 0.00002, from.lng + (to.lng - from.lng) * share, if (stop) "break" else "via" });
+    };
+    const stopped = (try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":[{s}]}}", .{shape.items}), 200)).get("trip").?.object;
+    const legs = stopped.get("legs").?.array.items;
+    try testing.expectEqual(2, legs.len);
+    try testing.expectEqual(3, stopped.get("locations").?.array.items.len);
+    var length: f64 = 0;
+    for (legs) |part| length += number(part.object.get("summary").?.object.get("length").?);
+    try testing.expectApproxEqAbs(number(stopped.get("summary").?.object.get("length").?), length, 0.002);
+
+    // Too few points, an unknown walk and another format are refused.
+    const Failure = struct { body: []const u8, code: i64 };
+    for ([_]Failure{
+        .{ .body = "{\"costing\":\"auto\"}", .code = 114 },
+        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape\":[{{\"lat\":{d},\"lon\":{d}}}]}}", .{ via.lat, via.lng }), .code = 123 },
+        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"edge_walk\",\"shape\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ ends[0].lat, ends[0].lng, ends[1].lat, ends[1].lng }), .code = 443 },
+    }) |case| try testing.expectEqual(case.code, (try endpoint.post(a, "/trace_route", case.body, 400)).get("error_code").?.integer);
+}
+
+test "a gap in a trace starts another route" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // Two streets that do not meet.
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A------B      C------D", 40), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.trace_route, routing.api.trace_route_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    var shape: std.ArrayList(u8) = .empty;
+    for ([_][2][]const u8{ .{ "A", "B" }, .{ "C", "D" } }) |street| {
+        const from = fixture.findNode(street[0]).?.location;
+        const to = fixture.findNode(street[1]).?.location;
+        for (0..5) |i| {
+            const share = (@as(f64, @floatFromInt(i)) + 0.5) / 5;
+            try shape.print(a, "{s}{{\"lat\":{d},\"lon\":{d}}}", .{ if (shape.items.len == 0) "" else ",", from.lat + (to.lat - from.lat) * share, from.lng + (to.lng - from.lng) * share });
+        }
+    }
+    const root = try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":[{s}]}}", .{shape.items}), 200);
+    try testing.expectEqual(1, root.get("trip").?.object.get("legs").?.array.items.len);
+    try testing.expectEqual(1, root.get("alternates").?.array.items.len);
+    const second = root.get("alternates").?.array.items[0].object.get("trip").?.object;
+    try testing.expectApproxEqAbs(0.23, number(second.get("summary").?.object.get("length").?), 0.04);
+}
+
+test "a trace with recorded times takes as long as it did" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: []const gurka.Tag = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "High Street" } };
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C----D", 40), &.{
+        .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road }, .{ .label = "CD", .tags = road },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.trace_route, routing.api.trace_route_action.handle);
+    svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    var points: [4]routing.geo.PointLL = undefined;
+    for ([_][]const u8{ "A", "B", "C", "D" }, &points) |label, *point| point.* = fixture.findNode(label).?.location;
+    const shape = try placesJson(a, &points);
+    var stamped: std.ArrayList(u8) = .empty;
+    for (points, [_]u32{ 1_700_000_000, 1_700_000_100, 1_700_000_150, 1_700_000_225 }) |point, time|
+        try stamped.print(a, "{s}{{\"lat\":{d},\"lon\":{d},\"time\":{d}}}", .{ if (stamped.items.len == 0) "" else ",", point.lat, point.lng, time });
+
+    for ([_][]const u8{ "edge_walk", "map_snap" }) |mode| for ([_][]const u8{
+        try std.fmt.allocPrint(a, "[{s}]", .{stamped.items}),
+        try std.fmt.allocPrint(a, "{s},\"begin_time\":1700000000,\"durations\":[100,50,75]", .{shape}),
+    }) |trace| {
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"{s}\",\"use_timestamps\":true,\"shape\":{s}}}", .{ mode, trace });
+        const trip = (try endpoint.post(a, "/trace_route", body, 200)).get("trip").?.object;
+        try testing.expectApproxEqAbs(225, number(trip.get("summary").?.object.get("time").?), 0.001);
+        const edges = (try endpoint.post(a, "/trace_attributes", body, 200)).get("edges").?.array.items;
+        try testing.expectEqual(3, edges.len);
+        for (edges, [_]f64{ 100, 150, 225 }) |edge, until|
+            try testing.expectApproxEqAbs(until, number(edge.object.get("end_node").?.object.get("elapsed_time").?), 0.001);
+    };
+    // Otherwise the times only help to match, and the roads tell how long
+    // it takes.
+    const plain = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":[{s}]}}", .{stamped.items});
+    try testing.expect(number((try endpoint.post(a, "/trace_route", plain, 200)).get("trip").?.object.get("summary").?.object.get("time").?) < 100);
+    const uneven = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"use_timestamps\":true,\"durations\":[100,50],\"shape\":{s}}}", .{shape});
+    try testing.expectEqual(136, (try endpoint.post(a, "/trace_route", uneven, 400)).get("error_code").?.integer);
+}

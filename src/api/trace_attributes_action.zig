@@ -49,10 +49,18 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
     };
 }
 
-fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+/// A trace on the network, with the warnings that belong in the answer.
+pub const Matched = union(enum) {
+    trip: struct { trip: model.Trip, warnings: []const Warning },
+    failure: errors.Failure,
+};
+
+/// Match the trace of a request. /trace_attributes gets one leg for every
+/// path, with its gaps, and /trace_route gets routes with their legs.
+pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options) !Matched {
     const a = ctx.arena.allocator();
     const control: search.Control = .{ .deadline = ctx.deadline };
-    if (try validate(a, options, svc.limits.trace, svc.trace.default.breakage_distance, control)) |failure| return failure;
+    if (try validate(a, options, svc.limits.trace, svc.trace.default.breakage_distance, control)) |failure| return .{ .failure = failure };
     const resolved: linear_snap.Resolved = if (options.linear_cost_factors.len == 0)
         .{}
     else blk: {
@@ -61,7 +69,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         const scratch = ctx.scratch orelse &local_scratch;
         switch (try linear_snap.resolve(view, a, scratch, options.linear_cost_factors, svc.limits.linear_costs, control)) {
             .ok => |features| break :blk features,
-            .failure => |failure| return failure,
+            .failure => |failure| return .{ .failure = failure },
         }
     };
     const features: ?*const linear.Table = if (options.linear_cost_factors.len == 0) null else &resolved.costs;
@@ -107,7 +115,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
             const travel: model.PedestrianType = @fromBackingInt(@backingInt(profile.transport));
             break :blk try matchTrip(view, ctx, options, attrs, svc.trace, kernel, .{ .pedestrian = travel }, control);
         },
-        .multimodal => return .{ .code = 140, .extra = "trace_attributes" },
+        .multimodal => return .{ .failure = .{ .code = 140, .extra = @tagName(options.action) } },
         .none => unreachable,
     };
     const standard_warnings = options.warnings.items.len + warnings.items.len;
@@ -125,6 +133,17 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .code = 216,
         .description = try std.fmt.allocPrint(a, "{s}{s}", .{ errors.warningText(216).?, resolved.failed }),
     };
+    return .{ .trip = .{ .trip = trip, .warnings = response_warnings } };
+}
+
+fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+    const a = ctx.arena.allocator();
+    const control: search.Control = .{ .deadline = ctx.deadline };
+    const trip, const response_warnings = switch (try matched(svc, view, ctx, options)) {
+        .trip => |found| .{ found.trip, found.warnings },
+        .failure => |failure| return failure,
+    };
+    const attrs = try options.tripAttributes(true, control.deadline);
     if (options.format == .pbf) {
         const wire: Api.Values = .{
             .trip = try mirror.values(a, trip, control.deadline),
@@ -249,7 +268,8 @@ fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options,
         .shape_match = if (transit_walk) .edge_walk else trace.shape_match,
         .use_timestamps = trace.use_timestamps,
         .require_timestamps = false,
-        .best_paths = trace.alternates + 1,
+        // A route breaks up at gaps, which leaves no room for others.
+        .best_paths = if (options.action == .trace_route) 1 else trace.alternates + 1,
         .interpolation_distance = settings.value("interpolation_distance", trace.interpolation_distance),
         .correlated = .{ .origin = origin.edges, .target = target.edges },
         .timing = .{ .invariant = options.date_time_type == .invariant },
@@ -263,6 +283,7 @@ fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options,
         return err;
     };
     if (results.len == 0 or results[0].segments.len == 0) return error.NoMatch;
+    if (options.action == .trace_route) return .{ .routes = try splitRoutes(a, view, results[0], attrs, travel, options, control) };
     const routes = try a.alloc(model.TripRoute, results.len);
     const best: f32 = @floatCast(results[0].score);
     for (results, routes, 0..) |result, *out, index| {
@@ -271,6 +292,53 @@ fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options,
         out.* = try project(a, view, result, attrs, travel, if (index == 0) 1 else best / @as(f32, @floatCast(result.score)), options, control);
     }
     return .{ .routes = routes };
+}
+
+/// One leg between any two stops. A gap in the trace starts another route,
+/// and so does every leg of an exact walk, as in Valhalla.
+fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, options: *const request.Options, control: search.Control) ![]const model.TripRoute {
+    if (result.legs.len == 0) return error.InvalidTraceRoute;
+    const walked = result.segments[0].shape_end != null;
+    const built = try a.alloc(model.TripLeg, result.legs.len);
+    var routes: std.ArrayList(model.TripRoute) = .empty;
+    var first_leg: usize = 0;
+    var offset: usize = 0;
+    for (result.legs, built, 0..) |leg, *out, index| {
+        try control.check();
+        const n = leg.segments.len;
+        if (n == 0 or n > result.segments.len - offset) return error.InvalidTraceRoute;
+        const segments = result.segments[offset..][0..n];
+        offset += n;
+        const cuts = try a.alloc(legs.ShapeCut, n);
+        for (segments, cuts, 0..) |segment, *cut, i| {
+            if (i % 256 == 0) try control.check();
+            cut.* = .{};
+            // Inside a leg only a turn on the street leaves an edge early.
+            const enters = i == 0 or (segments[i - 1].path.edge != segment.path.edge and segments[i - 1].path.end < 1);
+            const leaves = i + 1 == n or (segments[i + 1].path.edge != segment.path.edge and segment.path.end < 1);
+            if (enters) if (segment.first_match) |found| {
+                cut.start = result.matches[found].point;
+            };
+            if (leaves) if (segment.last_match) |found| {
+                cut.end = result.matches[found].point;
+            };
+        }
+        const geometry = try legs.buildTrace(a, view, leg.segments, leg.steps, cuts, leg.first_match, leg.last_match, control);
+        out.* = try tripleg.build(a, view, .{
+            .segments = leg.segments,
+            .geometry = &geometry,
+            .attributes = attrs,
+            .travel = travel,
+            .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
+            .leg_id = @intCast(index - first_leg),
+        }, control);
+        out.location = try tripleg.traceEndpoints(a, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance);
+        if (walked or segments[n - 1].discontinuity or index + 1 == result.legs.len) {
+            try routes.append(a, .{ .legs = built[first_leg .. index + 1] });
+            first_leg = index + 1;
+        }
+    }
+    return routes.items;
 }
 
 fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, confidence: f32, options: *const request.Options, control: search.Control) !model.TripRoute {

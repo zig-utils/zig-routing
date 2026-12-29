@@ -134,6 +134,16 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .failure => |failure| return failure,
         .matrix, .reach, .prepared => unreachable,
     };
+    // Upstream clears the flags on a copy of the options, so a hard
+    // exclusion still applies and the response only carries the warning.
+    const values = options.costing_options orelse .null;
+    if (!svc.limits.allow_hard_exclusions and hardExclusion(values)) try options.warnings.append(a, 208);
+    try respond(a, res, routes, options, try responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control), control);
+    return null;
+}
+
+/// Add the maneuvers to routes and write them.
+pub fn respond(a: Allocator, res: *http.Response, routes: []const model.TripRoute, options: *const request.Options, warnings: []const Warning, control: search.Control) !void {
     const trips = try a.alloc(model.TripRoute, routes.len);
     const guidance = try a.alloc(directions.DirectionsRoute, routes.len);
     for (routes, trips, guidance) |route, *trip, *described_route| {
@@ -153,20 +163,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         trip.* = .{ .legs = guided };
         described_route.* = .{ .legs = described };
     }
-    // Upstream clears the flags on a copy of the options, so a hard
-    // exclusion still applies and the response only carries the warning.
-    const values = options.costing_options orelse .null;
-    if (!svc.limits.allow_hard_exclusions and hardExclusion(values)) try options.warnings.append(a, 208);
-    try serializer.json(
-        a,
-        &res.body,
-        .{ .routes = trips },
-        .{ .routes = guidance },
-        options,
-        try responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control),
-        control.deadline,
-    );
-    return null;
+    try serializer.json(a, &res.body, .{ .routes = trips }, .{ .routes = guidance }, options, warnings, control.deadline);
 }
 
 pub fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outcome {
