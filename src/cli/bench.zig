@@ -205,7 +205,13 @@ pub const Budgets = struct {
     const Action = struct {
         /// All phases together.
         total: Limits = .{},
-        phases: std.json.ArrayHashMap(Limits) = .{},
+        phases: std.enums.EnumFieldStruct(Phase, Limits, .{}) = .{},
+
+        fn each(self: *const Action) [phase_count]Limits {
+            var all: [phase_count]Limits = undefined;
+            inline for (comptime std.enums.values(Phase), &all) |phase, *limits| limits.* = @field(self.phases, @tagName(phase));
+            return all;
+        }
     };
 
     note: []const u8 = "",
@@ -217,11 +223,9 @@ pub const Budgets = struct {
         if (budgets.actions.map.count() == 0) return error.EmptyBudget;
         if (budgets.actions.map.count() > no_action) return error.TooManyActions;
         for (budgets.actions.map.values()) |*action| {
-            if (action.total.isEmpty() and action.phases.map.count() == 0) return error.EmptyBudget;
-            for (action.phases.map.keys(), action.phases.map.values()) |name, limits| {
-                if (std.meta.stringToEnum(Phase, name) == null) return error.UnknownPhase;
-                if (limits.isEmpty()) return error.EmptyBudget;
-            }
+            var empty = action.total.isEmpty();
+            for (action.each()) |limits| empty = empty and limits.isEmpty();
+            if (empty) return error.EmptyBudget;
         }
         return budgets;
     }
@@ -307,10 +311,9 @@ pub fn checkBudgets(arena: Allocator, out: *std.ArrayList(u8), budgets: *const B
             continue;
         }
         if (!try checkLimits(arena, out, name, "total", action.total, &timing.total)) kept = false;
-        for (action.phases.map.keys(), action.phases.map.values()) |phase, limits| {
-            // A phase that no request had took no time.
-            const hist = &timing.phases[@backingInt(std.meta.stringToEnum(Phase, phase).?)];
-            if (!try checkLimits(arena, out, name, phase, limits, hist)) kept = false;
+        // A phase that no request had took no time.
+        for (std.enums.values(Phase), action.each(), &timing.phases) |phase, limits, *hist| {
+            if (!try checkLimits(arena, out, name, @tagName(phase), limits, hist)) kept = false;
         }
     }
     return kept;
@@ -1269,7 +1272,7 @@ test "budgets fail when the server takes longer or tells no times" {
         .{ "{\"actions\":{}}", error.EmptyBudget },
         .{ "{\"actions\":{\"route\":{}}}", error.EmptyBudget },
         .{ "{\"actions\":{\"route\":{\"phases\":{\"parse\":{}}}}}", error.EmptyBudget },
-        .{ "{\"actions\":{\"route\":{\"phases\":{\"lunch\":{\"p50_us\":1}}}}}", error.UnknownPhase },
+        .{ "{\"actions\":{\"route\":{\"phases\":{\"lunch\":{\"p50_us\":1}}}}}", error.UnknownField },
         .{ "{\"actions\":{\"route\":{\"total\":{\"p50\":1}}}}", error.UnknownField },
     }) |wrong| try testing.expectError(wrong[1], Budgets.parse(arena, wrong[0]));
 }
