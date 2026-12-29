@@ -87,7 +87,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
                     const spot = arena.mark();
                     defer arena.rewind(spot);
                     const timer = io.Timer.start();
-                    const result = (try spread.run(gpa, &arena, view, kernel, .{ .topology = topology, .tables = &tables }, query, count, .{})) orelse return error.NeedsSearch;
+                    const result = (try spread.run(gpa, &arena, view, kernel, .{ .topology = topology, .tables = &tables }, query, .{ .most = count }, .{})) orelse return error.NeedsSearch;
                     one.* = timer.read();
                     if (round != 0) continue;
                     for (plain.data, result.grid.data) |old, new| {

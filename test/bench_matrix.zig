@@ -95,7 +95,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
             .guidance = bounds.settings,
             .metric = .{ .topology = &view.contraction.?, .view = small.view },
             .prices = .{ .topology = topology, .tables = &tables },
-            .threads = threads,
+            .share = .{ .most = threads },
         };
         const limits: routing.infra.arena.ArenaOptions = .{ .cap_bytes = 4 << 30 };
         const swept_in = io.Timer.start();

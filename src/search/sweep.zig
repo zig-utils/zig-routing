@@ -15,6 +15,7 @@ const cells = @import("../accel/cells.zig");
 const core = @import("search.zig");
 const endpoints = @import("endpoints.zig");
 const paged = @import("paged.zig");
+const Share = @import("../infra/crew.zig").Share;
 const steps = @import("steps.zig");
 const EdgeId = graph.format.EdgeId;
 const View = graph.reader.View;
@@ -44,7 +45,7 @@ const no_tag = std.math.maxInt(u32);
 pub const Tagged = struct { way: Way = .{}, tag: u32 = no_tag };
 
 /// Fill `answers` by source, then by target. The candidates are ranked.
-pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const View, kernel: anytype, prices: Prices, from: []const endpoints.Ranked, to: []const endpoints.Ranked, apart: ?[]const bool, answers: []Answer, threads: usize, control: core.Control) !void {
+pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const View, kernel: anytype, prices: Prices, from: []const endpoints.Ranked, to: []const endpoints.Ranked, apart: ?[]const bool, answers: []Answer, share: Share, control: core.Control) !void {
     const K = @TypeOf(kernel);
     std.debug.assert(answers.len == from.len * to.len);
     @memset(answers, .{});
@@ -63,6 +64,7 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
         .to = to,
         .apart = apart,
         .answers = answers,
+        .share = share,
         .deadline = control.deadline,
         .outer = control.cancel,
     };
@@ -93,20 +95,21 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
     job.a = a;
 
     // Memory of the prices that one round finds for the next ones.
-    const workers = std.math.clamp(threads, 1, Job.most);
+    const helpers = share.borrow(Job.most - 1);
     var kept: [Job.most]memory.Arena = undefined;
-    for (kept[0..workers]) |*arena| arena.* = memory.Arena.init(gpa, limits);
-    defer for (kept[0..workers]) |*arena| arena.deinit();
+    for (kept[0 .. helpers + 1]) |*arena| arena.* = memory.Arena.init(gpa, limits);
+    defer for (kept[0 .. helpers + 1]) |*arena| arena.deinit();
     var spawned: [Job.most - 1]std.Thread = undefined;
     var started: usize = 0;
     {
         defer for (spawned[0..started]) |thread| thread.join();
-        while (started + 1 < workers) : (started += 1) {
+        while (started < helpers) : (started += 1) {
             // With fewer threads the others take more of the work.
-            spawned[started] = std.Thread.spawn(.{}, Job.work, .{ &job, &kept[started + 1] }) catch break;
+            spawned[started] = std.Thread.spawn(.{}, Job.help, .{ &job, &kept[started + 1] }) catch break;
         }
+        for (started..helpers) |_| share.done();
         job.admit(started + 1);
-        job.work(&kept[0]);
+        _ = job.work(&kept[0], false);
     }
     if (job.failure) |err| return err;
     try control.check();
@@ -292,6 +295,7 @@ const Job = struct {
     limit: f32 = std.math.inf(f32),
     deadline: @FieldType(core.Control, "deadline"),
     outer: ?*const std.atomic.Value(bool),
+    share: Share,
     next: std.atomic.Value(usize) = .init(0),
     stopped: std.atomic.Value(bool) = .init(false),
     /// Written by the thread that sets `stopped` first.
@@ -299,7 +303,7 @@ const Job = struct {
 
     mutex: io.Mutex = .{},
     changed: io.Condition = .{},
-    // Guarded by the mutex.
+    // Guarded by the mutex. Nobody is the last one before `admit`.
     workers: usize = std.math.maxInt(usize),
     arrived: usize = 0,
     turns: usize = 0,
@@ -326,17 +330,28 @@ const Job = struct {
     fn admit(self: *Job, workers: usize) void {
         self.mutex.lock();
         defer self.mutex.unlock();
-        self.workers = workers;
+        // Some may have left already.
+        self.workers -= std.math.maxInt(usize) - workers;
     }
 
-    fn work(self: *Job, kept: *memory.Arena) void {
+    fn help(self: *Job, kept: *memory.Arena) void {
+        if (!self.work(kept, true)) self.share.done();
+    }
+
+    /// True if a helper had to leave early.
+    fn work(self: *Job, kept: *memory.Arena, helper: bool) bool {
         var arena = memory.Arena.init(self.gpa, self.limits);
         defer arena.deinit();
         var ports: Ports = .{};
         while (self.round != .done) {
-            self.run(&arena, kept, &ports) catch |err| self.fail(err);
-            self.meet();
+            const left = self.run(&arena, kept, &ports, helper) catch |err| left: {
+                self.fail(err);
+                break :left false;
+            };
+            self.meet(left);
+            if (left) return true;
         }
+        return false;
     }
 
     fn fail(self: *Job, err: anyerror) void {
@@ -345,10 +360,11 @@ const Job = struct {
     }
 
     /// Wait for the other threads. The last one prepares the next round.
-    fn meet(self: *Job) void {
+    /// One that leaves does not wait, and is not waited for again.
+    fn meet(self: *Job, left: bool) void {
         self.mutex.lock();
         defer self.mutex.unlock();
-        self.arrived += 1;
+        if (left) self.workers -= 1 else self.arrived += 1;
         if (self.arrived == self.workers) {
             self.turn() catch |err| self.fail(err);
             if (self.stopped.load(.acquire)) self.round = .done;
@@ -357,6 +373,7 @@ const Job = struct {
             self.turns += 1;
             return self.changed.broadcast();
         }
+        if (left) return;
         const seen = self.turns;
         while (self.turns == seen) self.changed.wait(&self.mutex);
     }
@@ -439,9 +456,10 @@ const Job = struct {
         self.climbs = climbs.items;
     }
 
-    fn run(self: *Job, arena: *memory.Arena, kept: *memory.Arena, ports: *Ports) !void {
+    fn run(self: *Job, arena: *memory.Arena, kept: *memory.Arena, ports: *Ports, helper: bool) !bool {
         const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
         while (true) {
+            if (helper and self.share.left()) return true;
             const i = self.next.fetchAdd(1, .monotonic);
             const count = switch (self.round) {
                 .cells => self.groups.len,
@@ -449,7 +467,7 @@ const Job = struct {
                 .targets => self.climbs.len,
                 .done => 0,
             };
-            if (i >= count) return;
+            if (i >= count) return false;
             if (self.outer) |flag| if (flag.load(.monotonic)) return error.Cancelled;
             try control.check();
             switch (self.round) {

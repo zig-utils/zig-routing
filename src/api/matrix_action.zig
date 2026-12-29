@@ -27,11 +27,12 @@ const proto = @import("proto/matrix.zig");
 const street_route = @import("street_route.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
+const Share = @import("../infra/crew.zig").Share;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
 
 pub const Query = struct {
-    threads: usize,
+    share: Share,
     /// Every source, then every target. Filled by the search.
     correlated: *[]const candidates.PathLocation,
 };
@@ -124,7 +125,7 @@ pub fn compute(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
         .control = control,
         .record = &ctx.record,
         .recorder = recorder,
-        .matrix = .{ .threads = svc.matrix_threads, .correlated = &correlated },
+        .matrix = .{ .share = svc.share(ctx), .correlated = &correlated },
     }, &clamped)) {
         .matrix => |found| found,
         .failure => |failure| return .{ .failure = failure },
@@ -171,7 +172,7 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             .metric = metric,
             .prices = prices,
             .apart = apart,
-            .threads = if (call.recorder == null) query.threads else 1,
+            .share = if (call.recorder == null) query.share else .{},
             .recorder = call.recorder,
             .shapes = options.shape_format != .no_shape,
         }, call.control),

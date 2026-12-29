@@ -9388,6 +9388,37 @@ fn restrictPaths(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
 
 const Swept = struct { found: usize = 0, none: usize = 0, direct: usize = 0, painted: usize = 0, apart: usize = 0, beside: usize = 0 };
 
+/// Another request that asks for a thread again and again, so that the
+/// helpers of the one at hand keep leaving.
+const Rival = struct {
+    crew: routing.infra.crew.Crew = .{ .size = 3 },
+    over: std.atomic.Value(bool) = .init(false),
+    thread: ?std.Thread = null,
+
+    fn start(self: *Rival) !routing.infra.crew.Share {
+        self.crew.enter();
+        self.thread = try std.Thread.spawn(.{}, run, .{self});
+        return .{ .most = 3, .crew = &self.crew };
+    }
+
+    fn run(self: *Rival) void {
+        while (!self.over.load(.acquire)) {
+            self.crew.enter();
+            self.crew.exit();
+            std.Thread.yield() catch {};
+        }
+    }
+
+    fn stop(self: *Rival) !void {
+        self.over.store(true, .release);
+        if (self.thread) |thread| thread.join();
+        self.thread = null;
+        self.crew.exit();
+        // All places were given back.
+        try testing.expectEqual(0, self.crew.busy);
+    }
+};
+
 /// Every cell has to be the same whether it comes from the tables or from a
 /// search of its own.
 fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, sizes: []const u32) !Swept {
@@ -9453,13 +9484,25 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
         .to = to,
         .settings = .{ .search = .{ .costing = mode } },
         .guidance = .{},
-        .threads = 2,
+        .share = .{ .most = 2 },
     };
     var plain = try matrix.fill(testing.allocator, .{}, view, kernel, query, .{});
     defer plain.deinit();
     query.prices = .{ .topology = &topology, .tables = &tables };
     var swept = try matrix.fill(testing.allocator, .{}, view, kernel, query, .{});
     defer swept.deinit();
+    var rival: Rival = .{};
+    query.share = try rival.start();
+    const pressed = matrix.fill(testing.allocator, .{}, view, kernel, query, .{});
+    try rival.stop();
+    var hurried = try pressed;
+    defer hurried.deinit();
+    for (swept.cells, hurried.cells) |calm, other| {
+        try testing.expectEqual(calm.found, other.found);
+        try testing.expectEqual(calm.cost, other.cost);
+        try testing.expectEqual(calm.end, other.end);
+    }
+    query.share = .{ .most = 2 };
     // All threads share one limit.
     try testing.expect(swept.budget.peak.load(.monotonic) > 0);
     try testing.expectError(error.OutOfMemory, matrix.fill(testing.allocator, .{ .cap_bytes = 40_000 }, view, kernel, query, .{}));
@@ -9524,8 +9567,13 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
             .mode = if (@hasField(@TypeOf(kernel), "arena")) .motor else .pedestrian,
         };
         const plain = (try engine.run(&arena, kernel, query, .{})).grid;
-        const single = (try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = &whole, .tables = &nothing }, query, 1, .{})).?.grid;
-        const cells = (try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = topology, .tables = tables }, query, 3, .{})).?.grid;
+        const single = (try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = &whole, .tables = &nothing }, query, .{}, .{})).?.grid;
+        const cells = (try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = topology, .tables = tables }, query, .{ .most = 3 }, .{})).?.grid;
+        var rival: Rival = .{};
+        const share = try rival.start();
+        const pressed = spread.run(testing.allocator, &arena, view, kernel, .{ .topology = topology, .tables = tables }, query, share, .{});
+        try rival.stop();
+        for (cells.data, (try pressed).?.grid.data) |calm, hurried| try testing.expectApproxEqAbs(calm[0], hurried[0], 0.001);
         for (plain.data, single.data, cells.data, 0..) |old, one, other, i| {
             if (@min(one[0], other[0], old[0]) > minutes) continue;
             errdefer std.debug.print("{t} {d} minutes, grid cell {d}: search {any}, one cell {any}, cells {any}\n", .{ mode, minutes, i, old, one, other });
@@ -9543,7 +9591,7 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
         const all = std.mem.sliceAsBytes(cells.data).len + 64 * 1024;
         var tight: routing.infra.arena.Arena = .init(testing.allocator, .{ .cap_bytes = all, .first_chunk_bytes = all });
         defer tight.deinit();
-        try testing.expectError(error.OutOfMemory, spread.run(testing.allocator, &tight, view, kernel, .{ .topology = topology, .tables = tables }, query, 3, .{}));
+        try testing.expectError(error.OutOfMemory, spread.run(testing.allocator, &tight, view, kernel, .{ .topology = topology, .tables = tables }, query, .{ .most = 3 }, .{}));
     }
 }
 
