@@ -138,6 +138,7 @@ the same machine class and platform (an emulated amd64 oracle against a native `
 comparison). `zr diff A_URL B_URL --corpus FILE` sends every request to both servers and scores
 the pairs against the parity gates (status, JSON schema and enums, error codes, exact `/height`
 values, route legs, length, time and shape overlap). It exits 1 when a gate is below its threshold,
+`--costs` also drives every route of B on A and fails when it is cheaper than A's own (gates B and C),
 and `--worst DIR` writes the worst cases as one-line corpora that reproduce them. New gates are
 entries in `default_scorers` in `src/cli/diff.zig`.
 

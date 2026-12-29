@@ -2,18 +2,22 @@
 //! responses agree (P0.07). Every parity gate in docs/PLAN.md (Verification)
 //! is evaluated through it.
 //!
-//!   zr diff A_URL B_URL --corpus FILE [--out report.json] [--worst DIR]
+//!   zr diff A_URL B_URL --corpus FILE [--costs] [--out report.json] [--worst DIR]
 //!
 //! Each request goes to A, then to B, over one keep-alive connection per
 //! server per thread. The pair of responses is handed to every scorer that
 //! applies; a scorer returns pass, fail (with a severity and the first
 //! difference it found), skip, or a classification (a difference that is
-//! explained rather than failed, such as a strictly cheaper route, which the
-//! cost gates of P3 add). A gate passes when its pass rate over the requests it
-//! applies to reaches its threshold; the exit status is non-zero otherwise.
+//! explained rather than failed). A gate passes when its pass rate over the
+//! requests it applies to reaches its threshold; the exit status is non-zero
+//! otherwise.
+//!
+//! With `--costs` every route of B is also driven on A: its shape goes to
+//! `/trace_route` as an edge walk with the costing of the request. That tells
+//! what B's route costs by A's prices, for gates B and C.
 //!
 //! Scorers are plain entries in `default_scorers`; later phases append matrix
-//! cells (gate E), isochrone IoU (F), trace edges (G) and cost parity (A to C).
+//! cells (gate E), isochrone IoU (F) and trace edges (G).
 //! The worst failures of each scorer are written as one-line corpora with both
 //! responses beside them, so `zr diff A B --corpus worst/x.tsv` reproduces one.
 
@@ -183,10 +187,18 @@ pub const Exchange = struct {
     request: ?Value,
     a: Side,
     b: Side,
+    /// What A says about the route of B, if it was asked.
+    walked: ?Walked = null,
 
     fn bothOk(self: *const Exchange) bool {
         return self.a.status == 200 and self.b.status == 200 and self.a.json != null and self.b.json != null;
     }
+};
+
+pub const Walked = union(enum) {
+    cost: f64,
+    /// A does not have these streets, or does not let the vehicle use them.
+    refused: i64,
 };
 
 pub const Verdict = union(enum) {
@@ -222,6 +234,17 @@ pub const default_scorers = [_]Scorer{
     .{ .name = "route-time", .gate = "D", .min_rate = 0.95, .score = scoreRouteTime },
     .{ .name = "route-shape", .gate = "D", .min_rate = 0.95, .score = scoreRouteShape },
 };
+
+/// Gates that need `Options.costs`.
+pub const cost_scorers = default_scorers ++ [_]Scorer{
+    .{ .name = "optimality", .gate = "B", .min_rate = 1.0, .score = scoreOptimality },
+    .{ .name = "cost-ratio", .gate = "C", .min_rate = 0.999, .score = scoreCostRatio },
+};
+
+/// Gate C (docs/PLAN.md). A shape has six decimals and a cost has three, so
+/// the ends of a route that was walked again may be a few centimetres off.
+pub const cost_tolerance = 1e-4;
+pub const cost_rounding = 0.3;
 
 /// Gate D tolerances (docs/PLAN.md): distance within 0.5%, time within 1%,
 /// shape overlap at least 0.98, overlap measured within 5 m.
@@ -441,34 +464,40 @@ fn scoreRouteTime(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict
     return scoreSummary(arena, ex, "/trip/summary/time", route_time_tolerance);
 }
 
-/// The whole route as points: every leg's shape decoded per the request's
-/// `shape_format` (polyline6 by default, polyline5, or GeoJSON), joined.
-fn routeShape(arena: Allocator, response: Value, request: ?Value) !?[]PointLL {
+/// The shapes of all legs, decoded per the request's `shape_format`
+/// (polyline6 by default, polyline5, or GeoJSON).
+fn legShapes(arena: Allocator, response: Value, request: ?Value) !?[]const []const PointLL {
     const format = if (request) |r| json.get([]const u8, r, "/shape_format", "polyline6") else "polyline6";
     if (std.mem.eql(u8, format, "no_shape")) return null;
     const legs = json.array(response, "/trip/legs") orelse return null;
-    var pts: std.ArrayList(PointLL) = .empty;
-    for (legs) |leg| {
+    const shapes = try arena.alloc([]const PointLL, legs.len);
+    for (legs, shapes) |leg, *out| {
+        out.* = &.{};
         const shape = json.pointer(leg, "/shape") orelse continue;
         switch (shape) {
-            .string => |s| {
-                const decoded = if (std.mem.eql(u8, format, "polyline5"))
-                    try geo.polyline.decodeAlloc(arena, .polyline, 5, s)
-                else
-                    try geo.polyline.decodeAlloc(arena, .polyline, 6, s);
-                try pts.appendSlice(arena, decoded);
-            },
+            .string => |s| out.* = if (std.mem.eql(u8, format, "polyline5"))
+                try geo.polyline.decodeAlloc(arena, .polyline, 5, s)
+            else
+                try geo.polyline.decodeAlloc(arena, .polyline, 6, s),
             .object => {
                 const coords = json.array(shape, "/coordinates") orelse continue;
+                var pts: std.ArrayList(PointLL) = .empty;
                 for (coords) |c| {
                     if (c != .array or c.array.items.len < 2) continue;
                     try pts.append(arena, PointLL.init(numberOf(c.array.items[0]) orelse 0, numberOf(c.array.items[1]) orelse 0));
                 }
+                out.* = pts.items;
             },
             else => {},
         }
     }
-    return try pts.toOwnedSlice(arena);
+    return shapes;
+}
+
+/// The whole route as points: the shapes of its legs, joined.
+fn routeShape(arena: Allocator, response: Value, request: ?Value) !?[]PointLL {
+    const shapes = try legShapes(arena, response, request) orelse return null;
+    return try std.mem.concat(arena, PointLL, shapes);
 }
 
 /// Spatial hash of a polyline's segments, for "is this point within
@@ -564,6 +593,66 @@ fn scoreRouteShape(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdic
     return fail(arena, 1 - overlap, "shape overlap {d:.4}", .{overlap});
 }
 
+fn summaryCost(response: ?Value) ?f64 {
+    return numberOf(json.pointer(response orelse return null, "/trip/summary/cost") orelse return null);
+}
+
+/// The best route of A may cost no more than the one that B found.
+fn scoreOptimality(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
+    const theirs = switch (ex.walked orelse return .skip) {
+        .cost => |cost| cost,
+        .refused => return .{ .classified = "A has no such way" },
+    };
+    const ours = summaryCost(ex.a.json) orelse return fail(arena, 1, "A has no cost", .{});
+    if (ours <= theirs * (1 + cost_tolerance) + cost_rounding) return .pass;
+    return fail(arena, relativeDiff(ours, theirs), "A's route costs {d}, B's {d} ({d:.3}% less)", .{ ours, theirs, relativeDiff(ours, theirs) * 100 });
+}
+
+/// Both servers say the same about the cost of their best routes. Only a B
+/// that searches the same graph without pruning can pass.
+fn scoreCostRatio(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
+    if (ex.walked == null) return .skip;
+    const ours = summaryCost(ex.a.json) orelse return fail(arena, 1, "A has no cost", .{});
+    const theirs = summaryCost(ex.b.json) orelse return fail(arena, 1, "B has no cost", .{});
+    const apart = relativeDiff(ours, theirs);
+    // The last decimal of a short route is more than the tolerance.
+    if (apart <= cost_tolerance or @abs(ours - theirs) <= 0.0015) return .pass;
+    return fail(arena, apart, "cost {d} vs {d} ({d:.3}%)", .{ ours, theirs, apart * 100 });
+}
+
+/// Drive the route that B answered on A. Null if there is none, or if it
+/// depends on the time of day, which a shape does not tell for every leg.
+fn walk(gpa: Allocator, arena: Allocator, a: *Client, line: Line, answer: Response) !?Walked {
+    if (!std.mem.eql(u8, line.path, "/route") or answer.status != 200) return null;
+    const request = json.parse(arena, line.body) catch return null;
+    if (request != .object or json.pointer(request, "/date_time") != null) return null;
+    const response = json.parse(arena, answer.body) catch return null;
+    const shapes = legShapes(arena, response, request) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    } orelse return null;
+    var total: f64 = 0;
+    for (shapes) |shape| {
+        if (shape.len < 2) return null;
+        var body: std.ArrayList(u8) = .empty;
+        var w = JsonWriter.init(arena, &body);
+        try w.beginObject();
+        try w.field("shape_match", "edge_walk");
+        try w.field("directions_type", "none");
+        try w.field("encoded_polyline", try geo.polyline.encodeAlloc(arena, .polyline, 6, shape));
+        inline for (.{ "costing", "costing_options" }) |name| if (json.pointer(request, "/" ++ name)) |value| {
+            try w.key(name);
+            try w.raw(try std.json.Stringify.valueAlloc(arena, value, .{}));
+        };
+        try w.endObject();
+        const walked = try a.exchange(gpa, .{ .path = "/trace_route", .body = body.items, .number = line.number });
+        const told = json.parse(arena, walked.body) catch return .{ .refused = walked.status };
+        if (walked.status != 200) return .{ .refused = json.get(i64, told, "/error_code", walked.status) };
+        total += summaryCost(told) orelse return .{ .refused = 0 };
+    }
+    return .{ .cost = total };
+}
+
 // ---------------------------------------------------------------------------
 // Running
 // ---------------------------------------------------------------------------
@@ -575,6 +664,8 @@ pub const Options = struct {
     timeout_ms: u32 = 60_000,
     /// Worst failures kept per scorer.
     worst: usize = 10,
+    /// Ask A what the routes of B cost.
+    costs: bool = false,
 };
 
 pub const Offender = struct {
@@ -678,12 +769,13 @@ pub const Report = struct {
 };
 
 /// Scores one pair of responses into `report` (one thread's report).
-pub fn scorePair(gpa: Allocator, arena: Allocator, report: *Report, keep: usize, line: Line, a: Response, b: Response) !void {
+pub fn scorePair(gpa: Allocator, arena: Allocator, report: *Report, keep: usize, line: Line, a: Response, b: Response, walked: ?Walked) !void {
     const ex: Exchange = .{
         .path = line.path,
         .request = if (line.body.len > 0) json.parse(arena, line.body) catch null else null,
         .a = .{ .status = a.status, .body = a.body, .json = json.parse(arena, a.body) catch null },
         .b = .{ .status = b.status, .body = b.body, .json = json.parse(arena, b.body) catch null },
+        .walked = walked,
     };
     for (report.scorers, report.tallies) |s, *t| {
         switch (try s.score(arena, &ex)) {
@@ -731,6 +823,9 @@ const Worker = struct {
         defer a.deinit(gpa);
         var b = try Client.init(self.shared.opts.b, self.shared.opts.timeout_ms);
         defer b.deinit(gpa);
+        // The answers of the other two stay in their buffers.
+        var again = try Client.init(self.shared.opts.a, self.shared.opts.timeout_ms);
+        defer again.deinit(gpa);
         var arena_state = std.heap.ArenaAllocator.init(gpa);
         defer arena_state.deinit();
         while (true) {
@@ -747,7 +842,15 @@ const Worker = struct {
                 self.transport(line);
                 continue;
             };
-            try scorePair(gpa, arena_state.allocator(), &self.report, self.shared.opts.worst, line, ra, rb);
+            const arena = arena_state.allocator();
+            const walked = if (!self.shared.opts.costs or ra.status != 200) null else walk(gpa, arena, &again, line, rb) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => {
+                    self.transport(line);
+                    continue;
+                },
+            };
+            try scorePair(gpa, arena, &self.report, self.shared.opts.worst, line, ra, rb, walked);
         }
     }
 
@@ -914,7 +1017,7 @@ pub fn runCommand(gpa: Allocator, opts: Options, input_meta: Meta, endpoint: []c
     const lines = try parseCorpus(arena, text, endpoint);
 
     io.installTerminationHandler();
-    var report = try run(gpa, opts, lines, &default_scorers);
+    var report = try run(gpa, opts, lines, if (opts.costs) &cost_scorers else &default_scorers);
     defer report.deinit(gpa);
 
     var out: std.ArrayList(u8) = .empty;
@@ -947,7 +1050,7 @@ fn scoreBodies(path: []const u8, request: []const u8, a_status: u16, a: []const 
     errdefer report.deinit(testing.allocator);
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
-    try scorePair(testing.allocator, arena_state.allocator(), &report, 3, .{ .path = path, .body = request, .number = 7 }, .{ .status = a_status, .body = a }, .{ .status = b_status, .body = b });
+    try scorePair(testing.allocator, arena_state.allocator(), &report, 3, .{ .path = path, .body = request, .number = 7 }, .{ .status = a_status, .body = a }, .{ .status = b_status, .body = b }, null);
     return report;
 }
 
