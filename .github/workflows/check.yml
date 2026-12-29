@@ -72,7 +72,7 @@ jobs:
           for p in 8001 8002 8003 8004; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
           cd ..; mkdir -p worst
           for p in 8004 8003; do o=8002; [ $p = 8004 ] && o=8001; for f in corpora/route-*.tsv; do
-            echo "### $p $f"; zr diff http://127.0.0.1:$p http://127.0.0.1:$o --corpus $f --costs --worst worst --out r.json || true
+            echo "### $p $f"; zr diff http://127.0.0.1:$p http://127.0.0.1:$o --corpus $f $([ $p = 8003 ] && echo --costs-both || echo --costs) --worst worst --out r.json || true
             python3 -I -c "
           import json
           for s in json.load(open('r.json'))['scorers']:
