@@ -1164,6 +1164,35 @@ test "route gates: tolerances, leg counts and shape overlap" {
     try testing.expectEqual(@as(f64, 1), try shapeOverlap(arena_state.allocator(), &straight, &resampled, overlap_tolerance_m));
 }
 
+test "a route that costs more than the other server's fails" {
+    const Case = struct { ours: []const u8, theirs: []const u8, walked: ?Walked, optimal: [2]u64, equal: [2]u64, unknown: u64 = 0 };
+    for ([_]Case{
+        .{ .ours = "100", .theirs = "100.001", .walked = .{ .cost = 100.2 }, .optimal = .{ 1, 0 }, .equal = .{ 1, 0 } },
+        // Rounding hides no more than a third of a second.
+        .{ .ours = "100", .theirs = "99", .walked = .{ .cost = 99.72 }, .optimal = .{ 1, 0 }, .equal = .{ 0, 1 } },
+        .{ .ours = "100", .theirs = "99", .walked = .{ .cost = 99.6 }, .optimal = .{ 0, 1 }, .equal = .{ 0, 1 } },
+        .{ .ours = "20000", .theirs = "19999", .walked = .{ .cost = 19_997 }, .optimal = .{ 0, 1 }, .equal = .{ 1, 0 } },
+        .{ .ours = "100", .theirs = "100", .walked = .{ .refused = 443 }, .optimal = .{ 0, 0 }, .equal = .{ 1, 0 }, .unknown = 1 },
+        .{ .ours = "100", .theirs = "90", .walked = null, .optimal = .{ 0, 0 }, .equal = .{ 0, 0 } },
+    }) |case| {
+        var report = try Report.init(testing.allocator, &cost_scorers);
+        defer report.deinit(testing.allocator);
+        var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const form = "{{\"trip\":{{\"summary\":{{\"cost\":{s}}}}}}}";
+        try scorePair(testing.allocator, arena, &report, 1, .{ .path = "/route", .body = "{}", .number = 1 }, .{
+            .status = 200,
+            .body = try std.fmt.allocPrint(arena, form, .{case.ours}),
+        }, .{ .status = 200, .body = try std.fmt.allocPrint(arena, form, .{case.theirs}) }, case.walked);
+        const optimality = tally(&report, "optimality");
+        const ratio = tally(&report, "cost-ratio");
+        try testing.expectEqual(case.optimal, [2]u64{ optimality.passed, optimality.failed });
+        try testing.expectEqual(case.equal, [2]u64{ ratio.passed, ratio.failed });
+        try testing.expectEqual(case.unknown, optimality.classified.get("A has no such way") orelse 0);
+    }
+}
+
 test "worst offenders keep the largest severities in order" {
     var t: Tally = .{};
     defer t.deinit(testing.allocator);
