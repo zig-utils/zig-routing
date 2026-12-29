@@ -37,7 +37,7 @@ pub fn main(init: std.process.Init) !void {
     const view = &bundle.view;
     const setup: Setup = .{ .a = a, .gpa = std.heap.smp_allocator, .view = view, .routes = routes, .threads = threads };
     std.debug.print("| {d} nodes | {d} edges | {d} routes a row | seed {d} |\n\n", .{ view.nodes.len, view.edges.len, routes, seed });
-    std.debug.print("| mode | km | bounds | edges | labels p50 | labels p95 | labels per edge p50 | per edge p95 | aim us p50 | ms p50 | ms p95 | other cost |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n", .{});
+    std.debug.print("| mode | km | bounds | edges | labels p50 | labels p95 | labels per edge p50 | per edge p95 | aim us p50 | ms p50 | ms p95 | other cost | no route |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n", .{});
 
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
     const walker = try costing.pedestrian.parse(a, .null, &warnings, .none);
@@ -74,7 +74,7 @@ const Setup = struct {
             const settings: accel.guide.Settings = .{};
             const share = accel.guide.boundShare(self.view, kernel, other, .{ settings, settings });
             if (share == 0) return error.NoBound;
-            std.debug.print("| | | the default prices count {d:.4} times | | | | | | | | | |\n", .{share});
+            std.debug.print("| | | the default prices count {d:.4} times | | | | | | | | | | |\n", .{share});
             try list.append(a, .{ .name = "default, scaled", .bounds = .{ .view = self.view, .kernel = kernel, .settings = settings }, .stored = try self.price(accel.guide.Bounds(Kernel){ .view = self.view, .kernel = other, .settings = settings }), .share = share });
         }
 
@@ -123,7 +123,7 @@ const Setup = struct {
         const slowed = try slowDown(&writer, view, now);
         var jammed = plain;
         jammed.traffic.observations = .init(writer.view, now, std.math.maxInt(u32));
-        std.debug.print("| | | {d} of {d} streets at half speed | | | | | | | | | |\n", .{ slowed, view.edges.len });
+        std.debug.print("| | | {d} of {d} streets at half speed | | | | | | | | | | |\n", .{ slowed, view.edges.len });
 
         const Case = struct { name: []const u8, kernel: Kernel, speeds: graph.speed.Ceiling, time: routing.api.request.DateTimeType, stored: accel.metric_file.Stored };
         var cases = [_]Case{
@@ -277,6 +277,7 @@ fn Runner(comptime Kernel: type) type {
             var guide: accel.guide.Guide(Kernel) = .init(&self.scratch, given.weights, given.bounds);
             var rows: Rows = .{};
             var differ: usize = 0;
+            var unanswered: usize = 0;
             // The first round reads the streets from the disk.
             for (0..2) |round| for (given.pairs, given.costs) |pair, *cost| {
                 self.arena.reset();
@@ -287,13 +288,16 @@ fn Runner(comptime Kernel: type) type {
                 const aimed = try guide.aim(.forward, to.all, .{});
                 const aiming = timer.read();
                 const found = endpoints.routeRanked(&self.engine, &self.arena, kernel, from, to, .{ .costing = given.mode, .timing = clock }, aimed, .{}) catch |err| switch (err) {
-                    error.NoPath => null,
+                    // At 8:00 a destination may be closed. The search then goes
+                    // on through the whole country, or until its memory is full.
+                    error.NoPath, error.OutOfMemory => null,
                     else => return err,
                 };
                 const took = timer.read();
                 if (round == 0) continue;
                 if (given.first) cost.* = if (found) |route| route.cost else null;
                 const route = found orelse {
+                    unanswered += 1;
                     differ += @intFromBool(cost.* != null);
                     continue;
                 };
@@ -306,14 +310,14 @@ fn Runner(comptime Kernel: type) type {
                 try rows.aim_us.append(a, @as(f64, @floatFromInt(aiming)) / std.time.ns_per_us);
                 try rows.ms.append(a, @as(f64, @floatFromInt(took)) / std.time.ns_per_ms);
             };
-            std.debug.print("| {t}{s} | {d} | {s} | {d:.0} | {d:.0} | {d:.0} | {d:.1} | {d:.1} | {d:.0} | {d:.2} | {d:.2} | {d} |\n", .{
+            std.debug.print("| {t}{s} | {d} | {s} | {d:.0} | {d:.0} | {d:.0} | {d:.1} | {d:.1} | {d:.0} | {d:.2} | {d:.2} | {d} | {d} |\n", .{
                 given.mode,              given.label,
                 given.km,                given.name,
                 at(rows.edges, 0.5),     at(rows.labels, 0.5),
                 at(rows.labels, 0.95),   at(rows.per_edge, 0.5),
                 at(rows.per_edge, 0.95), at(rows.aim_us, 0.5),
                 at(rows.ms, 0.5),        at(rows.ms, 0.95),
-                differ,
+                differ,                  unanswered,
             });
         }
     };
