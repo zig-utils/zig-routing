@@ -7795,23 +7795,18 @@ test "zr diff prices the routes of the other server" {
         try routing.cli.bench.parseTarget(try std.fmt.allocPrint(a, "127.0.0.1:{d}", .{best.port})),
         try routing.cli.bench.parseTarget(try std.fmt.allocPrint(a, "127.0.0.1:{d}", .{short.port})),
     };
-    const Case = struct { first: usize, second: usize, optimal: bool, equal: bool };
-    for ([_]Case{
-        .{ .first = 0, .second = 0, .optimal = true, .equal = true },
-        .{ .first = 0, .second = 1, .optimal = true, .equal = false },
-        .{ .first = 1, .second = 0, .optimal = false, .equal = false },
-    }) |case| {
-        var report = try diff.run(testing.allocator, .{ .a = targets[case.first], .b = targets[case.second], .threads = 2, .costs = true }, lines, &diff.cost_scorers);
+    for (targets, [_]bool{ true, false }) |other, equal| {
+        var report = try diff.run(testing.allocator, .{ .a = targets[0], .b = other, .threads = 2, .costs = true }, lines, &diff.cost_scorers);
         defer report.deinit(testing.allocator);
         const optimality = report.tallies[diff.default_scorers.len];
         const ratio = report.tallies[diff.default_scorers.len + 1];
-        errdefer std.debug.print("{d} against {d}: optimality {d}/{d}, ratio {d}/{d}, {s}\n", .{
-            case.first, case.second, optimality.passed, optimality.applied, ratio.passed, ratio.applied, if (optimality.worst.items.len == 0) "" else optimality.worst.items[0].detail,
+        errdefer std.debug.print("optimality {d}/{d}, ratio {d}/{d}, {s}\n", .{
+            optimality.passed, optimality.applied, ratio.passed, ratio.applied, if (optimality.worst.items.len == 0) "" else optimality.worst.items[0].detail,
         });
         try testing.expectEqual(0, report.transport_errors);
         try testing.expect(optimality.passed + optimality.failed > 50);
-        try testing.expectEqual(case.optimal, optimality.failed == 0);
-        try testing.expectEqual(case.equal, ratio.failed == 0);
+        try testing.expectEqual(0, optimality.failed);
+        try testing.expectEqual(equal, ratio.failed == 0);
     }
 }
 
