@@ -119,8 +119,8 @@ are among them. Matrices of more than `heavy.matrix_pairs` pairs (100) and trace
 `heavy.trace_points` points (1000) are heavy, as are all isochrones, centroids and expansions. Up to
 `heavy_queue` of them (64) wait for a thread. Others, and those that would wait past their deadline,
 get status 503 with error 198 and `Retry-After`. Light requests are refused the same way once their
-worker has been busy for a second without a break and they waited half as long as the slowest
-hundredth of the requests takes. That ends once all requests of a second, refused ones included,
+worker has been busy for a second without a break, and they waited for at least three others and
+half as long as the slowest hundredth of the requests takes. That ends once all requests of a second, refused ones included,
 would have fitted in it. `max_wait_ms` sets a fixed limit instead, and zero lets them wait.
 Work for a client that closed its connection is given up. With `heavy_threads` at zero every worker runs what
 it gets.
