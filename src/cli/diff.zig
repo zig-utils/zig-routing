@@ -195,10 +195,14 @@ pub const Exchange = struct {
     }
 };
 
-pub const Walked = union(enum) {
-    cost: f64,
-    /// A does not have these streets, or does not let the vehicle use them.
-    refused: i64,
+/// The route of B as A sees it.
+pub const Walked = struct {
+    /// It is the route of A as well.
+    same: bool = false,
+    /// Null if A does not have these streets, or does not let the vehicle
+    /// use them.
+    cost: ?f64 = null,
+    doubt: f64 = 0,
 };
 
 pub const Verdict = union(enum) {
@@ -599,58 +603,101 @@ fn summaryCost(response: ?Value) ?f64 {
 
 /// The best route of A may cost no more than the one that B found.
 fn scoreOptimality(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
-    const theirs = switch (ex.walked orelse return .skip) {
-        .cost => |cost| cost,
-        .refused => return .{ .classified = "A has no such way" },
-    };
+    const walked = ex.walked orelse return .skip;
+    if (walked.same) return .pass;
+    const theirs = walked.cost orelse return .{ .classified = "A has no such way" };
     const ours = summaryCost(ex.a.json) orelse return fail(arena, 1, "A has no cost", .{});
-    if (ours <= theirs * (1 + cost_tolerance) + cost_rounding) return .pass;
+    if (ours <= theirs * (1 + cost_tolerance) + cost_rounding + walked.doubt) return .pass;
     return fail(arena, relativeDiff(ours, theirs), "A's route costs {d}, B's {d} ({d:.3}% less)", .{ ours, theirs, relativeDiff(ours, theirs) * 100 });
 }
 
 /// Both servers say the same about the cost of their best routes. Only a B
 /// that searches the same graph without pruning can pass.
 fn scoreCostRatio(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
-    if (ex.walked == null) return .skip;
+    const walked = ex.walked orelse return .skip;
     const ours = summaryCost(ex.a.json) orelse return fail(arena, 1, "A has no cost", .{});
     const theirs = summaryCost(ex.b.json) orelse return fail(arena, 1, "B has no cost", .{});
     const apart = relativeDiff(ours, theirs);
     // The last decimal of a short route is more than the tolerance.
     if (apart <= cost_tolerance or @abs(ours - theirs) <= 0.0015) return .pass;
+    if (walked.same) {
+        // Valhalla subtracts large numbers that are almost the same.
+        if (json.get(f64, ex.b.json.?, "/trip/summary/length", 1) == 0) return .{ .classified = "a route of no length" };
+        if (ours < theirs) return .{ .classified = "the same route, but B charges more for its ends" };
+    }
     return fail(arena, apart, "cost {d} vs {d} ({d:.3}%)", .{ ours, theirs, apart * 100 });
 }
 
-/// Drive the route that B answered on A. Null if there is none, or if it
-/// depends on the time of day, which a shape does not tell for every leg.
-fn walk(gpa: Allocator, arena: Allocator, a: *Client, line: Line, answer: Response) !?Walked {
-    if (!std.mem.eql(u8, line.path, "/route") or answer.status != 200) return null;
+/// What a location far from the street adds to the cost of a route.
+const Snapped = struct {
+    cost: f64 = 0,
+    /// A shape has six decimals, so an end may be this much off.
+    doubt: f64 = 0,
+
+    fn at(location: Value, end: PointLL) Snapped {
+        if (!json.get(bool, location, "/rank_candidates", true)) return .{};
+        const place: PointLL = .init(numberOf(json.pointer(location, "/lon") orelse return .{}) orelse 0, numberOf(json.pointer(location, "/lat") orelse return .{}) orelse 0);
+        const metres = place.distance(end);
+        const blur = 0.1;
+        return .{ .cost = 10 * metres * metres, .doubt = 10 * ((metres + blur) * (metres + blur) - metres * metres) };
+    }
+};
+
+/// Price the route that B answered as A would. Legs that A has as well need no
+/// price. The others are driven on A, both its own and those of B, and the
+/// difference is what B would save or lose. Null if there is no route, or if
+/// it depends on the time of day, which a shape does not tell for every leg.
+fn walk(gpa: Allocator, arena: Allocator, a: *Client, line: Line, answers: [2]Response) !?Walked {
+    if (!std.mem.eql(u8, line.path, "/route") or answers[0].status != 200 or answers[1].status != 200) return null;
     const request = json.parse(arena, line.body) catch return null;
     if (request != .object or json.pointer(request, "/date_time") != null) return null;
-    const response = json.parse(arena, answer.body) catch return null;
-    const shapes = legShapes(arena, response, request) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        else => return null,
-    } orelse return null;
-    var total: f64 = 0;
-    for (shapes) |shape| {
-        if (shape.len < 2) return null;
-        var body: std.ArrayList(u8) = .empty;
-        var w = JsonWriter.init(arena, &body);
-        try w.beginObject();
-        try w.field("shape_match", "edge_walk");
-        try w.field("directions_type", "none");
-        try w.field("encoded_polyline", try geo.polyline.encodeAlloc(arena, .polyline, 6, shape));
-        inline for (.{ "costing", "costing_options" }) |name| if (json.pointer(request, "/" ++ name)) |value| {
-            try w.key(name);
-            try w.raw(try std.json.Stringify.valueAlloc(arena, value, .{}));
-        };
-        try w.endObject();
-        const walked = try a.exchange(gpa, .{ .path = "/trace_route", .body = body.items, .number = line.number });
-        const told = json.parse(arena, walked.body) catch return .{ .refused = walked.status };
-        if (walked.status != 200) return .{ .refused = json.get(i64, told, "/error_code", walked.status) };
-        total += summaryCost(told) orelse return .{ .refused = 0 };
+    var shapes: [2][]const []const PointLL = undefined;
+    var total: ?f64 = null;
+    for (answers, &shapes) |answer, *out| {
+        const response = json.parse(arena, answer.body) catch return null;
+        out.* = legShapes(arena, response, request) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        } orelse return null;
+        if (total == null) total = summaryCost(response) orelse return null;
     }
-    return .{ .cost = total };
+    const locations = json.array(request, "/locations") orelse return null;
+    if (shapes[0].len != shapes[1].len) return .{};
+    var walked: Walked = .{ .same = true, .cost = total };
+    for (shapes[0], shapes[1], 0..) |ours, theirs, i| {
+        if (std.mem.eql(u8, std.mem.sliceAsBytes(ours), std.mem.sliceAsBytes(theirs))) continue;
+        walked.same = false;
+        // Without these it is not known which location an end belongs to.
+        if (locations.len != shapes[0].len + 1) return .{};
+        for ([_][]const PointLL{ ours, theirs }, [_]f64{ -1, 1 }) |shape, sign| {
+            const cost = try drive(gpa, arena, a, line, request, shape) orelse return .{};
+            walked.cost.? += sign * cost;
+            for ([_]Snapped{ .at(locations[i], shape[0]), .at(locations[i + 1], shape[shape.len - 1]) }) |end| {
+                walked.cost.? += sign * end.cost;
+                walked.doubt += end.doubt;
+            }
+        }
+    }
+    return walked;
+}
+
+/// The cost of one line on A, null if A cannot drive it.
+fn drive(gpa: Allocator, arena: Allocator, a: *Client, line: Line, request: Value, shape: []const PointLL) !?f64 {
+    if (shape.len < 2) return null;
+    var body: std.ArrayList(u8) = .empty;
+    var w = JsonWriter.init(arena, &body);
+    try w.beginObject();
+    try w.field("shape_match", "edge_walk");
+    try w.field("directions_type", "none");
+    try w.field("encoded_polyline", try geo.polyline.encodeAlloc(arena, .polyline, 6, shape));
+    inline for (.{ "costing", "costing_options" }) |name| if (json.pointer(request, "/" ++ name)) |value| {
+        try w.key(name);
+        try w.raw(try std.json.Stringify.valueAlloc(arena, value, .{}));
+    };
+    try w.endObject();
+    const answer = try a.exchange(gpa, .{ .path = "/trace_route", .body = body.items, .number = line.number });
+    if (answer.status != 200) return null;
+    return summaryCost(json.parse(arena, answer.body) catch return null);
 }
 
 // ---------------------------------------------------------------------------
@@ -843,7 +890,7 @@ const Worker = struct {
                 continue;
             };
             const arena = arena_state.allocator();
-            const walked = if (!self.shared.opts.costs or ra.status != 200) null else walk(gpa, arena, &again, line, rb) catch |err| switch (err) {
+            const walked = if (!self.shared.opts.costs or ra.status != 200) null else walk(gpa, arena, &again, line, .{ ra, rb }) catch |err| switch (err) {
                 error.OutOfMemory => return err,
                 else => {
                     self.transport(line);
@@ -1172,7 +1219,12 @@ test "a route that costs more than the other server's fails" {
         .{ .ours = "100", .theirs = "99", .walked = .{ .cost = 99.72 }, .optimal = .{ 1, 0 }, .equal = .{ 0, 1 } },
         .{ .ours = "100", .theirs = "99", .walked = .{ .cost = 99.6 }, .optimal = .{ 0, 1 }, .equal = .{ 0, 1 } },
         .{ .ours = "20000", .theirs = "19999", .walked = .{ .cost = 19_997 }, .optimal = .{ 0, 1 }, .equal = .{ 1, 0 } },
-        .{ .ours = "100", .theirs = "100", .walked = .{ .refused = 443 }, .optimal = .{ 0, 0 }, .equal = .{ 1, 0 }, .unknown = 1 },
+        .{ .ours = "100", .theirs = "100", .walked = .{}, .optimal = .{ 0, 0 }, .equal = .{ 1, 0 }, .unknown = 1 },
+        // An end that may be ten centimetres off.
+        .{ .ours = "100", .theirs = "99", .walked = .{ .cost = 98, .doubt = 2 }, .optimal = .{ 1, 0 }, .equal = .{ 0, 1 } },
+        // The same route is as good, even if B charges more for its ends.
+        .{ .ours = "100", .theirs = "7300", .walked = .{ .same = true, .cost = 100 }, .optimal = .{ 1, 0 }, .equal = .{ 0, 0 } },
+        .{ .ours = "100", .theirs = "99", .walked = .{ .same = true, .cost = 100 }, .optimal = .{ 1, 0 }, .equal = .{ 0, 1 } },
         .{ .ours = "100", .theirs = "90", .walked = null, .optimal = .{ 0, 0 }, .equal = .{ 0, 0 } },
     }) |case| {
         var report = try Report.init(testing.allocator, &cost_scorers);

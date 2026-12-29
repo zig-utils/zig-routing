@@ -138,9 +138,9 @@ the same machine class and platform (an emulated amd64 oracle against a native `
 comparison). `zr diff A_URL B_URL --corpus FILE` sends every request to both servers and scores
 the pairs against the parity gates (status, JSON schema and enums, error codes, exact `/height`
 values, route legs, length, time and shape overlap). It exits 1 when a gate is below its threshold,
-`--costs` also drives every route of B on A and fails when it is cheaper than A's own (gates B and C),
-and `--worst DIR` writes the worst cases as one-line corpora that reproduce them. New gates are
-entries in `default_scorers` in `src/cli/diff.zig`.
+and `--worst DIR` writes the worst cases as one-line corpora that reproduce them. With `--costs` it
+also prices the routes of B on A: none may be cheaper there than A's own (gate B), and on the same
+graph both servers have to name the same cost (gate C). New gates are entries in `default_scorers` in `src/cli/diff.zig`.
 
 The corpora live in `bench/corpora/`, written by `bun tools/corpus/generate.ts` (seeded, about 15 s
 with the upstream fetch). Only `manifest.json` is committed. It lists each corpus's dataset,

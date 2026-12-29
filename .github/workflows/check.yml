@@ -66,9 +66,9 @@ jobs:
             python3 -I -c "
           import json
           for s in json.load(open('r.json'))['scorers']:
-              if s['gate'] in 'BC':
+              if s['failed']:
                   print('GATE', s['name'], s['applied'], s['passed'], s['failed'], s['classified'])
-                  for w in s['worst'][:6]: print('  WORST line', w['line'], w['detail'])"
+                  for w in s['worst'][:9]: print('  WORST line', w['line'], w['detail'])"
             python3 -I probe/odd.py $f r.json $p 8002 || true
           done; done
           grep -c RESTARTED d/vs.log || true; tail -3 d/same.log d/graph.log; exit 0
