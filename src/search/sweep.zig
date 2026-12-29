@@ -41,7 +41,7 @@ pub const Answer = struct {
 const no_tag = std.math.maxInt(u32);
 
 /// A way and the candidate that it began or ended with.
-const Tagged = struct { way: Way = .{}, tag: u32 = no_tag };
+pub const Tagged = struct { way: Way = .{}, tag: u32 = no_tag };
 
 /// Fill `answers` by source, then by target. The candidates are ranked.
 pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const View, kernel: anytype, prices: Prices, from: []const endpoints.Ranked, to: []const endpoints.Ranked, apart: ?[]const bool, answers: []Answer, threads: usize, control: core.Control) !void {
@@ -113,7 +113,7 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
 }
 
 /// A way to begin: a place on an edge, driven to the edge's end.
-const Start = struct {
+pub const Start = struct {
     candidate: u32,
     state: steps.State,
     /// The price of the whole edge.
@@ -128,7 +128,7 @@ const Start = struct {
 const End = struct { target: u32, candidate: u32, edge: u32, fraction: f32, score: f32 };
 
 /// Everything that begins or ends in one of the lowest cells.
-const Group = struct {
+pub const Group = struct {
     cell: u32,
     roots: std.ArrayList(steps.State) = .empty,
     /// By target.
@@ -186,7 +186,7 @@ const Best = struct {
 };
 
 /// The ways to begin at a place, each to the end of its edge.
-fn startsOf(a: std.mem.Allocator, stepper: anytype, of_node: []const u32, ranked: endpoints.Ranked, groups: *Groups, control: core.Control) ![]const Start {
+pub fn startsOf(a: std.mem.Allocator, stepper: anytype, of_node: []const u32, ranked: endpoints.Ranked, groups: *Groups, control: core.Control) ![]const Start {
     const candidates = ranked.candidates(false);
     const departs = for (candidates) |candidate| {
         if (!candidate.end_node) break true;
@@ -216,11 +216,32 @@ fn startsOf(a: std.mem.Allocator, stepper: anytype, of_node: []const u32, ranked
     return list.items;
 }
 
-const Groups = struct {
+/// The labels of one search, by port.
+pub const Ports = struct {
+    reached: paged.Array(Tagged, .{}) = .{},
+    touched: std.ArrayList(u32) = .empty,
+    queue: Pending.Queue = .initContext({}),
+
+    pub fn clear(self: *Ports, a: std.mem.Allocator) void {
+        for (self.touched.items) |port| (self.reached.at(a, port) catch unreachable).* = .{};
+        self.touched.clearRetainingCapacity();
+        self.queue.items.len = 0;
+    }
+
+    pub inline fn offer(self: *Ports, a: std.mem.Allocator, port: u32, way: Tagged) !void {
+        const slot = try self.reached.at(a, port);
+        if (way.way.cost >= slot.way.cost) return;
+        if (!slot.way.found()) try self.touched.append(a, port);
+        slot.* = way;
+        try self.queue.push(a, .{ .cost = way.way.cost, .at = port });
+    }
+};
+
+pub const Groups = struct {
     list: std.ArrayList(Group) = .empty,
     at: std.AutoHashMapUnmanaged(u32, u32) = .empty,
 
-    fn of(self: *Groups, a: std.mem.Allocator, cell: u32) !u32 {
+    pub fn of(self: *Groups, a: std.mem.Allocator, cell: u32) !u32 {
         const slot = try self.at.getOrPut(a, cell);
         if (!slot.found_existing) {
             slot.value_ptr.* = @intCast(self.list.items.len);
@@ -534,19 +555,6 @@ const Job = struct {
         group.outward = table;
     }
 
-    /// The labels of one search, by port.
-    const Ports = struct {
-        reached: paged.Array(Tagged, .{}) = .{},
-        touched: std.ArrayList(u32) = .empty,
-        queue: Pending.Queue = .initContext({}),
-
-        fn clear(self: *Ports, a: std.mem.Allocator) void {
-            for (self.touched.items) |port| (self.reached.at(a, port) catch unreachable).* = .{};
-            self.touched.clearRetainingCapacity();
-            self.queue.items.len = 0;
-        }
-    };
-
     /// Drive a source on through the cells of its next larger cell.
     fn drive(self: *Job, a: std.mem.Allocator, kept: std.mem.Allocator, ports: *Ports, source: usize, control: core.Control) !void {
         const topology = self.prices.topology;
@@ -572,7 +580,7 @@ const Job = struct {
             defer ports.clear(a);
             for (fronts[at..]) |front| {
                 if ((if (parents) |of| of[front.cell] else 0) != cell) continue;
-                for (border.from(front.cell), front.ways) |port, way| if (way.way.found()) try self.reach(a, ports, port, way);
+                for (border.from(front.cell), front.ways) |port, way| if (way.way.found()) try ports.offer(a, port, way);
             }
             var popped: usize = 0;
             while (ports.queue.pop()) |top| {
@@ -594,7 +602,7 @@ const Job = struct {
                 const table = self.prices.tables.row(border, below, child, index);
                 for (border.from(child), table.cost, table.secs, table.metres) |port, cost, secs, metres| {
                     if (known.way.cost + cost >= worst) continue;
-                    try self.reach(a, ports, port, .{ .way = known.way.plus(cost, secs, metres), .tag = known.tag });
+                    try ports.offer(a, port, .{ .way = known.way.plus(cost, secs, metres), .tag = known.tag });
                 }
             }
             worst = worstOf(best);
@@ -669,7 +677,7 @@ const Job = struct {
         for (task.parts) |part| {
             for (border.into(part.cell), 0..) |port, row| {
                 const way = part.goals.row(row)[part.column];
-                if (way.way.found()) try self.reach(a, ports, port, way);
+                if (way.way.found()) try ports.offer(a, port, way);
             }
         }
         var popped: usize = 0;
@@ -684,7 +692,7 @@ const Job = struct {
             const outward = border.from(child);
             var entry: usize = @intCast(border.first_entry[child] + std.sort.lowerBound(u32, outward, top.at, portOrder));
             for (border.into(child)) |port| {
-                try self.reach(a, ports, port, .{ .way = known.way.plus(level.cost[entry], level.secs[entry], level.metres[entry]), .tag = known.tag });
+                try ports.offer(a, port, .{ .way = known.way.plus(level.cost[entry], level.secs[entry], level.metres[entry]), .tag = known.tag });
                 entry += outward.len;
             }
         }
@@ -702,14 +710,6 @@ const Job = struct {
             worst = @max(worst, one.cost);
         };
         return worst;
-    }
-
-    inline fn reach(_: *Job, a: std.mem.Allocator, ports: *Ports, port: u32, way: Tagged) !void {
-        const slot = try ports.reached.at(a, port);
-        if (way.way.cost >= slot.way.cost) return;
-        if (!slot.way.found()) try ports.touched.append(a, port);
-        slot.* = way;
-        try ports.queue.push(a, .{ .cost = way.way.cost, .at = port });
     }
 
     /// Paths that never leave their first edge.
