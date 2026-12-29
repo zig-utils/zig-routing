@@ -672,6 +672,9 @@ fn walk(gpa: Allocator, arena: Allocator, a: *Client, line: Line, answers: [2]Re
         for ([_][]const PointLL{ ours, theirs }, [_]f64{ -1, 1 }) |shape, sign| {
             const cost = try drive(gpa, arena, a, line, request, shape) orelse return .{};
             walked.cost.? += sign * cost;
+            std.debug.print("WALK line {d} leg {d} sign {d} total {d} cost {d} snap {d} {d} points {d}\n", .{ line.number, i, sign, total.?, cost, Snapped.at(locations[i], shape[0]).cost, Snapped.at(locations[i + 1], shape[shape.len - 1]).cost, shape.len });
+            for (shape) |q| std.debug.print(" {d},{d}", .{ q.lat, q.lng });
+            std.debug.print("\n", .{});
             for ([_]Snapped{ .at(locations[i], shape[0]), .at(locations[i + 1], shape[shape.len - 1]) }) |end| {
                 walked.cost.? += sign * end.cost;
                 walked.doubt += end.doubt;

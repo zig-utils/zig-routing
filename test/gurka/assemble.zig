@@ -7804,6 +7804,7 @@ test "zr diff prices the routes of the other server" {
             optimality.passed, optimality.applied, ratio.passed, ratio.applied, if (optimality.worst.items.len == 0) "" else optimality.worst.items[0].detail,
         });
         try testing.expectEqual(0, report.transport_errors);
+        for (optimality.worst.items) |o| std.debug.print("BAD line {d}: {s}\n{s}\nA {s}\nB {s}\n", .{ o.line, o.detail, lines[o.line - 1].body, o.a_body, o.b_body });
         try testing.expect(optimality.passed + optimality.failed > 50);
         try testing.expectEqual(0, optimality.failed);
         try testing.expectEqual(equal, ratio.failed == 0);
