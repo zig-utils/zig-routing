@@ -52,10 +52,11 @@ jobs:
           sed -i 's/"allow_verbose": *false/"allow_verbose":true/g' v.json; grep -c allow_verbose v.json
           (while true; do LD_LIBRARY_PATH=$P valhalla_service v.json 2 >> vs.log 2>&1 || true; echo RESTARTED >> vs.log; sleep 0.5; done) &
           zr import-valhalla $PWD/tiles.tar --output same | tail -3
-          for g in same; do
+          zr build $pbf --output graph --work-dir work --threads 4 | tail -3
+          for g in same graph; do
             [ $g = same ] && p=8003 || p=8004
             echo "{\"httpd\":{\"service\":{\"listen\":\"tcp://127.0.0.1:$p\"}},\"service_limits\":{\"status\":{\"allow_verbose\":true}},\"zig_routing\":{\"bundle_path\":\"$g\"}}" > $g.json
             nohup zr --config $g.json serve > $g.log 2>&1 &
           done
-          for p in 8002 8003; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
-          cd ..; python3 -I probe/keys.py; tail -3 d/same.log; grep -c RESTARTED d/vs.log || true
+          for p in 8002 8003 8004; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
+          cd ..; for p in 8003 8004; do echo "### $p"; zr diff http://127.0.0.1:$p http://127.0.0.1:8002 --corpus oracle/corpora/shapes.liechtenstein.txt | head -30 || true; python3 -I probe/keys.py $p; done; tail -3 d/same.log; grep -c RESTARTED d/vs.log || true

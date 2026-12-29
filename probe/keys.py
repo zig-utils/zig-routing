@@ -1,4 +1,5 @@
-import json,subprocess,itertools
+import json,subprocess,sys
+PORT=sys.argv[1]
 V,S,T,B=[dict(lat=a,lon=b) for a,b in ((47.1410,9.5209),(47.1650,9.5087),(47.1077,9.5286),(47.0660,9.5030))]
 FAR=dict(lat=47.5000,lon=9.0000)
 R=[]
@@ -43,10 +44,17 @@ for c in ('auto','pedestrian'):
     add('/trace_attributes',{'encoded_polyline':shape,'costing':c,'shape_match':'map_snap','best_paths':2})
     add('/trace_attributes',{'encoded_polyline':shape,'costing':c,'shape_match':'map_snap','filters':{'attributes':['edge.length','matched.point','node.type'],'action':'include'}})
 seen={}; bad=0
+def warned(port,path,body):
+    d=ask(port,path,body); w=(d.get('trip') or d).get('warnings') or []
+    return [(x['code'],x.get('text',x.get('description'))) for x in w]
+X={'locations':[V,{**S,'type':'via','waiting':60},T],'costing':'auto'}
+for q in (('/route',X),('/route',{**X,'locations':[{**V,'search_filter':{'level':0}},T]}),('/route',{**X,'locations':[{**V,'search_filter':{'level':0},'search_cutoff':2000},T]}),('/route',{**X,'format':'osrm'})):
+    print('WARN',warned(PORT,*q),warned(8002,*q),q[1]['locations'][0].get('search_filter'),q[1].get('format'))
+    if 'search_filter' in q[1]['locations'][0]: R.append(q)
 for path,body in R:
     line=path+('' if body is None else '\t'+json.dumps(body,separators=(',',':')))
     open('one.tsv','w').write(line+'\n')
-    p=subprocess.run(['zr','diff','http://127.0.0.1:8003','http://127.0.0.1:8002','--corpus','one.tsv','--out','one.json'],capture_output=True,text=True)
+    p=subprocess.run(['zr','diff',f'http://127.0.0.1:{PORT}','http://127.0.0.1:8002','--corpus','one.tsv','--out','one.json'],capture_output=True,text=True)
     try: d=json.load(open('one.json'))
     except Exception as e: print('RAN BADLY',line[:200],p.stderr[-300:]); bad+=1; continue
     k=seen.setdefault(path,[0,0,0]); k[0]+=1
