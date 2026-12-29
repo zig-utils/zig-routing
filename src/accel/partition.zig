@@ -494,19 +494,30 @@ const Work = struct {
         if (begin != end) try ranges.append(self.a, .{ .begin = @intCast(begin), .end = @intCast(end) });
     }
 
-    /// Order a leaf of the tree by dissecting it further.
+    fn isPiece(self: Work, graph: Graph) bool {
+        return graph.arcs.len <= self.options.fine_edges or graph.ids.len < 2;
+    }
+
+    /// Order a leaf of the tree by dissecting it further. A side that is not
+    /// divided again comes right before the separator, so that a path can run
+    /// on from the one into the other. A divided side ends in its own
+    /// separator, which seldom has a road there.
     fn refine(self: Work, input: Graph, order: []NodeId, begin: u32, ranges: *std.ArrayList(Range)) anyerror!void {
         var graph = input;
         defer graph.deinit(self.a);
         try check(self.options.deadline, 0);
-        if (graph.arcs.len <= self.options.fine_edges or graph.ids.len < 2) {
+        if (self.isPiece(graph)) {
             for (order, graph.ids, 0..) |*node, id, i| {
                 try check(self.options.deadline, i);
                 node.* = id;
             }
             return self.append(ranges, begin, begin + order.len);
         }
-        const parts = try self.divide(&graph, order);
+        var parts = try self.divide(&graph, order);
+        if (self.isPiece(parts.graphs[0]) and !self.isPiece(parts.graphs[1])) {
+            std.mem.swap(Graph, &parts.graphs[0], &parts.graphs[1]);
+            parts.middle = parts.child_end - parts.middle;
+        }
         self.refine(parts.graphs[0], order[0..parts.middle], begin, ranges) catch |err| {
             parts.graphs[1].deinit(self.a);
             return err;
@@ -619,8 +630,10 @@ const Link = struct {
 /// are taken in order of input ID gap and kept when they extend two
 /// different paths, so the result is a set of disjoint paths. Each path is
 /// then written contiguously, starting from the range's lowest unwritten
-/// endpoint. Ranges and the nodes in each of them are unchanged,
-/// and the result depends only on the dissection, not on the thread count.
+/// endpoint, but first the one that goes on from the range before and last
+/// one that leads into the next range. Ranges and the nodes in each of them
+/// are unchanged, and the result depends only on the dissection, not on the
+/// thread count.
 pub fn orderRanges(input: Input, order: Order, options: Options) !void {
     const deadline = options.deadline;
     const a = std.heap.smp_allocator;
@@ -682,26 +695,109 @@ pub fn orderRanges(input: Input, order: Order, options: Options) !void {
 
         // Reuse the set slots as written marks.
         @memset(sets[0..count], 0);
-        var written: usize = 0;
-        for (0..count) |start| {
-            try check(deadline, start);
-            if (sets[start] != 0 or (links[start][0] != no_link and links[start][1] != no_link)) continue;
-            var previous: u32 = no_link;
-            var current: u32 = @intCast(start);
-            while (current != no_link) {
-                try check(deadline, written);
-                range[written] = nodes[current];
-                written += 1;
-                sets[current] = 1;
-                const pair = links[current];
-                const next = if (pair[0] != previous) pair[0] else pair[1];
-                previous = current;
-                current = next;
-            }
+        var paths: Paths = .{ .input = input, .ranks = ranks, .options = options, .nodes = nodes[0..count], .links = links[0..count], .done = sets[0..count], .out = range };
+        // Begin beside the node before this range and end beside the next
+        // range, a separator most often: that road then has consecutive
+        // ranks too. It matters because the pieces are small.
+        if (begin != 0) {
+            if (try paths.endpointBeside(order.nodes[begin - 1], piece)) |start| try paths.write(start);
         }
-        if (written != count) return error.InvalidLeafPaths;
+        const last: ?u32 = if (index + 1 < order.ranges.len) try paths.endpointToward(order.ranges[index + 1]) else null;
+        const last_start: ?u32 = if (last) |end| try paths.otherEnd(end) else null;
+        for (0..count) |i| {
+            try check(deadline, i);
+            const start: u32 = @intCast(i);
+            if (!paths.isFreeEnd(start) or start == last or start == last_start) continue;
+            try paths.write(start);
+        }
+        if (last_start) |start| try paths.write(start);
+        if (paths.written != count) return error.InvalidLeafPaths;
     }
 }
+
+/// The disjoint paths of one range while they are written to it.
+const Paths = struct {
+    input: Input,
+    ranks: []const u32,
+    options: Options,
+    nodes: []const NodeId,
+    links: []const [2]u32,
+    done: []u32,
+    out: []NodeId,
+    written: usize = 0,
+
+    /// Whether a path that is not written yet ends here.
+    fn isFreeEnd(self: *const Paths, index: u32) bool {
+        const pair = self.links[index];
+        return self.done[index] == 0 and (pair[0] == no_link or pair[1] == no_link);
+    }
+
+    fn follow(self: *const Paths, current: u32, previous: u32) u32 {
+        const pair = self.links[current];
+        return if (pair[0] != previous) pair[0] else pair[1];
+    }
+
+    fn otherEnd(self: *const Paths, start: u32) !u32 {
+        var previous: u32 = no_link;
+        var current = start;
+        for (0..self.nodes.len) |step| {
+            try check(self.options.deadline, step);
+            const next = self.follow(current, previous);
+            if (next == no_link) return current;
+            previous = current;
+            current = next;
+        }
+        return error.InvalidLeafPaths;
+    }
+
+    fn write(self: *Paths, start: u32) !void {
+        var previous: u32 = no_link;
+        var current = start;
+        while (current != no_link) {
+            try check(self.options.deadline, self.written);
+            if (self.written == self.out.len) return error.InvalidLeafPaths;
+            self.out[self.written] = self.nodes[current];
+            self.written += 1;
+            self.done[current] = 1;
+            const next = self.follow(current, previous);
+            previous = current;
+            current = next;
+        }
+    }
+
+    fn isNear(self: *const Paths, u: u32, v: u32) bool {
+        return @max(u, v) - @min(u, v) <= self.options.max_link_gap;
+    }
+
+    /// The lowest path end in this range with a road to `node`.
+    fn endpointBeside(self: *const Paths, node: NodeId, piece: Range) !?u32 {
+        const tail = @backingInt(node);
+        var best: ?u32 = null;
+        for (self.input.arcs[self.input.offsets[tail]..self.input.offsets[tail + 1]], 0..) |arc, i| {
+            try check(self.options.deadline, i);
+            const rank = self.ranks[arc.head];
+            if (rank < piece.begin or rank >= piece.end or !self.isNear(tail, arc.head)) continue;
+            const index = rank - piece.begin;
+            if (self.isFreeEnd(index) and (best == null or index < best.?)) best = index;
+        }
+        return best;
+    }
+
+    /// The lowest path end with a road into `next`.
+    fn endpointToward(self: *const Paths, next: Range) !?u32 {
+        for (self.nodes, 0..) |node, i| {
+            try check(self.options.deadline, i);
+            const index: u32 = @intCast(i);
+            if (!self.isFreeEnd(index)) continue;
+            const tail = @backingInt(node);
+            for (self.input.arcs[self.input.offsets[tail]..self.input.offsets[tail + 1]]) |arc| {
+                const rank = self.ranks[arc.head];
+                if (rank >= next.begin and rank < next.end and self.isNear(tail, arc.head)) return index;
+            }
+        }
+        return null;
+    }
+};
 
 fn findSet(sets: []u32, start: u32) u32 {
     var node = start;

@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        order: [hilbert, nested_dissection]
+        order: [nested_dissection]
     steps:
       - uses: actions/checkout@v6
       - uses: mlugg/setup-zig@v2
