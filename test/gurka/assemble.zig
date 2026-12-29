@@ -8343,9 +8343,10 @@ test "newer data takes over while requests go on, and goes away again" {
     var random = std.Random.DefaultPrng.init(237);
     var towns: [3][]const u8 = undefined;
     var places: [2]routing.geo.PointLL = undefined;
-    for (&towns, 0..) |*bytes, i| {
-        const town = try townDataset(a, random.random(), 10, 10);
-        places = .{ town.nodes[11].location, town.nodes[88].location };
+    // The second town ends halfway, so the way to the other place is shorter there.
+    for (&towns, [_]usize{ 10, 5, 10 }, 0..) |*bytes, height, i| {
+        const town = try townDataset(a, random.random(), 10, height);
+        if (height == 10) places = .{ town.nodes[11].location, town.nodes[88].location };
         const name = try std.fmt.allocPrint(a, "{s}/town-{d}.osm.pbf", .{ scratch.name, i });
         try town.writePbf(a, name);
         bytes.* = try io.readFileAlloc(a, name, 1 << 26);
@@ -8434,7 +8435,7 @@ test "newer data takes over while requests go on, and goes away again" {
         publisher.data = damaged;
         try testing.expectError(error.ChecksumMismatch, refresh.run(a, testing.allocator, settings, &svc, null, &found));
         try testing.expectEqual(refresh.Step.download, found.step);
-        // It arrives whole, and another town has other streets.
+        // It arrives whole, but the ways are no longer as long as they were.
         publisher.data = towns[1];
         try testing.expectError(error.AnswersChanged, refresh.run(a, testing.allocator, settings, &svc, null, &found));
         try testing.expectEqual(refresh.Step.compare, found.step);
