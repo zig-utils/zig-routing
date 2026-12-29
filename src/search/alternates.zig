@@ -207,7 +207,9 @@ fn overNodes(engine: anytype, arena: *Arena, kernel: anytype, chosen: []Priced, 
     const starts = ranked[0].candidates(filtered);
     const goals = ranked[1].candidates(filtered);
     // The bounds leave out most turns, which weigh less the longer a route.
-    const between = try guide.between(arena, starts, goals, maxStretch(total), control) orelse return null;
+    var between = try guide.between(arena, starts, goals, maxStretch(total), control) orelse return null;
+    const taken = try a.alloc(Position, query.count + 1);
+    taken[0] = try positions(a, chosen[0].segments);
     // A way over a node of an earlier way that is no dearer is that way.
     var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
     var count: usize = 0;
@@ -222,6 +224,8 @@ fn overNodes(engine: anytype, arena: *Arena, kernel: anytype, chosen: []Priced, 
         try seen.put(a, via.node, {});
         for (way.edges) |edge| try seen.put(a, (try view.edge(edge)).head, {});
         if (way.before == 0 or way.before == way.edges.len) continue;
+        // Most share too much, which needs no prices to find out.
+        if (try sharesTooMuch(view, chosen[0 .. count + 1], taken[0 .. count + 1], way.edges, sharing)) continue;
 
         const rough = try a.alloc(Segment, way.edges.len + 2);
         const from = starts[between.starts[way.from]];
@@ -248,8 +252,24 @@ fn overNodes(engine: anytype, arena: *Arena, kernel: anytype, chosen: []Priced, 
         routes[count].total = priced.steps[priced.steps.len - 1].elapsed;
         count += 1;
         chosen[count] = priced;
+        taken[count] = try positions(a, priced.segments);
     }
     return count;
+}
+
+/// Whether these streets alone, without the pieces at either end, are more
+/// than a candidate may have in common with a route.
+fn sharesTooMuch(view: *const View, chosen: []const Priced, taken: []const Position, edges: []const EdgeId, sharing: f64) !bool {
+    for (chosen, taken) |route, on_route| {
+        const limit = sharing * route.length();
+        var shared: f64 = 0;
+        for (edges) |edge| {
+            if (!on_route.contains(edge)) continue;
+            shared += @floatFromInt((try view.edge(edge)).geom.len_m);
+            if (shared > limit) return true;
+        }
+    }
+    return false;
 }
 
 /// A path of two searches, and the place of the edge where they meet.
