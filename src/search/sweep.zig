@@ -67,6 +67,7 @@ pub fn fill(gpa: std.mem.Allocator, limits: memory.ArenaOptions, view: *const Vi
         .share = share,
         .deadline = control.deadline,
         .outer = control.cancel,
+        .client = control.client,
     };
     const stepper: steps.Stepper(K) = try .init(view, kernel, control);
     var groups: Groups = .{};
@@ -295,6 +296,7 @@ const Job = struct {
     limit: f32 = std.math.inf(f32),
     deadline: @FieldType(core.Control, "deadline"),
     outer: ?*const std.atomic.Value(bool),
+    client: @FieldType(core.Control, "client"),
     share: Share,
     next: std.atomic.Value(usize) = .init(0),
     stopped: std.atomic.Value(bool) = .init(false),
@@ -457,7 +459,7 @@ const Job = struct {
     }
 
     fn run(self: *Job, arena: *memory.Arena, kept: *memory.Arena, ports: *Ports, helper: bool) !bool {
-        const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
+        const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped, .client = self.client };
         while (true) {
             if (helper and self.share.left()) return true;
             const i = self.next.fetchAdd(1, .monotonic);

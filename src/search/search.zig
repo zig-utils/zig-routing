@@ -226,9 +226,14 @@ pub const Cut = struct {
 pub const Control = struct {
     deadline: io.Deadline = .none,
     cancel: ?*const std.atomic.Value(bool) = null,
+    /// Stop once nobody waits for the result.
+    client: ?*io.Client = null,
 
     pub fn check(self: Control) error{Cancelled}!void {
-        if (self.deadline.expired()) return error.Cancelled;
+        if (self.client) |client| {
+            const now = io.monotonicNs();
+            if (now >= self.deadline.at_ns or client.left(now)) return error.Cancelled;
+        } else if (self.deadline.expired()) return error.Cancelled;
         if (self.cancel) |flag| {
             if (flag.load(.monotonic)) return error.Cancelled;
         }

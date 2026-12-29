@@ -72,6 +72,7 @@ pub fn run(gpa: std.mem.Allocator, arena: *memory.Arena, view: *const View, kern
         .share = share,
         .deadline = control.deadline,
         .outer = control.cancel,
+        .client = control.client,
     };
     const workers = std.math.clamp(share.most, 1, Job.most);
     const every = try a.alloc(Worker, workers);
@@ -152,6 +153,7 @@ const Job = struct {
     grid: *const Grid,
     deadline: @FieldType(core.Control, "deadline"),
     outer: ?*const std.atomic.Value(bool),
+    client: @FieldType(core.Control, "client"),
     share: Share,
     stopped: std.atomic.Value(bool) = .init(false),
 
@@ -223,7 +225,7 @@ const Job = struct {
 
     /// True if a helper had to leave early.
     fn work(self: *Job, worker: *Worker, helper: bool) bool {
-        const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
+        const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped, .client = self.client };
         while (true) {
             if (helper and self.share.left()) {
                 self.leave();

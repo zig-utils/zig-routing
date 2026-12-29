@@ -27,6 +27,14 @@ Reload with SIGHUP if every reading matters.
 The time to read a request from the network and to send the answer is not
 counted. The trace actions count finding the streets as `search`.
 
+Some statuses tell of the load:
+
+- 503: the server had too much to do. Those of heavy requests are also in
+  `zr_heavy_requests_refused_total`. The others waited too long for a worker.
+- 504: the time for the request was over.
+- 499: the client closed its connection before the answer was ready. Nothing was
+  sent.
+
 ## Log
 
 The server writes one JSON object a line to `zig_routing.log_destination`:

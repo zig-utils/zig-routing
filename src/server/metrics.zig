@@ -60,7 +60,7 @@ const bounds_ms = [_]u64{ 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 
 const bounds_text = [bounds_ms.len][]const u8{ "0.001", "0.002", "0.005", "0.01", "0.02", "0.05", "0.1", "0.2", "0.5", "1", "2", "5", "10", "30", "120" };
 
 /// Statuses with a counter of their own. All others share the last one.
-const statuses = [_]u16{ 200, 204, 400, 404, 405, 408, 411, 413, 431, 500, 501, 503, 504 };
+const statuses = [_]u16{ 200, 204, 400, 404, 405, 408, 411, 413, 431, 499, 500, 501, 503, 504 };
 
 /// The most actions a server can have.
 pub const most_actions = 16;

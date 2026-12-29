@@ -76,13 +76,16 @@ pub const Response = struct {
     }
 };
 
+pub const Place = enum { now, later, refused };
+
 /// What a handler can see of the worker running it.
 pub const Ctx = struct {
     worker_id: usize,
     arena: *arena_mod.Arena,
     /// Scratch retained by the worker even while response memory is queued.
     scratch: ?*arena_mod.Arena = null,
-    stream: ?io.Stream = null,
+    /// Whoever waits for the answer, for long loops to look after.
+    client: ?*io.Client = null,
     deadline: io.Deadline,
     /// What the handler says about the request, for the log and `/metrics`.
     record: metrics.Record = .{},
@@ -92,11 +95,15 @@ pub const Ctx = struct {
     heavy: ?*Heavy = null,
     /// The handler left the request to the threads for heavy ones.
     deferred: bool = false,
+    /// The worker has had more to do than it can for a while, and this
+    /// request waited for long. Better to refuse it than to keep others
+    /// waiting.
+    overdue: bool = false,
 
     /// Asked for a heavy request before any work on it. After `later` the
     /// handler returns. It is called again with the request, on a thread
     /// where the answer is `now`.
-    pub fn place(self: *Ctx) enum { now, later, refused } {
+    pub fn place(self: *Ctx) Place {
         const heavy = self.heavy orelse return .now;
         self.deferred = heavy.admit(self.deadline);
         return if (self.deferred) .later else .refused;
@@ -105,7 +112,7 @@ pub const Ctx = struct {
     /// True when the client disconnected or the deadline passed. Long loops
     /// call this every few thousand iterations.
     pub fn cancelled(self: *const Ctx) bool {
-        return self.deadline.expired() or if (self.stream) |stream| stream.peerClosed() else false;
+        return self.deadline.expired() or if (self.client) |client| client.left(io.monotonicNs()) else false;
     }
 };
 
@@ -140,6 +147,15 @@ pub const Config = struct {
     heavy_threads: usize = 0,
     /// How many heavy requests may wait for a thread.
     heavy_queue: usize = 64,
+    /// How long a request may wait for its worker once there is too much to
+    /// do. Null is half of what the slowest hundredth of the requests takes,
+    /// so that waiting and being served stay within twice of it.
+    /// Zero lets all of them wait.
+    max_wait_ms: ?u32 = null,
+    /// For how long a worker has to be busy without a break before it
+    /// refuses anything. Shorter bursts are worked off. It goes on refusing
+    /// until all that is asked for in as long would fit.
+    patience_ms: u32 = 1000,
 };
 
 // ---------------------------------------------------------------------------
@@ -269,6 +285,7 @@ pub fn reason(status: u16) []const u8 {
         411 => "Length Required",
         413 => "Payload Too Large",
         431 => "Request Header Fields Too Large",
+        499 => "Client Closed Request",
         500 => "Internal Server Error",
         501 => "Not Implemented",
         503 => "Service Unavailable",
@@ -328,14 +345,29 @@ const Conn = struct {
     in: std.ArrayList(u8) = .empty,
     pending: Pending = .{},
     last_active_ns: u64,
+    /// Since when the first request may have waited, null after it.
+    waiting: ?Moment = null,
+    /// When everything that had been asked for was answered.
+    answered: Moment = .{ .ns = 0 },
     read_deadline: io.Deadline = .none,
     close_after_flush: bool = false,
+    /// The client had closed its side when its requests were read.
+    half_closed: bool = false,
+    /// What the request that is away asks for, as in `metrics.Record`.
+    action: u8 = 0,
     sent_continue: bool = false,
     /// Set while the request at the start of `in` is with the threads for
     /// heavy ones. Then nobody else touches the connection.
     errand: ?Errand = null,
     /// The next one in a queue.
     next: ?*Conn = null,
+
+    /// The earliest that its next request may have come. A client that waits
+    /// for each answer before it asks again never waits for itself.
+    fn arrival(self: *const Conn, queue: *const Queue) Moment {
+        const came = self.waiting orelse queue.arrived;
+        return if (self.answered.ns >= came.ns) self.answered else came;
+    }
 };
 
 const Errand = struct {
@@ -567,11 +599,19 @@ const Desk = struct {
 
     fn run(self: *Desk, conn: *Conn, errand: Errand, abandoned: bool) !void {
         if (abandoned) return self.respondStatic(conn, 503);
-        _ = try self.answer(conn, errand.head, errand.began_ns, errand.deadline);
+        // Nobody waited for it so long.
+        if (!conn.close_after_flush and conn.stream.peerClosed()) return self.giveUp(&.{ .action = conn.action }, io.monotonicNs() - errand.began_ns);
+        _ = try self.answer(conn, errand.head, errand.began_ns, errand.deadline, false);
+    }
+
+    /// The client closed its connection, so nothing can be sent.
+    noinline fn giveUp(self: *Desk, record: *const metrics.Record, took_ns: u64) error{ClientLeft} {
+        self.note(record, 499, 0, took_ns);
+        return error.ClientLeft;
     }
 
     /// True if the handler left the request to the threads for heavy ones.
-    fn answer(self: *Desk, conn: *Conn, head: Head, began: u64, deadline: io.Deadline) !bool {
+    fn answer(self: *Desk, conn: *Conn, head: Head, began: u64, deadline: io.Deadline, overdue: bool) !bool {
         defer self.arena.reset();
         defer self.scratch.reset();
         const a = self.arena.allocator();
@@ -587,21 +627,29 @@ const Desk = struct {
             .keep_alive = head.keep_alive,
         };
         var res: Response = .{ .gpa = a };
+        var client: io.Client = .{ .stream = conn.stream };
         var ctx: Ctx = .{
             .worker_id = self.id,
             .arena = &self.arena,
             .scratch = &self.scratch,
-            .stream = conn.stream,
+            // Some close their side once they have asked, and still read. Later
+            // on, that looks the same as leaving.
+            .client = if (conn.close_after_flush or conn.half_closed) null else &client,
             .deadline = deadline,
+            .overdue = overdue,
             .record = .{ .last_ns = began },
             .share = self.share,
             .heavy = self.heavy,
         };
         if (conn.errand != null) ctx.record.mark(.wait);
         self.server.handler.handle(self.server.handler.context, &ctx, &req, &res);
-        if (ctx.deferred) return true;
+        if (ctx.deferred) {
+            conn.action = ctx.record.action;
+            return true;
+        }
         // From here on it is released with the connection's other memory.
         conn.pending.held = res.held;
+        if (client.gone.load(.monotonic)) return self.giveUp(&ctx.record, io.monotonicNs() - began);
         if (self.arena.cap_exceeded) {
             // The refusal needs memory as well, so give back what the request
             // filled. Nothing below reads it.
@@ -682,6 +730,97 @@ const Desk = struct {
     }
 };
 
+/// How long a worker's requests take.
+const Pace = struct {
+    /// All but the slowest hundredth.
+    slow_ns: u64 = 0,
+    /// On average, over about the last hundred.
+    mean_ns: u64 = 0,
+
+    /// One slow request raises it as much as 99 others lower it, so it
+    /// settles where one in a hundred is slower.
+    fn add(self: *Pace, took_ns: u64) void {
+        self.mean_ns = if (self.mean_ns == 0) took_ns else self.mean_ns - self.mean_ns / 100 + took_ns / 100;
+        if (self.slow_ns == 0) {
+            self.slow_ns = took_ns;
+        } else if (took_ns > self.slow_ns) {
+            self.slow_ns += @min(took_ns - self.slow_ns, self.slow_ns / 10 + 1);
+        } else self.slow_ns -= self.slow_ns / 1000;
+    }
+};
+
+const Moment = struct {
+    ns: u64,
+    /// The requests that the worker had answered by then.
+    done: usize = 0,
+};
+
+/// Since when the requests of a worker may have waited, and whether it keeps
+/// up with them.
+const Queue = struct {
+    /// When the poller last had an answer.
+    last_poll: Moment,
+    /// Whatever the poller tells of came after this.
+    arrived: Moment,
+    /// When there was nothing to do.
+    idle_ns: u64,
+    /// Set while requests that waited too long are refused.
+    refusing: ?Demand = null,
+    more: bool = false,
+    /// Requests that were answered, refused ones included.
+    done: usize = 0,
+
+    /// `had_nothing` if the poller had to wait for an answer. How long it
+    /// took does not tell: on a busy machine it may be slow without waiting.
+    fn polled(self: *Queue, had_nothing: bool, now: u64, is_full: bool) void {
+        const moment: Moment = .{ .ns = now, .done = self.done };
+        if (had_nothing) {
+            self.idle_ns = now;
+            self.arrived = moment;
+        } else if (!self.more) self.arrived = self.last_poll;
+        // There may be others that the poller did not have room for.
+        self.more = is_full;
+        self.last_poll = moment;
+    }
+
+    /// The work that was asked for since `began_ns`, refused or not.
+    const Demand = struct { began_ns: u64, work_ns: u64 = 0 };
+
+    /// Whether a request that may have waited since `since` is refused. It
+    /// waited longer than `most_ns`, and the worker has been busy for
+    /// `patience_ns` or was refusing others already. It also takes three
+    /// requests before it to make a queue. `since` may be a poll too early, so
+    /// one other client can have been answered twice, and two clients that
+    /// take turns only wait for each other.
+    fn refuses(self: *Queue, now: u64, since: Moment, most_ns: u64, patience_ns: u64) bool {
+        if (most_ns == 0 or now -| since.ns <= most_ns or self.done - since.done < 3) return false;
+        if (self.refusing == null) {
+            if (now -| self.idle_ns <= patience_ns) return false;
+            self.refusing = .{ .began_ns = now };
+        }
+        return true;
+    }
+
+    /// Counts a request that took `work_ns`, or would have. Refusing takes no
+    /// time, so there is soon nothing to do even under the highest load, and
+    /// that is no reason to let the queue grow again. It ends once all that
+    /// was asked for would have fitted in the time.
+    fn count(self: *Queue, now: u64, work_ns: u64, patience_ns: u64) void {
+        self.done += 1;
+        const demand = if (self.refusing) |*demand| demand else return;
+        const elapsed = now -| demand.began_ns;
+        demand.work_ns +|= work_ns;
+        if (elapsed < patience_ns) return;
+        self.refusing = if (demand.work_ns < elapsed) null else .{ .began_ns = now };
+        self.idle_ns = now;
+    }
+
+    /// Whether requests may have come while the worker did something else.
+    fn isBehind(self: *const Queue) bool {
+        return self.arrived.ns != self.last_poll.ns;
+    }
+};
+
 const Worker = struct {
     server: *Server,
     desk: Desk,
@@ -695,12 +834,15 @@ const Worker = struct {
     live: usize = 0,
     /// Connections whose requests are with the threads for heavy ones.
     away: usize = 0,
+    queue: Queue,
+    pace: Pace = .{},
 
     fn init(server: *Server, id: usize, listener: io.Listener) !Worker {
         const poller = try io.Poller.init();
         errdefer poller.deinit();
         try poller.arm(listener.fd, listener_token, .read);
         const heavy: ?*Heavy = if (server.heavy) |*heavy| heavy else null;
+        const now = io.monotonicNs();
         const wake: ?io.Pipe = if (heavy != null) server.wakes.items[id] else null;
         if (wake) |pipe| try poller.arm(pipe.read.fd, wake_token, .read);
         return .{
@@ -710,6 +852,7 @@ const Worker = struct {
             .listener = listener,
             .poller = poller,
             .wake = wake,
+            .queue = .{ .last_poll = .{ .ns = now }, .arrived = .{ .ns = now }, .idle_ns = now },
         };
     }
 
@@ -722,10 +865,11 @@ const Worker = struct {
         self.desk.deinit();
     }
 
+    const sweep_ms = 100;
+    const sweep_ns = sweep_ms * std.time.ns_per_ms;
+
     fn run(self: *Worker) void {
         var events: [64]io.Event = undefined;
-        const sweep_ms = 100;
-        const sweep_ns = sweep_ms * std.time.ns_per_ms;
         var next_sweep = io.monotonicNs() +| sweep_ns;
         var shutdown: ?io.Deadline = null;
         while (true) {
@@ -741,8 +885,11 @@ const Worker = struct {
                 if (self.away == 0 and (self.live == 0 or expired)) return;
                 if (expired) if (self.server.heavy) |*heavy| heavy.abandoned.store(true, .release);
             }
-            const ready = self.poller.wait(&events, sweep_ms) catch continue;
+            var ready = self.poller.wait(&events, 0) catch continue;
+            const had_nothing = ready.len == 0;
+            if (had_nothing) ready = self.poller.wait(&events, sweep_ms) catch continue;
             var now = io.monotonicNs();
+            self.queue.polled(had_nothing, now, ready.len == events.len);
             for (ready) |ev| {
                 if (ev.token == listener_token) {
                     self.acceptAll();
@@ -754,11 +901,9 @@ const Worker = struct {
                 }
                 const slot: usize = @intCast(ev.token);
                 const conn = (if (slot < self.conns.items.len) self.conns.items[slot] else null) orelse continue;
-                self.service(slot, conn, ev);
-                const began = now;
-                now = io.monotonicNs();
-                if (now - began > sweep_ns) self.excuse(now - began, now);
+                self.serviceTimed(slot, conn, ev);
             }
+            now = io.monotonicNs();
             if (now >= next_sweep) {
                 next_sweep = now +| sweep_ns;
                 self.sweepConnections(now);
@@ -766,9 +911,12 @@ const Worker = struct {
         }
     }
 
+    /// The most connections taken at a time.
+    const accept_most = 64;
+
     fn acceptAll(self: *Worker) void {
         const l = self.listener orelse return;
-        for (0..64) |_| {
+        for (0..accept_most) |n| {
             if (self.server.stopping.load(.acquire)) break;
             const stream = l.accept() catch |e| switch (e) {
                 error.WouldBlock => break,
@@ -798,7 +946,14 @@ const Worker = struct {
             self.conns.items[slot] = conn;
             self.live += 1;
             self.noteOpen();
-            self.poller.arm(stream.fd, slot, .read) catch self.drop(slot, conn);
+            // Those that are left have waited as long.
+            if (n + 1 == accept_most) self.queue.more = true;
+            if (self.queue.isBehind()) {
+                // It may have waited to be accepted with its request sent. If
+                // the poller had to tell of that, it would wait once more.
+                conn.waiting = self.queue.arrived;
+                self.serviceTimed(slot, conn, .{ .token = slot, .readable = true, .writable = false, .hangup = false });
+            } else self.poller.arm(stream.fd, slot, .read) catch self.drop(slot, conn);
         }
         self.poller.arm(l.fd, listener_token, .read) catch {};
     }
@@ -861,6 +1016,13 @@ const Worker = struct {
         self.poller.arm(conn.stream.fd, slot, .write) catch self.drop(slot, conn);
     }
 
+    fn serviceTimed(self: *Worker, slot: usize, conn: *Conn, ev: io.Event) void {
+        const began = io.monotonicNs();
+        self.service(slot, conn, ev);
+        const now = io.monotonicNs();
+        if (now - began > sweep_ns) self.excuse(now - began, now);
+    }
+
     fn service(self: *Worker, slot: usize, conn: *Conn, ev: io.Event) void {
         conn.last_active_ns = io.monotonicNs();
         if (conn.pending.count != 0) {
@@ -876,7 +1038,12 @@ const Worker = struct {
             if (!self.readAvailable(conn)) {
                 // Peer closed: still answer what is already buffered, then close.
                 conn.close_after_flush = true;
+            } else if (ev.hangup or (conn.waiting != null and conn.stream.peerClosed())) {
+                // The poller has told, or was not asked: see `acceptAll`.
+                conn.half_closed = true;
             }
+            // It had sent nothing yet, so it has not waited.
+            if (conn.in.items.len == 0) conn.waiting = null;
         }
         self.proceed(slot, conn);
     }
@@ -978,8 +1145,17 @@ const Worker = struct {
             }
             conn.sent_continue = false;
             const began = io.monotonicNs();
-            const deadline: io.Deadline = if (cfg.request_timeout_ms) |ms| .fromNowMs(ms) else .none;
-            if (try self.desk.answer(conn, head, began, deadline)) {
+            const since = conn.arrival(&self.queue);
+            conn.waiting = null;
+            const deadline: io.Deadline = if (cfg.request_timeout_ms) |ms| .{ .at_ns = since.ns +| ms *| std.time.ns_per_ms } else .none;
+            const overdue = self.isOverdue(began, since);
+            const away = try self.desk.answer(conn, head, began, deadline, overdue);
+            if (!away) {
+                const now = io.monotonicNs();
+                if (!overdue) self.pace.add(now - began);
+                self.queue.count(now, if (overdue) self.pace.mean_ns else now - began, self.patienceNs());
+            }
+            if (away) {
                 conn.errand = .{ .home = self, .slot = slot, .head = head, .began_ns = began, .deadline = deadline };
                 self.away += 1;
                 self.server.heavy.?.put(conn);
@@ -988,6 +1164,16 @@ const Worker = struct {
             if (!self.consume(conn, head)) return false;
         }
         return false;
+    }
+
+    fn isOverdue(self: *Worker, now: u64, since: Moment) bool {
+        const config = self.server.config;
+        const most_ns = if (config.max_wait_ms) |ms| @as(u64, ms) * std.time.ns_per_ms else @max(self.pace.slow_ns / 2, 10 * std.time.ns_per_ms);
+        return self.queue.refuses(now, since, most_ns, self.patienceNs());
+    }
+
+    fn patienceNs(self: *const Worker) u64 {
+        return @as(u64, self.server.config.patience_ms) * std.time.ns_per_ms;
     }
 
     /// Remove an answered request from the read buffer. False if it was the
@@ -1001,6 +1187,7 @@ const Worker = struct {
             .none
         else
             .fromNowMs(cfg.read_timeout_ms);
+        if (conn.in.items.len == 0) conn.answered = .{ .ns = io.monotonicNs(), .done = self.queue.done };
         if (head.keep_alive and !self.server.stopping.load(.acquire)) return true;
         conn.close_after_flush = true;
         conn.in.clearRetainingCapacity();
@@ -1516,4 +1703,188 @@ test "a body that belongs to others is sent whole and released once" {
     io.sleepMs(50);
     client.close();
     try Gated.until(&lender.released, 3);
+}
+
+test "work for a client that left is given up" {
+    const Patient = struct {
+        started: std.atomic.Value(usize) = .init(0),
+        given_up: std.atomic.Value(usize) = .init(0),
+
+        fn handle(context: *anyopaque, ctx: *Ctx, req: *const Request, res: *Response) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            if (req.path.len == 1) return Echo.handle(context, ctx, req, res);
+            if (std.mem.eql(u8, req.path, "/heavy")) switch (ctx.place()) {
+                .now => {},
+                .later, .refused => return,
+            };
+            _ = self.started.fetchAdd(1, .monotonic);
+            const most = io.Deadline.fromNowMs(if (std.mem.eql(u8, req.path, "/half")) 50 else 5000);
+            while (!most.expired()) if (ctx.cancelled()) {
+                _ = self.given_up.fetchAdd(1, .monotonic);
+                return;
+            };
+            res.writeBody("done") catch {};
+        }
+    };
+    var patient: Patient = .{};
+    var server: Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = 1, .heavy_threads = 1 }, .{ .context = &patient, .handle = Patient.handle });
+    var counters: metrics.Counters = try .init(testing.allocator, 2, &.{"none"});
+    defer counters.deinit(testing.allocator);
+    server.observer = .{ .counters = &counters };
+    try server.start();
+    defer server.stop();
+    const address = io.Address.loopback(server.port);
+    const left = struct {
+        fn count(all: *const metrics.Counters) !usize {
+            var text: std.Io.Writer.Allocating = .init(testing.allocator);
+            defer text.deinit();
+            try all.write(&text.writer);
+            const name = "status=\"499\"} ";
+            const at = std.mem.indexOf(u8, text.written(), name) orelse return 0;
+            const digits = text.written()[at + name.len ..];
+            return std.fmt.parseInt(usize, digits[0..std.mem.indexOfScalar(u8, digits, '\n').?], 10);
+        }
+    }.count;
+    // On a worker and on a thread for heavy requests.
+    for ([_][]const u8{ "GET /light HTTP/1.1\r\n\r\n", "GET /heavy HTTP/1.1\r\n\r\n" }, 1..) |text, n| {
+        const client = try io.Stream.connect(address);
+        try client.writeAll(text);
+        try Gated.until(&patient.started, n);
+        client.close();
+        const until = io.Deadline.fromNowMs(2000);
+        while (patient.given_up.load(.monotonic) != n) {
+            if (until.expired()) return error.TimedOut;
+            io.sleepMs(1);
+        }
+    }
+    // One that waits behind another is not begun.
+    const ahead = try io.Stream.connect(address);
+    try ahead.writeAll("GET /heavy HTTP/1.1\r\n\r\n");
+    try Gated.until(&patient.started, 3);
+    const behind = try io.Stream.connect(address);
+    try behind.writeAll("GET /heavy HTTP/1.1\r\n\r\n");
+    try Gated.until(&server.heavy.?.load.waiting, 1);
+    behind.close();
+    ahead.close();
+    const until = io.Deadline.fromNowMs(2000);
+    while (try left(&counters) != 4) {
+        if (until.expired()) return error.TimedOut;
+        io.sleepMs(1);
+    }
+    try testing.expectEqual(3, patient.started.load(.monotonic));
+    // One that closed only its own side by the time its request is read gets
+    // the answer. The worker is busy until both are there.
+    const busy = try io.Stream.connect(address);
+    defer busy.close();
+    try busy.writeAll("GET /half HTTP/1.1\r\n\r\n");
+    try Gated.until(&patient.started, 4);
+    const half = try io.Stream.connect(address);
+    defer half.close();
+    try half.writeAll("GET /half HTTP/1.1\r\n\r\n");
+    half.shutdownWrite();
+    var buf: [512]u8 = undefined;
+    for ([_]io.Stream{ busy, half }) |stream|
+        try testing.expect(std.mem.endsWith(u8, try readResponse(stream, &buf), "done"));
+    try testing.expectEqual(3, patient.given_up.load(.monotonic));
+    try testing.expectEqual(4, try left(&counters));
+}
+
+test "a request has not waited since before the last answer to its client" {
+    const queue: Queue = .{ .last_poll = .{ .ns = 30 }, .arrived = .{ .ns = 20, .done = 2 }, .idle_ns = 10 };
+    var conn: Conn = .{ .stream = undefined, .last_active_ns = 0 };
+    try testing.expectEqual(Moment{ .ns = 20, .done = 2 }, conn.arrival(&queue));
+    conn.waiting = .{ .ns = 15, .done = 1 };
+    try testing.expectEqual(Moment{ .ns = 15, .done = 1 }, conn.arrival(&queue));
+    conn.answered = .{ .ns = 25, .done = 3 };
+    try testing.expectEqual(conn.answered, conn.arrival(&queue));
+    conn.waiting = null;
+    try testing.expectEqual(conn.answered, conn.arrival(&queue));
+}
+
+test "what waited too long is refused only while there is too much to do" {
+    var queue: Queue = .{ .last_poll = .{ .ns = 1_000_000 }, .arrived = .{ .ns = 1_000_000 }, .idle_ns = 1_000_000 };
+    // It waited for this one, which came just now.
+    queue.polled(true, 9_000_000, false);
+    try testing.expect(!queue.isBehind());
+    try testing.expectEqual(9_000_000, queue.arrived.ns);
+    // These were there already, and may have come since the last time.
+    queue.polled(false, 20_001_000, true);
+    try testing.expect(queue.isBehind());
+    try testing.expectEqual(9_000_000, queue.arrived.ns);
+    try testing.expectEqual(9_000_000, queue.idle_ns);
+    // The poller had no room for all of them, so the rest is as old.
+    queue.polled(false, 40_001_000, false);
+    try testing.expectEqual(9_000_000, queue.arrived.ns);
+    queue.polled(false, 41_001_000, false);
+    try testing.expectEqual(40_001_000, queue.arrived.ns);
+
+    // Too long, but the worker has been busy for less than its patience.
+    const ms = std.time.ns_per_ms;
+    var full: Queue = .{ .last_poll = .{ .ns = 100 * ms }, .arrived = .{ .ns = 100 * ms }, .idle_ns = 100 * ms, .done = 3 };
+    try testing.expect(!full.refuses(900 * ms, .{ .ns = 800 * ms }, 50 * ms, 1000 * ms));
+    try testing.expect(!full.refuses(1200 * ms, .{ .ns = 1180 * ms }, 50 * ms, 1000 * ms));
+    // It only waited for one other.
+    try testing.expect(!full.refuses(1200 * ms, .{ .ns = 1100 * ms, .done = 1 }, 50 * ms, 1000 * ms));
+    try testing.expect(full.refuses(1200 * ms, .{ .ns = 1100 * ms }, 50 * ms, 1000 * ms));
+    // Nothing to do for a moment, since the others were refused as well.
+    full.polled(true, 1210 * ms, false);
+    try testing.expect(!full.refuses(1240 * ms, .{ .ns = 1210 * ms }, 50 * ms, 1000 * ms));
+    try testing.expect(full.refuses(1300 * ms, .{ .ns = 1210 * ms }, 50 * ms, 1000 * ms));
+    // More was asked for than fits in a second, and then less.
+    full.count(1400 * ms, 1500 * ms, 1000 * ms);
+    full.count(2200 * ms, 10 * ms, 1000 * ms);
+    try testing.expect(full.refuses(2300 * ms, .{ .ns = 2200 * ms }, 50 * ms, 1000 * ms));
+    full.count(3200 * ms, 700 * ms, 1000 * ms);
+    try testing.expect(!full.refuses(3300 * ms, .{ .ns = 3200 * ms }, 50 * ms, 1000 * ms));
+    try testing.expect(!full.refuses(2600 * ms, .{ .ns = 2400 * ms }, 0, 0));
+
+    var pace: Pace = .{};
+    var random = std.Random.DefaultPrng.init(114);
+    // Ten times as long for five in a hundred.
+    for (0..20_000) |_| pace.add(if (random.random().uintLessThan(u32, 100) < 5) 50_000_000 else 5_000_000);
+    try testing.expect(pace.slow_ns > 25_000_000 and pace.slow_ns <= 50_000_000);
+    // 7.25 ms.
+    try testing.expect(pace.mean_ns > 5_000_000 and pace.mean_ns < 15_000_000);
+
+    const Slow = struct {
+        fn handle(_: *anyopaque, ctx: *Ctx, _: *const Request, res: *Response) void {
+            if (ctx.overdue) {
+                res.status = 503;
+                return;
+            }
+            io.sleepMs(10);
+        }
+
+        /// Asks for half a second, or until one of the eight was refused.
+        fn ask(address: io.Address, until_refused: bool, counts: *[2]std.atomic.Value(usize)) void {
+            const until = io.Deadline.fromNowMs(if (until_refused) 60_000 else 500);
+            const stream = io.Stream.connect(address) catch return;
+            defer stream.close();
+            var buf: [512]u8 = undefined;
+            while (!until.expired() and !(until_refused and counts[1].load(.monotonic) != 0)) {
+                stream.writeAll("GET / HTTP/1.1\r\n\r\n") catch return;
+                const answer = readResponse(stream, &buf) catch return;
+                const refused = std.mem.startsWith(u8, answer, "HTTP/1.1 503");
+                _ = counts[@intFromBool(refused)].fetchAdd(1, .monotonic);
+                if (refused) io.sleepMs(1);
+            }
+        }
+    };
+    // Eight at a time wait 70 ms each: within the worker's patience, and until
+    // it is over. How long that takes is up to the machine. Two of them wait
+    // longer than they may, but only for each other.
+    for ([_]struct { u32, u32, usize }{ .{ 600_000, 25, 8 }, .{ 300, 25, 8 }, .{ 100, 5, 2 } }) |given| {
+        const patience_ms, const max_wait_ms, const clients = given;
+        var none: u8 = 0;
+        var server: Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = 1, .max_wait_ms = max_wait_ms, .patience_ms = patience_ms }, .{ .context = &none, .handle = Slow.handle });
+        try server.start();
+        defer server.stop();
+        const is_patient = patience_ms > 300 or clients == 2;
+        var counts: [2]std.atomic.Value(usize) = @splat(.init(0));
+        var threads: [8]std.Thread = undefined;
+        for (threads[0..clients]) |*thread| thread.* = try std.Thread.spawn(.{}, Slow.ask, .{ io.Address.loopback(server.port), !is_patient, &counts });
+        for (threads[0..clients]) |thread| thread.join();
+        try testing.expect(counts[0].load(.monotonic) != 0);
+        try testing.expectEqual(!is_patient, counts[1].load(.monotonic) != 0);
+    }
 }

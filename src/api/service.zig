@@ -348,14 +348,16 @@ pub const Service = struct {
         }
         const f = self.handlers[@backingInt(options.action)] orelse
             return writeFailure(a, res, .{ .code = 107, .extra = @tagName(options.action) }, &options);
-        if (self.isHeavy(&options)) switch (ctx.place()) {
+        // Monitors have to hear from a busy server.
+        const place: http.Place = if (self.isHeavy(&options)) ctx.place() else if (ctx.overdue and options.action != .status) .refused else .now;
+        switch (place) {
             .now => {},
             .later => return,
             .refused => {
                 try writeFailure(a, res, .{ .code = 198 }, &options);
                 return res.addHeader("Retry-After: 1");
             },
-        };
+        }
         if (try f(self, ctx, &options, res)) |failure| {
             res.body.clearRetainingCapacity();
             res.extra_headers.clearRetainingCapacity();
