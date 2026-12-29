@@ -5,7 +5,7 @@
 //! - that allow for a time of day or for live traffic, where 30% of the streets
 //!   have half their speed.
 //!
-//! bench-potentials <bundle> [routes per row] [threads]
+//! bench-potentials <bundle> [routes per row] [threads] [pedestrian|bicycle|auto|traffic]
 const std = @import("std");
 const routing = @import("routing");
 const io = routing.infra.io;
@@ -23,12 +23,18 @@ const Place = routing.snap.candidates.PathLocation;
 const PathEdge = routing.snap.candidates.PathEdge;
 const View = graph.reader.View;
 
+const Part = enum { pedestrian, bicycle, auto, traffic };
+
+/// A search that takes this long is on its way through the whole country.
+const longest_ms = 5000;
+
 pub fn main(init: std.process.Init) !void {
     var args = std.process.Args.Iterator.init(init.minimal.args);
     _ = args.skip();
     const path = args.next() orelse return error.MissingBundle;
     const routes = if (args.next()) |arg| try std.fmt.parseInt(usize, arg, 10) else 200;
     const threads = if (args.next()) |arg| try std.fmt.parseInt(usize, arg, 10) else 4;
+    const only = if (args.next()) |arg| std.meta.stringToEnum(Part, arg) orelse return error.UnknownPart else null;
     if (args.next() != null) return error.TooManyArguments;
     if (routes == 0 or threads == 0) return error.InvalidArguments;
     const a = init.arena.allocator();
@@ -37,16 +43,23 @@ pub fn main(init: std.process.Init) !void {
     const view = &bundle.view;
     const setup: Setup = .{ .a = a, .gpa = std.heap.smp_allocator, .view = view, .routes = routes, .threads = threads };
     std.debug.print("| {d} nodes | {d} edges | {d} routes a row | seed {d} |\n\n", .{ view.nodes.len, view.edges.len, routes, seed });
-    std.debug.print("| mode | km | bounds | edges | labels p50 | labels p95 | labels per edge p50 | per edge p95 | aim us p50 | ms p50 | ms p95 | other cost | no route |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n", .{});
+    std.debug.print("| mode | km | bounds | edges | labels p50 | labels p95 | labels per edge p50 | per edge p95 | aim us p50 | ms p50 | ms p95 | other cost | no route |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n", .{});
 
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
-    const walker = try costing.pedestrian.parse(a, .null, &warnings, .none);
-    const walkways = try routing.api.json.parse(a, "{\"walkway_factor\":0.6}");
-    try setup.measure(costing.pedestrian, kernels.Active(costing.pedestrian), .pedestrian, walker, null, &.{ 1, 5, 10 });
-    try setup.measure(costing.pedestrian, kernels.Active(costing.pedestrian), .pedestrian, try costing.pedestrian.parse(a, walkways, &warnings, .none), walker, &.{ 1, 5, 10 });
-    try setup.measure(costing.bicycle, kernels.Active(costing.bicycle), .bicycle, try costing.bicycle.parse(a, .null, &warnings, .none), null, &.{ 5, 25, 100 });
-    try setup.measure(costing.auto, kernels.Motor(costing.auto), .auto, try costing.auto.parse(a, .auto, .null, &warnings, .none), null, &.{ 10, 100, 500 });
-    try setup.congested(try costing.auto.parse(a, .auto, .null, &warnings, .none), &.{ 10, 100, 350 });
+    for (std.enums.values(Part)) |part| {
+        if (only) |wanted| if (part != wanted) continue;
+        switch (part) {
+            .pedestrian => {
+                const walker = try costing.pedestrian.parse(a, .null, &warnings, .none);
+                const walkways = try routing.api.json.parse(a, "{\"walkway_factor\":0.6}");
+                try setup.measure(costing.pedestrian, kernels.Active(costing.pedestrian), .pedestrian, walker, null, &.{ 1, 5, 10 });
+                try setup.measure(costing.pedestrian, kernels.Active(costing.pedestrian), .pedestrian, try costing.pedestrian.parse(a, walkways, &warnings, .none), walker, &.{ 1, 5, 10 });
+            },
+            .bicycle => try setup.measure(costing.bicycle, kernels.Active(costing.bicycle), .bicycle, try costing.bicycle.parse(a, .null, &warnings, .none), null, &.{ 5, 25, 100 }),
+            .auto => try setup.measure(costing.auto, kernels.Motor(costing.auto), .auto, try costing.auto.parse(a, .auto, .null, &warnings, .none), null, &.{ 10, 100, 500 }),
+            .traffic => try setup.congested(try costing.auto.parse(a, .auto, .null, &warnings, .none), &.{ 10, 100, 350 }),
+        }
+    }
 }
 
 const seed = 100;
@@ -86,6 +99,7 @@ const Setup = struct {
             const pairs = try a.alloc([2]Place, self.routes);
             for (pairs) |*pair| pair.* = try self.apart(kernel.tables, random.random(), km);
             const costs = try a.alloc(?f64, pairs.len);
+            @memset(costs, 0);
             for (list.items, 0..) |*bound, which| {
                 try runner.row(.{
                     .mode = mode,
@@ -141,20 +155,23 @@ const Setup = struct {
             const pairs = try a.alloc([2]Place, self.routes);
             for (pairs) |*pair| pair.* = try self.apart(plain.tables, random.random(), km);
             const costs = try a.alloc(?f64, pairs.len);
-            for (&cases) |*case| try runner.row(.{
-                .mode = .auto,
-                .label = ", traffic",
-                .km = km,
-                .name = case.name,
-                .weights = .{ .topology = &view.contraction.?, .view = case.stored.view },
-                .bounds = .{ .view = view, .kernel = case.kernel, .settings = .{ .speeds = case.speeds } },
-                .pairs = pairs,
-                .costs = costs,
-                // These have other prices, so there is nothing to compare.
-                .first = true,
-                .time = case.time,
-                .now = @intCast(now),
-            });
+            for (&cases) |*case| {
+                @memset(costs, 0);
+                try runner.row(.{
+                    .mode = .auto,
+                    .label = ", traffic",
+                    .km = km,
+                    .name = case.name,
+                    .weights = .{ .topology = &view.contraction.?, .view = case.stored.view },
+                    .bounds = .{ .view = view, .kernel = case.kernel, .settings = .{ .speeds = case.speeds } },
+                    .pairs = pairs,
+                    .costs = costs,
+                    // These have other prices, so there is nothing to compare.
+                    .first = true,
+                    .time = case.time,
+                    .now = @intCast(now),
+                });
+            }
         }
     }
 
@@ -280,6 +297,10 @@ fn Runner(comptime Kernel: type) type {
             var unanswered: usize = 0;
             // The first round reads the streets from the disk.
             for (0..2) |round| for (given.pairs, given.costs) |pair, *cost| {
+                if (cost.* == null and (round == 1 or !given.first)) {
+                    unanswered += round;
+                    continue;
+                }
                 self.arena.reset();
                 const from = try endpoints.rank(self.arena.allocator(), pair[0], given.mode, .{});
                 const to = try endpoints.rank(self.arena.allocator(), pair[1], given.mode, .{});
@@ -287,18 +308,17 @@ fn Runner(comptime Kernel: type) type {
                 const timer = io.Timer.start();
                 const aimed = try guide.aim(.forward, to.all, .{});
                 const aiming = timer.read();
-                const found = endpoints.routeRanked(&self.engine, &self.arena, kernel, from, to, .{ .costing = given.mode, .timing = clock }, aimed, .{}) catch |err| switch (err) {
-                    // At 8:00 a destination may be closed. The search then goes
-                    // on through the whole country, or until its memory is full.
-                    error.NoPath, error.OutOfMemory => null,
+                const found = endpoints.routeRanked(&self.engine, &self.arena, kernel, from, to, .{ .costing = given.mode, .timing = clock }, aimed, .{ .deadline = .fromNowMs(longest_ms) }) catch |err| switch (err) {
+                    // At 8:00 a destination may be closed.
+                    error.NoPath, error.Cancelled => null,
                     else => return err,
                 };
                 const took = timer.read();
-                if (round == 0) continue;
                 if (given.first) cost.* = if (found) |route| route.cost else null;
+                if (round == 0) continue;
                 const route = found orelse {
                     unanswered += 1;
-                    differ += @intFromBool(cost.* != null);
+                    differ += 1;
                     continue;
                 };
                 if (cost.* == null or @abs(cost.*.? - route.cost) > 0.01 + route.cost * 1e-5) differ += 1;
