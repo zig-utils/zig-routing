@@ -91,6 +91,9 @@ pub const Config = struct {
     pub const ZigRouting = struct {
         build: Build = .{},
         bundle_path: ?[]const u8 = null,
+        /// Where an operator can ask for a reload, in the form of
+        /// `httpd.service.listen`. Off by default.
+        admin_listen: ?[]const u8 = null,
         mlock_hot: bool = false,
         threads: usize = 0,
         request_memory_bytes: usize = (http.Config{}).arena_cap_bytes,
@@ -122,6 +125,14 @@ pub const Config = struct {
             .max_header_bytes = self.zig_routing.max_header_bytes,
             .max_body_bytes = self.zig_routing.max_body_bytes,
         };
+    }
+
+    /// The operator's listener. One thread, so that reloads take turns.
+    pub fn adminConfig(self: Config) !?http.Config {
+        var settings = try self.httpConfig();
+        settings.address = try parseListen(self.zig_routing.admin_listen orelse return null);
+        settings.threads = 1;
+        return settings;
     }
 
     pub fn serviceConfig(self: Config) service.Service {
