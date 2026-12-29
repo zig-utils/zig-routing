@@ -499,13 +499,13 @@ pub const Directory = struct {
 
     /// Delete a file, a link, or a directory with what is in it. Links are
     /// not followed. Directories below `max_tree_depth` are refused.
-    pub fn deleteTree(self: Directory, name: [:0]const u8) !void {
+    pub fn deleteTree(self: Directory, name: [:0]const u8) Error!void {
         return self.deleteBelow(name, max_tree_depth);
     }
 
     const max_tree_depth = 8;
 
-    fn deleteBelow(self: Directory, name: [:0]const u8, depth: usize) !void {
+    fn deleteBelow(self: Directory, name: [:0]const u8, depth: usize) Error!void {
         const dir = self.child(name) catch |err| switch (err) {
             error.FileNotFound => return,
             // Not a directory, whatever each system calls that.
@@ -519,7 +519,7 @@ pub const Directory = struct {
                 depth: usize,
                 found: usize = 0,
 
-                fn one(visit: *@This(), entry: []const u8) !void {
+                fn one(visit: *@This(), entry: []const u8) Error!void {
                     var buf: [std.fs.max_name_bytes + 1]u8 = undefined;
                     if (entry.len >= buf.len) return error.InvalidArgument;
                     @memcpy(buf[0..entry.len], entry);

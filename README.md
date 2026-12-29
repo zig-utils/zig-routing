@@ -145,6 +145,10 @@ serving and the reason is logged and returned. Put the new bundle in a directory
 to. During a change both bundles are open, and each has its own `metric_cache_bytes`
 and `response_cache_bytes`.
 
+`zr refresh` does all of that with newer map data: it downloads the extracts, builds and checks the
+bundle, replaces the link and has the server reload. `zr refresh --rollback` goes back.
+[Keeping the map data fresh](docs/runbooks/data-refresh.md)
+
 `GET /metrics` on that listener has the server's counters for Prometheus, and
 `zig_routing.log_requests` turns on a log of requests. [Monitoring](docs/runbooks/monitoring.md)
 
@@ -152,7 +156,7 @@ and `response_cache_bytes`.
 their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
 
 In a build configuration, `zig_routing.build` accepts `inputs`, `dem_dir`,
-`work_dir`, `bundle_path` and `threads`. Command-line values override configuration.
+`work_dir`, `bundle_path`, `order` and `threads`. Command-line values override configuration.
 
 ## Profiling
 

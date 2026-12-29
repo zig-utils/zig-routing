@@ -1,0 +1,19 @@
+# Example. Change the user and the paths.
+[Unit]
+Description=Newer map data for zig-routing
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=zig-routing
+ExecStart=/usr/local/bin/zr --config /etc/zig-routing/config.json refresh
+# Requests come first.
+Nice=19
+IOSchedulingClass=idle
+CPUWeight=10
+TimeoutStartSec=12h
+ProtectSystem=strict
+ReadWritePaths=/var/lib/zig-routing
+PrivateTmp=true
+NoNewPrivileges=true
