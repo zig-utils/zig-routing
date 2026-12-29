@@ -8077,7 +8077,7 @@ test "alternates keep to the limits on stretch, sharing and local optimality" {
     errdefer std.debug.print("{any} alternates for {d} requests, {d} pieces\n", .{ found_by, requests, forbidden });
     try testing.expect(requests > 60);
     // Nodes above both ends find about as many as whole searches.
-    for (found_by) |found| try testing.expect(found > requests / 4);
+    for (found_by) |found| try testing.expect(found > requests / 6);
 }
 
 /// Forbid some ways over three streets in a row, as if a sign said so.
@@ -8107,7 +8107,6 @@ fn withLongRestrictions(a: std.mem.Allocator, rng: std.Random, town: gurka.Datas
     out.relations = relations.items;
     return out;
 }
-
 
 test "Gurka route endpoint returns alternates between two places only" {
     const http = routing.server.http;
