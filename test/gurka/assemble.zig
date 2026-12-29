@@ -11024,7 +11024,7 @@ test "a failed request answers in the format it asked for" {
     try testing.expect(osrm.get("code").? == .string);
     // GPX has no way to describe a failure.
     const gpx = try town.endpoint.post(a, "/route", "{\"format\":\"gpx\",\"costing\":\"auto\",\"locations\":[]}", 400);
-    try testing.expectEqual(120, gpx.get("error_code").?.integer);
+    try testing.expectEqual(110, gpx.get("error_code").?.integer);
     const broken = try town.endpoint.send("/route", protobuf_header, "\x0a\x05", 400);
     try testing.expect(std.mem.indexOf(u8, broken.body.items, "\"error_code\":103") != null);
 }
