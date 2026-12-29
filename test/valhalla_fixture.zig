@@ -104,6 +104,31 @@ pub fn tile(reverse: bool) [512]u8 {
     return data;
 }
 
+/// The same edge with free-flow and constrained speeds and the second of two
+/// weekly profiles, as `valhalla_add_predicted_traffic` leaves a tile that has
+/// no bins.
+pub fn trafficTile(reverse: bool, coefficients: *const routing.traffic.predicted_codec.Profile) [1316]u8 {
+    const raw = tile(reverse);
+    var header = std.mem.bytesToValue(source.Header, raw[0..@sizeOf(source.Header)]);
+    header.counts.predicted_speeds = 2;
+    header.predicted_speed_offset = raw.len;
+    header.bounding_circles_offset = raw.len;
+    header.tile_size = 1316;
+    const edge_start = @sizeOf(source.Header) + @sizeOf(source.Node);
+    const edge_end = edge_start + @sizeOf(source.Edge);
+    var edge = std.mem.bytesToValue(source.Edge, raw[edge_start..edge_end]);
+    edge.speed.free_flow = 61;
+    edge.speed.constrained_flow = 34;
+    edge.speed.predicted = true;
+    var data: [1316]u8 = @splat(0);
+    @memcpy(data[0..raw.len], &raw);
+    @memcpy(data[0..@sizeOf(source.Header)], std.mem.asBytes(&header));
+    @memcpy(data[edge_start..edge_end], std.mem.asBytes(&edge));
+    std.mem.writeInt(u32, data[raw.len..][0..4], coefficients.len, .little);
+    @memcpy(data[raw.len + 4 + @sizeOf(@TypeOf(coefficients.*)) ..], std.mem.asBytes(coefficients));
+    return data;
+}
+
 pub fn restrictedTile() [620]u8 {
     const raw = tile(false);
     var header = std.mem.bytesToValue(source.Header, raw[0..@sizeOf(source.Header)]);

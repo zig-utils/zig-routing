@@ -234,22 +234,22 @@ pub fn rasterizeObserved(
     return grid;
 }
 
-const Bounds = struct {
+pub const Bounds = struct {
     seconds: f32,
     metres: f32,
 
-    fn prunes(self: Bounds, previous: core.Label) bool {
+    pub fn prunes(self: Bounds, previous: core.Label) bool {
         // Paint the last crossing edge from inside the padded limits. A
         // mixed request continues while either metric can still contribute.
         return previous.secs > self.seconds and @as(f32, @floatFromInt(previous.dist_m)) > self.metres;
     }
 };
 
-const Limits = struct {
+pub const Limits = struct {
     minutes: ?f32 = null,
     km: ?f32 = null,
 
-    fn fromContours(contours: []const Interval, control: core.Control) !Limits {
+    pub fn fromContours(contours: []const Interval, control: core.Control) !Limits {
         if (contours.len == 0) return error.NoContours;
         var limits: Limits = .{};
         for (contours) |contour| {
@@ -273,12 +273,12 @@ const Limits = struct {
         return if (self.km) |value| value * units.meters_per_km else std.math.floatMin(f32);
     }
 
-    fn bounds(self: Limits) Bounds {
+    pub fn bounds(self: Limits) Bounds {
         return .{ .seconds = self.seconds(), .metres = self.metres() };
     }
 };
 
-fn constructGrid(a: Allocator, request: Request, limits: Limits, control: core.Control) !Grid {
+pub fn constructGrid(a: Allocator, request: Request, limits: Limits, control: core.Control) !Grid {
     if (request.origins.len == 0) return error.NoOrigins;
     var center = request.origins[0].location;
     var extent = geo.AABB.fromPoints(center, center);
@@ -326,7 +326,7 @@ fn constructGrid(a: Allocator, request: Request, limits: Limits, control: core.C
     return grid;
 }
 
-const Rasterizer = struct {
+pub const Rasterizer = struct {
     view: *const View,
     allocator: Allocator,
     direction: core.Direction,
@@ -340,7 +340,7 @@ const Rasterizer = struct {
     vertices: std.ArrayList(Point) = .empty,
     samples: std.ArrayList(Point) = .empty,
 
-    fn init(view: *const View, a: Allocator, direction: core.Direction, grid: *Grid, limits: Limits, control: core.Control) !Rasterizer {
+    pub fn init(view: *const View, a: Allocator, direction: core.Direction, grid: *Grid, limits: Limits, control: core.Control) !Rasterizer {
         return .{
             .view = view,
             .allocator = a,
@@ -354,12 +354,27 @@ const Rasterizer = struct {
         };
     }
 
+    /// A painter for streets that are known to come first. It keeps no marks
+    /// of its own, so each small part of a grid can have one.
+    pub fn plain(view: *const View, a: Allocator, grid: *Grid, bounds: Bounds, control: core.Control) Rasterizer {
+        return .{
+            .view = view,
+            .allocator = a,
+            .direction = .forward,
+            .control = control,
+            .grid = grid,
+            .bounds = bounds,
+            .shape_interval = geometry.shapeInterval(grid.tiles.tilesize),
+            .cell_index = geometry.cellIndex(grid.tiles.tilesize),
+            .settled_words = &.{},
+        };
+    }
+
     pub fn visit(self: *Rasterizer, event: expansion.Visit) !expansion.Decision {
         return self.visitMeasured(event, {}, {});
     }
 
     fn visitMeasured(self: *Rasterizer, event: expansion.Visit, layout: anytype, observer: anytype) !expansion.Decision {
-        const profiled = @TypeOf(observer) != void;
         const edge = event.label.edgeId();
         const opposite = try self.view.oppEdge(edge);
         const outward = if (self.direction == .forward) edge else opposite;
@@ -368,13 +383,20 @@ const Rasterizer = struct {
         const reverse_id = @backingInt(behind);
         const reverse_settled = try self.markSettled(id, reverse_id);
 
+        if (self.bounds.prunes(event.previous orelse .{})) return .prune;
+        if (reverse_settled and event.previous != null) return .expand;
+        return self.paint(event, outward, behind, layout, observer);
+    }
+
+    /// Write the arrivals along an edge that nothing reached from the other
+    /// side before.
+    pub fn paint(self: *Rasterizer, event: expansion.Visit, outward: graph.format.EdgeId, behind: graph.format.EdgeId, layout: anytype, observer: anytype) !expansion.Decision {
+        const profiled = @TypeOf(observer) != void;
         const previous = event.previous orelse core.Label{};
         const start_metres: f32 = @floatFromInt(previous.dist_m);
-        if (self.bounds.prunes(previous)) return .prune;
         // Valhalla leaves out the origin mark in reverse, and paints the whole
         // edge as if it were as near as the part that is travelled.
         const origin = event.previous == null;
-        if (reverse_settled and !origin) return .expand;
         const hot = try self.view.edge(outward);
         if (!geometry.paints((try self.view.class(hot.cls.class_id)).category.use)) return .expand;
 

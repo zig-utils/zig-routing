@@ -8,8 +8,7 @@ const Writer = @import("json_writer.zig").Writer;
 /// Decimal places of a coordinate.
 pub const precision = 6;
 
-/// Write a line given as polyline6. GeoJSON leaves the writer's precision at
-/// that of coordinates.
+/// Write a line given as polyline6.
 pub fn write(a: std.mem.Allocator, w: *Writer, line: []const u8, format: request.ShapeFormat, deadline: io.Deadline) !void {
     if (format == .polyline6 or format == .no_shape) return w.string(line);
     const points = try decode(a, line, deadline);
@@ -20,15 +19,14 @@ pub fn write(a: std.mem.Allocator, w: *Writer, line: []const u8, format: request
 pub fn writePoints(a: std.mem.Allocator, w: *Writer, points: []const geo.PointLL, format: request.ShapeFormat, deadline: io.Deadline) !void {
     switch (format) {
         .geojson => {
-            w.setPrecision(precision);
             try w.beginObject();
             try w.field("type", "LineString");
             try w.beginArrayField("coordinates");
             for (points, 0..) |point, i| {
                 if (i % 1024 == 0 and deadline.expired()) return error.DeadlineExceeded;
                 try w.beginArray();
-                try w.float(point.lng);
-                try w.float(point.lat);
+                try w.fixed(point.lng, precision);
+                try w.fixed(point.lat, precision);
                 try w.endArray();
             }
             try w.endArray();
@@ -41,6 +39,15 @@ pub fn writePoints(a: std.mem.Allocator, w: *Writer, points: []const geo.PointLL
             try w.string(text[0..try geo.polyline.encodeWithDeadline(.polyline, digits, points, text, deadline)]);
         },
     }
+}
+
+/// The same line with five decimals.
+pub fn polyline5(a: std.mem.Allocator, line: []const u8, deadline: io.Deadline) ![]const u8 {
+    const points = try decode(a, line, deadline);
+    defer a.free(points);
+    const text = try a.alloc(u8, geo.polyline.maxEncodedLen(.polyline, points.len));
+    errdefer a.free(text);
+    return a.realloc(text, try geo.polyline.encodeWithDeadline(.polyline, 5, points, text, deadline));
 }
 
 pub fn decode(a: std.mem.Allocator, line: []const u8, deadline: io.Deadline) ![]geo.PointLL {
@@ -80,8 +87,8 @@ test "a shape is the same line in every format" {
             const coordinates = parsed.value.object.get("coordinates").?.array.items;
             try testing.expectEqual(points.len, coordinates.len);
             for (points, coordinates) |expected, point| {
-                try testing.expectApproxEqAbs(expected.lng, point.array.items[0].float, 1.1e-6);
-                try testing.expectApproxEqAbs(expected.lat, point.array.items[1].float, 1.1e-6);
+                try testing.expectApproxEqAbs(expected.lng, point.array.items[0].float, 1e-9);
+                try testing.expectApproxEqAbs(expected.lat, point.array.items[1].float, 1e-9);
             }
         }
     }

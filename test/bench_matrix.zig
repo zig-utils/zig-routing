@@ -68,12 +68,12 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
 
     const priced = io.Timer.start();
     var tables = try accel.overlay.customise(gpa, topology, view, kernel, threads, .{});
-    defer tables.deinit(gpa);
+    defer tables.deinit();
     std.debug.print("| {t} | tables priced in {d} ms on {d} threads |\n", .{ mode, priced.read() / std.time.ns_per_ms, threads });
     const bounds: accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel, .settings = .{} };
     var weights = try accel.metric.customise(gpa, &view.contraction.?, view.first_edge, view.edges, bounds, threads, .{});
     defer weights.deinit(gpa);
-    var small = try accel.metric_file.Stored.compress(gpa, &weights, accel.metric_file.keyOf(kernel, bounds.settings), .none);
+    var small = try accel.metric_file.Stored.compress(gpa, &weights, accel.metric_file.keyOf(kernel, bounds.settings), 0, .none);
     defer small.deinit();
 
     var random = std.Random.DefaultPrng.init(162);
@@ -95,7 +95,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
             .guidance = bounds.settings,
             .metric = .{ .topology = &view.contraction.?, .view = small.view },
             .prices = .{ .topology = topology, .tables = &tables },
-            .threads = threads,
+            .share = .{ .most = threads },
         };
         const limits: routing.infra.arena.ArenaOptions = .{ .cap_bytes = 4 << 30 };
         const swept_in = io.Timer.start();

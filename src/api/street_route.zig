@@ -14,10 +14,12 @@ const http = @import("../server/http.zig");
 const io = @import("../infra/io.zig");
 const Arena = @import("../infra/arena.zig").Arena;
 const guide = @import("../accel/guide.zig");
+const kept = @import("../accel/kept.zig");
 const metric_file = @import("../accel/metric_file.zig");
 const Cache = @import("../accel/cache.zig").Cache;
 const traffic_live = @import("../traffic/live.zig");
 const search = @import("../search/search.zig");
+const Recorder = @import("../search/record.zig").Recorder;
 const queue = @import("../search/queue.zig");
 const multi = @import("../search/multi.zig");
 const alternates = @import("../search/alternates.zig");
@@ -25,15 +27,23 @@ const matrix = @import("../search/matrix.zig");
 const sweep = @import("../search/sweep.zig");
 const matrix_action = @import("matrix_action.zig");
 const isochrone_action = @import("isochrone_action.zig");
+const centroid_action = @import("centroid_action.zig");
 const legs = @import("../search/legs.zig");
 const tripleg = @import("../search/tripleg.zig");
 const directions_builder = @import("../narrative/directions_builder.zig");
 const directions = @import("directions.zig");
 const service = @import("service.zig");
+const Record = @import("../server/metrics.zig").Record;
+const Phase = @import("../server/metrics.zig").Phase;
+const Guided = @import("../server/metrics.zig").Guide;
 const model = @import("trip.zig");
 const request = @import("request.zig");
 const json = @import("json.zig");
 const serializer = @import("route_serializer.zig");
+const osrm = @import("osrm.zig");
+const recosts = @import("recosts.zig");
+const pbf = @import("pbf.zig");
+const gpx = @import("gpx.zig");
 const errors = @import("errors.zig");
 const Warning = @import("proto/info.zig").CodedDescription.Values;
 const Allocator = std.mem.Allocator;
@@ -41,16 +51,22 @@ const View = graph.reader.View;
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, res: *http.Response) Allocator.Error!?errors.Failure {
     const view = svc.graph orelse return .{ .code = 171 };
-    return run(svc, view, ctx, options, res) catch |err| switch (err) {
+    return run(svc, view, ctx, options, res, null) catch |err| failed("/route", err, res);
+}
+
+/// What a request answers with when `path` could not find its route.
+pub fn failed(path: []const u8, err: anyerror, res: *http.Response) Allocator.Error!?errors.Failure {
+    return switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Cancelled, error.DeadlineExceeded => blk: {
             res.body.clearRetainingCapacity();
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoPath, error.NoCandidates => .{ .code = 442 },
         else => blk: {
-            std.log.err("/route failed ({t})", .{err});
+            std.log.err("{s} failed ({t})", .{ path, err });
             break :blk .{ .code = 499 };
         },
     };
@@ -63,18 +79,34 @@ pub const Call = struct {
     options: *request.Options,
     features: ?*const linear.Table = null,
     metrics: ?*Cache,
+    guides: ?*kept.Cache = null,
     blocks: ?*graph.blocks.Blocks = null,
     control: search.Control = .{},
+    record: ?*Record = null,
     /// Only have the metric for these options built.
     prepare: bool = false,
     max_alternates: u32 = 0,
+    /// Those that price the routes again.
+    vehicles: []const recosts.Vehicle = &.{},
+    elevation: ?@import("../elevation/root.zig").Source = null,
     /// Fill a matrix in place of finding a route.
     matrix: ?matrix_action.Query = null,
     /// Find what is within reach in place of a route.
     reach: ?isochrone_action.Query = null,
+    /// Told of the edges that the searches look at.
+    recorder: ?*Recorder = null,
+
+    pub fn mark(self: Call, phase: Phase) void {
+        if (self.record) |record| record.mark(phase);
+    }
+
+    fn guidedBy(self: Call, guided: Guided) void {
+        if (self.record) |record| record.guide = guided;
+    }
 };
 
-/// The first route is the best one, the others are its alternates.
+/// The first route is the best one, the others are its alternates. A centroid
+/// has a route from each place.
 pub const Outcome = union(enum) { routes: []const model.TripRoute, matrix: matrix.Matrix, reach: isochrone_action.Reach, failure: errors.Failure, prepared };
 
 /// Build the metric for a request's costing options ahead of the first
@@ -104,13 +136,16 @@ pub fn served(mode: request.Costing) bool {
     };
 }
 
-fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
-    const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
-    if (try validate(a, options, svc.limits.route, control)) |failure| return failure;
+pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
+    if (try validate(ctx.arena.allocator(), options, svc.limits.route, .{ .deadline = ctx.deadline })) |failure| return failure;
     if (!served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
-    if (options.format != .json) return .{ .code = 107, .extra = @tagName(options.format) };
+    return answer(svc, view, ctx, options, res, recorder);
+}
 
+/// Find the route of a request that keeps to its limits, and write it.
+pub fn answer(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
+    const a = ctx.arena.allocator();
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
     defer local_scratch.deinit();
     const scratch = ctx.scratch orelse &local_scratch;
@@ -120,16 +155,23 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .ok => |features| features,
         .failure => |failure| return failure,
     };
+    var others: std.ArrayList(costing.base.Warning) = .empty;
+    const vehicles = try recosts.prepare(a, view, options.recostings, &others, control);
     const call: Call = .{
         .view = view,
+        .vehicles = vehicles,
+        .elevation = svc.elevation(),
         .arena = ctx.arena,
         .scratch = scratch,
         .options = options,
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
         .metrics = svc.metrics,
+        .guides = svc.guides,
         .blocks = svc.blocks,
         .control = control,
+        .record = &ctx.record,
         .max_alternates = svc.limits.max_alternates,
+        .recorder = recorder,
     };
     var clamped: std.ArrayList(costing.base.Warning) = .empty;
     const routes = switch (try dispatch(call, &clamped)) {
@@ -137,16 +179,24 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .failure => |failure| return failure,
         .matrix, .reach, .prepared => unreachable,
     };
+    try clamped.appendSlice(a, others.items);
     // Upstream clears the flags on a copy of the options, so a hard
     // exclusion still applies and the response only carries the warning.
     const values = options.costing_options orelse .null;
     if (!svc.limits.allow_hard_exclusions and hardExclusion(values)) try options.warnings.append(a, 208);
-    try respond(a, res, routes, options, try responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control), control);
+    try respond(a, res, routes, options, try responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control), null, control);
     return null;
 }
 
-/// Add the maneuvers to routes and write them.
-pub fn respond(a: Allocator, res: *http.Response, routes: []const model.TripRoute, options: *const request.Options, warnings: []const Warning, control: search.Control) !void {
+/// Add the maneuvers to routes and write them in the format asked for. The
+/// OSRM format lists the points of a trace too.
+pub fn respond(a: Allocator, res: *http.Response, routes: []const model.TripRoute, options: *const request.Options, warnings: []const Warning, traced: ?[]const ?osrm.Tracepoint, control: search.Control) !void {
+    if (options.format == .gpx) {
+        // The lines of the best route need no maneuvers.
+        try gpx.write(a, &res.body, routes[0], control.deadline);
+        res.content_type = gpx.mime_type;
+        return res.addHeader(gpx.attachment);
+    }
     const trips = try a.alloc(model.TripRoute, routes.len);
     const guidance = try a.alloc(directions.DirectionsRoute, routes.len);
     for (routes, trips, guidance) |route, *trip, *described_route| {
@@ -166,7 +216,13 @@ pub fn respond(a: Allocator, res: *http.Response, routes: []const model.TripRout
         trip.* = .{ .legs = guided };
         described_route.* = .{ .legs = described };
     }
-    try serializer.json(a, &res.body, .{ .routes = trips }, .{ .routes = guidance }, options, warnings, control.deadline);
+    const trip: model.Trip = .{ .routes = trips };
+    const result: directions.Directions = .{ .routes = guidance };
+    switch (options.format) {
+        .osrm => try osrm.json(a, &res.body, trip, result, options, warnings, traced, control.deadline),
+        .pbf => try pbf.respond(a, res, options, .{ .trip = trip, .directions = result, .warnings = warnings }, control.deadline),
+        else => try serializer.json(a, &res.body, trip, result, options, warnings, control.deadline),
+    }
 }
 
 pub fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outcome {
@@ -195,6 +251,7 @@ pub fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outc
 
 fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits, control: search.Control) !?errors.Failure {
     const locations = options.locations;
+    if (locations.len == 0) return .{ .code = 110 };
     if (locations.len < 2) return .{ .code = 120 };
     if (options.costing == .none) return .{ .code = 124 };
     const limit = limits.of(options.costing);
@@ -207,7 +264,12 @@ fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits
         if (total > limit.max_distance)
             return .{ .code = 154, .extra = try std.fmt.allocPrint(a, "{d} meters", .{@trunc(limit.max_distance)}) };
     }
-    // Nothing has to reach the origin, and nothing leaves the destination.
+    openEnds(locations);
+    return null;
+}
+
+/// Nothing has to reach the origin, and nothing leaves the destination.
+pub fn openEnds(locations: []request.Location) void {
     const first = &locations[0];
     first.minimum_outbound_reachability = candidates.thresholds(first.*, .{}).outbound;
     first.minimum_inbound_reachability = 0;
@@ -216,7 +278,6 @@ fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits
     last.minimum_inbound_reachability = candidates.thresholds(last.*, .{}).inbound;
     last.minimum_outbound_reachability = 0;
     last.minimum_reachability = null;
-    return null;
 }
 
 pub fn hardExclusion(values: json.Value) bool {
@@ -302,7 +363,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     if (call.matrix) |query| {
         const lease = hold(call, kernel, settings, key);
         defer if (lease) |held| held.release();
-        const tables = if (options.date_time_type == .no_time and options.shape_format == .no_shape and call.features == null) holdTables(call, kernel) else null;
+        const tables = if (call.recorder == null and options.date_time_type == .no_time and options.shape_format == .no_shape and call.features == null) holdTables(call, kernel) else null;
         defer if (tables) |held| held.release();
         const prices: ?sweep.Prices = if (tables) |held| .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() } else null;
         return matrix_action.fill(call, kernel, query, settings, prices, if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights(), .share = held.share } else null);
@@ -313,8 +374,10 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     };
     try noteIgnoredFilters(a, options, correlated);
     const excluded = try snap.exclusions.resolve(view, a, options, &.{}, defaults, kernel, control.deadline);
+    call.mark(.locate);
     var engine = try search.Search(@TypeOf(kernel), queue.Heap).init(call.scratch.allocator(), view);
     defer engine.deinit();
+    if (call.recorder) |recorder| engine.watch = .{ .recording = recorder };
     const lease = hold(call, kernel, settings, key);
     defer if (lease) |held| held.release();
     var aim: guide.Guide(K) = .init(
@@ -322,6 +385,11 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights(), .share = held.share } else null,
         .{ .view = view, .kernel = kernel, .settings = settings },
     );
+    defer aim.deinit();
+    // Prices of single edges are this request's own.
+    if (lease) |held| if (call.features == null) if (call.guides) |cache| {
+        aim.source = .{ .cache = cache, .options = .{ metric_file.tablesKeyOf(kernel), held.slot.key } };
+    };
     const path_options: multi.Options = .{
         .search = .{ .costing = options.costing, .excluded = excluded },
         .defaults = defaults,
@@ -329,6 +397,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         // The alternates leave at the same moment.
         .now = io.wallSeconds(),
     };
+    if (options.action == .centroid) return centroid_action.meet(call, kernel, travel, &engine, &aim, correlated, path_options);
     const best = try multi.guidedRoute(&engine, call.arena, kernel, options.locations, correlated, path_options, &aim, control);
     const others = try alternates.find(&engine, call.arena, kernel, best, .{
         .locations = options.locations,
@@ -336,6 +405,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         .settings = path_options,
         .count = @min(options.alternates, call.max_alternates),
     }, &aim, control);
+    call.mark(.search);
     const output = try a.alloc(model.TripRoute, 1 + others.len);
     output[0] = try describe(call, kernel, travel, best, correlated);
     for (others, output[1..]) |other, *out| out.* = try describe(call, kernel, travel, other, correlated);
@@ -352,22 +422,30 @@ pub fn noteIgnoredFilters(a: Allocator, options: *request.Options, correlated: [
 
 fn hold(call: Call, kernel: anytype, settings: guide.Settings, key: metric_file.Key) ?Cache.Lease {
     const cache = call.metrics orelse return null;
-    if (cache.acquire(key)) |lease| return lease;
+    if (cache.acquire(key)) |lease| {
+        call.guidedBy(.metric);
+        return lease;
+    }
     // This request makes do with another metric or none, and the next ones
     // may not have to.
     cache.want(call.view, kernel, settings, key, false) catch |err| std.log.warn("a metric was not queued ({t})", .{err});
-    return cache.nearest(call.view, kernel, settings);
+    const lease = cache.nearest(call.view, kernel, settings) orelse return null;
+    call.guidedBy(.scaled);
+    return lease;
 }
 
-fn holdTables(call: Call, kernel: anytype) ?Cache.Lease {
+pub fn holdTables(call: Call, kernel: anytype) ?Cache.Lease {
     const cache = call.metrics orelse return null;
     const key = metric_file.tablesKeyOf(kernel);
-    if (cache.acquire(key)) |lease| return lease;
+    if (cache.acquire(key)) |lease| {
+        call.guidedBy(.tables);
+        return lease;
+    }
     cache.wantTables(call.view, kernel, key, false) catch |err| std.log.warn("tables were not queued ({t})", .{err});
     return null;
 }
 
-fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Route, correlated: []const candidates.PathLocation) !model.TripRoute {
+pub fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Route, correlated: []const candidates.PathLocation) !model.TripRoute {
     const a = call.arena.allocator();
     const view = call.view;
     const options = call.options;
@@ -390,9 +468,23 @@ fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Rou
             },
             .leg_id = @intCast(i),
             .leg_count = @intCast(path.legs.len),
+            .recosts = try recosted(call, path, leg),
+            .elevation = call.elevation,
         }, control);
     }
     return .{ .legs = output };
+}
+
+fn recosted(call: Call, path: multi.Route, leg: multi.Leg) ![]const []const model.PathCost {
+    if (call.vehicles.len == 0) return &.{};
+    const a = call.arena.allocator();
+    const starts = try a.alloc(bool, leg.segment_contexts.len);
+    for (leg.segment_contexts, starts) |context, *out| out.* = context.starts_pair;
+    return recosts.price(a, call.view, call.vehicles, .{
+        .segments = leg.segments,
+        .starts = starts,
+        .timing = .{ .start = path.waypoints[leg.origin].clock, .invariant = path.invariant_time },
+    }, call.control);
 }
 
 /// The fastest speeds this request can see on an edge.

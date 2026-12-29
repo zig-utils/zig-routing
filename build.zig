@@ -260,6 +260,10 @@ pub fn build(b: *std.Build) void {
     const test_order = b.option(enum { hilbert, nested_dissection }, "test-order", "Node order of the bundles the Gurka tests build (default hilbert)") orelse .hilbert;
     const gurka_options = b.addOptions();
     gurka_options.addOption([]const u8, "order", @tagName(test_order));
+    // zig build test-goldens -Dupdate-goldens writes the answers that the
+    // route goldens are compared with.
+    const update_goldens = b.option(bool, "update-goldens", "Write test/gurka/goldens.jsonl again") orelse false;
+    gurka_options.addOption([]const u8, "goldens", if (update_goldens) "test/gurka/goldens.jsonl" else "");
     const gurka_imports: []const std.Build.Module.Import = &.{
         .{ .name = "routing", .module = lib_mod },
         .{ .name = "protobuf", .module = protobuf },
@@ -272,6 +276,11 @@ pub fn build(b: *std.Build) void {
         .imports = gurka_imports,
     }) });
     test_step.dependOn(&b.addRunArtifact(gurka_tests).step);
+    const golden_tests = b.addTest(.{ .root_module = gurka_tests.root_module, .filters = &.{"golden"} });
+    const golden_run = b.addRunArtifact(golden_tests);
+    golden_run.setCwd(b.path("."));
+    golden_run.has_side_effects = update_goldens;
+    b.step("test-goldens", "Compare the answers of whole routes").dependOn(&golden_run.step);
     const gurka_emit = b.addExecutable(.{
         .name = "gurka-emit",
         .root_module = b.createModule(.{
@@ -449,6 +458,36 @@ pub fn build(b: *std.Build) void {
     run_bench_matrix.addPassthruArgs();
     b.step("bench-matrix", "Compare matrices from tables between cells with a search per pair").dependOn(&run_bench_matrix.step);
 
+    const bench_contraction = b.addExecutable(.{ .name = "bench-contraction", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/bench_contraction.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "routing", .module = lib_mod }},
+    }) });
+    const run_bench_contraction = b.addRunArtifact(bench_contraction);
+    run_bench_contraction.addPassthruArgs();
+    b.step("bench-contraction", "Contract the graph of a bundle again and price it").dependOn(&run_bench_contraction.step);
+
+    const bench_potentials = b.addExecutable(.{ .name = "bench-potentials", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/bench_potentials.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "routing", .module = lib_mod }},
+    }) });
+    const run_bench_potentials = b.addRunArtifact(bench_potentials);
+    run_bench_potentials.addPassthruArgs();
+    b.step("bench-potentials", "Count the labels of guided searches by the bounds that guide them").dependOn(&run_bench_potentials.step);
+
+    const bench_isochrone_cells = b.addExecutable(.{ .name = "bench-isochrone-cells", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/bench_isochrone_cells.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "routing", .module = lib_mod }},
+    }) });
+    const run_bench_isochrone_cells = b.addRunArtifact(bench_isochrone_cells);
+    run_bench_isochrone_cells.addPassthruArgs();
+    b.step("bench-isochrone-cells", "Measure what tables between cells could save an isochrone").dependOn(&run_bench_isochrone_cells.step);
+
     const bench_candidates = b.addExecutable(.{ .name = "bench-candidates", .root_module = b.createModule(.{
         .root_source_file = b.path("test/bench_candidates.zig"),
         .target = target,
@@ -564,7 +603,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{.{ .name = "routing", .module = lib_mod }},
     }));
-    b.step("bench-cpu", "Time snap projection and polyline encoding").dependOn(&b.addRunArtifact(bench_cpu).step);
+    b.step("bench-cpu", "Time the kernels that a CPU profile may speed up").dependOn(&b.addRunArtifact(bench_cpu).step);
 
     const motor_costing_parity = b.addExecutable(.{
         .name = "motor-costing-parity",
@@ -614,7 +653,7 @@ pub fn build(b: *std.Build) void {
 
     // Fuzz targets (test/fuzz.zig). `zig build test` replays their seeds; `zig build fuzz
     // --fuzz` fuzzes, ReleaseSafe by default so bounds and overflow checks stay on.
-    const fuzz_filter = b.option([]const u8, "fuzz-target", "Fuzz one target: request, http, polyline, lz4, dem, protobuf, config, osm-pbf, osm-primitives, osm-dense, node-store, graph-bundle, live-traffic, traffic-feed, predicted-speed, mvt, geocode-bundle, geocode-address, geocode-analysis, geocode-index, geocode-query, build-checkpoint, valhalla-tile, costing-reference, motor-costing, range-manifest, http-range, usage-directory, speed-config, motor-tags, admin-index, timezone-geojson, timezone-rules, datetime, dissection-cells");
+    const fuzz_filter = b.option([]const u8, "fuzz-target", "Fuzz one target: request, api-message, http, polyline, lz4, dem, protobuf, config, osm-pbf, osm-primitives, osm-dense, node-store, graph-bundle, live-traffic, traffic-feed, predicted-speed, mvt, geocode-bundle, geocode-address, geocode-analysis, geocode-index, geocode-query, build-checkpoint, valhalla-tile, costing-reference, motor-costing, range-manifest, http-range, download, usage-directory, speed-config, motor-tags, admin-index, timezone-geojson, timezone-rules, datetime, dissection-cells, metric-files");
     const fuzz_opt: @TypeOf(optimize) = .ReleaseSafe;
     const seed_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("test/fuzz.zig"),

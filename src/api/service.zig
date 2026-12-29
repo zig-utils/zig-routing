@@ -7,11 +7,15 @@
 //! Implemented) until its issue lands.
 
 const std = @import("std");
+const Share = @import("../infra/crew.zig").Share;
 const http = @import("../server/http.zig");
 const request = @import("request.zig");
 const errors = @import("errors.zig");
 const json_writer = @import("json_writer.zig");
 const mvt = @import("../tiles/mvt.zig");
+const pbf = @import("pbf.zig");
+const responses_mod = @import("responses.zig");
+const traffic_live = @import("../traffic/live.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Action = request.Action;
@@ -29,6 +33,7 @@ pub const Limits = struct {
     trace: TraceLimits = .{},
     route: RouteLimits = .{},
     isochrone: IsochroneLimits = .{},
+    centroid: CentroidLimits = .{},
     /// A request for more alternates gets this many.
     max_alternates: u32 = 2,
     /// A matrix with a pair further apart than this many metres ignores
@@ -94,6 +99,12 @@ pub const IsochroneLimits = struct {
     max_locations: usize = 1,
 };
 
+pub const CentroidLimits = struct {
+    /// Metres between any two locations.
+    max_distance: f32 = 200_000,
+    max_locations: usize = 5,
+};
+
 pub const TraceLimits = struct {
     max_distance: f32 = 200_000,
     max_gps_accuracy: f32 = 100,
@@ -143,15 +154,37 @@ pub const ActionFn = *const fn (svc: *Service, ctx: *http.Ctx, options: *Options
 /// order is visible in error 106's message.
 pub const action_order = [_]Action{ .locate, .route, .height, .sources_to_targets, .optimized_route, .isochrone, .trace_route, .trace_attributes, .transit_available, .expansion, .centroid, .status, .tile };
 
+/// The names of all actions by their number, for the log and `/metrics`.
+pub const action_names = blk: {
+    var names: [std.enums.values(Action).len][]const u8 = undefined;
+    for (std.enums.values(Action)) |action| names[@backingInt(action)] = if (action == .no_action) "none" else @tagName(action);
+    break :blk names;
+};
+
+/// From where on a request is heavy. Routes, heights and tiles never are,
+/// while isochrones, centroids and expansions always are.
+pub const Heaviness = struct {
+    /// Pairs of a matrix, also of the one behind `/optimized_route`.
+    matrix_pairs: usize = 100,
+    /// Points of a trace. An encoded one counts as a point for each four
+    /// characters.
+    trace_points: usize = 1000,
+};
+
 pub const Service = struct {
     limits: Limits = .{},
+    heaviness: Heaviness = .{},
+    /// Answers to requests that may come again.
+    responses: ?*responses_mod.Cache = null,
     actions: []const Action = &action_order,
     handlers: [14]?ActionFn = @splat(null),
-    /// Opaque per-service state handlers can reach (elevation tiles, graph, ...).
+    /// The source of heights, an `elevation.Source`.
     state: ?*anyopaque = null,
     graph: ?*const @import("../graph/reader.zig").View = null,
     /// Metrics that guide searches, for graphs with a hierarchy.
     metrics: ?*@import("../accel/cache.zig").Cache = null,
+    /// Guides to places that many routes go to.
+    guides: ?*@import("../accel/kept.zig").Cache = null,
     blocks: ?*@import("../graph/blocks.zig").Blocks = null,
     transit_coverage: ?*const @import("../graph/transit_coverage.zig").Index = null,
     tileset_last_modified: u32 = 0,
@@ -162,6 +195,63 @@ pub const Service = struct {
     trace: TraceSettings = .{},
     /// Threads that one matrix request may use.
     matrix_threads: usize = 1,
+
+    /// Requests that can be answered with what an earlier one got. The ones
+    /// left out take no longer than looking for them.
+    fn keyOf(self: *const Service, req: *const http.Request) ?responses_mod.Key {
+        switch (Action.fromPath(req.path) orelse return null) {
+            .route, .sources_to_targets, .optimized_route, .isochrone, .trace_route, .trace_attributes, .centroid, .expansion => {},
+            else => return null,
+        }
+        if (req.method != .GET and req.method != .POST) return null;
+        return .{ .target = req.target, .body = req.body, .encoded = isEncoded(req), .traffic = self.trafficState() orelse return null };
+    }
+
+    /// A number for the observations that searches use now, zero for none.
+    /// Null while they are being changed.
+    fn trafficState(self: *const Service) ?u64 {
+        const view = self.graph orelse return 0;
+        const live = view.live_traffic orelse return 0;
+        const state = live.metadata() orelse return null;
+        const overlays = view.speedOverlays(@intCast(@max(0, io.wallSeconds())), traffic_live.default_max_age_seconds);
+        return if (overlays.view == null) 0 else state.epoch *| 2 | 1;
+    }
+
+    /// Whether the answer stays the same while the traffic does. It does not
+    /// if it depends on the time of day.
+    fn isRepeatable(self: *const Service, options: *const request.Options) bool {
+        var timed = options.date_time_type != .no_time;
+        if (options.date_time_type == .current) return false;
+        for ([_][]const request.Location{ options.locations, options.sources, options.targets, options.shape }) |places| for (places) |place| {
+            const text = place.date_time orelse continue;
+            if (std.mem.eql(u8, text, "current")) return false;
+            timed = true;
+        };
+        // Live speeds count less the further away the departure is.
+        return !timed or (self.trafficState() orelse 1) == 0;
+    }
+
+    /// The threads for a matrix or an isochrone of this request.
+    pub fn share(self: *const Service, ctx: *const http.Ctx) Share {
+        const given = ctx.share orelse return .{ .most = self.matrix_threads };
+        return .{ .most = @min(given.most, self.matrix_threads), .crew = given.crew };
+    }
+
+    fn isHeavy(self: *const Service, options: *const request.Options) bool {
+        return switch (options.action) {
+            .sources_to_targets => options.sources.len *| options.targets.len > self.heaviness.matrix_pairs,
+            .optimized_route => options.locations.len *| options.locations.len > self.heaviness.matrix_pairs,
+            .trace_route, .trace_attributes => @max(options.shape.len, if (options.encoded_polyline) |text| text.len / 4 else 0) > self.heaviness.trace_points,
+            .isochrone, .centroid, .expansion => true,
+            else => false,
+        };
+    }
+
+    /// The heights that `state` leads to, if the server has any.
+    pub fn elevation(self: *const Service) ?@import("../elevation/root.zig").Source {
+        const source: *const @import("../elevation/root.zig").Source = @ptrCast(@alignCast(self.state orelse return null));
+        return source.*;
+    }
 
     pub fn register(self: *Service, action: Action, f: ActionFn) void {
         self.handlers[@backingInt(action)] = f;
@@ -187,24 +277,50 @@ pub const Service = struct {
     }
 
     fn answer(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) void {
-        self.dispatch(ctx, req, res) catch {
+        const cache = self.responses orelse return self.compute(ctx, req, res, null);
+        const key = self.keyOf(req) orelse return self.compute(ctx, req, res, null);
+        if (cache.answer(key, res) catch false) {
+            ctx.record.action = @backingInt(Action.fromPath(req.path).?);
+            ctx.record.cached = true;
+            return ctx.record.mark(.answer);
+        }
+        const began = io.monotonicNs();
+        var repeatable = false;
+        self.compute(ctx, req, res, &repeatable);
+        if (ctx.deferred or !repeatable) return;
+        _ = cache.counters.misses.fetchAdd(1, .monotonic);
+        // Other statuses are about the server or the time that was left.
+        if ((res.status != 200 and res.status != 400) or ctx.arena.cap_exceeded) return;
+        if (io.monotonicNs() - began < cache.least_ns) return;
+        // The search may have seen both the old and the new speeds.
+        if (self.trafficState() == key.traffic) cache.keep(key, res);
+    }
+
+    fn compute(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response, repeatable: ?*bool) void {
+        self.dispatch(ctx, req, res, repeatable) catch {
             // Out of request memory: a plain 413 (the arena cap was hit).
             res.status = 413;
             res.body.clearRetainingCapacity();
         };
     }
 
-    fn dispatch(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) Allocator.Error!void {
+    fn dispatch(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response, repeatable: ?*bool) Allocator.Error!void {
         const a = res.gpa;
+        defer ctx.record.mark(.answer);
+        ctx.record.action = @backingInt(request.Action.fromPath(req.path) orelse .no_action);
         if (req.method != .GET and req.method != .POST) return writeError(a, res, .{ .code = 101 }, .json);
 
-        const pbf = if (req.header("Content-Type")) |ct| std.mem.eql(u8, ct, "application/x-protobuf") else false;
-        if (pbf) return writeError(a, res, .{ .code = 107, .extra = "protobuf requests" }, .json);
-
+        const encoded = isEncoded(req);
         var query: std.ArrayList(request.QueryParam) = .empty;
         for (req.query) |q| try query.append(a, .{ .key = q.key, .value = q.value });
         const native_height = self.handlers[@backingInt(Action.height)] == &@import("height_action.zig").handle;
-        const parsed = request.parseHttpWithin(a, req.path, query.items, req.body, native_height, ctx.deadline) catch |err| switch (err) {
+        const attempt = if (encoded)
+            request.parseProtobuf(a, req.path, req.body, ctx.deadline)
+        else
+            request.parseHttpWithin(a, req.path, query.items, req.body, native_height, ctx.deadline);
+        // A request that is refused spent its time here too.
+        ctx.record.mark(.parse);
+        const parsed = attempt catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.DeadlineExceeded => {
                 res.status = 504;
@@ -212,13 +328,15 @@ pub const Service = struct {
             },
         };
         var options = switch (parsed) {
-            .failure => |f| return switch (f.trace_format) {
+            .failure => |f| return switch (f.format) {
                 .json => writeError(a, res, f, .json),
                 .osrm => writeError(a, res, f, .osrm),
-                .pbf => writeTracePbfError(a, res, f),
+                .pbf => writePbfError(a, res, f, request.Action.fromPath(req.path) orelse .no_action),
             },
             .ok => |o| o,
         };
+        ctx.record.action = @backingInt(options.action);
+        if (repeatable) |answer_stays| answer_stays.* = self.isRepeatable(&options);
         if (std.mem.indexOfScalar(Action, self.actions, options.action) == null)
             return writeError(a, res, .{ .code = 106, .extra = try supportedList(a, self.actions) }, options.format);
         if ((options.exclude_polygons.len != 0 or options.exclude_locations.len != 0) and usesGraphCosting(options.action)) {
@@ -229,15 +347,24 @@ pub const Service = struct {
                     return;
                 },
             };
-            if (failure) |f| return writeError(a, res, f, options.format);
+            if (failure) |f| return writeFailure(a, res, f, &options);
         }
         const f = self.handlers[@backingInt(options.action)] orelse
-            return writeError(a, res, .{ .code = 107, .extra = @tagName(options.action) }, options.format);
+            return writeFailure(a, res, .{ .code = 107, .extra = @tagName(options.action) }, &options);
+        // Monitors have to hear from a busy server.
+        const place: http.Place = if (self.isHeavy(&options)) ctx.place() else if (ctx.overdue and options.action != .status) .refused else .now;
+        switch (place) {
+            .now => {},
+            .later => return,
+            .refused => {
+                try writeFailure(a, res, .{ .code = 198 }, &options);
+                return res.addHeader("Retry-After: 1");
+            },
+        }
         if (try f(self, ctx, &options, res)) |failure| {
             res.body.clearRetainingCapacity();
             res.extra_headers.clearRetainingCapacity();
-            if (options.action == .trace_attributes and options.format == .pbf) return writeTracePbfError(a, res, failure);
-            return writeError(a, res, failure, options.format);
+            return writeFailure(a, res, failure, &options);
         }
         if (options.action == .tile and res.status == 200 and std.mem.eql(u8, res.content_type, mvt.mime_type)) {
             try res.addHeader("Vary: Accept-Encoding");
@@ -257,6 +384,10 @@ pub const Service = struct {
         }
     }
 };
+
+fn isEncoded(req: *const http.Request) bool {
+    return std.mem.eql(u8, req.header("Content-Type") orelse return false, pbf.mime_type);
+}
 
 fn acceptsGzip(header: []const u8) bool {
     var encodings = std.mem.splitScalar(u8, header, ',');
@@ -311,7 +442,12 @@ pub fn writeError(a: Allocator, res: *http.Response, failure: errors.Failure, fo
     try w.endObject();
 }
 
-fn writeTracePbfError(a: Allocator, res: *http.Response, failure: errors.Failure) Allocator.Error!void {
+fn writeFailure(a: Allocator, res: *http.Response, failure: errors.Failure, options: *const request.Options) Allocator.Error!void {
+    if (options.format == .pbf) return writePbfError(a, res, failure, options.action);
+    return writeError(a, res, failure, options.format);
+}
+
+fn writePbfError(a: Allocator, res: *http.Response, failure: errors.Failure, action: Action) Allocator.Error!void {
     const api = @import("proto/api.zig").Api;
     const e = failure.entry();
     const message = if (failure.extra.len > 0) try std.fmt.allocPrint(a, "{s}: {s}", .{ e.message, failure.extra }) else e.message;
@@ -321,7 +457,7 @@ fn writeTracePbfError(a: Allocator, res: *http.Response, failure: errors.Failure
         400...500 => "thor",
         else => "odin",
     };
-    const key = try std.fmt.allocPrint(a, "trace_attributes.{s}.{s}.{s}", .{ level, worker, e.statsd_key });
+    const key = try std.fmt.allocPrint(a, "{t}.{s}.{s}.{s}", .{ action, level, worker, e.statsd_key });
     const wire: api.Values = .{ .info = .{
         .errors = &.{.{ .code = e.code, .description = message }},
         .statistics = &.{.{ .key = key, .value = 1 }},
@@ -330,7 +466,7 @@ fn writeTracePbfError(a: Allocator, res: *http.Response, failure: errors.Failure
     const buffer = try a.alloc(u8, need);
     res.body = .fromOwnedSlice(api.encode(buffer, wire, io.Deadline.none) catch unreachable);
     res.status = e.http_code;
-    res.content_type = "application/x-protobuf";
+    res.content_type = pbf.mime_type;
 }
 
 // ---------------------------------------------------------------------------
@@ -339,6 +475,8 @@ fn writeTracePbfError(a: Allocator, res: *http.Response, failure: errors.Failure
 
 const testing = std.testing;
 const io = @import("../infra/io.zig");
+const memory = @import("../infra/arena.zig");
+const metrics = @import("../server/metrics.zig");
 
 fn get(port: u16, raw: []const u8, buf: []u8) ![]const u8 {
     const s = try io.Stream.connect(io.Address.loopback(port));
@@ -365,12 +503,20 @@ test "every action path is reachable by GET and POST; errors match upstream" {
     var buf: [8192]u8 = undefined;
 
     for (action_order) |act| {
-        const query_json = if (act == .tile) "%7B%22tile%22%3A%7B%22x%22%3A0%2C%22y%22%3A0%2C%22z%22%3A0%7D%7D" else "%7B%7D";
+        const query_json = switch (act) {
+            .tile => "%7B%22tile%22%3A%7B%22x%22%3A0%2C%22y%22%3A0%2C%22z%22%3A0%7D%7D",
+            .expansion => "%7B%22action%22%3A%22route%22%7D",
+            else => "%7B%7D",
+        };
         const g = try std.fmt.bufPrint(buf[4096..], "GET /{s}?json={s} HTTP/1.1\r\nConnection: close\r\n\r\n", .{ @tagName(act), query_json });
         const r = try get(server.port, g, buf[0..4096]);
         try testing.expect(std.mem.startsWith(u8, r, "HTTP/1.1 501"));
         try testing.expect(std.mem.indexOf(u8, body(r), "\"error_code\":107") != null);
-        const body_json = if (act == .tile) "{\"tile\":{\"x\":0,\"y\":0,\"z\":0}}" else "{}";
+        const body_json = switch (act) {
+            .tile => "{\"tile\":{\"x\":0,\"y\":0,\"z\":0}}",
+            .expansion => "{\"action\":\"route\"}",
+            else => "{}",
+        };
         const p = try std.fmt.bufPrint(buf[4096..], "POST /{s} HTTP/1.1\r\nContent-Length: {d}\r\nConnection: close\r\n\r\n{s}", .{ @tagName(act), body_json.len, body_json });
         try testing.expect(std.mem.startsWith(u8, try get(server.port, p, buf[0..4096]), "HTTP/1.1 501"));
     }
@@ -391,6 +537,35 @@ test "every action path is reachable by GET and POST; errors match upstream" {
 
     const costing = try get(server.port, "GET /route?json=%7B%22costing%22%3A%22rocket%22%7D HTTP/1.1\r\nConnection: close\r\n\r\n", &buf);
     try testing.expectEqualStrings("{\"error_code\":125,\"error\":\"No costing method found: 'rocket'\",\"status_code\":400,\"status\":\"Bad Request\"}", body(costing));
+}
+
+test "a refused request tells where its time went" {
+    var arena: memory.Arena = .init(testing.allocator, .{});
+    defer arena.deinit();
+    var scratch: memory.Arena = .init(testing.allocator, .{});
+    defer scratch.deinit();
+    var svc: Service = .{};
+    var spaces: [64 * 1024]u8 = @splat(' ');
+    spaces[spaces.len - 1] = '{';
+    const Refusal = struct { body: []const u8, status: u16 };
+    for ([_]Refusal{
+        .{ .body = &spaces, .status = 400 },
+        .{ .body = "{\"costing\":\"rocket\"}", .status = 400 },
+        .{ .body = "{}", .status = 501 },
+    }) |refusal| {
+        arena.reset();
+        var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = &scratch, .deadline = .none, .record = .{ .last_ns = io.monotonicNs() } };
+        const req: http.Request = .{ .method = .POST, .target = "/route", .path = "/route", .query = &.{}, .headers = &.{}, .body = refusal.body, .keep_alive = false };
+        var res: http.Response = .{ .gpa = arena.allocator() };
+        const began = ctx.record.last_ns;
+        svc.handle(&ctx, &req, &res);
+        try testing.expectEqual(refusal.status, res.status);
+        const parse = ctx.record.phase_ns[@backingInt(metrics.Phase.parse)];
+        const answer = ctx.record.phase_ns[@backingInt(metrics.Phase.answer)];
+        try testing.expect(parse > 0);
+        // Together they are all of the time.
+        try testing.expectEqual(ctx.record.last_ns - began, parse + answer);
+    }
 }
 
 test "osrm format errors use the OSRM body" {

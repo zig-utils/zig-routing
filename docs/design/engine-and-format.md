@@ -49,7 +49,7 @@ Per-request customisation is infeasible above metro scale. Top-level CCH arcs de
 
 - **I1.** `edgeLB(class, len, lb_speed) <= EdgeCost(e, t, traffic)` for every time and traffic state. `lb_speed` is a build-time per-edge maximum over speed limit, free-flow, constrained and every predicted bucket.
 - **I2.** `0 <= turnLB(e_out) <= TransitionCost(pred, e_out)` for every legal predecessor.
-- **I3.** Costs are non-negative and either finite or infinite. Infinite means forbidden.
+- **I3.** Costs are non-negative and either finite or infinite. Infinite means forbidden. Truck options can take a class factor below zero (`low_class_factor` 0.1 gives 0.85 - 0.9 on a residential road). With a negative cost, driving to and fro makes every route cheaper, so there is no cheapest one: such options are refused with error 197.
 - **I4.** Request features declare themselves monotone (they only remove edges or add cost) or else supply a scalar floor `rho <= 1`. Avoid polygons, excludes, closures, conditional access and restrictions are monotone. Per-edge user cost factors (`EdgeFactor`) and live speeds above `lb_speed` need the floor; traffic ingest maintains the global live-to-bound ratio, normally 1.
 - **I5.** Lower-bound weights are floor-rounded to integer ticks and potentials are multiplied by `(1 - 2^-20)` to absorb f32 rounding.
 - **Enforcement.** A comptime-enabled relax-time assertion `h(u) <= c(u,v) + h(v)`, plus a property fuzzer over the full legal option ranges.
@@ -57,6 +57,10 @@ Per-request customisation is infeasible above metro scale. Top-level CCH arcs de
 **Turn costs and restrictions.** Upstream's transition costs are large in cities, so fold the minimum incoming turn cost and entry penalties (steps, gates, toll booths) into the lower-bound edge weight. Simple restrictions live in the turn table. Complex multi-via restrictions become a restriction-automaton state in the label, materialised as virtual edge ids for via edges (under 0.1% of edges, est.). This is exact, unlike walking the predecessor chain under label dominance. Restrictions only increase cost, so potentials are unaffected.
 
 **Time dependence and traffic.** Phase 1 uses the free-flow bound. Expect the published 10-16x-over-Dijkstra regime in the worst case: 127-210 ms Germany-wide, 90 ms on TDEur17. Berlin to Prague should take about 100-150k labels (est.) against upstream's 3M. Phase 3 adds time-dependent potentials after Werner and Zeitz, who report up to an order of magnitude over static potentials with live updates in a fraction of a minute.
+
+A timed search first keeps the cheapest label per state, as an untimed one does. Arriving later can still pay where a gate or a turn has opening hours, so if they closed anything on the way, a second search keeps the cheapest label of each minute. It may settle twice as many labels as the first one and 10,000 more, up to 200,000. If that is not enough, the first answer stands. Speeds change with the time too, but entering a road later to be priced at the next five minutes' speed is no real gain.
+
+A search from an arrival time runs backwards and prices each street at the moment one leaves it. The response reports those prices, so that the departure plus the duration is the arrival that was asked for.
 
 **Expected p2p cost, exact key cached, one thread (est.).**
 
@@ -75,7 +79,7 @@ Potential setup is about 0.2 ms: an elimination-tree climb of roughly 1,000-1,30
 
 - **Matrix.** This is the weakest part of the primary architecture. Version 1 shares one potential context per target across all sources, runs exact A* per pair in parallel over targets, and gets a free lower-bound matrix for pruning. Urban pairs cost 0.2-1.5 ms because residual turn-cost looseness widens the corridor, so 50x50 is about 60-450 ms on 8 cores (est.). That is better than upstream but not OSRM-class. Pedestrian and bicycle matrices use bounded exact bidirectional many-to-many.
 - **Matrix, phase 2.** Tables between the borders of nested cells, priced per costing with every turn. Built ahead of the other matrix work because version 1 failed experiment E6. Design and numbers are in [matrix-cells.md](matrix-cells.md).
-- **Isochrones.** Use bounded Dijkstra on the same core with a bucket queue; no potentials are needed. A 60-minute auto isochrone is 1-3M labels, or 150-450 ms (est.). A 15-minute pedestrian one is under 2 ms. The phase-2 overlay enables isoCRP-style sweeps.
+- **Isochrones.** Use bounded Dijkstra on the same core with a bucket queue; no potentials are needed. A 60-minute auto isochrone is 1-3M labels, or 150-450 ms (est.). A 15-minute pedestrian one is under 2 ms. With tables between cells and several threads the search only looks at streets inside the lowest cells ([measurements](../experiments/isochrone.md#tables-between-cells)).
 - **Map matching.** Run one bounded one-to-many search per candidate per Viterbi column on the same core. Distance and elapsed time determine the bounds, and the Meili geographic estimate orders the queue. A time bound preserves nondominated distance and elapsed-time pairs for each directed turn state. The snap index and decoded shapes are shared in the request arena. Independent trace segments can use separate persistent workers.
 - **Alternates.** Use the penalty method: re-run with path edges penalised, which keeps potentials admissible. Filter by stretch, sharing and local optimality. Each alternate costs about 1-2x the base query.
 
@@ -318,6 +322,10 @@ The codec evaluates the Valhalla DCT with SIMD. A checked per-profile lane
 bound allows a Q15 basis for ordinary profiles. Its projection error stays
 under 0.253 kph relative to the floating-point basis before final rounding.
 Profiles above the bound use the floating-point projection.
+
+`zr import-valhalla` reads the profiles of Valhalla's tiles into the same
+file. The coefficients are copied as they are, so both engines expand the same
+curve.
 
 ```sh
 zig build bench-predicted-speed -Doptimize=ReleaseFast

@@ -1,0 +1,11 @@
+# Example. Once a night is as often as most extracts are made.
+[Unit]
+Description=Look for newer map data every night
+
+[Timer]
+OnCalendar=*-*-* 02:00
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

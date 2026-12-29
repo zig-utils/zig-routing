@@ -68,6 +68,7 @@ pub const LocationType = enum { @"break", through, via, break_through };
 pub const PreferredSide = enum { either, same, opposite };
 pub const RoadClass = enum { motorway, trunk, primary, secondary, tertiary, unclassified, residential, service_other };
 
+const pbf = @import("pbf.zig");
 const dictionary = @import("../narrative/dictionary.zig");
 pub const locales = dictionary.canonical_tags;
 
@@ -149,6 +150,12 @@ pub const Options = struct {
     language: []const u8 = "en-US",
     directions_type: DirectionsType = .instructions,
     roundabout_exits: bool = true,
+    /// What the OSRM format shows and says besides the steps.
+    banner_instructions: bool = false,
+    voice_instructions: bool = false,
+    guidance_views: bool = false,
+    /// Describe every edge of a route in OpenLR too.
+    linear_references: bool = false,
     costing: Costing = .none,
     /// The whole `costing_options` object, parsed later by the costing model.
     costing_options: ?json.Value = null,
@@ -191,6 +198,15 @@ pub const Options = struct {
     height_precision: u32 = 0,
     resample_distance: ?f64 = null,
     warnings: std.ArrayList(u16) = .empty,
+    /// Only a protobuf request can choose the parts of its response and
+    /// have its own options, in their wire form, sent back.
+    pbf_fields: ?pbf.Fields = null,
+    /// What /expansion watches.
+    expansion_action: Action = .no_action,
+    expansion_properties: std.EnumSet(ExpansionProperty) = .empty,
+    skip_opposites: bool = false,
+    dedupe: bool = false,
+    pbf_options: []const u8 = "",
 
     pub fn tripAttributes(self: *const Options, strict: bool, deadline: Deadline) error{DeadlineExceeded}!attributes.Controller {
         return attributes.Controller.init(self.filters, strict, self.elevation_interval, deadline);
@@ -275,10 +291,7 @@ fn parseHttpWith(arena: Allocator, path: []const u8, query: []const QueryParam, 
         if (!gop.found_existing) gop.value_ptr.* = .{ .string = q.value };
     }
     var result = try fromJsonWithin(arena, doc, action, deadline);
-    if (action == .trace_attributes and result == .failure) {
-        const format = json.get([]const u8, doc, "/format", "json");
-        result.failure.trace_format = std.meta.stringToEnum(@TypeOf(result.failure.trace_format), format) orelse .json;
-    }
+    if (result == .failure) result.failure.format = failureFormat(action, doc);
     if (fast) |f| switch (result) {
         .ok => |*o| if (o.encoded_polyline == null) {
             if (o.locations.len == 0 and o.sources.len == 0 and o.targets.len == 0 and o.exclude_locations.len == 0) {
@@ -302,6 +315,36 @@ fn parseHttpWith(arena: Allocator, path: []const u8, query: []const QueryParam, 
         .failure => {},
     };
     return result;
+}
+
+/// Parse a request whose body is an `Api` protobuf message. Its options
+/// become the JSON document that says the same, so that both kinds of
+/// request pass the same checks and get the same defaults.
+pub fn parseProtobuf(arena: Allocator, path: []const u8, body: []const u8, deadline: Deadline) ParseError!Result {
+    const message = pbf.read(arena, Action.fromPath(path), body, deadline) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.DeadlineExceeded => return error.DeadlineExceeded,
+        else => return .{ .failure = .{ .code = 103 } },
+    };
+    var result = try fromJsonWithin(arena, message.document, message.action, deadline);
+    switch (result) {
+        .ok => |*options| {
+            options.pbf_fields = message.fields;
+            options.pbf_options = message.options;
+        },
+        .failure => |*failure| failure.format = failureFormat(message.action, message.document),
+    }
+    return result;
+}
+
+fn failureFormat(action: Action, doc: json.Value) @FieldType(errors.Failure, "format") {
+    const format = parseEnum(Format, json.get([]const u8, doc, "/format", "json")) orelse return .json;
+    if (!formatSupported(action, format)) return .json;
+    return switch (format) {
+        .osrm => .osrm,
+        .pbf => .pbf,
+        .json, .gpx, .geotiff, .mvt => .json,
+    };
 }
 
 const FastShape = struct {
@@ -604,6 +647,9 @@ fn parsePlainShape(arena: Allocator, t: []const u8, start: usize, points: *std.A
     }
 }
 
+/// The properties that the edges of /expansion can have.
+pub const ExpansionProperty = enum { cost, duration, distance, edge_status, edge_id, pred_edge_id, expansion_type, flow_sources, travel_mode, expansion_index };
+
 pub const QueryParam = struct { key: []const u8, value: []const u8 };
 
 fn fail(code: u16) Result {
@@ -717,6 +763,7 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
         if (std.mem.eql(u8, u, "miles") or std.mem.eql(u8, u, "mi")) o.units = .miles;
     }
     o.reverse = json.get(bool, root, "/reverse", false);
+    if (try parseExpansion(root, &o)) |failure| return failure;
     if (try parseContours(arena, root, &o)) |failure| return failure;
     if (json.getOptional([]const u8, root, "/language")) |lang| {
         if (dictionary.isSupported(lang)) o.language = lang;
@@ -728,6 +775,10 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
         o.directions_type = dt;
     };
     o.roundabout_exits = json.get(bool, root, "/roundabout_exits", true);
+    o.banner_instructions = json.get(bool, root, "/banner_instructions", false);
+    o.voice_instructions = json.get(bool, root, "/voice_instructions", false);
+    o.guidance_views = json.get(bool, root, "/guidance_views", false);
+    o.linear_references = json.get(bool, root, "/linear_references", false);
     o.turn_lanes = json.get(bool, root, "/turn_lanes", false);
     o.admin_crossings = json.get(bool, root, "/admin_crossings", false);
 
@@ -895,6 +946,25 @@ fn parseLocationField(arena: Allocator, doc: json.Value, o: *Options, path: []co
         .ok => |locs| @field(o, @tagName(field)) = locs,
         .failure => |failure| return .{ .failure = if (failure.code == 0) .{ .code = code } else failure },
     }
+    return null;
+}
+
+fn parseExpansion(root: json.Value, o: *Options) Allocator.Error!?Result {
+    if (json.getOptional([]const u8, root, "/action")) |name| {
+        const action = parseEnum(Action, name) orelse return failExtra(144, name);
+        switch (action) {
+            .route, .isochrone, .sources_to_targets => o.expansion_action = action,
+            else => return failExtra(144, name),
+        }
+    } else if (o.action == .expansion) return failExtra(115, "action");
+    if (json.array(root, "/expansion_properties")) |properties| {
+        for (properties) |property| {
+            if (property != .string) return fail(168);
+            o.expansion_properties.insert(parseEnum(ExpansionProperty, property.string) orelse return failExtra(168, property.string));
+        }
+    }
+    o.skip_opposites = json.get(bool, root, "/skip_opposites", false);
+    o.dedupe = json.get(bool, root, "/dedupe", false);
     return null;
 }
 
@@ -1357,7 +1427,7 @@ test "deprecated motor types normalize their flags and copy the alias options" {
 /// Whether two parse results are the same in every field a handler reads.
 pub fn resultsEqual(x: Result, y: Result) bool {
     switch (x) {
-        .failure => |f| return y == .failure and y.failure.code == f.code and y.failure.trace_format == f.trace_format,
+        .failure => |f| return y == .failure and y.failure.code == f.code and y.failure.format == f.format,
         .ok => |a| {
             if (y != .ok) return false;
             const b = y.ok;
