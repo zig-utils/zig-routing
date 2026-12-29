@@ -74,6 +74,10 @@ pub const locales = dictionary.canonical_tags;
 
 /// baldr::kMaxLevel.
 pub const max_level: f32 = std.math.floatMax(f32);
+/// How far a place on a level of a building is looked for, in metres: without
+/// a `search_cutoff`, and at most.
+pub const indoor_cutoff = 300;
+pub const max_indoor_cutoff = 1000;
 pub const max_height_precision = 2;
 
 pub const SearchFilter = struct {
@@ -1048,6 +1052,7 @@ noinline fn parseLocations(arena: Allocator, doc: json.Value, path: []const u8, 
         } } };
         filter_closures = filter_closures and locs[i].search_filter.exclude_closures;
         locs[i].original_index = @intCast(i);
+        try warnAboutPlace(arena, o, &locs[i], i == 0 or i + 1 == items.len);
         if (o.action == .sources_to_targets) continue;
         switch (o.date_time_type) {
             .no_time => {},
@@ -1066,6 +1071,22 @@ noinline fn parseLocations(arena: Allocator, doc: json.Value, path: []const u8, 
         locs[locs.len - 1].type = .@"break";
     }
     return .{ .ok = locs };
+}
+
+/// Says once what is not done as the places of a request ask for it.
+fn warnAboutPlace(arena: Allocator, o: *Options, place: *const Location, at_end: bool) Allocator.Error!void {
+    // The ends are always stops, whose waiting time means nothing.
+    if (place.waiting_secs != 0 and !at_end) switch (place.type) {
+        .via, .through => try warnOnce(arena, o, 203),
+        .@"break", .break_through => {},
+    };
+    if (place.search_filter.level == max_level) return;
+    const cutoff = place.search_cutoff orelse return warnOnce(arena, o, 302);
+    if (cutoff > max_indoor_cutoff) try warnOnce(arena, o, 303);
+}
+
+fn warnOnce(arena: Allocator, o: *Options, code: u16) Allocator.Error!void {
+    if (std.mem.indexOfScalar(u16, o.warnings.items, code) == null) try o.warnings.append(arena, code);
 }
 
 /// Location defaults that depend on the request, as the full parser sets them.
@@ -1300,6 +1321,34 @@ test "language parsing preserves a supported alias and defaults unknown spelling
     try testing.expectEqualStrings("en-x-pirate", alias.language);
     const fallback = (try parseText(a, .route, "{\"language\":\"EN-us\"}")).ok;
     try testing.expectEqualStrings("en-US", fallback.language);
+}
+
+test "places warn once about a waiting time or a search distance that is not used" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const end = "{\"lat\":52,\"lon\":5,\"type\":\"via\",\"waiting\":60}";
+    const cases = [_]struct { []const u8, []const u16 }{
+        .{ "\"type\":\"via\",\"waiting\":60", &.{203} },
+        .{ "\"type\":\"through\",\"waiting\":60", &.{203} },
+        .{ "\"type\":\"via\",\"waiting\":0", &.{} },
+        .{ "\"type\":\"break\",\"waiting\":60", &.{} },
+        .{ "\"type\":\"break_through\",\"waiting\":60", &.{} },
+        .{ "\"search_filter\":{\"level\":1}", &.{302} },
+        .{ "\"search_filter\":{\"level\":1},\"search_cutoff\":1000", &.{} },
+        .{ "\"search_filter\":{\"level\":1},\"search_cutoff\":1001", &.{303} },
+        .{ "\"search_cutoff\":1001", &.{} },
+        .{ "\"type\":\"via\",\"waiting\":60,\"search_filter\":{\"level\":1}", &.{ 203, 302 } },
+    };
+    for (cases) |case| {
+        const place = try std.fmt.allocPrint(a, "{{\"lat\":52,\"lon\":5,{s}}}", .{case[0]});
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":[{s},{s},{s},{s}]}}", .{ end, place, place, end });
+        try testing.expectEqualSlices(u16, case[1], (try parseText(a, .route, body)).ok.warnings.items);
+    }
+    const matrix = (try parseText(a, .sources_to_targets,
+        \\{"costing":"auto","sources":[{"lat":52,"lon":5,"search_filter":{"level":1}}],"targets":[{"lat":52,"lon":5,"search_filter":{"level":1}}]}
+    )).ok;
+    try testing.expectEqualSlices(u16, &.{302}, matrix.warnings.items);
 }
 
 test "defaults, unknown language and unsupported format" {
