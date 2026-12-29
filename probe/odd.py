@@ -30,7 +30,7 @@ for s in json.load(open(report))['scorers']:
         if 'trip' not in a or 'trip' not in b: continue
         for name, d in (('ours', a), ('theirs', b)):
             for leg in d['trip']['legs']:
-                print(f'  WALK {name} here', walk(ours, leg['shape'], q), 'there', walk(theirs, leg['shape'], q), 'km', leg['summary']['length'], 'cost', leg['summary']['cost'])
+                print(f'  WALK {name} here', walk(ours, leg['shape'], q), 'there', walk(theirs, leg['shape'], q), 'km', leg['summary']['length'], 'cost', leg['summary'].get('time'))
         same = [l['shape'] for l in a['trip']['legs']] == [l['shape'] for l in b['trip']['legs']]
         print('  SAME shape' if same else '  OTHER shape', [l['location'] if 0 else (l.get('side_of_street'), l.get('original_index')) for l in a['trip']['locations']])
         if not same or len(seen) < 4:
