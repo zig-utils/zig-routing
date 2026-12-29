@@ -2,7 +2,7 @@
 //! responses agree (P0.07). Every parity gate in docs/PLAN.md (Verification)
 //! is evaluated through it.
 //!
-//!   zr diff A_URL B_URL --corpus FILE [--costs] [--out report.json] [--worst DIR]
+//!   zr diff A_URL B_URL --corpus FILE [--costs|--costs-both] [--out report.json] [--worst DIR]
 //!
 //! Each request goes to A, then to B, over one keep-alive connection per
 //! server per thread. The pair of responses is handed to every scorer that
@@ -15,8 +15,10 @@
 //! With `--costs` every route of B is also driven on A: its shape goes to
 //! `/trace_route` as an edge walk with the costing of the request. That tells
 //! what B's route costs by A's prices, for gates B and C.
-//! If the answers cost something else, both drive the route of A, and when they
-//! charge the same for it gate C counts the pair apart.
+//! With `--costs-both` they both drive the route of A if the answers cost
+//! something else, or if only B found no route. When they charge the same for
+//! it, the pair is counted apart. Valhalla 3.9.3 crashes on some of these walks
+//! by car, so this is not the default.
 //!
 //! Scorers are plain entries in `default_scorers`; later phases append matrix
 //! cells (gate E), isochrone IoU (F) and trace edges (G).
@@ -206,7 +208,7 @@ pub const Walked = struct {
     cost: ?f64 = null,
     doubt: f64 = 0,
     /// Both charge the same for the route of A when they drive it again. Only
-    /// tried if their answers cost something else.
+    /// tried if their answers cost something else or B has none.
     alike: bool = false,
 };
 
@@ -266,8 +268,15 @@ fn fail(arena: Allocator, severity: f64, comptime fmt: []const u8, args: anytype
     return .{ .fail = .{ .severity = severity, .detail = try std.fmt.allocPrint(arena, fmt, args) } };
 }
 
+const missed = "B finds no route, but charges the same for that of A";
+
+fn missedByB(ex: *const Exchange) bool {
+    return ex.a.status == 200 and ex.b.status != 200 and if (ex.walked) |walked| walked.alike else false;
+}
+
 pub fn scoreStatus(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     if (ex.a.status == ex.b.status) return .pass;
+    if (missedByB(ex)) return .{ .classified = missed };
     return fail(arena, 1, "HTTP {d} vs {d}", .{ ex.a.status, ex.b.status });
 }
 
@@ -335,7 +344,13 @@ fn scoreSchema(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     if (ex.a.status != ex.b.status) return .skip;
     var path: std.ArrayList(u8) = .empty;
     const other = try withoutSecondPass(arena, a, b);
-    if (try firstSchemaDiff(arena, a, other orelse b, &path, "")) |d| return .{ .fail = .{ .severity = 1, .detail = d } };
+    if (try firstSchemaDiff(arena, a, other orelse b, &path, "")) |d| {
+        const plain = try withoutEitherSide(arena, a, other orelse b);
+        path.clearRetainingCapacity();
+        if (plain) |sides| if (try firstSchemaDiff(arena, sides[0], sides[1], &path, "") == null)
+            return .{ .classified = "a route of no length goes either way" };
+        return .{ .fail = .{ .severity = 1, .detail = d } };
+    }
     return if (other != null) .{ .classified = "B had to search twice" } else .pass;
 }
 
@@ -353,8 +368,45 @@ fn withoutSecondPass(arena: Allocator, a: Value, b: Value) !?Value {
     return .{ .object = root };
 }
 
+/// Both answers without the side of the street of places that a leg of no
+/// length begins or ends at. Such a leg may lie on either direction of the
+/// street, at the same cost. Null if there is none.
+fn withoutEitherSide(arena: Allocator, a: Value, b: Value) !?[2]Value {
+    var out: [2]Value = undefined;
+    var found = false;
+    for ([_]Value{ a, b }, &out) |answer, *plain| {
+        const locations = json.array(answer, "/trip/locations") orelse return null;
+        const copies = try std.json.Array.initCapacity(arena, locations.len);
+        plain.* = .{ .array = copies };
+        for (locations, 0..) |location, i| {
+            var copy = location;
+            for ([_]usize{ i -| 1, i }) |leg| {
+                if (location != .object or !hasNoLength(a, leg) or !hasNoLength(b, leg)) continue;
+                var object = try location.object.clone(arena);
+                _ = object.orderedRemove("side_of_street");
+                copy = .{ .object = object };
+                found = true;
+                break;
+            }
+            plain.array.appendAssumeCapacity(copy);
+        }
+        var root = try answer.object.clone(arena);
+        var trip = try root.get("trip").?.object.clone(arena);
+        try trip.put(arena, "locations", plain.*);
+        try root.put(arena, "trip", .{ .object = trip });
+        plain.* = .{ .object = root };
+    }
+    return if (found) out else null;
+}
+
+fn hasNoLength(answer: Value, leg: usize) bool {
+    const legs = json.array(answer, "/trip/legs") orelse return false;
+    return leg < legs.len and json.get(f64, legs[leg], "/summary/length", 1) == 0;
+}
+
 fn scoreErrors(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     if (ex.a.status == 200 and ex.b.status == 200) return .skip;
+    if (missedByB(ex)) return .{ .classified = missed };
     const a = ex.a.json orelse return fail(arena, 1, "A error body is not JSON", .{});
     const b = ex.b.json orelse return fail(arena, 1, "B error body is not JSON", .{});
     inline for (.{ "/error_code", "/status_code", "/status", "/error" }) |p| {
@@ -626,6 +678,7 @@ fn summaryCost(response: ?Value) ?f64 {
 /// The best route of A may cost no more than the one that B found.
 fn scoreOptimality(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     const walked = ex.walked orelse return .skip;
+    if (ex.b.status != 200) return .skip;
     if (walked.same) return .pass;
     const theirs = walked.cost orelse return .{ .classified = "A has no such way" };
     const ours = summaryCost(ex.a.json) orelse return fail(arena, 1, "A has no cost", .{});
@@ -637,6 +690,7 @@ fn scoreOptimality(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdic
 /// that searches the same graph without pruning can pass.
 fn scoreCostRatio(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     const walked = ex.walked orelse return .skip;
+    if (ex.b.status != 200) return .skip;
     const ours = summaryCost(ex.a.json) orelse return fail(arena, 1, "A has no cost", .{});
     const theirs = summaryCost(ex.b.json) orelse return fail(arena, 1, "B has no cost", .{});
     const apart = relativeDiff(ours, theirs);
@@ -671,11 +725,21 @@ const Snapped = struct {
 /// price. The others are driven on A, and the difference to its own is what B
 /// would save or lose. Null if there is no route, or if it depends on the time
 /// of day, which a shape does not tell for every leg.
-fn walk(gpa: Allocator, arena: Allocator, servers: [2]*Client, line: Line, answers: [2]Response) !?Walked {
-    if (!std.mem.eql(u8, line.path, "/route") or answers[0].status != 200 or answers[1].status != 200) return null;
+fn walk(gpa: Allocator, arena: Allocator, servers: [2]*Client, both: bool, line: Line, answers: [2]Response) !?Walked {
+    if (!std.mem.eql(u8, line.path, "/route") or answers[0].status != 200) return null;
+    if (answers[1].status != 200 and !both) return null;
     const request = json.parse(arena, line.body) catch return null;
     if (request != .object or json.pointer(request, "/date_time") != null) return null;
     var shapes: [2][]const []const PointLL = undefined;
+    if (answers[1].status != 200) {
+        const response = json.parse(arena, answers[0].body) catch return null;
+        const legs = json.array(response, "/trip/legs") orelse return null;
+        const lines = legShapes(arena, response, request) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        } orelse return null;
+        return .{ .alike = try chargeAlike(gpa, arena, servers, line, request, legs, lines) };
+    }
     var totals: [2]f64 = undefined;
     var own: []const Value = &.{};
     for (answers, &shapes, &totals, 0..) |answer, *out, *total, i| {
@@ -688,7 +752,7 @@ fn walk(gpa: Allocator, arena: Allocator, servers: [2]*Client, line: Line, answe
         if (i == 0) own = json.array(response, "/trip/legs") orelse return null;
     }
     const locations = json.array(request, "/locations") orelse return null;
-    const alike = !sameCost(totals[0], totals[1]) and try chargeAlike(gpa, arena, servers, line, request, own, shapes[0]);
+    const alike = both and !sameCost(totals[0], totals[1]) and try chargeAlike(gpa, arena, servers, line, request, own, shapes[0]);
     if (shapes[0].len != shapes[1].len) return .{ .alike = alike };
     var walked: Walked = .{ .same = true, .cost = totals[0], .alike = alike };
     for (shapes[0], shapes[1], 0..) |ours, theirs, i| {
@@ -768,8 +832,8 @@ pub const Options = struct {
     timeout_ms: u32 = 60_000,
     /// Worst failures kept per scorer.
     worst: usize = 10,
-    /// Ask A what the routes of B cost.
-    costs: bool = false,
+    /// Ask A what the routes of B cost, or also B what those of A cost.
+    costs: enum { no, ours, both } = .no,
 };
 
 pub const Offender = struct {
@@ -947,7 +1011,7 @@ const Worker = struct {
                 continue;
             };
             const arena = arena_state.allocator();
-            const walked = if (!self.shared.opts.costs or ra.status != 200) null else walk(gpa, arena, .{ &again[0], &again[1] }, line, .{ ra, rb }) catch |err| switch (err) {
+            const walked = if (self.shared.opts.costs == .no or ra.status != 200) null else walk(gpa, arena, .{ &again[0], &again[1] }, self.shared.opts.costs == .both, line, .{ ra, rb }) catch |err| switch (err) {
                 error.OutOfMemory => return err,
                 else => {
                     self.transport(line);
@@ -1121,7 +1185,7 @@ pub fn runCommand(gpa: Allocator, opts: Options, input_meta: Meta, endpoint: []c
     const lines = try parseCorpus(arena, text, endpoint);
 
     io.installTerminationHandler();
-    var report = try run(gpa, opts, lines, if (opts.costs) &cost_scorers else &default_scorers);
+    var report = try run(gpa, opts, lines, if (opts.costs != .no) &cost_scorers else &default_scorers);
     defer report.deinit(gpa);
 
     var out: std.ArrayList(u8) = .empty;
@@ -1281,6 +1345,45 @@ test "route gates: tolerances, leg counts and shape overlap" {
     const half = try shapeOverlap(arena_state.allocator(), &straight, straight[0..2], overlap_tolerance_m);
     try testing.expect(half > 0.49 and half < 0.51);
     try testing.expectEqual(@as(f64, 1), try shapeOverlap(arena_state.allocator(), &straight, &resampled, overlap_tolerance_m));
+}
+
+test "the side of the street means nothing at the end of a leg without length" {
+    const answer = "{{\"trip\":{{\"locations\":[{{\"type\":\"break\"}},{{\"type\":\"break\"}},{{\"type\":\"break\",\"side_of_street\":\"{s}\"}}],\"legs\":[{{\"summary\":{{\"length\":1.5}}}},{{\"summary\":{{\"length\":{s}}}}}]}}}}";
+    inline for (.{ .{ "0.0", 0 }, .{ "0.4", 1 } }) |case| {
+        var report = try Report.init(testing.allocator, &default_scorers);
+        defer report.deinit(testing.allocator);
+        var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena_state.deinit();
+        try scorePair(testing.allocator, arena_state.allocator(), &report, 1, .{ .path = "/route", .body = "{}", .number = 1 }, .{
+            .status = 200,
+            .body = std.fmt.comptimePrint(answer, .{ "left", case[0] }),
+        }, .{
+            .status = 200,
+            .body = std.fmt.comptimePrint(answer, .{ "right", case[0] }),
+        }, null);
+        try testing.expectEqual(case[1], tally(&report, "json-schema").failed);
+        try testing.expectEqual(1 - case[1], tally(&report, "json-schema").classified.get("a route of no length goes either way") orelse 0);
+    }
+}
+
+test "a route that only the other server misses is no failure once it charges the same" {
+    const refused = "{\"error_code\":442,\"error\":\"No path could be found for input\",\"status_code\":400,\"status\":\"Bad Request\"}";
+    for ([_]bool{ true, false }) |alike| {
+        var report = try Report.init(testing.allocator, &cost_scorers);
+        defer report.deinit(testing.allocator);
+        var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena_state.deinit();
+        try scorePair(testing.allocator, arena_state.allocator(), &report, 1, .{ .path = "/route", .body = "{}", .number = 1 }, .{
+            .status = 200,
+            .body = "{\"trip\":{\"summary\":{\"cost\":100}}}",
+        }, .{ .status = 400, .body = refused }, .{ .alike = alike });
+        for ([_][]const u8{ "status", "errors" }) |name| {
+            try testing.expectEqual(@intFromBool(!alike), tally(&report, name).failed);
+            try testing.expectEqual(@intFromBool(alike), tally(&report, name).classified.get(missed) orelse 0);
+        }
+        // There is no second route to compare with.
+        for ([_][]const u8{ "json-schema", "optimality", "cost-ratio" }) |name| try testing.expectEqual(0, tally(&report, name).failed + tally(&report, name).passed);
+    }
 }
 
 test "a route that costs more than the other server's fails" {
