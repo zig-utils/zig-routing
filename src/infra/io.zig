@@ -461,9 +461,23 @@ pub const Directory = struct {
         try syncFd(self.fd);
     }
 
+    /// The child directory of this name, made if there is none.
+    pub fn ensureChild(self: Directory, name: [:0]const u8) Error!Directory {
+        return self.createChild(name) catch |err| if (err == error.PathAlreadyExists) self.child(name) else err;
+    }
+
     /// Call `visit(context, name)` for the regular files right in here. Files
     /// that come or go meanwhile may be missed.
     pub fn eachFile(self: Directory, context: anytype, comptime visit: anytype) !void {
+        return self.each(true, context, visit);
+    }
+
+    /// As `eachFile`, for everything right in here.
+    pub fn eachEntry(self: Directory, context: anytype, comptime visit: anytype) !void {
+        return self.each(false, context, visit);
+    }
+
+    fn each(self: Directory, files_only: bool, context: anytype, comptime visit: anytype) !void {
         const fd = try checkInt(c.openat(self.fd, ".", directory_flags));
         const stream = fdopendir(fd) orelse {
             _ = c.close(fd);
@@ -472,25 +486,7 @@ pub const Directory = struct {
         defer _ = c.closedir(stream);
         while (c.readdir(stream)) |entry| {
             // Some file systems do not tell.
-            if (entry.type == c.DT.REG or entry.type == c.DT.UNKNOWN) try visit(context, std.mem.sliceTo(&entry.name, 0));
-        }
-    }
-
-    /// The child directory of this name, made if there is none.
-    pub fn ensureChild(self: Directory, name: [:0]const u8) Error!Directory {
-        return self.createChild(name) catch |err| if (err == error.PathAlreadyExists) self.child(name) else err;
-    }
-
-    /// Call `visit(context, name)` for everything right in here. Entries that
-    /// come or go meanwhile may be missed.
-    pub fn eachEntry(self: Directory, context: anytype, comptime visit: anytype) !void {
-        const fd = try checkInt(c.openat(self.fd, ".", directory_flags));
-        const stream = fdopendir(fd) orelse {
-            _ = c.close(fd);
-            return error.Unexpected;
-        };
-        defer _ = c.closedir(stream);
-        while (c.readdir(stream)) |entry| {
+            if (files_only and entry.type != c.DT.REG and entry.type != c.DT.UNKNOWN) continue;
             const name = std.mem.sliceTo(&entry.name, 0);
             if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
             try visit(context, name);
