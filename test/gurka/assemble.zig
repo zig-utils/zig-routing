@@ -4142,12 +4142,17 @@ test "location correlation counts one-way reach and reports unconnected and unsn
     try testing.expectEqual(end, correlated.edges[0].id);
     try testing.expectEqual(1, correlated.edges[0].reach.outbound);
 
-    const route = try snap.location.route(view, a, &.{ start_input, dead_end_input }, .{}, auto, .none);
+    const route = try snap.location.route(view, a, &.{ start_input, dead_end_input }, .{}, auto, null, .none);
     try testing.expectEqual(2, route.ok.len);
-    const disconnected = try snap.location.route(view, a, &.{ start_input, island_input }, .{}, auto, .none);
+    const disconnected = try snap.location.route(view, a, &.{ start_input, island_input }, .{}, auto, null, .none);
     try testing.expectEqual(170, disconnected.failure.code);
+    // Both streets lie in one tile, so there it is a route that was not found.
+    var blocks: graph.blocks.Blocks = .{ .gpa = testing.allocator };
+    defer blocks.deinit();
+    const unmatched = try snap.location.route(view, a, &.{ start_input, island_input }, .{}, auto, &blocks, .none);
+    try testing.expectEqual(442, unmatched.failure.code);
     try testing.expectEqualStrings("Locations are in unconnected regions. Go check/edit the map at osm.org", disconnected.failure.entry().message);
-    const no_edge = try snap.location.route(view, a, &.{ island_input, dead_end_input }, .{}, bike, .none);
+    const no_edge = try snap.location.route(view, a, &.{ island_input, dead_end_input }, .{}, bike, null, .none);
     try testing.expectEqual(171, no_edge.failure.code);
     try testing.expectEqualStrings("No suitable edges near location", no_edge.failure.entry().message);
     var nearby = island_input;
@@ -4165,8 +4170,28 @@ test "location correlation counts one-way reach and reports unconnected and unsn
     const one_direction = try snap.candidates.search(view, a, inbound_only, .{}, auto, .none);
     try testing.expectEqual(snap.reach.Counts{ .inbound = 2, .outbound = 1 }, one_direction.edges[0].reach);
 
-    const missing = try snap.location.route(view, a, &.{start_input}, .{}, auto, .none);
+    const missing = try snap.location.route(view, a, &.{start_input}, .{}, auto, null, .none);
     try testing.expectEqual(120, missing.failure.code);
+}
+
+test "places in blocks of tiles that do not touch are in unconnected regions" {
+    const snap = routing.snap;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    // A column is about 0.13 degrees, and a tile 0.25.
+    const layout = try gurka.mapToCoordinatesAt("AB    CD", 10_000, .{ .lng = 9.6, .lat = 47.1 });
+    const fixture = try gurka.Map.init(a, layout, &.{ .{ .label = "AB", .tags = road }, .{ .label = "CD", .tags = road } }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var blocks: graph.blocks.Blocks = .{ .gpa = testing.allocator };
+    defer blocks.deinit();
+    const auto: snap.candidates.Access = .{ .mask = .{ .auto = true } };
+    const from = fixture.findNode("A").?.location;
+    const to = fixture.findNode("D").?.location;
+    const result = try snap.location.route(&built.bundle.view, a, &.{ .{ .lat = from.lat, .lng = from.lng }, .{ .lat = to.lat, .lng = to.lng } }, .{}, auto, &blocks, .none);
+    try testing.expectEqual(170, result.failure.code);
 }
 
 test "leased compiled classes drive graph-based snapping and the cold permission hook" {

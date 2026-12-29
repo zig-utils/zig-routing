@@ -7,6 +7,7 @@
 const std = @import("std");
 const io = @import("../infra/io.zig");
 const reader = @import("../graph/reader.zig");
+const Blocks = @import("../graph/blocks.zig").Blocks;
 const transit_coverage = @import("../graph/transit_coverage.zig");
 const cache = @import("../accel/cache.zig");
 const service = @import("service.zig");
@@ -34,13 +35,18 @@ pub const Dataset = struct {
     bundle: reader.Bundle,
     coverage: ?*transit_coverage.Index = null,
     metrics: ?*cache.Cache = null,
+    blocks: *Blocks,
     last_modified: u32,
 
     pub fn open(gpa: Allocator, settings: Settings, diagnostic: ?*reader.Diagnostic) !*Dataset {
         const self = try gpa.create(Dataset);
         errdefer gpa.destroy(self);
+        const blocks = try gpa.create(Blocks);
+        errdefer gpa.destroy(blocks);
+        blocks.* = .{ .gpa = gpa };
         self.* = .{
             .gpa = gpa,
+            .blocks = blocks,
             .bundle = try reader.Bundle.openDescribed(settings.path, diagnostic),
             .last_modified = io.lastModifiedSeconds(settings.path),
         };
@@ -76,6 +82,8 @@ pub const Dataset = struct {
             self.gpa.destroy(metrics);
         }
         if (self.coverage) |coverage| self.gpa.destroy(coverage);
+        self.blocks.deinit();
+        self.gpa.destroy(self.blocks);
         self.bundle.close();
         self.gpa.destroy(self);
     }
@@ -83,6 +91,7 @@ pub const Dataset = struct {
     pub fn apply(self: *const Dataset, svc: *service.Service) void {
         svc.graph = &self.bundle.view;
         svc.metrics = self.metrics;
+        svc.blocks = self.blocks;
         svc.transit_coverage = self.coverage;
         svc.tileset_last_modified = self.last_modified;
     }
