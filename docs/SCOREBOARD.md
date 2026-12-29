@@ -120,6 +120,14 @@ The pinned protobuf and JSON traces agreed for the first three successful
 routes in each distance cohort. Expansion ran separately from the timed
 replays, with the oracle's default two workers. [Expansion API](https://github.com/valhalla/valhalla/blob/3.9.3/docs/docs/api/expansion.md)
 
+## Congested long routes
+
+zig-routing only, by car through Germany with live speeds: 30% of the drivable edges, picked at
+random, at half their speed. p95 is 279 ms over 10 km, 1,751 ms over 100 km and more than 5 s over
+350 km. Without traffic it is 2.5, 11.6 and 36.7 ms. The limit is 250 ms, which
+[P10.06](https://github.com/zig-utils/zig-routing/issues/201) has to reach. There is no Valhalla
+baseline for it. [E7](../bench/experiments/E7.md)
+
 ## Reproduction
 
 Use the pinned Zig toolchain and native Linux oracle image on a host with
