@@ -14,6 +14,7 @@ pub const overlay = @import("overlay.zig");
 pub const overlay_file = @import("overlay_file.zig");
 pub const partition = @import("partition.zig");
 pub const potential = @import("potential.zig");
+pub const vias = @import("vias.zig");
 
 test {
     _ = @import("cch_test.zig");
@@ -21,5 +22,6 @@ test {
     _ = @import("metric_test.zig");
     _ = @import("partition_test.zig");
     _ = @import("potential_test.zig");
+    _ = @import("vias_test.zig");
     std.testing.refAllDecls(@This());
 }

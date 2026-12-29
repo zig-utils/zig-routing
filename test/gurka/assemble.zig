@@ -7956,12 +7956,13 @@ test "alternates keep to the limits on stretch, sharing and local optimality" {
     const model = routing.costing.auto;
     const Kernel = routing.match.kernel.Motor(model);
     const Arena = routing.infra.arena.Arena;
+    const accel = routing.accel;
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();
     const a = storage.allocator();
     var random = std.Random.DefaultPrng.init(134);
     const rng = random.random();
-    var built = try Built.assembleWithOptions(try townDataset(a, rng, 14, 14), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    var built = try Built.assembleWithOptions(try withLongRestrictions(a, rng, try townDataset(a, rng, 14, 14)), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
     defer built.deinit();
     const view = &built.bundle.view;
     var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
@@ -7975,10 +7976,23 @@ test "alternates keep to the limits on stretch, sharing and local optimality" {
     defer scratch.deinit();
     var engine = try search.Search(Kernel, routing.search.queue.Heap).init(testing.allocator, view);
     defer engine.deinit();
-    var guide: routing.accel.guide.Guide(Kernel) = .init(&scratch, null, .{ .view = view, .kernel = kernel, .settings = .{} });
-    var found: usize = 0;
+    const bounds: accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel, .settings = .{} };
+    const topology = &view.contraction.?;
+    var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 2, .{});
+    defer weights.deinit(testing.allocator);
+    var small = try accel.metric_file.Stored.compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), 0, .none);
+    defer small.deinit();
+    // Without a metric every second request searches again and again, and
+    // with one it takes the ways over single nodes.
+    var guides = [2]accel.guide.Guide(Kernel){
+        .init(&scratch, null, bounds),
+        .init(&scratch, .{ .topology = topology, .view = small.view }, bounds),
+    };
+    var found_by: [2]usize = @splat(0);
     var requests: usize = 0;
-    for (0..60) |_| {
+    var forbidden: usize = 0;
+    for (0..120) |round| {
+        const guide = &guides[round % 2];
         defer arena.reset();
         const w = arena.allocator();
         var places: [2][1]routing.snap.candidates.PathEdge = undefined;
@@ -7986,14 +8000,14 @@ test "alternates keep to the limits on stretch, sharing and local optimality" {
         const correlations = [_]routing.snap.candidates.PathLocation{ snapLocation(&places[0], &.{}), snapLocation(&places[1], &.{}) };
         const locations = [_]routing.api.request.Location{ .{ .lat = 0, .lng = 0 }, .{ .lat = 0, .lng = 0 } };
         const settings: multi.Options = .{ .search = .{ .costing = .auto } };
-        const best = multi.guidedRoute(&engine, &arena, kernel, &locations, &correlations, settings, &guide, .{}) catch |err| {
+        const best = multi.guidedRoute(&engine, &arena, kernel, &locations, &correlations, settings, guide, .{}) catch |err| {
             try testing.expectEqual(error.NoPath, err);
             continue;
         };
         requests += 1;
-        const others = try alternates.find(&engine, &arena, kernel, best, .{ .locations = &locations, .correlations = &correlations, .settings = settings, .count = 2 }, &guide, .{});
+        const others = try alternates.find(&engine, &arena, kernel, best, .{ .locations = &locations, .correlations = &correlations, .settings = settings, .count = 2 }, guide, .{});
         try testing.expect(others.len <= 2);
-        found += others.len;
+        found_by[round % 2] += others.len;
 
         var routes: std.ArrayList([]const endpoints.Segment) = .empty;
         try routes.append(w, best.legs[0].segments);
@@ -8017,6 +8031,20 @@ test "alternates keep to the limits on stretch, sharing and local optimality" {
                 }
                 try testing.expect(shared <= alternates.maxSharing(0) * length);
             }
+            // With every other street closed the search takes the same route,
+            // so no restriction forbids it.
+            const point_before = arena.mark();
+            var closed: std.ArrayList(search.ExcludedEdge) = .empty;
+            for (0..view.edges.len) |id| {
+                for (segments) |segment| {
+                    if (@backingInt(segment.edge) == id) break;
+                } else try closed.append(w, .{ .id = @fromBackingInt(@as(u32, @intCast(id))) });
+            }
+            var alone = settings;
+            alone.search.excluded = closed.items;
+            const again = try multi.route(&engine, &arena, kernel, &locations, &correlations, alone, .{});
+            try testing.expectApproxEqRel(other.total.cost, again.total.cost, 1e-4);
+            arena.rewind(point_before);
             // No short piece has a cheaper way around it.
             const short = alternates.optimal_share / 2 * best_cost;
             for (0..segments.len - 1) |first| for (first + 1..segments.len) |last| {
@@ -8036,15 +8064,50 @@ test "alternates keep to the limits on stretch, sharing and local optimality" {
                     search.Zero{},
                     .{},
                 );
+                if (shortest.cost >= taken * 0.9998 - 0.02) continue;
+                // A restriction that began before the piece may close the
+                // cheaper way for the route.
                 errdefer std.debug.print("edges {d} to {d} cost {d}, at best {d}\n", .{ first, last, taken, shortest.cost });
-                try testing.expect(shortest.cost >= taken * 0.9998 - 0.02);
+                const whole = try std.mem.concat(w, endpoints.Segment, &.{ segments[0 .. first + 1], shortest.segments[1..], segments[last + 1 ..] });
+                try testing.expect(!try search.restrictionsAllow(view, kernel, whole, try plainSteps(w, view, kernel, whole), .{}, .{}));
+                forbidden += 1;
             };
         }
     }
-    errdefer std.debug.print("{d} alternates for {d} requests\n", .{ found, requests });
-    try testing.expect(requests > 30);
-    try testing.expect(found > requests / 2);
+    errdefer std.debug.print("{any} alternates for {d} requests, {d} pieces\n", .{ found_by, requests, forbidden });
+    try testing.expect(requests > 60);
+    // Nodes above both ends find about as many as whole searches.
+    for (found_by) |found| try testing.expect(found > requests / 4);
 }
+
+/// Forbid some ways over three streets in a row, as if a sign said so.
+fn withLongRestrictions(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    var relations: std.ArrayList(gurka.OsmRelation) = .empty;
+    for (town.ways) |middle| {
+        if (rng.boolean()) continue;
+        var sides: [2]std.ArrayList(i64) = .{ .empty, .empty };
+        for (town.ways) |other| if (other.id != middle.id) {
+            for ([_]i64{ middle.refs[0], middle.refs[middle.refs.len - 1] }, &sides) |node, *side| {
+                if (other.refs[0] == node or other.refs[other.refs.len - 1] == node) try side.append(a, other.id);
+            }
+        };
+        if (rng.boolean()) std.mem.swap(std.ArrayList(i64), &sides[0], &sides[1]);
+        if (sides[0].items.len == 0 or sides[1].items.len == 0) continue;
+        try relations.append(a, .{
+            .id = @intCast(relations.items.len + 1),
+            .members = try a.dupe(gurka.OsmMember, &.{
+                .{ .kind = .way, .id = sides[0].items[rng.uintLessThan(usize, sides[0].items.len)], .role = "from" },
+                .{ .kind = .way, .id = middle.id, .role = "via" },
+                .{ .kind = .way, .id = sides[1].items[rng.uintLessThan(usize, sides[1].items.len)], .role = "to" },
+            }),
+            .tags = &.{ .{ .key = "type", .value = "restriction" }, .{ .key = "restriction", .value = "no_straight_on" } },
+        });
+    }
+    var out = town;
+    out.relations = relations.items;
+    return out;
+}
+
 
 test "Gurka route endpoint returns alternates between two places only" {
     const http = routing.server.http;
