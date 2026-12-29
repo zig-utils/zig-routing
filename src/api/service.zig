@@ -30,6 +30,7 @@ pub const Limits = struct {
     trace: TraceLimits = .{},
     route: RouteLimits = .{},
     isochrone: IsochroneLimits = .{},
+    centroid: CentroidLimits = .{},
     /// A request for more alternates gets this many.
     max_alternates: u32 = 2,
     /// A matrix with a pair further apart than this many metres ignores
@@ -93,6 +94,12 @@ pub const IsochroneLimits = struct {
     /// Metres between any two locations.
     max_distance: f32 = 25_000,
     max_locations: usize = 1,
+};
+
+pub const CentroidLimits = struct {
+    /// Metres between any two locations.
+    max_distance: f32 = 200_000,
+    max_locations: usize = 5,
 };
 
 pub const TraceLimits = struct {

@@ -52,6 +52,7 @@ pub const Config = struct {
         tile: struct { allow_verbose: bool = false } = .{},
         trace: service.TraceLimits = .{},
         isochrone: service.IsochroneLimits = .{},
+        centroid: service.CentroidLimits = .{},
         status: struct { allow_verbose: bool = false } = .{},
         allow_hard_exclusions: bool = false,
         max_alternates: u32 = (service.Limits{}).max_alternates,
@@ -155,6 +156,7 @@ pub const Config = struct {
                 },
                 .trace = self.service_limits.trace,
                 .isochrone = self.service_limits.isochrone,
+                .centroid = self.service_limits.centroid,
                 .route = .{
                     .auto = self.service_limits.auto,
                     .bus = self.service_limits.bus,
@@ -221,6 +223,8 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
     }
     const reach = config.service_limits.isochrone.max_distance;
     if (!std.math.isFinite(reach) or reach < 0) return error.InvalidIsochroneDistance;
+    const spread = config.service_limits.centroid.max_distance;
+    if (!std.math.isFinite(spread) or spread < 0) return error.InvalidCentroidDistance;
     const trace = config.service_limits.trace;
     const matcher = config.meili.default;
     for ([_]f32{ trace.max_distance, matcher.max_search_radius, matcher.sigma_z, matcher.beta, matcher.breakage_distance, matcher.interpolation_distance, matcher.max_route_distance_factor, matcher.max_route_time_factor }) |value| {
@@ -290,7 +294,7 @@ test "environment overrides file, which overrides typed defaults" {
     try env.put("ZR_ZIG_ROUTING_THREADS", "4");
     try env.put("ZR_LOKI_ACTIONS", "status,height");
     const loaded = try decode(state.allocator(),
-        \\{"service_limits":{"max_timedep_distance":1,"skadi":{"max_shape":100,"min_resample":15},"auto":{"max_locations":3},"centroid":{}},"httpd":{"service":{
+        \\{"service_limits":{"max_timedep_distance":1,"skadi":{"max_shape":100,"min_resample":15},"auto":{"max_locations":3},"centroid":{"max_locations":4},"unknown":{}},"httpd":{"service":{
         \\"listen":"tcp://127.0.0.1:0","timeout_seconds":3,"drain_seconds":5,"loopback":"ipc://x"}}}
     , "valhalla.json", &env, null);
     const svc = loaded.config.serviceConfig();
@@ -306,7 +310,9 @@ test "environment overrides file, which overrides typed defaults" {
     try testing.expectEqual(512 * 1024 * 1024, server.arena_cap_bytes);
     try testing.expectEqual(2, loaded.ignored_keys.len);
     try testing.expectEqualStrings("httpd.service.loopback", loaded.ignored_keys[0]);
-    try testing.expectEqualStrings("service_limits.centroid", loaded.ignored_keys[1]);
+    try testing.expectEqualStrings("service_limits.unknown", loaded.ignored_keys[1]);
+    try testing.expectEqual(4, svc.limits.centroid.max_locations);
+    try testing.expectEqual(200_000, svc.limits.centroid.max_distance);
     try testing.expectEqual(3, svc.limits.route.of(.auto).max_locations);
     try testing.expectEqual(5_000_000, svc.limits.route.of(.auto).max_distance);
     var diagnostic: Diagnostic = .{};
