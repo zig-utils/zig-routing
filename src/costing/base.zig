@@ -410,6 +410,16 @@ pub const Shared = struct {
         };
     }
 
+    /// Every charge that a transition can add to the cost.
+    pub fn charges(self: *const Shared) [13]f32 {
+        return .{
+            self.country_crossing.cost, self.gate.cost,        self.private_access.cost, self.bike_share.cost,
+            self.toll_booth.cost,       self.ferry.cost,       self.rail_ferry.cost,     self.destination_only_penalty,
+            self.alley_penalty,         self.maneuver_penalty, self.tracks.penalty,      self.living_streets.penalty,
+            self.service_penalty,
+        };
+    }
+
     pub fn transition(self: *const Shared, node: *const NodeHot, previous: *const EdgeClass, next: *const EdgeClass, turn: Turn) Cost {
         return self.modeTransition(false, node, previous, next, turn);
     }

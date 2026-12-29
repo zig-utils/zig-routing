@@ -1561,6 +1561,22 @@ pub fn installTerminationHandler() void {
     _ = c.sigaction(.PIPE, &ignore, null);
 }
 
+/// Set by SIGHUP after `installReloadHandler`. Whoever acts on it clears it.
+pub var reload_requested: std.atomic.Value(bool) = .init(false);
+
+fn onReload(_: c.SIG) callconv(.c) void {
+    reload_requested.store(true, .release);
+}
+
+/// Routes SIGHUP to `reload_requested`. Interrupted calls are restarted.
+pub fn installReloadHandler() void {
+    var act: c.Sigaction = std.mem.zeroes(c.Sigaction);
+    act.handler = .{ .handler = onReload };
+    act.flags = c.SA.RESTART;
+    _ = c.sigemptyset(&act.mask);
+    _ = c.sigaction(.HUP, &act, null);
+}
+
 pub fn sleepMs(ms: u64) void {
     var ts: c.timespec = .{ .sec = @intCast(ms / 1000), .nsec = @intCast((ms % 1000) * std.time.ns_per_ms) };
     while (c.nanosleep(&ts, &ts) != 0) {}

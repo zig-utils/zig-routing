@@ -23,6 +23,8 @@ pub const Settings = struct {
 pub const Counters = struct {
     hits: std.atomic.Value(u64) = .init(0),
     misses: std.atomic.Value(u64) = .init(0),
+    /// Misses that another metric could still guide.
+    scaled: std.atomic.Value(u64) = .init(0),
     built: std.atomic.Value(u64) = .init(0),
     opened: std.atomic.Value(u64) = .init(0),
     evicted: std.atomic.Value(u64) = .init(0),
@@ -33,6 +35,8 @@ pub const Cache = struct {
     const slot_count = 64;
     const seen_count = 256;
     const max_queued = 8;
+    /// Below this share the straight line guides about as well.
+    const least_share = 0.25;
 
     /// A slot is free to use while `ready` is set. The low bits count the
     /// requests reading it, and only a slot that nobody reads is replaced.
@@ -43,10 +47,15 @@ pub const Cache = struct {
         prefix: std.atomic.Value(u64) = .init(0),
         last_use: std.atomic.Value(u64) = .init(0),
         stored: metric_file.Stored = undefined,
+        /// The options it was built for.
+        origin: *Job = undefined,
     };
 
     pub const Lease = struct {
         slot: *Slot,
+        /// Scales the metric down to a bound for the options it was asked
+        /// for, or one if it was built for them.
+        share: f64 = 1,
 
         pub fn weights(self: Lease) metric_file.View {
             return self.slot.stored.view;
@@ -59,6 +68,8 @@ pub const Cache = struct {
 
     const Job = struct {
         key: Key,
+        /// Tells the kernels apart.
+        kind: *const u8,
         /// Builds the metric, then frees the job's own copies.
         run: *const fn (*Job, *Cache) anyerror!metric_file.Stored,
         discard: *const fn (*Job, std.mem.Allocator) void,
@@ -100,7 +111,7 @@ pub const Cache = struct {
         for (&self.slots) |*slot| {
             const state = slot.state.load(.acquire);
             std.debug.assert(state & ~Slot.ready == 0);
-            if (state & Slot.ready != 0) slot.stored.deinit();
+            if (state & Slot.ready != 0) self.empty(slot);
         }
         if (self.directory) |directory| directory.close();
         self.* = undefined;
@@ -116,20 +127,48 @@ pub const Cache = struct {
     fn find(self: *Cache, key: Key) ?Lease {
         for (&self.slots) |*slot| {
             if (slot.prefix.load(.monotonic) != prefix(key)) continue;
-            var state = slot.state.load(.acquire);
-            while (state & Slot.ready != 0) {
-                state = slot.state.cmpxchgWeak(state, state + 1, .acquire, .acquire) orelse {
-                    // Held now, so the slot cannot change while it is read.
-                    if (!std.mem.eql(u8, &slot.stored.view.key, &key)) {
-                        _ = slot.state.fetchSub(1, .release);
-                        break;
-                    }
-                    slot.last_use.store(io.monotonicNs(), .monotonic);
-                    return .{ .slot = slot };
-                };
+            const lease = hold(slot) orelse continue;
+            if (!std.mem.eql(u8, &slot.stored.view.key, &key)) {
+                lease.release();
+                continue;
             }
+            slot.last_use.store(io.monotonicNs(), .monotonic);
+            return lease;
         }
         return null;
+    }
+
+    /// Nobody replaces a slot while it is held.
+    fn hold(slot: *Slot) ?Lease {
+        var state = slot.state.load(.acquire);
+        while (state & Slot.ready != 0) {
+            state = slot.state.cmpxchgWeak(state, state + 1, .acquire, .acquire) orelse return .{ .slot = slot };
+        }
+        return null;
+    }
+
+    /// Hold the metric of other options that bounds these ones best, after a
+    /// miss. Never waits.
+    pub fn nearest(self: *Cache, view: *const graph.reader.View, kernel: anytype, settings: guide.Settings) ?Lease {
+        const Origin = Build(@TypeOf(kernel));
+        var best: ?Lease = null;
+        for (&self.slots) |*slot| {
+            var lease = hold(slot) orelse continue;
+            lease.share = if (slot.origin.kind == &Origin.kind) blk: {
+                const origin: *const Origin = @fieldParentPtr("job", slot.origin);
+                break :blk guide.boundShare(view, kernel, origin.kernel, .{ settings, origin.settings });
+            } else 0;
+            if (lease.share < if (best) |other| @max(least_share, other.share) else least_share) {
+                lease.release();
+                continue;
+            }
+            if (best) |other| other.release();
+            best = lease;
+        }
+        const lease = best orelse return null;
+        lease.slot.last_use.store(io.monotonicNs(), .monotonic);
+        _ = self.counters.scaled.fetchAdd(1, .monotonic);
+        return lease;
     }
 
     fn prefix(key: Key) u64 {
@@ -178,6 +217,13 @@ pub const Cache = struct {
         while (self.queued != 0 or self.building != null) self.changed.wait(&self.mutex);
     }
 
+    /// Whether nothing is queued or being built.
+    pub fn idle(self: *Cache) bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.queued == 0 and self.building == null;
+    }
+
     fn work(self: *Cache) void {
         self.mutex.lock();
         defer self.mutex.unlock();
@@ -190,11 +236,11 @@ pub const Cache = struct {
             self.building = job.key;
             self.mutex.unlock();
             const result = self.make(job);
-            job.discard(job, self.gpa);
             self.mutex.lock();
             if (result) |stored| {
-                self.insert(stored);
+                self.insert(stored, job);
             } else |err| {
+                job.discard(job, self.gpa);
                 _ = self.counters.failed.fetchAdd(1, .monotonic);
                 if (err != error.Cancelled) std.log.warn("a metric was not built ({t})", .{err});
             }
@@ -227,7 +273,7 @@ pub const Cache = struct {
 
     /// Put a metric in a slot, taking out the longest unused ones first when
     /// it does not fit. Metrics in use stay, so the bound can be passed.
-    fn insert(self: *Cache, stored: metric_file.Stored) void {
+    fn insert(self: *Cache, stored: metric_file.Stored, origin: *Job) void {
         const size = stored.bytes.len;
         while (self.bytes + size > self.settings.max_bytes) if (!self.evict()) break;
         const slot = self.vacant() orelse blk: {
@@ -235,14 +281,21 @@ pub const Cache = struct {
             break :blk self.vacant() orelse {
                 var unused = stored;
                 unused.deinit();
+                origin.discard(origin, self.gpa);
                 return;
             };
         };
         slot.stored = stored;
+        slot.origin = origin;
         slot.last_use.store(io.monotonicNs(), .monotonic);
         slot.prefix.store(prefix(stored.view.key), .monotonic);
         self.bytes += size;
         slot.state.store(Slot.ready, .release);
+    }
+
+    fn empty(self: *Cache, slot: *Slot) void {
+        slot.stored.deinit();
+        slot.origin.discard(slot.origin, self.gpa);
     }
 
     fn vacant(self: *Cache) ?*Slot {
@@ -262,7 +315,7 @@ pub const Cache = struct {
             if (slot.state.cmpxchgStrong(Slot.ready, 0, .acquire, .monotonic) != null) continue;
             slot.prefix.store(0, .monotonic);
             self.bytes -= slot.stored.bytes.len;
-            slot.stored.deinit();
+            self.empty(slot);
             _ = self.counters.evicted.fetchAdd(1, .monotonic);
             return true;
         }
@@ -274,6 +327,8 @@ fn Build(comptime K: type) type {
     const Profile = @typeInfo(@FieldType(K, "profile")).pointer.child;
     return struct {
         const Self = @This();
+        /// Only its address counts, so it has to stay a variable.
+        var kind: u8 = 0;
 
         job: Cache.Job,
         view: *const graph.reader.View,
@@ -286,7 +341,7 @@ fn Build(comptime K: type) type {
             const self = try gpa.create(Self);
             errdefer gpa.destroy(self);
             self.* = .{
-                .job = .{ .key = key, .run = run, .discard = discard },
+                .job = .{ .key = key, .kind = &kind, .run = run, .discard = discard },
                 .view = view,
                 .kernel = kernel,
                 .settings = settings,
