@@ -149,15 +149,22 @@ pub fn Bounds(comptime K: type) type {
             const at: NodeId = @fromBackingInt((try view.edge(id)).head);
             const node = try view.node(at);
             const range = try view.outEdgeRange(at);
-            var least: compiled.Tick = compiled.forbidden_tick;
-            for (range.first..range.end) |index| {
+            // Most edges have a free way off. That is found out before the
+            // ways onto the next edges are looked at.
+            var turns: [16]?compiled.Tick = undefined;
+            if (range.count() > turns.len) return 0;
+            for (range.first..range.end, turns[0..range.count()]) |index, *turn| {
                 const next: EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
-                if (!self.kernel.tables.allowed(.{ .hot = try view.edge(next) })) continue;
-                const turn = try self.turnTicks(at, node, range, id, next) orelse continue;
-                if (turn == 0) return 0;
-                const counted = if (beyond) self.turnBound(next) else 0;
+                const allowed = self.kernel.tables.allowed(.{ .hot = try view.edge(next) });
+                turn.* = if (allowed) try self.turnTicks(at, node, range, id, next) else null;
+                if (turn.* == 0) return 0;
+            }
+            var least: compiled.Tick = compiled.forbidden_tick;
+            for (range.first..range.end, turns[0..range.count()]) |index, turn| {
+                const price = turn orelse continue;
+                const counted = if (beyond) self.turnBound(@fromBackingInt(@as(u32, @intCast(index)))) else 0;
                 if (counted == compiled.forbidden_tick) continue;
-                least = @min(least, turn -| counted);
+                least = @min(least, price -| counted);
                 if (least == 0) return 0;
             }
             return least;

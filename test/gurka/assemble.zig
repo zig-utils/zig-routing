@@ -10284,6 +10284,40 @@ test "no option set that a client can send prices a road below its bound" {
     try checkBounds(costing.pedestrian, kernels.Active(costing.pedestrian), view, rng, {});
 }
 
+test "the metric of other options does not charge twice for the last turn" {
+    const costing = routing.costing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // The way along Side turns into the yard for the price of a new name, and
+    // the way around for the price of a service road. That is cheap with the
+    // known options, so their metric counts most of the first turn for Side.
+    // The asked ones charge as much for both turns.
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\    K
+        \\    |
+        \\A-B-M---N---D
+        \\  |     |
+        \\  |     |
+        \\  C-----E
+    , 50), &.{
+        .{ .label = "ABMN", .tags = &.{ .{ .key = "highway", .value = "service" }, .{ .key = "name", .value = "Side" }, .{ .key = "maxspeed", .value = "30" } } },
+        .{ .label = "BCEN", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = "Main;Side" }, .{ .key = "maxspeed", .value = "30" }, .{ .key = "oneway", .value = "yes" } } },
+        .{ .label = "ND", .tags = &.{ .{ .key = "highway", .value = "service" }, .{ .key = "name", .value = "Main" }, .{ .key = "maxspeed", .value = "30" } } },
+        .{ .label = "KM", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = "Cross" }, .{ .key = "maxspeed", .value = "30" } } },
+    }, &.{}, &.{});
+    var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    var random = std.Random.DefaultPrng.init(328);
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const options = [2]costing.auto.Model.Options{
+        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":50,\"service_penalty\":50}"), &warnings, .none),
+        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":50,\"service_penalty\":5}"), &warnings, .none),
+    };
+    const settled = try compareGuided(costing.auto, routing.match.kernel.Motor(costing.auto), a, &built.bundle.view, random.random(), options[0], options[1], .auto, true, 400);
+    try testing.expect(settled.scaled_routes > 200);
+}
+
 /// Routes with random option sets, half of them with the turns in the bound.
 fn checkGuidedSets(comptime model: type, comptime Kernel: type, view: *const graph.reader.View, rng: std.Random, mode: anytype, costing: routing.api.request.Costing) !Settled {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
