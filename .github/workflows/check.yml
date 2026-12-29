@@ -1,0 +1,28 @@
+name: Kernels
+on:
+  push:
+    branches: ['check/kernels']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  kernels:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, target: x86_64-linux-gnu, cpus: baseline x86_64_v3 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-linux-gnu, cpus: baseline }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: kernels
+      - run: |
+          lscpu | grep "Model name"
+          for cpu in ${{ matrix.cpus }}; do for n in 1 2 3; do zig build bench-cpu -Dtarget=${{ matrix.target }} -Dcpu=$cpu -Doptimize=ReleaseFast; done; done 2>&1 | cut -c1-1500
