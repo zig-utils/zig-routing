@@ -24,14 +24,16 @@ def bench(name, *more):
     return json.load(open(name))
 old, new = base + '261201.osm.pbf', base + 'latest.osm.pbf'
 assert refresh(config(old, 'old.json'), cpus='0-3') == 0
+import atexit
 server = subprocess.Popen(['taskset', '-c', '0-1', ZR, '--config', 'old.json', 'serve'], stdout=open('server.log', 'w'), stderr=subprocess.STDOUT)
+atexit.register(server.kill)
 for _ in range(100):
     try: status(); break
     except Exception: time.sleep(.3)
 time.sleep(3)
 first = status(); print('DATASET', first)
 print('BENCH KEYS', list(bench('x.json', '--duration', '3s').keys()))
-p = lambda r: json.dumps({k: v for k, v in r.items() if k in ('latency_ms', 'latency_us', 'latency', 'requests', 'errors', 'non_2xx', 'throughput_rps', 'status', 'requests_per_second')})[:600]
+p = lambda r: f"{r['throughput_rps']:.0f}/s p50 {r['latency_us']['p50']/1000:.2f} p99 {r['latency_us']['p99']/1000:.2f} p99.9 {r['latency_us']['p999']/1000:.2f} ms, status {r['errors']['status']}, transport {r['errors']['transport']}"
 for i in range(3): print('BEFORE', p(bench(f'b{i}.json', '--duration', '15s')), flush=True)
 # a wrong download
 class Bad(http.server.BaseHTTPRequestHandler):
@@ -51,10 +53,11 @@ def load(k):
             c.request('POST', '/route', lines[i % len(lines)]); r = c.getresponse(); r.read(); good = r.status in (200, 400)
         except Exception as e: good = False; print('  failed', repr(e)); c.close()
         tally['ok' if good else 'bad'] += 1; i += 7
-ts = [threading.Thread(target=load, args=(k,)) for k in range(3)]; [t.start() for t in ts]
-assert refresh(config(new, 'new.json')) == 0
+ts = [threading.Thread(target=load, args=(k,), daemon=True) for k in range(3)]; [t.start() for t in ts]
+done = refresh(config(new, 'new.json'))
+time.sleep(3); stop.set(); [t.join() for t in ts]; print('UNDER LOAD', tally, flush=True)
+if done: server.kill(); raise SystemExit('refused')
 second = status(); print('DATASET', second); assert second != first
-time.sleep(3); stop.set(); [t.join() for t in ts]; print('UNDER LOAD', tally)
 for i in range(3): print('AFTER', p(bench(f'a{i}.json', '--duration', '15s')), flush=True)
 assert refresh('new.json') == 0
 assert refresh('new.json', '--rollback') == 0 and status() == first
