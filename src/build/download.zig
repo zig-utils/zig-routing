@@ -145,7 +145,9 @@ fn get(gpa: Allocator, url: []const u8, limits: Limits, sink: anytype) !void {
     return error.TooManyRedirects;
 }
 
-fn Answer(comptime Sink: type) type {
+/// Reads one answer. Its body goes to the sink, and where a redirect leads
+/// goes to `location`.
+pub fn Answer(comptime Sink: type) type {
     return struct {
         a: Allocator,
         max_bytes: u64,
