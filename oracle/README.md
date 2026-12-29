@@ -526,6 +526,9 @@ incomplete or past the default limits.
 zig-out/bin/zr diff "$native_url" "$valhalla_url" --corpus oracle/corpora/refused.txt
 ```
 
+Both servers need elevation data. `oracle/corpora/refused.codes` has the error codes
+that Valhalla gave, and a test compares ours with them.
+
 Two kinds of requests are not in it because the answers differ on purpose. JSON
 that is not an object is error 100 with status 400 here, where Valhalla fails with
 status 500. A contour of less than nothing is error 111, where Valhalla answers
