@@ -24,6 +24,9 @@
 //! `--costs` every cell that differs is asked again from both servers as a
 //! `/route`. It is counted apart if B's own route agrees with A, or if A's
 //! costs no more, and fails otherwise. A's matrix has to agree with A's route.
+//! Valhalla matches a place to other streets if another place of the request
+//! has looked at them before, so a cheaper route of B is counted apart too if it
+//! begins or ends where B matches none of its places when asked for each alone.
 //!
 //! Scorers are plain entries in `default_scorers`; later phases append
 //! isochrone IoU (gate F) and trace edges (G).
@@ -645,6 +648,7 @@ fn scoreMatrix(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
 
 const agrees = "B's own route agrees with A";
 const cheaper = "B's own route costs more than A's";
+const other_streets = "B matches a place to other streets when asked for it alone";
 
 /// Ask both servers for the route of every cell that differs. Null if there
 /// are none, or if the answers are no matrices of one size.
@@ -665,8 +669,7 @@ fn settle(gpa: Allocator, arena: Allocator, routers: [2]*Client, walkers: [2]*Cl
         var body: std.ArrayList(u8) = .empty;
         var w = JsonWriter.init(arena, &body);
         try w.beginObject();
-        try w.key("locations");
-        try w.beginArray();
+        try w.beginArrayField("locations");
         for ([_]Value{ sources[cell.from], targets[cell.to] }) |place| try w.raw(try std.json.Stringify.valueAlloc(arena, place, .{}));
         try w.endArray();
         try w.field("directions_type", "none");
@@ -678,8 +681,57 @@ fn settle(gpa: Allocator, arena: Allocator, routers: [2]*Client, walkers: [2]*Cl
         const pair: Line = .{ .path = "/route", .body = body.items, .number = line.number };
         const routes = [2]Response{ try routers[0].exchange(gpa, pair), try routers[1].exchange(gpa, pair) };
         verdict.* = try settleCell(arena, cell, pair, routes, try walk(gpa, arena, walkers, both, pair, routes));
+        if (verdict.* != .fail or !sameTime(cell.a, routeTime(json.parse(arena, routes[0].body) catch continue))) continue;
+        const route = json.parse(arena, routes[1].body) catch continue;
+        const shape = routeShape(arena, route, null) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => continue,
+        } orelse continue;
+        if (shape.len == 0) continue;
+        for ([_]Value{ sources[cell.from], targets[cell.to] }, [_]PointLL{ shape[0], shape[shape.len - 1] }, [_][]const u8{ "minimum_inbound_reachability", "minimum_outbound_reachability" }) |place, end, unneeded| {
+            if (try offers(gpa, arena, walkers[1], request, line.number, place, unneeded, end)) continue;
+            verdict.* = .{ .classified = other_streets };
+            break;
+        }
     }
     return verdicts;
+}
+
+fn routeTime(route: Value) ?f64 {
+    return numberOf(json.pointer(route, "/trip/summary/time") orelse return null);
+}
+
+/// Whether a server that is asked for one place alone matches it to a street
+/// at this point. Nothing has to reach the place where a route begins, or to
+/// leave the one where it ends.
+fn offers(gpa: Allocator, arena: Allocator, server: *Client, request: Value, number: usize, place: Value, unneeded: []const u8, end: PointLL) !bool {
+    if (place != .object) return true;
+    var body: std.ArrayList(u8) = .empty;
+    var w = JsonWriter.init(arena, &body);
+    try w.beginObject();
+    try w.beginArrayField("locations");
+    try w.beginObject();
+    if (place.object.get(unneeded) == null) try w.field(unneeded, @as(u32, 0));
+    for (place.object.keys(), place.object.values()) |name, value| {
+        try w.key(name);
+        try w.raw(try std.json.Stringify.valueAlloc(arena, value, .{}));
+    }
+    try w.endObject();
+    try w.endArray();
+    inline for (.{ "costing", "costing_options" }) |name| if (json.pointer(request, "/" ++ name)) |value| {
+        try w.key(name);
+        try w.raw(try std.json.Stringify.valueAlloc(arena, value, .{}));
+    };
+    try w.endObject();
+    const answer = try server.exchange(gpa, .{ .path = "/locate", .body = body.items, .number = number });
+    if (answer.status != 200) return true;
+    const edges = json.array(json.parse(arena, answer.body) catch return true, "/0/edges") orelse return true;
+    for (edges) |edge| {
+        const lat = numberOf(json.pointer(edge, "/correlated_lat") orelse continue) orelse continue;
+        const lng = numberOf(json.pointer(edge, "/correlated_lon") orelse continue) orelse continue;
+        if (end.distance(.init(lng, lat)) < 1) return true;
+    }
+    return false;
 }
 
 fn settleCell(arena: Allocator, cell: Cell, pair: Line, routes: [2]Response, walked: ?Walked) !Verdict {
@@ -692,7 +744,7 @@ fn settleCell(arena: Allocator, cell: Cell, pair: Line, routes: [2]Response, wal
     };
     var times: [2]?f64 = .{ null, null };
     for ([_]Side{ ex.a, ex.b }, &times) |side, *time| {
-        if (side.status == 200) time.* = numberOf(json.pointer(side.json orelse continue, "/trip/summary/time") orelse continue);
+        if (side.status == 200) time.* = routeTime(side.json orelse continue);
     }
     if (!sameTime(cell.a, times[0])) return fail(arena, std.math.inf(f64), "but A's route takes {?d}", .{times[0]});
     if (sameTime(cell.a, times[1])) return .{ .classified = agrees };
@@ -1538,7 +1590,11 @@ const Matrices = struct {
 
     fn answer(self: *Matrices, req: *const http.Request, res: *http.Response) !void {
         if (std.mem.eql(u8, req.path, matrix_path)) return res.body.print(res.gpa, "{{\"sources_to_targets\":[[{s}]]}}", .{
-            if (self.first) "{\"time\":100},{\"time\":200},{\"time\":300},{\"time\":400},{\"time\":500}" else "{\"time\":100},{\"time\":250},{\"time\":350},{\"time\":450},{\"time\":550}",
+            if (self.first) "{\"time\":100},{\"time\":200},{\"time\":300},{\"time\":400},{\"time\":500},{\"time\":600}" else "{\"time\":100},{\"time\":250},{\"time\":350},{\"time\":450},{\"time\":550},{\"time\":650}",
+        });
+        // One place is matched to another street than its route ends at.
+        if (std.mem.eql(u8, req.path, "/locate")) return res.body.print(res.gpa, "[{{\"edges\":[{{\"correlated_lat\":{d},\"correlated_lon\":1}}]}}]", .{
+            @as(u8, if (std.mem.indexOf(u8, req.body, "\"lat\":1.51") != null) 3 else if (std.mem.indexOf(u8, req.body, "\"lat\":1.") != null) 2 else 1),
         });
         if (std.mem.eql(u8, req.path, "/trace_route")) return res.body.print(res.gpa, "{{\"trip\":{{\"summary\":{{\"cost\":600}}}}}}", .{});
         const at = std.mem.indexOf(u8, req.body, "\"lat\":1.").? + 8;
@@ -1547,8 +1603,8 @@ const Matrices = struct {
             '1' => .{ .secs = 200, .cost = 500, .shape = "one" },
             // B's costs more.
             '2' => if (self.first) .{ .secs = 300, .cost = 500, .shape = "one" } else .{ .secs = 350, .cost = 600, .shape = "two" },
-            // B's costs less.
-            '3' => if (self.first) .{ .secs = 400, .cost = 700, .shape = "one" } else .{ .secs = 450, .cost = 600, .shape = "two" },
+            // B's costs less, and in the last case only since it ends elsewhere.
+            '3', '5' => if (self.first) .{ .secs = if (req.body[at] == '3') 400 else 600, .cost = 700, .shape = "one" } else .{ .secs = 450, .cost = 600, .shape = "two" },
             // A's is another than in its matrix.
             else => .{ .secs = 550, .cost = 500, .shape = "one" },
         };
@@ -1570,18 +1626,19 @@ test "routes settle the cells that differ" {
     var buffers: [2][32]u8 = undefined;
     const host_a = try std.fmt.bufPrint(&buffers[0], "127.0.0.1:{d}", .{a.port});
     const host_b = try std.fmt.bufPrint(&buffers[1], "127.0.0.1:{d}", .{b.port});
-    const body = "{\"costing\":\"auto\",\"sources\":[{\"lat\":2.5,\"lon\":1}],\"targets\":[{\"lat\":1.01,\"lon\":1},{\"lat\":1.11,\"lon\":1},{\"lat\":1.21,\"lon\":1},{\"lat\":1.31,\"lon\":1},{\"lat\":1.41,\"lon\":1}]}";
+    const body = "{\"costing\":\"auto\",\"sources\":[{\"lat\":2.5,\"lon\":1}],\"targets\":[{\"lat\":1.01,\"lon\":1},{\"lat\":1.11,\"lon\":1},{\"lat\":1.21,\"lon\":1},{\"lat\":1.31,\"lon\":1},{\"lat\":1.41,\"lon\":1},{\"lat\":1.51,\"lon\":1}]}";
     const lines = [_]Line{.{ .path = matrix_path, .body = body, .number = 1 }};
     for ([_]bool{ false, true }) |costs| {
         var report = try run(testing.allocator, .{ .a = try bench.parseTarget(host_a), .b = try bench.parseTarget(host_b), .costs = if (costs) .ours else .no }, &lines, &cost_scorers);
         defer report.deinit(testing.allocator);
         try testing.expectEqual(0, report.transport_errors);
         const t = tally(&report, "matrix-times");
-        try testing.expectEqual(5, t.applied);
+        try testing.expectEqual(6, t.applied);
         try testing.expectEqual(1, t.passed);
-        try testing.expectEqual(@as(u64, if (costs) 2 else 4), t.failed);
+        try testing.expectEqual(@as(u64, if (costs) 2 else 5), t.failed);
         try testing.expectEqual(@intFromBool(costs), t.classified.get(agrees) orelse 0);
         try testing.expectEqual(@intFromBool(costs), t.classified.get(cheaper) orelse 0);
+        try testing.expectEqual(@intFromBool(costs), t.classified.get(other_streets) orelse 0);
         if (costs) try testing.expectEqualStrings("from 0 to 4: 500 vs 550 seconds, but A's route takes 550", t.worst.items[0].detail);
     }
 }
@@ -1658,7 +1715,7 @@ test "the side of the street means nothing at the end of a leg without length" {
         }, .{
             .status = 200,
             .body = std.fmt.comptimePrint(answer, .{ "right", case[0] }),
-        }, null);
+        }, null, null);
         try testing.expectEqual(case[1], tally(&report, "json-schema").failed);
         try testing.expectEqual(1 - case[1], tally(&report, "json-schema").classified.get("a route of no length goes either way") orelse 0);
     }
