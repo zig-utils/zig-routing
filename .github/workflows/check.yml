@@ -1,0 +1,23 @@
+name: Refresh check
+on:
+  push:
+    branches: ['check/fresh']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: speed
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast --prefix out 2>&1 | grep -A8 "error:" | head -40 || true
+          python3 probe/refresh.py
