@@ -17,6 +17,6 @@ try:
     print('ASKED',len(rows),'median ms',[round(1000*statistics.median(r[i] for r in rows),2) for i in (0,1)],'found',[sum(r[2]==k for r in rows) for k in range(3)])
 finally: os.killpg(p.pid,signal.SIGKILL)
 alt=[list(map(float,re.findall(r'[\d.]+',l))) for l in open('z.log') if l.startswith('ALT')]
-print('ALT',len(alt)); names=['cost','tries','viable','pieces','found','search_us','check_us']
+print('ALT',len(alt)); names=['cost','vias','looked','tried','joined','found','ways_us','guess_us','pre_us','over_us','post_us']
 for i,k in enumerate(names):
     v=sorted(x[i] for x in alt); print('  ALT',k,'median',v[len(v)//2],'p90',v[len(v)*9//10],'mean',round(sum(v)/len(v),1))
