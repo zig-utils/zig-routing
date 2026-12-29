@@ -10000,7 +10000,7 @@ fn OptionSet(comptime model: type) type {
 
 /// A price that lies below the bound it was promised to keep.
 const BrokenBound = struct {
-    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, exit_bound, shared_bound, scaled_bound },
+    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, exit_bound, recent_bound, shared_bound, scaled_bound },
     edge: u32,
     /// The edge before, where a turn is part of the price.
     from: ?u32 = null,
@@ -10067,10 +10067,14 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
             };
             const bounds: guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
             const metre: f64 = kernel.metreLowerBound();
+            var recent: guide.Recent = .{};
             for (view.edges, 0..) |*edge, index| {
                 const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
                 const slot: u32 = @intCast(index);
                 self.cases += 1;
+                const alone = bounds.lowerBound(slot);
+                const together = bounds.lowerBoundNear(&recent, slot);
+                if (alone != together) return .{ .rule = .recent_bound, .edge = slot, .bound = compiled.costUnits(together), .price = compiled.costUnits(alone) };
                 const price: f64 = (try kernel.edgeCost(view, id, edge, .forward)).cost;
                 // Written so that a NaN fails too.
                 if (!(price >= 0)) return .{ .rule = .price, .edge = slot, .bound = 0, .price = price };
@@ -10311,8 +10315,8 @@ test "the metric of other options does not charge twice for the last turn" {
     var random = std.Random.DefaultPrng.init(328);
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
     const options = [2]costing.auto.Model.Options{
-        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":50,\"service_penalty\":50}"), &warnings, .none),
-        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":50,\"service_penalty\":5}"), &warnings, .none),
+        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":500,\"service_penalty\":500}"), &warnings, .none),
+        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":500,\"service_penalty\":5}"), &warnings, .none),
     };
     const settled = try compareGuided(costing.auto, routing.match.kernel.Motor(costing.auto), a, &built.bundle.view, random.random(), options[0], options[1], .auto, true, 400);
     try testing.expect(settled.scaled_routes > 200);

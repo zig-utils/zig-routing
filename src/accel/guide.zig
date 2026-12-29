@@ -67,6 +67,24 @@ fn forecastHash(kernel: anytype) u64 {
     return if (kernel.traffic.forecasts) |forecasts| forecasts.payload_hash else 0;
 }
 
+/// What the turns at the last few nodes cost at least. All edges around a node
+/// share them, so whoever prices one edge after another keeps one of these.
+pub const Recent = struct {
+    /// Nodes with more edges are rare enough to be worked out every time.
+    const most_edges = 6;
+
+    const Corner = struct {
+        node: u32 = std.math.maxInt(u32),
+        /// By edge that leaves the node, see `Bounds.turnBound`.
+        on: [most_edges]compiled.Tick = undefined,
+        /// By the way back of the edge that leads there, see
+        /// `Bounds.exitBound`.
+        off: [most_edges]compiled.Tick = undefined,
+    };
+
+    corners: [2048]Corner = @splat(.{}),
+};
+
 /// Lower bounds of a kernel's prices, for `metric.customise`. Several threads
 /// may share one.
 pub fn Bounds(comptime K: type) type {
@@ -83,6 +101,63 @@ pub fn Bounds(comptime K: type) type {
             if (ticks == compiled.forbidden_tick or !self.leadsThrough(id)) return compiled.forbidden_tick;
             // Forbidden is the greatest tick, so it stays forbidden.
             return ticks +| self.turnBound(id) +| self.exitBound(id);
+        }
+
+        /// The same as `lowerBound`, for one edge after another.
+        pub fn lowerBoundNear(self: Self, recent: *Recent, edge: u32) compiled.Tick {
+            if (!self.settings.fold_turns or self.view.headings == null) return self.lowerBound(edge);
+            const id: EdgeId = @fromBackingInt(edge);
+            const ticks = self.edgeBound(id);
+            if (ticks == compiled.forbidden_tick or !self.leadsThrough(id)) return compiled.forbidden_tick;
+            const turns = self.turnsAround(recent, id) catch return ticks +| self.turnBound(id) +| self.exitBound(id);
+            return ticks +| turns[0] +| turns[1];
+        }
+
+        fn turnsAround(self: Self, recent: *Recent, id: EdgeId) ![2]compiled.Tick {
+            const inner = try self.view.oppEdge(id);
+            const tail: NodeId = @fromBackingInt((try self.view.edge(inner)).head);
+            const head: NodeId = @fromBackingInt((try self.view.edge(id)).head);
+            const on = (try self.corner(recent, tail)).on[@backingInt(id) - (try self.view.outEdgeRange(tail)).first];
+            const off = (try self.corner(recent, head)).off[@backingInt(inner) - (try self.view.outEdgeRange(head)).first];
+            return .{ on, off };
+        }
+
+        fn corner(self: Self, recent: *Recent, at: NodeId) !*const Recent.Corner {
+            const slot = &recent.corners[@backingInt(at) % recent.corners.len];
+            if (slot.node == @backingInt(at)) return slot;
+            const view = self.view;
+            const node = try view.node(at);
+            const range = try view.outEdgeRange(at);
+            const count = range.count();
+            if (count > Recent.most_edges) return error.TooManyEdges;
+            slot.* = .{};
+            var allowed: [Recent.most_edges][2]bool = undefined;
+            for (allowed[0..count], 0..) |*ways, i| {
+                const out: EdgeId = @fromBackingInt(range.first + @as(u32, @intCast(i)));
+                for (ways, [_]EdgeId{ out, try view.oppEdge(out) }) |*way, edge| way.* = self.kernel.tables.allowed(.{ .hot = try view.edge(edge) });
+            }
+            var turns: [Recent.most_edges][Recent.most_edges]?compiled.Tick = undefined;
+            const on = slot.on[0..count];
+            @memset(on, compiled.forbidden_tick);
+            for (turns[0..count], allowed[0..count], 0..) |*row, from, i| {
+                const incoming = try view.oppEdge(@fromBackingInt(range.first + @as(u32, @intCast(i))));
+                for (row[0..count], allowed[0..count], on, 0..) |*turn, to, *least, j| {
+                    turn.* = if (from[1] and to[0]) try self.turnTicks(at, node, range, incoming, @fromBackingInt(range.first + @as(u32, @intCast(j)))) else null;
+                    if (turn.*) |ticks| least.* = @min(least.*, ticks);
+                }
+            }
+            if (self.kernel.profile.may_allow_edges) {
+                for (on) |*least| if (least.* == compiled.forbidden_tick) {
+                    least.* = 0;
+                };
+            }
+            for (turns[0..count], slot.off[0..count]) |row, *off| {
+                var least: compiled.Tick = compiled.forbidden_tick;
+                for (row[0..count], on) |turn, counted| least = @min(least, (turn orelse continue) -| counted);
+                off.* = if (least == compiled.forbidden_tick) 0 else least;
+            }
+            slot.node = @backingInt(at);
+            return slot;
         }
 
         /// Whether a route may have this edge in its middle. No turn is
