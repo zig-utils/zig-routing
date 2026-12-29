@@ -423,7 +423,7 @@ pub const PathAccess = struct {
         return self.evaluateWith(id, edge, node, previous, position, null);
     }
 
-    inline fn evaluateWith(self: PathAccess, id: EdgeId, edge: *const EdgeHot, node: NodeId, previous: Label, position: Position, limits: anytype) !base.AccessEvaluation {
+    pub inline fn evaluateWith(self: PathAccess, id: EdgeId, edge: *const EdgeHot, node: NodeId, previous: Label, position: Position, limits: anytype) !base.AccessEvaluation {
         return self.evaluateClass(id, edge, try self.view.class(edge.cls.class_id), node, previous, position, limits);
     }
 

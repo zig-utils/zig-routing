@@ -14,6 +14,7 @@ const io = @import("../infra/io.zig");
 const Arena = @import("../infra/arena.zig").Arena;
 const search = @import("../search/search.zig");
 const matrix = @import("../search/matrix.zig");
+const sweep = @import("../search/sweep.zig");
 const service = @import("service.zig");
 const request = @import("request.zig");
 const errors = @import("errors.zig");
@@ -93,7 +94,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
 }
 
 /// Called with the kernel of the request's costing.
-pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: guide.Settings, metric: ?guide.Weights) !street_route.Outcome {
+pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: guide.Settings, prices: ?sweep.Prices, metric: ?guide.Weights) !street_route.Outcome {
     const a = call.arena.allocator();
     const options = call.options;
     const defaults: candidates.Defaults = .{};
@@ -124,6 +125,7 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             },
             .guidance = settings,
             .metric = metric,
+            .prices = prices,
             .apart = try snap.location.apart(call.view, a, from, to, call.control.deadline),
             .threads = query.threads,
             .shapes = options.shape_format != .no_shape,

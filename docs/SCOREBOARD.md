@@ -67,8 +67,11 @@ for both servers. [Raw HGT comparison](../oracle/README.md#usdach-height-through
 
 A search per pair misses the pass line of experiment E6: 50x50 car matrices
 in German cities take 1.2 s at the median on two cores, and 200x200 in a
-region 24 s. Tables between cells come first for that reason.
-[Numbers and breakdown](experiments/matrix-v1.md)
+region 24 s. [Numbers and breakdown](experiments/matrix-v1.md)
+
+Tables between cells take their place where a request allows it. On Denmark a
+1000x1000 car matrix takes 0.29 s on four cores, against a target of 5 s, and
+every compared cell is the same. [Design and numbers](design/matrix-cells.md)
 
 ## Startup, resident memory and build
 
