@@ -234,7 +234,7 @@ fn fail(arena: Allocator, severity: f64, comptime fmt: []const u8, args: anytype
     return .{ .fail = .{ .severity = severity, .detail = try std.fmt.allocPrint(arena, fmt, args) } };
 }
 
-fn scoreStatus(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
+pub fn scoreStatus(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     if (ex.a.status == ex.b.status) return .pass;
     return fail(arena, 1, "HTTP {d} vs {d}", .{ ex.a.status, ex.b.status });
 }
@@ -424,7 +424,7 @@ fn relativeDiff(a: f64, b: f64) f64 {
     return if (m == 0) 0 else @abs(a - b) / m;
 }
 
-fn scoreSummary(arena: Allocator, ex: *const Exchange, comptime p: []const u8, tolerance: f64) Allocator.Error!Verdict {
+pub fn scoreSummary(arena: Allocator, ex: *const Exchange, comptime p: []const u8, tolerance: f64) Allocator.Error!Verdict {
     if (!isRoute(ex)) return .skip;
     const a = numberOf(json.pointer(ex.a.json.?, p) orelse return fail(arena, 1, "A has no {s}", .{p})) orelse return fail(arena, 1, "A {s} not a number", .{p});
     const b = numberOf(json.pointer(ex.b.json.?, p) orelse return fail(arena, 1, "B has no {s}", .{p})) orelse return fail(arena, 1, "B {s} not a number", .{p});
