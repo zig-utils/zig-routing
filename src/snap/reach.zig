@@ -170,16 +170,17 @@ test "what one place measured is unknown to the next" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const view: graph.reader.View = undefined;
+    const any: @import("search.zig").NoCost = .{};
     var finder: Finder = .{ .view = &view, .arena = arena.allocator(), .limit = 50, .deadline = .none };
     const edge: EdgeId = @fromBackingInt(@as(u32, 7));
     const island: Counts = .{ .inbound = 3, .outbound = 3 };
     finder.next();
     (try finder.cache.at(finder.arena, 7)).* = island;
-    try std.testing.expectEqual(island, try finder.counts(edge, {}));
+    try std.testing.expectEqual(island, try finder.counts(edge, any));
     try std.testing.expectEqual(island, finder.known(edge).?);
     finder.next();
     try std.testing.expectEqual(null, finder.known(edge));
     // It is still not walked twice: this view has no edges.
-    try std.testing.expectEqual(island, try finder.counts(edge, {}));
+    try std.testing.expectEqual(island, try finder.counts(edge, any));
     try std.testing.expectEqual(island, finder.known(edge).?);
 }

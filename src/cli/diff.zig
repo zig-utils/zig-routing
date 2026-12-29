@@ -1658,7 +1658,7 @@ test "the side of the street means nothing at the end of a leg without length" {
         }, .{
             .status = 200,
             .body = std.fmt.comptimePrint(answer, .{ "right", case[0] }),
-        }, null);
+        }, null, null);
         try testing.expectEqual(case[1], tally(&report, "json-schema").failed);
         try testing.expectEqual(1 - case[1], tally(&report, "json-schema").classified.get("a route of no length goes either way") orelse 0);
     }
