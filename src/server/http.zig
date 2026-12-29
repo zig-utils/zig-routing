@@ -1180,7 +1180,6 @@ const testing = std.testing;
 
 const Echo = struct {
     fn handle(_: *anyopaque, ctx: *Ctx, req: *const Request, res: *Response) void {
-        _ = ctx;
         if (std.mem.eql(u8, req.path, "/big")) {
             res.body.appendNTimes(res.gpa, 'x', 4 * 1024 * 1024) catch {};
             return;
@@ -1188,6 +1187,11 @@ const Echo = struct {
         if (std.mem.eql(u8, req.path, "/fill")) {
             while (res.gpa.alloc(u8, 64)) |_| {} else |_| {}
             while (res.gpa.alloc(u8, 1)) |_| {} else |_| {}
+            return;
+        }
+        if (std.mem.eql(u8, req.path, "/forever")) {
+            while (!ctx.deadline.expired()) std.atomic.spinLoopHint();
+            res.status = 504;
             return;
         }
         if (std.mem.eql(u8, req.path, "/slow")) {
@@ -1366,6 +1370,29 @@ test "a request that fills its memory is told so" {
     for (0..3) |_| {
         try stream.writeAll("GET /fill HTTP/1.1\r\n\r\n");
         try testing.expect(std.mem.startsWith(u8, try readResponse(stream, &buf), "HTTP/1.1 413"));
+        try stream.writeAll("GET /echo HTTP/1.1\r\n\r\n");
+        try testing.expect(std.mem.endsWith(u8, try readResponse(stream, &buf), "GET /echo q=0"));
+    }
+}
+
+test "a handler that would go on for ever ends at the deadline" {
+    var server: Server = undefined;
+    server = Server.init(testing.allocator, .{
+        .threads = 1,
+        .address = .loopback_any_port,
+        .request_timeout_ms = 100,
+    }, .{ .context = &server, .handle = Echo.handle });
+    try server.start();
+    defer server.stop();
+    const stream = try io.Stream.connect(.loopback(server.port));
+    defer stream.close();
+    var buf: [512]u8 = undefined;
+    for (0..2) |_| {
+        const began = io.monotonicNs();
+        try stream.writeAll("GET /forever HTTP/1.1\r\n\r\n");
+        try testing.expect(std.mem.startsWith(u8, try readResponse(stream, &buf), "HTTP/1.1 504"));
+        try testing.expect(io.monotonicNs() - began >= 100 * std.time.ns_per_ms);
+        // The only worker is there for the next request.
         try stream.writeAll("GET /echo HTTP/1.1\r\n\r\n");
         try testing.expect(std.mem.endsWith(u8, try readResponse(stream, &buf), "GET /echo q=0"));
     }
