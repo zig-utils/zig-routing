@@ -1052,7 +1052,7 @@ noinline fn parseLocations(arena: Allocator, doc: json.Value, path: []const u8, 
         } } };
         filter_closures = filter_closures and locs[i].search_filter.exclude_closures;
         locs[i].original_index = @intCast(i);
-        try warnAboutPlace(arena, o, &locs[i], i == 0 or i + 1 == items.len);
+        try settlePlace(arena, o, &locs[i], i == 0 or i + 1 == items.len);
         if (o.action == .sources_to_targets) continue;
         switch (o.date_time_type) {
             .no_time => {},
@@ -1073,13 +1073,15 @@ noinline fn parseLocations(arena: Allocator, doc: json.Value, path: []const u8, 
     return .{ .ok = locs };
 }
 
-/// Says once what is not done as the places of a request ask for it.
-fn warnAboutPlace(arena: Allocator, o: *Options, place: *const Location, at_end: bool) Allocator.Error!void {
-    // The ends are always stops, whose waiting time means nothing.
-    if (place.waiting_secs != 0 and !at_end) switch (place.type) {
-        .via, .through => try warnOnce(arena, o, 203),
-        .@"break", .break_through => {},
+/// Drops what cannot be done as a place asks for it, and warns once.
+fn settlePlace(arena: Allocator, o: *Options, place: *Location, at_end: bool) Allocator.Error!void {
+    // A trip waits only where it stops on its way.
+    const stops = switch (place.type) {
+        .@"break", .break_through => true,
+        .via, .through => false,
     };
+    if (!stops and !at_end and place.waiting_secs != 0) try warnOnce(arena, o, 203);
+    if (!stops or at_end) place.waiting_secs = 0;
     if (place.search_filter.level == max_level) return;
     const cutoff = place.search_cutoff orelse return warnOnce(arena, o, 302);
     if (cutoff > max_indoor_cutoff) try warnOnce(arena, o, 303);
@@ -1343,7 +1345,10 @@ test "places warn once about a waiting time or a search distance that is not use
     for (cases) |case| {
         const place = try std.fmt.allocPrint(a, "{{\"lat\":52,\"lon\":5,{s}}}", .{case[0]});
         const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":[{s},{s},{s},{s}]}}", .{ end, place, place, end });
-        try testing.expectEqualSlices(u16, case[1], (try parseText(a, .route, body)).ok.warnings.items);
+        const options = (try parseText(a, .route, body)).ok;
+        try testing.expectEqualSlices(u16, case[1], options.warnings.items);
+        const waits: f32 = if (std.mem.startsWith(u8, case[0], "\"type\":\"break") and case[1].len == 0) 60 else 0;
+        for ([_]f32{ 0, waits, waits, 0 }, options.locations) |expected, location| try testing.expectEqual(expected, location.waiting_secs);
     }
     const matrix = (try parseText(a, .sources_to_targets,
         \\{"costing":"auto","sources":[{"lat":52,"lon":5,"search_filter":{"level":1}}],"targets":[{"lat":52,"lon":5,"search_filter":{"level":1}}]}

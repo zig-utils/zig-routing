@@ -59,4 +59,4 @@ jobs:
             nohup zr --config $g.json serve > $g.log 2>&1 &
           done
           for p in 8002 8003 8004; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
-          cd ..; for p in 8003 8004; do echo "### $p"; zr diff http://127.0.0.1:$p http://127.0.0.1:8002 --corpus oracle/corpora/shapes.liechtenstein.txt | head -30 || true; python3 -I probe/keys.py $p; done; tail -3 d/same.log; grep -c RESTARTED d/vs.log || true
+          cd ..; for p in 8003 8004; do echo "### $p"; zr diff http://127.0.0.1:$p http://127.0.0.1:8002 --corpus oracle/corpora/shapes.liechtenstein.txt > k.log || true; sed 's/^/SHAPES /' k.log | cut -c1-300; python3 -I probe/keys.py $p | grep -c . ; python3 -I probe/keys.py $p | sort | uniq -c | grep -E 'KEYS|waiting|WARN'; done; tail -3 d/same.log; grep -c RESTARTED d/vs.log || true
