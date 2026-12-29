@@ -603,7 +603,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{.{ .name = "routing", .module = lib_mod }},
     }));
-    b.step("bench-cpu", "Time snap projection and polyline encoding").dependOn(&b.addRunArtifact(bench_cpu).step);
+    b.step("bench-cpu", "Time the kernels that a CPU profile may speed up").dependOn(&b.addRunArtifact(bench_cpu).step);
 
     const motor_costing_parity = b.addExecutable(.{
         .name = "motor-costing-parity",

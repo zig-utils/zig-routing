@@ -20,6 +20,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoEdgeWalk => .{ .code = 443, .extra = "edge_walk algorithm failed to find exact route match.  Try using shape_match:'walk_or_snap' to fallback to map-matching algorithm" },
         error.NoMatch, error.InvalidTraceRoute, error.InvalidTracePath, error.DisconnectedPath, error.TransitionMemoryLimit => .{ .code = 442 },
         error.InvalidMeasurement, error.InvalidSigmaZ => .{ .code = 424 },

@@ -34,6 +34,10 @@ format: `options`, `trip`, `directions`, `matrix` or `isochrone`. Without it,
   its defaults.
 - A message with an infinite number, or one that is not a number, fails with
   error 103.
+- Truck options such as `"low_class_factor": 0.1` can make small roads cost less
+  than nothing. Valhalla searches with them. Here every endpoint that needs the
+  costs fails with status 400 and error 197, since driving to and fro would
+  make any route cheaper.
 - `info` has no `is_service` flag and no timings.
 - `/locate` and `/status` do not answer with a message yet.
 
