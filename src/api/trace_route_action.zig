@@ -20,6 +20,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoEdgeWalk => .{ .code = 443, .extra = "edge_walk algorithm failed to find exact route match.  Try using shape_match:'walk_or_snap' to fallback to map-matching algorithm" },
         error.NoMatch, error.InvalidTraceRoute, error.InvalidTracePath, error.DisconnectedPath, error.TransitionMemoryLimit => .{ .code = 442 },
         error.InvalidMeasurement, error.InvalidSigmaZ => .{ .code = 424 },
@@ -33,11 +34,10 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
 }
 
 fn run(svc: *const service.Service, view: *const graph.reader.View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
-    if (options.format != .json) return .{ .code = 107, .extra = @tagName(options.format) };
     const found = switch (try trace.matched(svc, view, ctx, options)) {
         .trip => |found| found,
         .failure => |failure| return failure,
     };
-    try street_route.respond(ctx.arena.allocator(), res, found.trip.routes, options, found.warnings, .{ .deadline = ctx.deadline });
+    try street_route.respond(ctx.arena.allocator(), res, found.trip.routes, options, found.warnings, found.points, .{ .deadline = ctx.deadline });
     return null;
 }

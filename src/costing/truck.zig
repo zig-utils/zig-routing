@@ -2,6 +2,7 @@
 const std = @import("std");
 const base = @import("base.zig");
 const motor = @import("motor.zig");
+const Least = @import("share.zig").Least;
 const compiled = @import("compiled.zig");
 const graph = @import("../graph/root.zig");
 const json = @import("../api/json.zig");
@@ -330,6 +331,28 @@ pub const Kernel = struct {
         const secs = length * tables.seconds_per_metre[profile.capSpeed(edge, upper)];
         const units = secs * profile.shared.time_weight + length * profile.shared.distance_weight;
         return compiled.floorTicks(@min(units * factor * profile.min_linear_factor, std.math.floatMax(f32)));
+    }
+
+    /// The least ratio between the bounds of two option sets for any edge and
+    /// the turn into it. Zero if one of the bounds says nothing of the other.
+    /// The known options must allow every class that the asked ones allow.
+    pub fn boundShare(asked: *const Profile, known: *const Profile, tables: [2]*const compiled.Compiled, classes: []const EdgeClass, turns: bool) f64 {
+        const shortest = asked.shared.shortest;
+        if (shortest != known.shared.shortest or !motor.sameSpeeds(asked, known)) return 0;
+        const pace = if (shortest) 1 else motor.paceShare(&asked.shared, &known.shared, .{ &tables[0].seconds_per_metre, &tables[1].seconds_per_metre });
+        var least: Least = .{};
+        for (classes, tables[0].class_factor, tables[1].class_factor) |_, first, second| {
+            if (first == std.math.inf(f32)) continue;
+            if (shortest) {
+                least.note(1, 1);
+            } else least.note(@as(f64, first) * asked.min_linear_factor, @as(f64, second) * known.min_linear_factor);
+        }
+        const edges = least.value * pace;
+        if (!turns) return edges;
+        var turn = motor.turnShare(&asked.shared, &known.shared);
+        if (!shortest) turn.note(asked.low_class_penalty * asked.shared.time_weight, known.low_class_penalty * known.shared.time_weight);
+        turn.note(asked.hgv_no_access_penalty * asked.shared.time_weight, known.hgv_no_access_penalty * known.shared.time_weight);
+        return @min(edges, turn.value);
     }
 
     pub fn turnLowerBound() compiled.Tick {

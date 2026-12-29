@@ -517,6 +517,74 @@ taskset -c 0 ./bench-isochrone BUNDLE requests.jsonl /dev/null --layout --geomet
 taskset -c 0 ./bench-isochrone BUNDLE requests.jsonl combined.grid combined.trace --layout --geometry --trace-states --stages
 ```
 
+## Tables between cells
+
+The tables that fill a matrix ([design](../design/matrix-cells.md)) also know
+how long it takes to cross a cell. An isochrone can use them for the long
+way out and look at the streets only inside the lowest cells. This trial
+asks if that is faster, and if the arrivals stay the same.
+
+### Speed
+
+Denmark (2,532,314 nodes, 6,299,334 edges), a GitHub runner with four
+threads, median of five runs. Each line is one contour from the middle of a
+random street. The tables take 0.7 to 1.6 seconds per costing to price and
+49 MB of memory. The matrix needs the same ones.
+
+| costing | minutes | all streets | cells, 1 thread | 2 threads | 4 threads | grid cells reached | over 1 s apart | largest gap |
+|---|---|---|---|---|---|---|---|---|
+| auto | 10 | 196.65 ms | 193.35 ms | 101.19 ms | 79.33 ms | 10,651 | 0 | 0.001 s |
+| auto | 30 | 405.84 ms | 367.34 ms | 188.83 ms | 140.89 ms | 34,680 | 0 | 0.006 s |
+| auto | 60 | 664.97 ms | 582.19 ms | 297.35 ms | 217.85 ms | 37,270 | 0 | 0.013 s |
+| auto | 10 | 39.92 ms | 50.20 ms | 31.45 ms | 28.97 ms | 4,017 | 0 | 0.001 s |
+| auto | 30 | 236.64 ms | 238.29 ms | 124.23 ms | 96.05 ms | 30,681 | 0 | 0.005 s |
+| auto | 60 | 894.83 ms | 760.39 ms | 393.33 ms | 280.59 ms | 76,680 | 0 | 0.014 s |
+| auto | 10 | 43.75 ms | 54.86 ms | 31.68 ms | 30.75 ms | 6,751 | 0 | 0.001 s |
+| auto | 30 | 278.23 ms | 276.04 ms | 143.07 ms | 109.51 ms | 44,780 | 0 | 0.005 s |
+| auto | 60 | 696.75 ms | 634.41 ms | 322.60 ms | 235.61 ms | 66,740 | 0 | 0.011 s |
+| pedestrian | 15 | 3.67 ms | 6.03 ms | 3.67 ms | 3.27 ms | 428 | 0 | 0.000 s |
+| pedestrian | 60 | 27.89 ms | 38.17 ms | 19.89 ms | 15.60 ms | 6,259 | 0 | 0.002 s |
+| pedestrian | 60 | 49.68 ms | 65.72 ms | 34.43 ms | 25.66 ms | 7,162 | 3 | 5.000 s |
+
+On one thread the tables save little, and short trips take longer: a lowest
+cell is searched as a whole even if only a part of it is reached. The gain
+is that cells do not wait for each other. An hour by car takes about a third
+of the time on four threads. A queue over all streets cannot be shared like
+that.
+
+### Arrivals
+
+The grids are close, but not the same to the last bit:
+
+- A table holds the sum of the steps over a cell, so an arrival adds the same
+  `f32` numbers in another order. Between 58% and 75% of the costs of a drive
+  come out identical, and about 30% of its seconds. The largest gap for a car
+  is 14 ms after an hour.
+- Two ways of the same price can take different times. Which one wins depends
+  on that rounding. This is the pedestrian line with a gap of five seconds.
+- If both ends of a street are reached at the same price, rounding also
+  decides from which end it is painted. That can move its rim by a grid cell.
+- The tables turn around wherever a route may, also at the end of a drivable
+  street that a footpath goes on from. The search over all streets follows
+  Valhalla and turns only where the graph marks a dead end.
+
+### Decision
+
+Use the tables for a forward isochrone without a departure time, exclusions
+or cost factors, if a request may use more than one thread and the tables
+of its options are ready. Everything else keeps the search over all streets
+and its exact grid. That includes reverse isochrones: some states inside a
+cell can be left but not entered, and the tables do not list those.
+
+[Issue 262](https://github.com/zig-utils/zig-routing/issues/262) asked for
+grids that match byte for byte. Sums from tables cannot do that, and the
+parity gate for isochrones allows 1% or five seconds, so this path is held
+to that gate instead. The fivefold target on a single core stays open.
+
+```sh
+zig build bench-isochrone-cells -Doptimize=ReleaseFast -- BUNDLE
+```
+
 ## Reproduction
 
 Set `mjolnir.hierarchy` and `mjolnir.shortcuts` to `false` in a Valhalla

@@ -116,6 +116,7 @@ const Inputs = struct {
             const settings: @import("order.zig").Ordering = .{ .kind = self.order };
             hash.update("nested-dissection-v1");
             hash.update(std.mem.asBytes(&settings.leaf_edges));
+            hash.update(std.mem.asBytes(&settings.fine_edges));
             hash.update(&.{settings.max_side_percent});
             hash.update(std.mem.asBytes(&settings.max_link_gap));
         }
@@ -623,7 +624,7 @@ fn buildSegments(session: *checkpoint.Session, metadata: *assemble.Metadata, inp
         try edges.saveUsage(&tx, &referenced, .usage_directory, .usage_leaves);
         var restrictions: turn_restrictions.Catalog = .{ .a = gpa, .deadline = deadline };
         defer restrictions.deinit();
-        if (try admin_index.build(gpa, source, deadline, graph_options.use_admin_db, &restrictions, &metadata.lanes, &prep.dataset_ids.max_changeset)) |compiled| {
+        if (try admin_index.build(gpa, source, deadline, graph_options.use_admin_db, metadata.relations(&restrictions), &prep.dataset_ids.max_changeset)) |compiled| {
             var index = compiled;
             defer index.deinit();
             try admin_index.save(index.view, &tx);
@@ -640,11 +641,13 @@ fn buildSegments(session: *checkpoint.Session, metadata: *assemble.Metadata, inp
         if (restrictions.simple_domains.items.len != 0) try tx.writeArray(restrictions.simple_domains.items, .simple_turn_domains);
         try metadata.lanes.prepare();
         if (metadata.lanes.links.items.len != 0) try tx.writeArray(metadata.lanes.links.items, .lane_relations);
+        try metadata.bike_routes.save(&tx);
         try session.commit(&tx, prep.selected_ways, start);
     } else {
         const tags = try session.open(.tags);
         defer tags.close();
         try prep.loadTags(&tags);
+        if (session.runs(.edges)) try metadata.bike_routes.load(&tags);
         if (session.runs(.node_store)) {
             try prep.loadCuts(&tags);
             try edges.loadUsage(&referenced, &tags, session.path, .usage_directory, .usage_leaves, deadline);

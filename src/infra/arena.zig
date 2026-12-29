@@ -9,16 +9,41 @@
 //! Upstream Valhalla's per-worker heap ratchets up over time (issues 5172,
 //! 4322, 4667); wholesale arena resets are the fix.
 //!
-//! Also here: `PagePool` (fixed-size pages for paged status arrays),
+//! Also here: `Stock` (keeps the chunks of short-lived arenas for the next
+//! ones), `PagePool` (fixed-size pages for paged status arrays),
 //! `CountingAllocator` (what the backing allocator saw), the
 //! `expectNoSteadyStateAlloc` test helper, and `Scratch` (a growable byte
 //! buffer that lives inside an arena, for serializers).
 
 const std = @import("std");
+const io = @import("io.zig");
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
 
 pub const Error = error{RequestTooLarge};
+
+/// What the arenas of one request may hold together, on whichever threads.
+pub const Budget = struct {
+    limit: usize,
+    taken: std.atomic.Value(usize) = .init(0),
+    /// The most that was taken at a time.
+    peak: std.atomic.Value(usize) = .init(0),
+
+    pub fn take(self: *Budget, bytes: usize) bool {
+        const before = self.taken.fetchAdd(bytes, .monotonic);
+        if (before + bytes > self.limit) {
+            _ = self.taken.fetchSub(bytes, .monotonic);
+            return false;
+        }
+        _ = self.peak.fetchMax(before + bytes, .monotonic);
+        return true;
+    }
+
+    pub fn give(self: *Budget, bytes: usize) void {
+        const before = self.taken.fetchSub(bytes, .monotonic);
+        std.debug.assert(before >= bytes);
+    }
+};
 
 pub const ArenaOptions = struct {
     /// Total bytes the arena may hold across all chunks. Allocations past it
@@ -26,6 +51,9 @@ pub const ArenaOptions = struct {
     cap_bytes: usize = 256 * 1024 * 1024,
     /// Size of the first chunk; later chunks double.
     first_chunk_bytes: usize = 64 * 1024,
+    /// Counts against the cap of a whole request as well. It has to outlive
+    /// the arena.
+    budget: ?*Budget = null,
 };
 
 pub const Arena = struct {
@@ -58,6 +86,7 @@ pub const Arena = struct {
 
     pub fn deinit(self: *Arena) void {
         for (self.chunks.items) |chunk| self.backing.free(chunk);
+        if (self.options.budget) |budget| budget.give(self.reserved);
         self.chunks.deinit(self.backing);
         self.* = undefined;
     }
@@ -107,6 +136,7 @@ pub const Arena = struct {
         while (n < self.chunks.items.len and kept < keep_bytes) : (n += 1) kept += self.chunks.items[n].len;
         for (self.chunks.items[n..]) |chunk| {
             self.reserved -= chunk.len;
+            if (self.options.budget) |budget| budget.give(chunk.len);
             self.backing.free(chunk);
         }
         self.chunks.shrinkRetainingCapacity(n);
@@ -140,7 +170,18 @@ pub const Arena = struct {
             size = room;
         }
         self.chunks.ensureUnusedCapacity(self.backing, 1) catch return null;
-        const chunk = self.backing.alignedAlloc(u8, .@"16", size) catch return null;
+        if (self.options.budget) |budget| while (!budget.take(size)) {
+            // A smaller chunk may still fit.
+            if (size == len + align_bytes) {
+                self.cap_exceeded = true;
+                return null;
+            }
+            size = @max(size / 2, len + align_bytes);
+        };
+        const chunk = self.backing.alignedAlloc(u8, .@"16", size) catch {
+            if (self.options.budget) |budget| budget.give(size);
+            return null;
+        };
         self.chunks.appendAssumeCapacity(chunk);
         self.reserved += size;
         self.current = self.chunks.items.len - 1;
@@ -307,6 +348,114 @@ pub const CountingAllocator = struct {
     const vtable: Allocator.VTable = .{ .alloc = vAlloc, .resize = vResize, .remap = vRemap, .free = vFree };
 };
 
+/// Keeps blocks that are given back, for the next one who needs that size.
+///
+/// The threads of a matrix or an isochrone have arenas that end with the
+/// request. Through a stock their chunks serve the next request instead of
+/// going back to the system, which would have to map and clear them again.
+/// Any thread may use it. It has to stay where it is while in use.
+pub const Stock = struct {
+    backing: Allocator,
+    /// Blocks that would make the unused ones larger than this in total go
+    /// back to `backing`.
+    limit: usize,
+    mutex: io.Mutex = .{},
+    free: [size_count]?*Block = @splat(null),
+    /// Bytes in unused blocks.
+    kept: usize = 0,
+
+    /// Written into a block while nobody uses it.
+    const Block = struct { next: ?*Block };
+    const block_alignment: Alignment = .@"16";
+    const smallest_log2 = 6;
+    const largest = 1 << 44;
+    const size_count = (44 - smallest_log2) * 4 + 1;
+
+    const Size = struct { index: usize, bytes: usize };
+
+    /// Four sizes for every doubling, so at most a quarter is left over.
+    fn sizeOf(len: usize) Size {
+        const wanted = @max(len, 1 << smallest_log2);
+        const log2 = std.math.log2_int(usize, wanted);
+        const quarter: std.math.Log2Int(usize) = log2 - 2;
+        const quarters = ((wanted - 1) >> quarter) + 1;
+        return .{ .index = (@as(usize, log2) - smallest_log2) * 4 + quarters - 4, .bytes = quarters << quarter };
+    }
+
+    fn fits(len: usize, alignment: Alignment) bool {
+        return len <= largest and alignment.compare(.lte, block_alignment);
+    }
+
+    /// Everything has to be given back by now.
+    pub fn deinit(self: *Stock) void {
+        for (&self.free) |*first| while (first.*) |block| {
+            first.* = block.next;
+            const bytes = sizeAt(@divExact(@intFromPtr(first) - @intFromPtr(&self.free), @sizeOf(?*Block)));
+            self.kept -= bytes;
+            self.release(block, bytes);
+        };
+        std.debug.assert(self.kept == 0);
+    }
+
+    fn sizeAt(index: usize) usize {
+        return (4 + index % 4) << @intCast(index / 4 + smallest_log2 - 2);
+    }
+
+    fn release(self: *Stock, block: *Block, bytes: usize) void {
+        self.backing.rawFree(@as([*]u8, @ptrCast(block))[0..bytes], block_alignment, @returnAddress());
+    }
+
+    pub fn allocator(self: *Stock) Allocator {
+        return .{ .ptr = self, .vtable = &vtable };
+    }
+
+    fn vAlloc(ctx: *anyopaque, len: usize, alignment: Alignment, ret_addr: usize) ?[*]u8 {
+        const self: *Stock = @ptrCast(@alignCast(ctx));
+        if (!fits(len, alignment)) return self.backing.rawAlloc(len, alignment, ret_addr);
+        const size = sizeOf(len);
+        {
+            self.mutex.lock();
+            defer self.mutex.unlock();
+            if (self.free[size.index]) |block| {
+                self.free[size.index] = block.next;
+                self.kept -= size.bytes;
+                return @ptrCast(block);
+            }
+        }
+        return self.backing.rawAlloc(size.bytes, block_alignment, ret_addr);
+    }
+
+    fn vResize(ctx: *anyopaque, memory: []u8, alignment: Alignment, new_len: usize, ret_addr: usize) bool {
+        const self: *Stock = @ptrCast(@alignCast(ctx));
+        if (!fits(memory.len, alignment)) return !fits(new_len, alignment) and self.backing.rawResize(memory, alignment, new_len, ret_addr);
+        return fits(new_len, alignment) and sizeOf(new_len).index == sizeOf(memory.len).index;
+    }
+
+    fn vRemap(ctx: *anyopaque, memory: []u8, alignment: Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        return if (vResize(ctx, memory, alignment, new_len, ret_addr)) memory.ptr else null;
+    }
+
+    fn vFree(ctx: *anyopaque, memory: []u8, alignment: Alignment, ret_addr: usize) void {
+        const self: *Stock = @ptrCast(@alignCast(ctx));
+        if (!fits(memory.len, alignment)) return self.backing.rawFree(memory, alignment, ret_addr);
+        const size = sizeOf(memory.len);
+        const block: *Block = @ptrCast(@alignCast(memory.ptr));
+        {
+            self.mutex.lock();
+            defer self.mutex.unlock();
+            if (self.kept + size.bytes <= self.limit) {
+                block.* = .{ .next = self.free[size.index] };
+                self.free[size.index] = block;
+                self.kept += size.bytes;
+                return;
+            }
+        }
+        self.release(block, size.bytes);
+    }
+
+    const vtable: Allocator.VTable = .{ .alloc = vAlloc, .resize = vResize, .remap = vRemap, .free = vFree };
+};
+
 /// Runs `work(arena, context)` twice on an arena backed by a counting
 /// allocator, resetting in between, and fails if the second run reached the
 /// backing allocator at all. Every endpoint gets one of these tests.
@@ -415,6 +564,29 @@ test "exceeding the cap reports RequestTooLarge without leaking" {
     _ = try a.alloc(u8, 30 * 1024);
 }
 
+test "arenas on a budget share its limit and give back what they held" {
+    var budget: Budget = .{ .limit = 64 * 1024 };
+    const options: ArenaOptions = .{ .first_chunk_bytes = 16 * 1024, .budget = &budget };
+    var one = Arena.init(std.testing.allocator, options);
+    var other = Arena.init(std.testing.allocator, options);
+    defer other.deinit();
+    {
+        defer one.deinit();
+        _ = try one.allocator().alloc(u8, 40 * 1024);
+        try std.testing.expectError(error.OutOfMemory, other.allocator().alloc(u8, 40 * 1024));
+        try std.testing.expectError(error.RequestTooLarge, other.check());
+        // Less still fits, in a chunk that is smaller than usual.
+        _ = try other.allocator().alloc(u8, 15 * 1024);
+        _ = try other.allocator().alloc(u8, 6 * 1024);
+        try std.testing.expect(budget.taken.load(.monotonic) <= budget.limit);
+    }
+    _ = try other.allocator().alloc(u8, 30 * 1024);
+    other.reset();
+    other.trim(0);
+    try std.testing.expectEqual(0, budget.taken.load(.monotonic));
+    try std.testing.expect(budget.peak.load(.monotonic) > 60 * 1024);
+}
+
 test "newest allocation can grow, shrink and be freed in place" {
     var arena = Arena.init(testing.allocator, .{ .first_chunk_bytes = 4096 });
     defer arena.deinit();
@@ -426,6 +598,64 @@ test "newest allocation can grow, shrink and be freed in place" {
     const tmp = try a.alloc(u8, 100);
     a.free(tmp);
     try testing.expectEqual(before, arena.used);
+}
+
+test "a stock keeps what is given back, up to its limit" {
+    for (0..Stock.size_count) |index| {
+        const bytes = Stock.sizeAt(index);
+        try testing.expectEqual(Stock.Size{ .index = index, .bytes = bytes }, Stock.sizeOf(bytes));
+        if (index + 1 < Stock.size_count) try testing.expectEqual(Stock.Size{ .index = index + 1, .bytes = Stock.sizeAt(index + 1) }, Stock.sizeOf(bytes + 1));
+    }
+    try testing.expectEqual(Stock.Size{ .index = 0, .bytes = 64 }, Stock.sizeOf(1));
+
+    var counting = CountingAllocator.init(testing.allocator);
+    var stock: Stock = .{ .backing = counting.allocator(), .limit = 100_000 };
+    const a = stock.allocator();
+    const first = try a.alloc(u8, 60_000);
+    const second = try a.alloc(u8, 30_000);
+    const third = try a.alloc(u8, 30_000);
+    try testing.expect(a.resize(second, 32_768) and !a.resize(second, 32_769));
+    a.free(first);
+    a.free(second);
+    // This one would be too much.
+    try testing.expectEqual(0, counting.frees);
+    a.free(third);
+    try testing.expectEqual(1, counting.frees);
+    counting.resetCounts();
+    const again = try a.alloc(u64, 7_900);
+    try testing.expectEqual(@intFromPtr(first.ptr), @intFromPtr(again.ptr));
+    a.free(again);
+    try testing.expectEqual(0, counting.calls());
+    // Blocks with a wider alignment go past it.
+    const wide = try a.alignedAlloc(u8, .@"64", 100);
+    a.free(wide);
+    try testing.expectEqual(2, counting.calls());
+    stock.deinit();
+    try testing.expectEqual(0, stock.kept);
+}
+
+test "threads share a stock" {
+    var stock: Stock = .{ .backing = testing.allocator, .limit = 1 << 20 };
+    defer stock.deinit();
+    const Worker = struct {
+        fn run(shared: *Stock, seed: u8, wrong: *std.atomic.Value(bool)) void {
+            for (0..300) |round| {
+                var arena = Arena.init(shared.allocator(), .{ .first_chunk_bytes = 256 });
+                defer arena.deinit();
+                var blocks: [12][]u8 = undefined;
+                for (&blocks, 0..) |*block, i| {
+                    block.* = arena.allocator().alloc(u8, (round * 37 + i * 211) % 5000 + 1) catch return wrong.store(true, .release);
+                    @memset(block.*, seed);
+                }
+                for (blocks) |block| if (!std.mem.allEqual(u8, block, seed)) wrong.store(true, .release);
+            }
+        }
+    };
+    var wrong: std.atomic.Value(bool) = .init(false);
+    var threads: [4]std.Thread = undefined;
+    for (&threads, 1..) |*thread, seed| thread.* = try std.Thread.spawn(.{}, Worker.run, .{ &stock, @as(u8, @intCast(seed)), &wrong });
+    for (threads) |thread| thread.join();
+    try testing.expect(!wrong.load(.acquire));
 }
 
 test "trim releases chunks beyond what is kept" {

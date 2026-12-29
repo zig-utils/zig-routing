@@ -148,6 +148,14 @@ pub const Writer = struct {
         try self.out.appendSlice(self.gpa, dtoa(v, &buf, self.max_decimals));
     }
 
+    /// A number with exactly `decimals` places, rounded as `baldr::json`
+    /// writes its fixed-precision values.
+    pub fn fixed(self: *Writer, v: f64, comptime decimals: u8) Allocator.Error!void {
+        try self.prefix();
+        if (!std.math.isFinite(v)) return self.out.appendSlice(self.gpa, "null");
+        try self.out.print(self.gpa, std.fmt.comptimePrint("{{d:.{d}}}", .{decimals}), .{v});
+    }
+
     /// Splices pre-encoded JSON (for example a quoted polyline) as a value.
     pub fn raw(self: *Writer, fragment: []const u8) Allocator.Error!void {
         try self.prefix();
@@ -815,6 +823,17 @@ test "writer output: commas, keys, nesting, escaping" {
             "\"height\":[303,null,275.5],\"id\":\"a\\\"b\\\\c\\n\\u0001/é\",\"ok\":true,\"n\":7,\"raw\":\"_ixfE\",\"empty\":{}}",
         out.items,
     );
+}
+
+test "a fixed number of decimals" {
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(testing.allocator);
+    var w: Writer = .init(testing.allocator, &out);
+    try w.beginArray();
+    for ([_]f64{ 0, 1.5, 12.3456, -0.0004, 1e9, std.math.nan(f64), std.math.inf(f64) }) |v| try w.fixed(v, 3);
+    try w.fixed(8.2, 6);
+    try w.endArray();
+    try testing.expectEqualStrings("[0.000,1.500,12.346,-0.000,1000000000.000,null,null,8.200000]", out.items);
 }
 
 test "non-finite doubles become null" {

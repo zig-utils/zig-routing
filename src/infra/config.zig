@@ -5,6 +5,7 @@ const zig_config = @import("zig_config");
 const io = @import("io.zig");
 const http = @import("../server/http.zig");
 const service = @import("../api/service.zig");
+const OrderingKind = @import("../graph/format.zig").OrderingKind;
 
 pub const Diagnostic = zig_config.Diagnostic;
 pub const env_prefix = "ZR";
@@ -52,6 +53,7 @@ pub const Config = struct {
         tile: struct { allow_verbose: bool = false } = .{},
         trace: service.TraceLimits = .{},
         isochrone: service.IsochroneLimits = .{},
+        centroid: service.CentroidLimits = .{},
         status: struct { allow_verbose: bool = false } = .{},
         allow_hard_exclusions: bool = false,
         max_alternates: u32 = (service.Limits{}).max_alternates,
@@ -86,21 +88,54 @@ pub const Config = struct {
         bundle_path: ?[]const u8 = null,
         threads: ?usize = null,
         pbf_buffer_bytes: ?usize = null,
+        order: ?OrderingKind = null,
     };
+
+    /// Where `zr refresh` gets newer data, and what it asks of it.
+    pub const Refresh = struct {
+        /// Holds the bundles, and the link `current` to the one in use.
+        directory: ?[]const u8 = null,
+        /// OSM PBF files to download. Each has its checksum beside it, under
+        /// the same address with `.md5` or `.sha256` behind it.
+        sources: []const []const u8 = &.{},
+        checksum: Checksum = .md5,
+        /// Requests to put to the old and the new graph, as `zr diff` reads them.
+        corpus: ?[]const u8 = null,
+        /// The share of them that must be answered alike.
+        corpus_share: f32 = 0.9,
+        /// How long the servers with the sources may stay silent.
+        idle_seconds: u32 = 60,
+    };
+
+    pub const Checksum = enum { md5, sha256 };
 
     pub const ZigRouting = struct {
         build: Build = .{},
+        refresh: Refresh = .{},
         bundle_path: ?[]const u8 = null,
         /// Where an operator can ask for a reload, in the form of
-        /// `httpd.service.listen`. Off by default.
+        /// `httpd.service.listen`, and read `/metrics`. Off by default.
         admin_listen: ?[]const u8 = null,
+        /// "stdout", "stderr" or a file that lines are added to.
+        log_destination: []const u8 = "stderr",
+        /// The share of requests that get a line in the log. Zero writes none.
+        log_requests: f32 = 0,
+        /// Tell every client in a `Server-Timing` header where the time of
+        /// its request went.
+        server_timing: bool = false,
         mlock_hot: bool = false,
         threads: usize = 0,
         request_memory_bytes: usize = (http.Config{}).arena_cap_bytes,
+        /// Unused memory that is kept for later requests, which saves
+        /// getting it from the system for every matrix.
+        spare_memory_bytes: usize = (http.Config{}).spare_memory_bytes,
         max_header_bytes: usize = (http.Config{}).max_header_bytes,
         max_body_bytes: usize = (http.Config{}).max_body_bytes,
-        /// Memory for metrics. Zero turns the hierarchy off.
+        /// Memory for building metrics, and for those that cannot be put in
+        /// a file. Zero turns the hierarchy off.
         metric_cache_bytes: ?usize = null,
+        /// Disk space for the files in `metric_dir`.
+        metric_disk_bytes: ?u64 = null,
         /// Where metrics are kept between runs. The default is the bundle.
         metric_dir: ?[]const u8 = null,
         /// Threads that build a metric. Zero takes half of the CPUs.
@@ -108,8 +143,22 @@ pub const Config = struct {
         /// Costing options to have metrics for from the start, each the JSON
         /// of a request without locations, like {"costing":"auto"}.
         metric_preload: []const []const u8 = &.{},
+        /// Memory for answers to requests that come again. Zero keeps none.
+        response_cache_bytes: usize = 0,
         /// Threads that one matrix may use. Zero takes half of the CPUs.
         matrix_threads: usize = 0,
+        /// Threads for heavy requests, all of their helpers included. Null
+        /// leaves a quarter of the CPUs to others. With zero there are no
+        /// classes, and each worker runs what it gets.
+        heavy_threads: ?usize = null,
+        /// Heavy requests that may wait before others are refused.
+        heavy_queue: usize = (http.Config{}).heavy_queue,
+        /// How long others may wait for their worker while it has too much
+        /// to do. Null is half of what the slowest of them take, zero lets
+        /// them wait.
+        max_wait_ms: ?u32 = null,
+        /// From where on a request is heavy.
+        heavy: service.Heaviness = .{},
     };
 
     pub fn httpConfig(self: Config) !http.Config {
@@ -122,8 +171,13 @@ pub const Config = struct {
             .request_timeout_ms = timeout_ms,
             .drain_timeout_ms = @as(u64, httpd.drain_seconds) * std.time.ms_per_s,
             .arena_cap_bytes = self.zig_routing.request_memory_bytes,
+            .spare_memory_bytes = self.zig_routing.spare_memory_bytes,
             .max_header_bytes = self.zig_routing.max_header_bytes,
             .max_body_bytes = self.zig_routing.max_body_bytes,
+            .heavy_threads = self.zig_routing.heavy_threads orelse heavyThreads(std.Thread.getCpuCount() catch 2),
+            .heavy_queue = self.zig_routing.heavy_queue,
+            .max_wait_ms = self.zig_routing.max_wait_ms,
+            .server_timing = self.zig_routing.server_timing,
         };
     }
 
@@ -132,7 +186,12 @@ pub const Config = struct {
         var settings = try self.httpConfig();
         settings.address = try parseListen(self.zig_routing.admin_listen orelse return null);
         settings.threads = 1;
+        settings.heavy_threads = 0;
         return settings;
+    }
+
+    fn heavyThreads(cpus: usize) usize {
+        return @max(1, cpus - @max(1, cpus / 4));
     }
 
     pub fn serviceConfig(self: Config) service.Service {
@@ -151,6 +210,7 @@ pub const Config = struct {
                 },
                 .trace = self.service_limits.trace,
                 .isochrone = self.service_limits.isochrone,
+                .centroid = self.service_limits.centroid,
                 .route = .{
                     .auto = self.service_limits.auto,
                     .bus = self.service_limits.bus,
@@ -173,6 +233,7 @@ pub const Config = struct {
                     .allow_verbose = self.service_limits.tile.allow_verbose,
                 },
             },
+            .heaviness = self.zig_routing.heavy,
             .actions = self.loki.actions,
             .trace = self.meili,
             .matrix_threads = if (self.zig_routing.matrix_threads != 0) self.zig_routing.matrix_threads else @max(1, (std.Thread.getCpuCount() catch 2) / 2),
@@ -202,6 +263,8 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
         .ignored_keys = &ignored,
     });
     _ = try config.httpConfig();
+    if (!(config.zig_routing.log_requests >= 0 and config.zig_routing.log_requests <= 1)) return error.InvalidLogShare;
+    if (!(config.zig_routing.refresh.corpus_share >= 0 and config.zig_routing.refresh.corpus_share <= 1)) return error.InvalidCorpusShare;
     if (config.loki.actions.len == 0 or std.mem.indexOfScalar(service.Action, config.loki.actions, .no_action) != null)
         return error.InvalidLokiActions;
     if (!std.math.isFinite(config.service_limits.skadi.min_resample) or config.service_limits.skadi.min_resample <= 0)
@@ -216,6 +279,8 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
     }
     const reach = config.service_limits.isochrone.max_distance;
     if (!std.math.isFinite(reach) or reach < 0) return error.InvalidIsochroneDistance;
+    const spread = config.service_limits.centroid.max_distance;
+    if (!std.math.isFinite(spread) or spread < 0) return error.InvalidCentroidDistance;
     const trace = config.service_limits.trace;
     const matcher = config.meili.default;
     for ([_]f32{ trace.max_distance, matcher.max_search_radius, matcher.sigma_z, matcher.beta, matcher.breakage_distance, matcher.interpolation_distance, matcher.max_route_distance_factor, matcher.max_route_time_factor }) |value| {
@@ -285,7 +350,7 @@ test "environment overrides file, which overrides typed defaults" {
     try env.put("ZR_ZIG_ROUTING_THREADS", "4");
     try env.put("ZR_LOKI_ACTIONS", "status,height");
     const loaded = try decode(state.allocator(),
-        \\{"service_limits":{"max_timedep_distance":1,"skadi":{"max_shape":100,"min_resample":15},"auto":{"max_locations":3},"centroid":{}},"httpd":{"service":{
+        \\{"service_limits":{"max_timedep_distance":1,"skadi":{"max_shape":100,"min_resample":15},"auto":{"max_locations":3},"centroid":{"max_locations":4},"unknown":{}},"httpd":{"service":{
         \\"listen":"tcp://127.0.0.1:0","timeout_seconds":3,"drain_seconds":5,"loopback":"ipc://x"}}}
     , "valhalla.json", &env, null);
     const svc = loaded.config.serviceConfig();
@@ -301,7 +366,9 @@ test "environment overrides file, which overrides typed defaults" {
     try testing.expectEqual(512 * 1024 * 1024, server.arena_cap_bytes);
     try testing.expectEqual(2, loaded.ignored_keys.len);
     try testing.expectEqualStrings("httpd.service.loopback", loaded.ignored_keys[0]);
-    try testing.expectEqualStrings("service_limits.centroid", loaded.ignored_keys[1]);
+    try testing.expectEqualStrings("service_limits.unknown", loaded.ignored_keys[1]);
+    try testing.expectEqual(4, svc.limits.centroid.max_locations);
+    try testing.expectEqual(200_000, svc.limits.centroid.max_distance);
     try testing.expectEqual(3, svc.limits.route.of(.auto).max_locations);
     try testing.expectEqual(5_000_000, svc.limits.route.of(.auto).max_distance);
     var diagnostic: Diagnostic = .{};
@@ -309,6 +376,10 @@ test "environment overrides file, which overrides typed defaults" {
     try testing.expectError(error.ConfigSchemaViolation, decode(state.allocator(), "{}", "valhalla.json", &env, &diagnostic));
     try testing.expectEqualStrings("service_limits.skadi.max_shape", diagnostic.key());
     try testing.expectEqualStrings("ZR_SERVICE_LIMITS_SKADI_MAX_SHAPE", diagnostic.origin());
+    for ([_][]const u8{ "-0.1", "1.5" }) |share| {
+        const text = try std.fmt.allocPrint(state.allocator(), "{{\"zig_routing\":{{\"log_requests\":{s}}}}}", .{share});
+        try testing.expectError(error.InvalidLogShare, decode(state.allocator(), text, "", null, null));
+    }
     try testing.expectError(error.InvalidSkadiMinResample, decode(state.allocator(),
         \\{"service_limits":{"skadi":{"min_resample":0}}}
     , "", null, null));

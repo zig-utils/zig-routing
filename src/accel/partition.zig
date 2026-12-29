@@ -12,6 +12,10 @@ const NodeId = format.NodeId;
 pub const Options = struct {
     /// Count directed CSR entries so the limit also describes storage size.
     leaf_edges: u32 = 65_536,
+    /// Every leaf is dissected further, down to this many directed edges,
+    /// without adding cells to the tree. Contracting nodes in this order
+    /// adds few arcs, while a leaf in path order joins most of its nodes.
+    fine_edges: u32 = 32,
     /// Maximum child size as a percentage of the parent's node count,
     /// rounded up to a whole node.
     max_side_percent: u8 = 80,
@@ -41,13 +45,20 @@ pub const Cell = struct {
     }
 };
 
+/// Ranks [begin, end).
+pub const Range = struct { begin: u32, end: u32 };
+
 pub const Order = struct {
     /// Old node ID at each new rank. A cell's separator occupies its suffix.
     nodes: []NodeId,
     /// Preorder, rooted at index zero. Child ranges precede the separator.
     cells: []Cell,
+    /// Every separator and undivided piece of the dissection, also of the
+    /// part below the cells, by rank. Together they hold all nodes once.
+    ranges: []Range,
 
     pub fn deinit(self: Order, a: Allocator) void {
+        a.free(self.ranges);
         a.free(self.cells);
         a.free(self.nodes);
     }
@@ -120,8 +131,8 @@ pub const Input = struct {
     }
 };
 
-/// Dissect, then order each leaf and separator so neighbors take adjacent
-/// ranks where they can.
+/// Dissect, then order each undivided piece and separator so neighbors take
+/// adjacent ranks where they can.
 pub fn build(a: Allocator, view: *const View, options: Options) !Order {
     const input = try Input.fromView(std.heap.smp_allocator, view, options.deadline);
     defer input.deinitView(std.heap.smp_allocator);
@@ -138,12 +149,12 @@ pub fn buildInput(a: Allocator, input: Input, options: Options) !Order {
 
 /// The nested dissection alone: each range keeps the input ID order.
 pub fn dissect(a: Allocator, input: Input, options: Options) !Order {
-    if (options.threads == 0 or options.leaf_edges == 0 or
+    if (options.threads == 0 or options.leaf_edges == 0 or options.fine_edges == 0 or
         options.max_side_percent < 50 or options.max_side_percent >= 100) return error.InvalidPartitionOptions;
     try check(options.deadline, 0);
     try input.validate(options.deadline);
     const n = input.nodeCount();
-    if (n == 0) return .{ .nodes = &.{}, .cells = &.{} };
+    if (n == 0) return .{ .nodes = &.{}, .cells = &.{}, .ranges = &.{} };
 
     const nodes = try a.alloc(NodeId, n);
     errdefer a.free(nodes);
@@ -155,7 +166,10 @@ pub fn dissect(a: Allocator, input: Input, options: Options) !Order {
     const cells = try a.alloc(Cell, tree.count);
     errdefer a.free(cells);
     try tree.emit(cells, 0, options.deadline);
-    return .{ .nodes = nodes, .cells = cells };
+    const ranges = try a.alloc(Range, tree.pieces);
+    errdefer a.free(ranges);
+    std.debug.assert(try tree.emitRanges(ranges, 0, options.deadline) == ranges.len);
+    return .{ .nodes = nodes, .cells = cells, .ranges = ranges };
 }
 
 const Graph = struct {
@@ -230,7 +244,10 @@ fn chooseSides(a: Allocator, graph: Graph, coords: []const format.Coordinate, op
             const value = axis[0] * scale * lon + axis[1] * 1024 * point.lat;
             key.* = @as(u64, @bitCast(value)) ^ (1 << 63);
         }
-        try radix.sortByU64(u32, a, order, scratch, @as([]const u64, keys), projectionKey, deadline);
+        if (n <= small_sort)
+            std.mem.sortUnstable(u32, order, @as([]const u64, keys), projectionLess)
+        else
+            try radix.sortByU64(u32, a, order, scratch, @as([]const u64, keys), projectionKey, deadline);
         const edges = try work.run(network, order, pinned, deadline);
         if (best) |previous| if (edges > previous.edges) continue;
 
@@ -251,8 +268,16 @@ fn chooseSides(a: Allocator, graph: Graph, coords: []const format.Coordinate, op
     return best.?.counts;
 }
 
+/// Below this many nodes a comparison sort beats clearing the radix counts.
+const small_sort = 8192;
+
 fn projectionKey(keys: []const u64, index: u32) u64 {
     return keys[index];
+}
+
+/// The indices start out ascending, so this is the radix sort's stable order.
+fn projectionLess(keys: []const u64, x: u32, y: u32) bool {
+    return if (keys[x] != keys[y]) keys[x] < keys[y] else x < y;
 }
 
 /// Pack whole connected components first when their sizes permit a balanced
@@ -395,10 +420,25 @@ const Tree = struct {
     cell: Cell,
     children: [2]?*Tree = @splat(null),
     count: usize = 1,
+    /// Of this cell alone: its separator, or the pieces of a leaf.
+    own: std.ArrayList(Range) = .empty,
+    /// Of this cell and all cells below it.
+    pieces: usize = 0,
 
     fn deinit(self: *Tree, a: Allocator) void {
         for (self.children) |child| if (child) |subtree| subtree.deinit(a);
+        self.own.deinit(a);
         a.destroy(self);
+    }
+
+    fn emitRanges(self: *const Tree, out: []Range, at: usize, deadline: io.Deadline) !usize {
+        try check(deadline, at);
+        var next = at;
+        for (self.children) |child| if (child) |subtree| {
+            next = try subtree.emitRanges(out, next, deadline);
+        };
+        @memcpy(out[next..][0..self.own.items.len], self.own.items);
+        return next + self.own.items.len;
     }
 
     fn emit(self: *const Tree, cells: []Cell, index: usize, deadline: io.Deadline) !void {
@@ -429,39 +469,77 @@ const Work = struct {
         return graph.arcs.len <= self.options.leaf_edges or graph.ids.len < 2;
     }
 
+    const Parts = struct { graphs: [2]Graph, middle: usize, child_end: usize };
+
+    /// Take the graph apart and write its separator to the end of `order`.
+    fn divide(self: Work, graph: *Graph, order: []NodeId) !Parts {
+        const parts: Parts = parts: {
+            const sides = try self.a.alloc(Side, graph.ids.len);
+            defer self.a.free(sides);
+            const counts = try chooseSides(self.a, graph.*, self.coordinates, self.options, sides);
+            const left = counts.get(.left);
+            const child_end = left + counts.get(.right);
+            break :parts .{
+                .graphs = try split(self.a, graph.*, sides, counts, order[child_end..], self.options.deadline),
+                .middle = left,
+                .child_end = child_end,
+            };
+        };
+        graph.deinit(self.a);
+        graph.* = .{};
+        return parts;
+    }
+
+    fn append(self: Work, ranges: *std.ArrayList(Range), begin: usize, end: usize) !void {
+        if (begin != end) try ranges.append(self.a, .{ .begin = @intCast(begin), .end = @intCast(end) });
+    }
+
+    /// Order a leaf of the tree by dissecting it further.
+    fn refine(self: Work, input: Graph, order: []NodeId, begin: u32, ranges: *std.ArrayList(Range)) anyerror!void {
+        var graph = input;
+        defer graph.deinit(self.a);
+        try check(self.options.deadline, 0);
+        if (graph.arcs.len <= self.options.fine_edges or graph.ids.len < 2) {
+            for (order, graph.ids, 0..) |*node, id, i| {
+                try check(self.options.deadline, i);
+                node.* = id;
+            }
+            return self.append(ranges, begin, begin + order.len);
+        }
+        const parts = try self.divide(&graph, order);
+        self.refine(parts.graphs[0], order[0..parts.middle], begin, ranges) catch |err| {
+            parts.graphs[1].deinit(self.a);
+            return err;
+        };
+        try self.refine(parts.graphs[1], order[parts.middle..parts.child_end], begin + @as(u32, @intCast(parts.middle)), ranges);
+        try self.append(ranges, begin + parts.child_end, begin + order.len);
+    }
+
     fn subtree(self: Work, input: Graph, order: []NodeId, begin: u32, threads: usize) anyerror!*Tree {
         var graph = input;
         defer graph.deinit(self.a);
         const deadline = self.options.deadline;
         try check(deadline, 0);
         const tree = try self.a.create(Tree);
-        errdefer self.a.destroy(tree);
+        errdefer {
+            tree.own.deinit(self.a);
+            self.a.destroy(tree);
+        }
         const end = begin + @as(u32, @intCast(order.len));
         tree.* = .{ .cell = .{ .begin = begin, .end = end, .separator_begin = end, .directed_edges = @intCast(graph.arcs.len) } };
         if (self.leaf(graph)) {
-            for (order, graph.ids, 0..) |*node, id, i| {
-                try check(deadline, i);
-                node.* = id;
-            }
+            const whole = graph;
+            graph = .{};
+            try self.refine(whole, order, begin, &tree.own);
+            tree.pieces = tree.own.items.len;
             return tree;
         }
 
-        const children = children: {
-            const sides = try self.a.alloc(Side, graph.ids.len);
-            defer self.a.free(sides);
-            const counts = try chooseSides(self.a, graph, self.coordinates, self.options, sides);
-            const left = counts.get(.left);
-            const child_end = left + counts.get(.right);
-            tree.cell.separator_begin = begin + @as(u32, @intCast(child_end));
-            break :children .{
-                try split(self.a, graph, sides, counts, order[child_end..], deadline),
-                left,
-                child_end,
-            };
-        };
-        graph.deinit(self.a);
-        graph = .{};
-        const graphs, const middle, const child_end = children;
+        const parts = try self.divide(&graph, order);
+        const graphs = parts.graphs;
+        const middle = parts.middle;
+        const child_end = parts.child_end;
+        tree.cell.separator_begin = begin + @as(u32, @intCast(child_end));
         const concurrent = threads > 1 and !self.leaf(graphs[0]) and !self.leaf(graphs[1]);
         var left: Task = .{
             .work = self,
@@ -495,8 +573,11 @@ const Work = struct {
             } else |_| {}
         };
         tree.children = .{ try left.result, try right.result };
+        try self.append(&tree.own, begin + child_end, end);
+        tree.pieces = tree.own.items.len;
         for (tree.children) |child| if (child) |sub| {
             tree.count += sub.count;
+            tree.pieces += sub.pieces;
         };
         return tree;
     }
@@ -534,11 +615,11 @@ const Link = struct {
     }
 };
 
-/// Reorder every leaf and every separator in place. Within a range, edges
+/// Reorder every undivided piece and every separator in place. Within a range, edges
 /// are taken in order of input ID gap and kept when they extend two
 /// different paths, so the result is a set of disjoint paths. Each path is
 /// then written contiguously, starting from the range's lowest unwritten
-/// endpoint. Ranges, leaf membership and separator positions are unchanged,
+/// endpoint. Ranges and the nodes in each of them are unchanged,
 /// and the result depends only on the dissection, not on the thread count.
 pub fn orderRanges(input: Input, order: Order, options: Options) !void {
     const deadline = options.deadline;
@@ -551,7 +632,7 @@ pub fn orderRanges(input: Input, order: Order, options: Options) !void {
         ranks[@backingInt(node)] = @intCast(rank);
     }
     var longest: usize = 0;
-    for (order.cells) |cell| longest = @max(longest, if (cell.isLeaf()) cell.end - cell.begin else cell.end - cell.separator_begin);
+    for (order.ranges) |range| longest = @max(longest, range.end - range.begin);
     const nodes = try a.alloc(NodeId, longest);
     defer a.free(nodes);
     const sets = try a.alloc(u32, longest);
@@ -561,12 +642,12 @@ pub fn orderRanges(input: Input, order: Order, options: Options) !void {
     var edges: std.ArrayList(Link) = .empty;
     defer edges.deinit(a);
 
-    for (order.cells, 0..) |cell, index| {
+    for (order.ranges, 0..) |piece, index| {
         try check(deadline, index);
-        const begin = if (cell.isLeaf()) cell.begin else cell.separator_begin;
-        const count = cell.end - begin;
+        const begin = piece.begin;
+        const count = piece.end - begin;
         if (count < 2) continue;
-        const range = order.nodes[begin..cell.end];
+        const range = order.nodes[begin..piece.end];
         @memcpy(nodes[0..count], range);
 
         edges.clearRetainingCapacity();
@@ -575,7 +656,7 @@ pub fn orderRanges(input: Input, order: Order, options: Options) !void {
             const tail = @backingInt(node);
             for (input.arcs[input.offsets[tail]..input.offsets[tail + 1]]) |edge| {
                 const rank = ranks[edge.head];
-                if (rank <= begin + u or rank >= cell.end) continue;
+                if (rank <= begin + u or rank >= piece.end) continue;
                 const gap = if (edge.head > tail) edge.head - tail else tail - edge.head;
                 if (gap > options.max_link_gap) continue;
                 try edges.append(a, .{ .gap = gap, .u = @intCast(u), .v = rank - begin });

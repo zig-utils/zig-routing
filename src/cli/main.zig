@@ -63,6 +63,8 @@ const App = struct {
     }
 };
 
+pub const std_options: std.Options = .{ .logFn = routing.server.log.write };
+
 pub fn main(init: std.process.Init) !u8 {
     const a = init.arena.allocator();
     var args: std.ArrayList([]const u8) = .empty;
@@ -115,6 +117,9 @@ fn createCommands(a: Allocator) !*Command {
         option("order", "Dense node ordering (hilbert, encounter or nested_dissection)", .string),
         option("drive-side", "Default driving side (right or left)", .string),
     }, &.{arg("OSM_PBF", "Source OSM PBF files").withRequired(false).withVariadic(true)});
+    _ = try command(root, "refresh", "Download newer map data, build and check it, and have the server use it", refreshGraph, &.{
+        option("rollback", "Go back to the graph before, until the sources change", .bool),
+    }, &.{});
     _ = try command(root, "route", "Run one request in process", route, &.{
         option("action", "Valhalla action (default route)", .string),
         option("file", "Read the request JSON from a file", .string),
@@ -131,6 +136,7 @@ fn createCommands(a: Allocator) !*Command {
         option("warmup", "Excluded warm-up (default 2s)", .string),
         option("timeout", "Per-request timeout (default 30s)", .string),
         option("counters", "Record Linux hardware counters when available", .bool),
+        option("budgets", "Fail if the server takes longer than this file allows", .string),
         option("out", "Write the JSON result to a file", .string),
         option("dataset", "Dataset name recorded in the result", .string),
         option("commit", "Server commit recorded in the result", .string),
@@ -140,6 +146,8 @@ fn createCommands(a: Allocator) !*Command {
         option("edge-keys", "Compare the stable edge keys of two graph bundles", .bool),
         option("corpus", "Request corpus file for HTTP comparison", .string),
         option("endpoint", "Default path for requests (default /route)", .string),
+        option("costs", "Price the routes of B on A, for gates B and C", .bool),
+        option("costs-both", "Also price the routes of A on B where the answers differ", .bool),
         option("timeout", "Per-response timeout (default 60s)", .string),
         option("out", "Write the JSON report to a file", .string),
         option("worst", "Write worst cases to an existing directory", .string),
@@ -172,11 +180,18 @@ fn createCommands(a: Allocator) !*Command {
     }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Newline-delimited trace requests") });
     const metrics_cmd = try command(root, "metrics", "Manage the cached metrics of a graph bundle", null, &.{}, &.{});
     const metric_dir = option("dir", "Directory with the metric files (default: the bundle)", .string);
+    _ = try command(metrics_cmd, "build", "Build the metrics and tables of costing options ahead of a server", buildMetrics, &.{
+        metric_dir,
+        option("threads", "Threads that build one (default: all CPUs)", .int),
+    }, &.{
+        arg("BUNDLE", "Graph bundle directory"),
+        arg("OPTIONS", "Request JSON without locations (default: metric_preload of the configuration)").withRequired(false).withVariadic(true),
+    });
     _ = try command(metrics_cmd, "list", "List metric files and whether this graph can use them", listMetrics, &.{metric_dir}, &.{arg("BUNDLE", "Graph bundle directory")});
     _ = try command(metrics_cmd, "verify", "Check every metric file, and fail if one cannot be used", verifyMetrics, &.{metric_dir}, &.{arg("BUNDLE", "Graph bundle directory")});
     _ = try command(metrics_cmd, "delete", "Delete metric files", deleteMetrics, &.{
         metric_dir,
-        option("key", "Delete one metric", .string),
+        option("key", "Delete the file with this key", .string),
         option("unusable", "Delete those that this graph cannot use", .bool),
         option("all", "Delete all of them", .bool),
     }, &.{arg("BUNDLE", "Graph bundle directory")});
@@ -280,6 +295,7 @@ fn command(parent: *Command, name: []const u8, description: []const u8, comptime
             if (ctx.getOption("log-level")) |level| {
                 App.from(ctx).log_level = if (std.mem.eql(u8, level, "error")) .err else std.meta.stringToEnum(std.log.Level, level) orelse
                     return badOption(ctx, "--log-level expects error, warn, info or debug");
+                routing.server.log.threshold = App.from(ctx).log_level;
             }
             return execute(ctx);
         }
@@ -360,16 +376,13 @@ const Runtime = struct {
 
     /// `workers` is how many requests can be under way at once.
     fn openGraph(self: *Runtime, ctx: *Context, settings: config.Config.ZigRouting, workers: usize, with_metrics: bool) !void {
-        const defaults: routing.accel.cache.Settings = .{};
-        const cpus = std.Thread.getCpuCount() catch 2;
-        self.datasets = routing.api.dataset.Current.init(std.heap.c_allocator, .{
-            .path = settings.bundle_path orelse return,
-            .metric_bytes = if (with_metrics) settings.metric_cache_bytes orelse defaults.max_bytes else 0,
-            .metric_dir = settings.metric_dir,
-            .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, cpus / 2),
-            .metric_preload = settings.metric_preload,
-            .lock_hot = settings.mlock_hot,
-        }, workers, &io.termination_requested, null) catch |err| {
+        var opened = graphSettings(settings);
+        opened.path = settings.bundle_path orelse return;
+        if (!with_metrics) {
+            opened.metric_bytes = 0;
+            opened.response_bytes = 0;
+        }
+        self.datasets = routing.api.dataset.Current.init(std.heap.c_allocator, opened, workers, &io.termination_requested, null) catch |err| {
             switch (err) {
                 error.LiveTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-live.bin dataset UUID does not match the configured graph bundle"),
                 error.PredictedTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-pred.bin dataset UUID does not match the configured graph bundle"),
@@ -378,6 +391,10 @@ const Runtime = struct {
             return err;
         };
         self.svc.datasets = &self.datasets.?;
+        self.registerGraph();
+    }
+
+    fn registerGraph(self: *Runtime) void {
         self.svc.register(.locate, routing.api.locate_action.handle);
         self.svc.register(.tile, routing.api.tile_action.handle);
         self.svc.register(.transit_available, routing.api.transit_available_action.handle);
@@ -385,7 +402,10 @@ const Runtime = struct {
         self.svc.register(.trace_route, routing.api.trace_route_action.handle);
         self.svc.register(.route, routing.api.street_route.handle);
         self.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        self.svc.register(.optimized_route, routing.api.optimized_route_action.handle);
         self.svc.register(.isochrone, routing.api.isochrone_action.handle);
+        self.svc.register(.expansion, routing.api.expansion_action.handle);
+        self.svc.register(.centroid, routing.api.centroid_action.handle);
     }
 
     /// Ask for the configured metrics. They are built while the server runs.
@@ -427,6 +447,21 @@ const Runtime = struct {
     }
 };
 
+/// How the server keeps a graph, without its path.
+fn graphSettings(settings: config.Config.ZigRouting) routing.api.dataset.Settings {
+    const defaults: routing.accel.cache.Settings = .{};
+    return .{
+        .path = "",
+        .metric_bytes = settings.metric_cache_bytes orelse defaults.max_bytes,
+        .response_bytes = settings.response_cache_bytes,
+        .metric_file_bytes = settings.metric_disk_bytes orelse defaults.max_file_bytes,
+        .metric_dir = settings.metric_dir,
+        .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, (std.Thread.getCpuCount() catch 2) / 2),
+        .metric_preload = settings.metric_preload,
+        .lock_hot = settings.mlock_hot,
+    };
+}
+
 fn serve(ctx: *Context) !u8 {
     const app = App.from(ctx);
     const loaded = try app.load(ctx, ctx.getOption("config"));
@@ -443,34 +478,54 @@ fn serve(ctx: *Context) !u8 {
     const elevation = ctx.getOption("elevation") orelse loaded.config.additional_data.elevation;
     try runtime.open(elevation);
     if (settings.threads == 0) settings.threads = std.Thread.getCpuCount() catch 1;
+    const workers = settings.threads + settings.heavy_threads;
     // Two more than the workers: one for the warm-up, one for the operator.
-    try runtime.openGraph(ctx, loaded.config.zig_routing, settings.threads + 2, true);
+    try runtime.openGraph(ctx, loaded.config.zig_routing, workers + 2, true);
     try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
     if (runtime.datasets != null) io.installReloadHandler();
+    var counters = try routing.server.metrics.Counters.init(std.heap.c_allocator, workers, &service.action_names);
+    defer counters.deinit(std.heap.c_allocator);
+    var log: routing.server.log.Log = try .init(std.heap.c_allocator, workers, .{
+        .destination = loaded.config.zig_routing.log_destination,
+        .level = app.log_level,
+        .requests = loaded.config.zig_routing.log_requests,
+    });
+    defer log.deinit();
+    try log.start();
+    routing.server.log.active.store(&log, .release);
+    defer routing.server.log.active.store(null, .release);
     var server = http.Server.init(std.heap.c_allocator, settings, runtime.svc.handler());
+    server.observer = .{ .counters = &counters, .log = &log };
     try server.start();
     defer server.stop();
+    if (server.heavy) |*heavy| counters.load = &heavy.load;
     const ip = settings.address.ip;
     if (ctx.wantsJson()) {
-        try ctx.writeJson(.{ .host = ip, .port = server.port, .workers = server.threads.items.len });
+        try ctx.writeJson(.{ .host = ip, .port = server.port, .workers = server.threads.items.len, .heavy_workers = server.heavy_threads.items.len });
         try ctx.out.?.flush();
     } else if (@backingInt(app.log_level) >= @backingInt(std.log.Level.info)) {
         if (runtime.pack) |pack| std.debug.print("elevation: {d} tiles in {s}\n", .{ pack.header.tile_count, elevation.? });
         if (runtime.tiles) |tiles| std.debug.print("elevation: {d} tiles under {s}\n", .{ tiles.count, elevation.? });
-        std.debug.print("zr {s} listening on {d}.{d}.{d}.{d}:{d} with {d} workers\n", .{
-            routing.version, ip[0], ip[1], ip[2], ip[3], server.port, server.threads.items.len,
+        std.debug.print("zr {s} listening on {d}.{d}.{d}.{d}:{d} with {d} workers and {d} for heavy requests\n", .{
+            routing.version, ip[0], ip[1], ip[2], ip[3], server.port, server.threads.items.len, server.heavy_threads.items.len,
         });
     }
-    runtime.startWarmup(settings.threads, loaded.config.zig_routing.mlock_hot);
+    runtime.startWarmup(workers, loaded.config.zig_routing.mlock_hot);
     var admin: routing.api.admin.Admin = undefined;
     var operator: ?http.Server = null;
     defer if (operator) |*listener| listener.stop();
-    if (try loaded.config.adminConfig()) |admin_settings| if (runtime.datasets) |*datasets| {
-        admin = .{ .datasets = datasets, .svc = &runtime.svc, .worker = settings.threads + 1 };
+    if (try loaded.config.adminConfig()) |admin_settings| {
+        admin = .{
+            .datasets = if (runtime.datasets) |*datasets| datasets else null,
+            .svc = &runtime.svc,
+            .worker = workers + 1,
+            .counters = &counters,
+            .log = &log,
+        };
         operator = http.Server.init(std.heap.c_allocator, admin_settings, admin.handler());
         try operator.?.start();
-    } else std.log.warn("admin_listen is ignored without a bundle_path", .{});
+    }
     while (!io.termination_requested.load(.acquire)) {
         runtime.reload();
         io.sleepMs(200);
@@ -499,7 +554,7 @@ fn route(ctx: *Context) !u8 {
     defer runtime.close();
     try runtime.open(loaded.config.additional_data.elevation);
     const open_graph = switch (action) {
-        .locate, .route, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
+        .locate, .route, .optimized_route, .centroid, .expansion, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
         .status => runtime.svc.allow_status_verbose,
         else => false,
     };
@@ -567,14 +622,23 @@ fn benchmark(ctx: *Context) !u8 {
         if (!std.math.isFinite(rate) or rate <= 0) return badOption(ctx, "--rate expects a positive finite number");
         opts.rate = rate;
     }
-    try bench.runCommand(std.heap.c_allocator, opts, .{
+    var budgets: bench.Budgets = undefined;
+    if (ctx.getOption("budgets")) |path| {
+        const arena = App.from(ctx).arena;
+        budgets = bench.Budgets.parse(arena, try io.readFileAlloc(arena, path, 1 << 20)) catch |err| {
+            std.debug.print("{s}: {t}\n", .{ path, err });
+            return 1;
+        };
+        opts.budgets = &budgets;
+    }
+    const kept = try bench.runCommand(std.heap.c_allocator, opts, .{
         .target = target,
         .corpus_path = corpus,
         .dataset = ctx.getOption("dataset") orelse "",
         .commit = ctx.getOption("commit") orelse "",
         .label = ctx.getOption("label") orelse "",
     }, ctx.getOption("endpoint") orelse "/route", ctx.getOption("out"), ctx.wantsJson());
-    return 0;
+    return @intFromBool(!kept);
 }
 
 fn benchmarkAutocomplete(ctx: *Context, path: []const u8) !u8 {
@@ -608,6 +672,8 @@ fn compareServers(ctx: *Context) !u8 {
     };
     opts.threads = (try workerCount(ctx)) orelse opts.threads;
     opts.worst = (try unsigned(ctx, usize, "keep")) orelse opts.worst;
+    if (std.mem.eql(u8, ctx.getOption("costs") orelse "false", "true")) opts.costs = .ours;
+    if (std.mem.eql(u8, ctx.getOption("costs-both") orelse "false", "true")) opts.costs = .both;
     if (try duration(ctx, "timeout")) |ns| {
         opts.timeout_ms = std.math.cast(u32, ns / std.time.ns_per_ms) orelse return badOption(ctx, "--timeout is out of range");
     }
@@ -648,78 +714,91 @@ fn compareEdgeKeys(ctx: *Context) !u8 {
     return 0;
 }
 
+fn buildFailure(a: Allocator, diagnostic: routing.build.driver.Diagnostic, err: anyerror) ![]const u8 {
+    const stage = if (diagnostic.stage) |stage| @tagName(stage) else "setup";
+    return if (diagnostic.input) |path| blk: {
+        const table = diagnostic.gtfs_table;
+        if (table.file.len != 0)
+            break :blk try std.fmt.allocPrint(a, "build {s} could not read {s} {s} row {d}, column {d} ({s})", .{
+                stage, path, table.file, table.row, table.column, @errorName(err),
+            });
+        break :blk try std.fmt.allocPrint(a, "build {s} could not read {s} ({s})", .{ stage, path, @errorName(err) });
+    } else switch (err) {
+        error.MissingOsmInput => "provide at least one OSM PBF input",
+        error.MissingGtfsInput => "provide a GTFS schedule ZIP for the transit stage",
+        error.MissingBundlePath => "provide --output to finalize the bundle",
+        error.InvalidStageRange => "--from must precede or equal --to",
+        error.PbfDecodeBudgetExceeded => "PBF decode buffer budget cannot fit the largest compressed block",
+        error.BuildWorkDirectoryBusy => "another build is using this work directory",
+        error.MissingCheckpoint => try std.fmt.allocPrint(a, "build checkpoint for {s} is missing", .{stage}),
+        error.StaleCheckpoint => try std.fmt.allocPrint(a, "build checkpoint for {s} is stale, restart from {s}", .{ stage, stage }),
+        error.PathAlreadyExists => "the bundle destination already contains different data",
+        error.CheckpointInputMismatch => "the work directory belongs to different build inputs",
+        else => try std.fmt.allocPrint(a, "build {s} failed ({s})", .{ stage, @errorName(err) }),
+    };
+}
+
+/// What the configuration says about building a graph.
+fn buildSettings(loaded: config.Config) routing.build.driver.Options {
+    const configured = loaded.zig_routing;
+    const settings = configured.build;
+    const processing = loaded.mjolnir.data_processing;
+    return .{
+        .inputs = settings.inputs,
+        .gtfs_inputs = settings.gtfs_inputs,
+        .edge_key_hash = settings.edge_key_hash,
+        .output = settings.bundle_path orelse configured.bundle_path,
+        .work_dir = settings.work_dir orelse "",
+        .dem_dir = settings.dem_dir orelse loaded.additional_data.elevation,
+        .timezone_geojson = settings.timezone_geojson,
+        .timezone_rules = settings.timezone_rules,
+        .default_speeds_config = loaded.mjolnir.default_speeds_config,
+        .dataset_id = loaded.mjolnir.dataset_id,
+        .reclassify_links = loaded.mjolnir.reclassify_links,
+        .infer_turn_channels = processing.infer_turn_channels,
+        .infer_internal_intersections = processing.infer_internal_intersections,
+        .apply_country_overrides = processing.apply_country_overrides,
+        .use_admin_db = processing.use_admin_db,
+        .allow_alt_name = processing.allow_alt_name,
+        .use_direction_on_ways = processing.use_direction_on_ways,
+        .order = settings.order,
+        .workers = settings.threads orelse configured.threads,
+        .pbf_buffer_bytes = settings.pbf_buffer_bytes orelse routing.build.driver.default_pbf_buffer_bytes,
+    };
+}
+
 fn buildGraph(ctx: *Context) !u8 {
     const driver = routing.build.driver;
     const loaded = try App.from(ctx).load(ctx, ctx.getOption("config"));
-    const configured = loaded.config.zig_routing;
-    const settings = configured.build;
-    const output = ctx.getOption("output") orelse settings.bundle_path orelse configured.bundle_path;
-    const work_dir = ctx.getOption("work-dir") orelse settings.work_dir orelse
-        if (output) |path| try std.fmt.allocPrint(ctx.allocator, "{s}.work", .{path}) else return badOption(ctx, "provide --work-dir or --output");
-    const from = std.meta.stringToEnum(driver.Stage, ctx.getOption("from") orelse "read") orelse
+    var options = buildSettings(loaded.config);
+    if (ctx.getOption("output")) |path| options.output = path;
+    if (ctx.getOption("work-dir")) |path| options.work_dir = path;
+    if (options.work_dir.len == 0) options.work_dir = if (options.output) |path|
+        try std.fmt.allocPrint(ctx.allocator, "{s}.work", .{path})
+    else
+        return badOption(ctx, "provide --work-dir or --output");
+    options.from = std.meta.stringToEnum(driver.Stage, ctx.getOption("from") orelse "read") orelse
         return badOption(ctx, "unknown --from stage");
-    const to = std.meta.stringToEnum(driver.Stage, ctx.getOption("to") orelse "finalize") orelse
+    options.to = std.meta.stringToEnum(driver.Stage, ctx.getOption("to") orelse "finalize") orelse
         return badOption(ctx, "unknown --to stage");
-    const order = if (ctx.getOption("order")) |text|
-        std.meta.stringToEnum(routing.graph.format.OrderingKind, text) orelse return badOption(ctx, "--order expects hilbert, encounter or nested_dissection")
-    else
-        null;
-    const side = if (ctx.getOption("drive-side")) |text|
-        std.meta.stringToEnum(routing.build.edge_class.DriveSide, text) orelse return badOption(ctx, "--drive-side expects right or left")
-    else
-        null;
+    if (ctx.getOption("order")) |text| options.order =
+        std.meta.stringToEnum(routing.graph.format.OrderingKind, text) orelse return badOption(ctx, "--order expects hilbert, encounter or nested_dissection");
+    if (ctx.getOption("drive-side")) |text| options.drive_side =
+        std.meta.stringToEnum(routing.build.edge_class.DriveSide, text) orelse return badOption(ctx, "--drive-side expects right or left");
     const arguments = try ctx.allocator.alloc([]const u8, ctx.getArgumentCount());
     for (arguments, 0..) |*value, i| value.* = ctx.getArgument(i).?;
-    const options: driver.Options = .{
-        .inputs = if (arguments.len == 0) settings.inputs else arguments,
-        .gtfs_inputs = if (ctx.getOption("gtfs")) |path| &.{path} else settings.gtfs_inputs,
-        .edge_key_hash = if (ctx.getOption("edge-key-hash")) |enabled| std.mem.eql(u8, enabled, "true") else settings.edge_key_hash,
-        .output = output,
-        .work_dir = work_dir,
-        .dem_dir = ctx.getOption("dem") orelse settings.dem_dir orelse loaded.config.additional_data.elevation,
-        .timezone_geojson = ctx.getOption("timezones") orelse settings.timezone_geojson,
-        .timezone_rules = ctx.getOption("timezone-rules") orelse settings.timezone_rules,
-        .default_speeds_config = loaded.config.mjolnir.default_speeds_config,
-        .dataset_id = loaded.config.mjolnir.dataset_id,
-        .reclassify_links = loaded.config.mjolnir.reclassify_links,
-        .infer_turn_channels = loaded.config.mjolnir.data_processing.infer_turn_channels,
-        .infer_internal_intersections = loaded.config.mjolnir.data_processing.infer_internal_intersections,
-        .apply_country_overrides = loaded.config.mjolnir.data_processing.apply_country_overrides,
-        .use_admin_db = loaded.config.mjolnir.data_processing.use_admin_db,
-        .allow_alt_name = loaded.config.mjolnir.data_processing.allow_alt_name,
-        .use_direction_on_ways = loaded.config.mjolnir.data_processing.use_direction_on_ways,
-        .drive_side = side,
-        .order = order,
-        .workers = (try unsigned(ctx, usize, "threads")) orelse settings.threads orelse configured.threads,
-        .pbf_buffer_bytes = (try unsigned(ctx, usize, "pbf-buffer-bytes")) orelse settings.pbf_buffer_bytes orelse driver.default_pbf_buffer_bytes,
-        .from = from,
-        .to = to,
-    };
+    if (arguments.len != 0) options.inputs = arguments;
+    if (ctx.getOption("gtfs")) |path| options.gtfs_inputs = try ctx.allocator.dupe([]const u8, &.{path});
+    if (ctx.getOption("edge-key-hash")) |enabled| options.edge_key_hash = std.mem.eql(u8, enabled, "true");
+    if (ctx.getOption("dem")) |path| options.dem_dir = path;
+    if (ctx.getOption("timezones")) |path| options.timezone_geojson = path;
+    if (ctx.getOption("timezone-rules")) |path| options.timezone_rules = path;
+    if (try unsigned(ctx, usize, "threads")) |threads| options.workers = threads;
+    if (try unsigned(ctx, usize, "pbf-buffer-bytes")) |bytes| options.pbf_buffer_bytes = bytes;
     var diagnostic: driver.Diagnostic = .{};
     const allocator = std.heap.c_allocator;
     const result = driver.run(allocator, options, if (ctx.wantsJson()) null else ctx.out, &diagnostic) catch |err| {
-        const stage = if (diagnostic.stage) |stage| @tagName(stage) else "setup";
-        const message = if (diagnostic.input) |path| blk: {
-            const table = diagnostic.gtfs_table;
-            if (table.file.len != 0)
-                break :blk try std.fmt.allocPrint(ctx.allocator, "build {s} could not read {s} {s} row {d}, column {d} ({s})", .{
-                    stage, path, table.file, table.row, table.column, @errorName(err),
-                });
-            break :blk try std.fmt.allocPrint(ctx.allocator, "build {s} could not read {s} ({s})", .{ stage, path, @errorName(err) });
-        } else switch (err) {
-            error.MissingOsmInput => "provide at least one OSM PBF input",
-            error.MissingGtfsInput => "provide a GTFS schedule ZIP for the transit stage",
-            error.MissingBundlePath => "provide --output to finalize the bundle",
-            error.InvalidStageRange => "--from must precede or equal --to",
-            error.PbfDecodeBudgetExceeded => "PBF decode buffer budget cannot fit the largest compressed block",
-            error.BuildWorkDirectoryBusy => "another build is using this work directory",
-            error.MissingCheckpoint => try std.fmt.allocPrint(ctx.allocator, "build checkpoint for {s} is missing", .{stage}),
-            error.StaleCheckpoint => try std.fmt.allocPrint(ctx.allocator, "build checkpoint for {s} is stale, restart from {s}", .{ stage, stage }),
-            error.PathAlreadyExists => "the bundle destination already contains different data",
-            error.CheckpointInputMismatch => "the work directory belongs to different build inputs",
-            else => try std.fmt.allocPrint(ctx.allocator, "build {s} failed ({s})", .{ stage, @errorName(err) }),
-        };
-        ctx.setDiagnostic(message);
+        ctx.setDiagnostic(try buildFailure(ctx.allocator, diagnostic, err));
         return err;
     };
     defer result.deinit(allocator);
@@ -732,6 +811,53 @@ fn buildGraph(ctx: *Context) !u8 {
                 report.missing_coordinates, report.no_pedestrian_street, report.no_pathway_to_street, report.one_way_only,
             });
     }
+    return 0;
+}
+
+fn refreshGraph(ctx: *Context) !u8 {
+    const refresh = routing.cli.refresh;
+    const loaded = try App.from(ctx).load(ctx, ctx.getOption("config"));
+    const configured = loaded.config.zig_routing;
+    var runtime: Runtime = .{ .svc = loaded.config.serviceConfig() };
+    defer runtime.close();
+    try runtime.open(loaded.config.additional_data.elevation);
+    runtime.registerGraph();
+    var graph = graphSettings(configured);
+    // The server is still using its own memory. This is only for building.
+    graph.lock_hot = false;
+    const operator = try loaded.config.adminConfig();
+    var host: [32]u8 = undefined;
+    const settings: refresh.Settings = .{
+        .directory = configured.refresh.directory orelse return badOption(ctx, "set zig_routing.refresh.directory in the configuration"),
+        .sources = configured.refresh.sources,
+        .checksum = configured.refresh.checksum,
+        .idle_ms = @as(u64, configured.refresh.idle_seconds) * std.time.ms_per_s,
+        .build = buildSettings(loaded.config),
+        .fingerprint = try std.json.Stringify.valueAlloc(ctx.allocator, .{ configured.build, loaded.config.mjolnir, loaded.config.additional_data }, .{}),
+        .graph = graph,
+        .corpus = configured.refresh.corpus,
+        .corpus_share = configured.refresh.corpus_share,
+        .reload = if (operator) |listener| .{
+            .address = if (std.mem.eql(u8, &listener.address.ip, &.{ 0, 0, 0, 0 })) .loopback(listener.address.port) else listener.address,
+            .host = try std.fmt.bufPrint(&host, "localhost:{d}", .{listener.address.port}),
+        } else null,
+    };
+    var diagnostic: refresh.Diagnostic = .{};
+    const progress = if (ctx.wantsJson()) null else ctx.out;
+    const back = std.mem.eql(u8, ctx.getOption("rollback") orelse "false", "true");
+    const outcome = (if (back)
+        refresh.rollback(ctx.allocator, std.heap.c_allocator, settings, progress, &diagnostic)
+    else
+        refresh.run(ctx.allocator, std.heap.c_allocator, settings, &runtime.svc, progress, &diagnostic)) catch |err| {
+        ctx.setDiagnostic(if (diagnostic.step == .build)
+            try buildFailure(ctx.allocator, diagnostic.build, err)
+        else
+            try std.fmt.allocPrint(ctx.allocator, "{s} failed at {t} of {s} ({s}), nothing has changed for the server", .{
+                if (back) "rollback" else "refresh", diagnostic.step, diagnostic.subject orelse "the graph", @errorName(err),
+            }));
+        return err;
+    };
+    if (ctx.wantsJson()) try ctx.writeJson(.{ .outcome = @tagName(outcome), .share = diagnostic.share });
     return 0;
 }
 
@@ -771,30 +897,61 @@ fn inspectGraph(ctx: *Context) !u8 {
     return 0;
 }
 
-const metric_file = routing.accel.metric_file;
+const files = routing.accel.files;
 
-fn findMetrics(ctx: *Context, payload: bool) ![]metric_file.Entry {
+fn findMetrics(ctx: *Context, payload: bool) ![]files.Entry {
     const path = ctx.getArgument(0).?;
     var diagnostic: routing.graph.reader.Diagnostic = .{};
     var bundle = routing.graph.reader.Bundle.openDescribed(path, &diagnostic) catch |err| return graphDiagnostic(ctx, "open", diagnostic, err);
     defer bundle.close();
-    const topology = bundle.view.contraction orelse {
-        ctx.setDiagnostic("the bundle has no contraction topology, so it has no metrics");
-        return error.MissingContraction;
-    };
-    return metric_file.list(ctx.allocator, ctx.getOption("dir") orelse path, topology.header.topology_hash, payload, .none);
+    if (bundle.view.contraction == null) return missingContraction(ctx);
+    const directory = try io.Directory.open(ctx.getOption("dir") orelse path);
+    defer directory.close();
+    return files.list(ctx.allocator, directory, bundle.view.contentHash(), payload, .none);
 }
 
-fn writeMetrics(ctx: *Context, entries: []const metric_file.Entry) !void {
-    const Row = struct { key: []const u8, bytes: u64, state: metric_file.State };
+fn missingContraction(ctx: *Context) error{MissingContraction} {
+    ctx.setDiagnostic("the bundle has no contraction topology, so it has no metrics");
+    return error.MissingContraction;
+}
+
+fn buildMetrics(ctx: *Context) !u8 {
+    const path = ctx.getArgument(0).?;
+    const given = try ctx.allocator.alloc([]const u8, ctx.getArgumentCount() - 1);
+    for (given, 1..) |*body, i| body.* = ctx.getArgument(i).?;
+    const bodies = if (given.len != 0) given else (try App.from(ctx).load(ctx, ctx.getOption("config"))).config.zig_routing.metric_preload;
+    if (bodies.len == 0) return badOption(ctx, "name the costing options to build for, like '{\"costing\":\"auto\"}', or set metric_preload");
+    const threads = if (ctx.getOption("threads")) |text| std.fmt.parseInt(usize, text, 10) catch 0 else (std.Thread.getCpuCount() catch 2);
+    if (threads == 0) return badOption(ctx, "--threads expects a positive number");
+    var diagnostic: routing.graph.reader.Diagnostic = .{};
+    const dataset = routing.api.dataset.Dataset.open(std.heap.c_allocator, .{
+        .path = path,
+        .metric_dir = ctx.getOption("dir"),
+        // Whoever runs this decides what there is room for.
+        .metric_bytes = std.math.maxInt(u64),
+        .metric_file_bytes = std.math.maxInt(u64),
+        .metric_threads = threads,
+    }, &diagnostic) catch |err| return graphDiagnostic(ctx, "open", diagnostic, err);
+    defer dataset.close();
+    const metrics = dataset.metrics orelse return missingContraction(ctx);
+    const svc: routing.api.service.Service = .{};
+    try dataset.prepare(&svc, bodies, &io.termination_requested);
+    if (metrics.counters.failed.load(.monotonic) != 0) return 1;
+    try writeMetrics(ctx, try findMetrics(ctx, false));
+    return 0;
+}
+
+fn writeMetrics(ctx: *Context, entries: []const files.Entry) !void {
+    const Row = struct { kind: files.Kind, key: []const u8, bytes: u64, state: files.State };
     const rows = try ctx.allocator.alloc(Row, entries.len);
     for (entries, rows) |entry, *row| row.* = .{
-        .key = try std.fmt.allocPrint(ctx.allocator, "{x}", .{&entry.key}),
+        .kind = entry.id.kind,
+        .key = try std.fmt.allocPrint(ctx.allocator, "{x}", .{&entry.id.key}),
         .bytes = entry.bytes,
         .state = entry.state,
     };
     if (ctx.wantsJson()) return ctx.writeJson(rows);
-    for (rows) |row| try ctx.out.?.print("{s}  {d:>14}  {t}\n", .{ row.key, row.bytes, row.state });
+    for (rows) |row| try ctx.out.?.print("{t:<7}  {s}  {d:>14}  {t}\n", .{ row.kind, row.key, row.bytes, row.state });
 }
 
 fn listMetrics(ctx: *Context) !u8 {
@@ -813,9 +970,9 @@ fn verifyMetrics(ctx: *Context) !u8 {
 fn deleteMetrics(ctx: *Context) !u8 {
     const all = std.mem.eql(u8, ctx.getOption("all") orelse "false", "true");
     const unusable = std.mem.eql(u8, ctx.getOption("unusable") orelse "false", "true");
-    var key: ?metric_file.Key = null;
+    var key: ?routing.accel.metric_file.Key = null;
     if (ctx.getOption("key")) |text| {
-        var bytes: metric_file.Key = undefined;
+        var bytes: routing.accel.metric_file.Key = undefined;
         if (text.len != bytes.len * 2) return badOption(ctx, "--key expects the 32 hex digits that zr metrics list prints");
         _ = std.fmt.hexToBytes(&bytes, text) catch return badOption(ctx, "--key expects the 32 hex digits that zr metrics list prints");
         key = bytes;
@@ -827,8 +984,8 @@ fn deleteMetrics(ctx: *Context) !u8 {
     defer directory.close();
     var kept: usize = 0;
     for (entries) |entry| {
-        if (!all and (if (key) |wanted| !std.mem.eql(u8, &wanted, &entry.key) else entry.state == .usable)) continue;
-        directory.deleteFile(&metric_file.filename(entry.key)) catch |err| if (err != error.FileNotFound) return err;
+        if (!all and (if (key) |wanted| !std.mem.eql(u8, &wanted, &entry.id.key) else entry.state == .usable)) continue;
+        directory.deleteFile(&files.filename(entry.id.kind, entry.id.key)) catch |err| if (err != error.FileNotFound) return err;
         entries[kept] = entry;
         kept += 1;
     }

@@ -1,0 +1,12 @@
+{
+  "note": "What a server may take to refuse a request, on a runner of GitHub Actions with a graph of a town.",
+  "corpus": "oracle/corpora/refused.txt",
+  "actions": {
+    "route": {
+      "total": { "p50_us": 50, "p99_us": 500 },
+      "phases": { "parse": { "p50_us": 25, "p99_us": 250 }, "answer": { "p50_us": 25, "p99_us": 250 } }
+    },
+    "isochrone": { "total": { "p50_us": 50, "p99_us": 500 } },
+    "sources_to_targets": { "total": { "p50_us": 50, "p99_us": 500 } }
+  }
+}

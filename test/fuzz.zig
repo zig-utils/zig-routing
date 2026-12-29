@@ -5,7 +5,8 @@
 //!   zig build fuzz -Dfuzz-target=lz4 --fuzz=50M     ... for a number of runs
 //!
 //! Targets: `motor-costing` (admissible edge and turn bounds),
-//! `request` (the API request parser), `http` (request head, query
+//! `request` (the API request parser), `api-message` (the same request as a
+//! protobuf message), `http` (request head, query
 //! string, percent decoding), `polyline` (polyline 5/6/7 and varint
 //! decoders), `lz4` (block and frame decoders, plus a compress round trip),
 //! `dem` (the packed elevation block decoder), and `protobuf` (wire records
@@ -22,7 +23,8 @@
 //! (stored administrative boundaries), `timezone-geojson`, `timezone-rules`,
 //! `datetime`, `time-domain`, `lane-tags`, `name-tags`, `geocode-bundle` and
 //! `geocode-address`, `geocode-analysis`, `geocode-index` and `geocode-query`,
-//! and `dissection-cells` (the nested-dissection cell table).
+//! `dissection-cells` (the nested-dissection cell table), and `metric-files`
+//! (cached metrics, borders of cells and tables between them).
 //!
 //! The contract for every parser: malformed input returns an error, never
 //! panics, overflows or reads out of bounds. The fuzz step builds ReleaseSafe
@@ -274,6 +276,48 @@ test "fuzz dissection-cells" {
     const tree_seed = try std.mem.concat(a, u8, &.{ &.{ 7, 0, 0, 0, 6, 0, 0, 0 }, std.mem.sliceAsBytes(&tree) });
     const leaf_seed = try std.mem.concat(a, u8, &.{ &.{ 3, 0, 0, 0, 0xff, 0xff, 0xff, 0xff }, std.mem.sliceAsBytes(&leaf) });
     try std.testing.fuzz({}, fuzzDissectionCells, .{ .corpus = try seeds(a, &.{ "", tree_seed, leaf_seed, tree_seed[0 .. tree_seed.len - 1] }) });
+}
+
+fn fuzzMetricFiles(_: void, s: *Smith) !void {
+    const accel = routing.accel;
+    var buf: [max_input]u8 align(routing.infra.io.page_size) = undefined;
+    const bytes: []align(routing.infra.io.page_size) const u8 = @alignCast(draw(s, &buf, 0x6d66_696c));
+    if (accel.metric_file.parse(bytes)) |view| {
+        try std.testing.expectEqual(view.up.len, view.down.len);
+        _ = try accel.metric_file.identify(bytes);
+    } else |_| {}
+    if (accel.overlay_file.identifyTables(bytes)) |identity| {
+        try std.testing.expect(identity.payload_at <= bytes.len);
+    } else |_| {}
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const topology = accel.overlay_file.parseBorders(arena.allocator(), bytes) catch return;
+    // Every array lies in the file, and together they fill it.
+    var size: usize = @sizeOf(accel.overlay_file.BordersHeader) + topology.ports.len * 16 + topology.partition.of_node.len * 4;
+    for (topology.borders) |border| {
+        size += 16 + border.first_entry.len * 8 + (border.first_in.len + border.in.len + border.first_out.len + border.out.len) * 4;
+    }
+    for (topology.partition.above) |level| size += (level.first.len + level.parent.len) * 4;
+    try std.testing.expectEqual(bytes.len, size);
+}
+
+test "fuzz metric-files" {
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const accel = routing.accel;
+    const key: accel.metric_file.Key = @splat(5);
+    const weights = [_]u8{ 1, 0, 2, 0 };
+    const small = try std.mem.concat(a, u8, &.{ std.mem.asBytes(&accel.metric_file.Header{ .key = key, .topology_hash = 1, .payload_hash = 2, .arc_count = 1, .graph_hash = 3 }), &weights });
+    const tables = try std.mem.concat(a, u8, &.{ std.mem.asBytes(&accel.overlay_file.TablesHeader{ .key = key, .graph_hash = 1, .borders_hash = 2, .payload_hash = 3, .price_count = 1 }), &weights });
+    // One level with one cell and no port, over one node.
+    const header: accel.overlay_file.BordersHeader = .{ .level_count = 1, .graph_hash = 1, .payload_hash = 2, .node_count = 1, .port_count = 0 };
+    const body = [_]u32{ 1, 0, 0, 0 } ++ [_]u32{ 0, 0, 0, 0 } ++ [_]u32{0} ++ [_]u32{ 0, 0 } ++ [_]u32{ 0, 0 };
+    const borders = try std.mem.concat(a, u8, &.{ std.mem.asBytes(&header), std.mem.asBytes(&body) });
+    const image = try a.alignedAlloc(u8, .fromByteUnits(routing.infra.io.page_size), borders.len);
+    @memcpy(image, borders);
+    try std.testing.expectEqual(1, (try accel.overlay_file.parseBorders(a, image)).partition.count(0));
+    try std.testing.fuzz({}, fuzzMetricFiles, .{ .corpus = try seeds(a, &.{ "", small, tables, borders, borders[0 .. borders.len - 4] }) });
 }
 
 const traffic = routing.traffic.live;
@@ -2050,6 +2094,67 @@ const request_seeds = [_][]const u8{
     "\x82{\"costing\":\"auto\",\"costing_options\":{\"auto\":{\"ignore_closures\":false}},\"locations\":[{\"lat\":2,\"lon\":1,\"search_filter\":{\"exclude_closures\":false}}]}",
 };
 
+// ---------------------------------------------------------------------------
+// api-message: the first byte picks the action path, the rest is the body of
+// a protobuf request.
+
+pub fn fuzzApiMessage(_: void, s: *Smith) !void {
+    var buf: [max_input]u8 = undefined;
+    const in = draw(s, &buf, 0x6170_696d);
+    if (in.len == 0) return;
+    var state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const parsed = try request.parseProtobuf(a, paths[in[0] % paths.len], in[1..], .none);
+    if (parsed != .ok) return;
+    const options = parsed.ok;
+    _ = try options.tripAttributes(options.action == .trace_attributes, .none);
+    _ = try routing.api.exclusions.validate(a, .{}, options.exclude_polygons, options.exclude_locations.len, .none);
+    // The options that go back are the ones that came.
+    _ = try routing.api.proto.options.Options.decode(options.pbf_options, protobuf.no_deadline);
+}
+
+fn apiMessageSeed(a: std.mem.Allocator, action: u8, options: routing.api.proto.options.Options.Values) ![]const u8 {
+    const Api = routing.api.proto.Api;
+    const message: Api.Values = .{ .options = options };
+    const bytes = try a.alloc(u8, 1 + try Api.encodedSize(message, protobuf.no_deadline));
+    bytes[0] = action;
+    _ = try Api.encode(bytes[1..], message, protobuf.no_deadline);
+    return bytes;
+}
+
+test "fuzz api-message" {
+    var state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    try std.testing.fuzz({}, fuzzApiMessage, .{ .corpus = try seeds(a, &.{
+        "\x00",
+        "\x00\x0a\x02\x72",
+        try apiMessageSeed(a, 0, .{
+            .units = .miles,
+            .format = .pbf,
+            .costing_type = .auto_,
+            .date_time_type = .depart_at,
+            .date_time = "2026-12-28T08:00",
+            .filter_action = .include,
+            .filter_attributes = &.{"edge.names"},
+            .locations = &.{ .{ .ll = .{ .lat = 52, .lng = 5 }, .heading = 90 }, .{ .ll = .{ .lat = 52.1, .lng = 5.1 }, .search_filter = .{ .max_road_class = .kPrimary } } },
+            .costings = &.{.{ .key = 10, .value = .{ .type = .auto_, .options = .{ .use_tolls = 0, .hierarchy_limits = &.{.{ .key = 1, .value = .{ .max_up_transitions = 8 } }} } } }},
+            .pbf_field_selector = .{ .options = true },
+        }),
+        try apiMessageSeed(a, 6, .{
+            .costing_type = .pedestrian,
+            .shape = &.{ .{ .ll = .{ .lat = 1, .lng = 2 } }, .{ .ll = .{ .lat = 1, .lng = 3 }, .time = 5 } },
+            .exclude_polygons = &.{.{ .coords = &.{ .{ .lng = 1, .lat = 2 }, .{ .lng = 3, .lat = 4 } } }},
+            .exclude_levels = &.{.{ .levels = &.{1.5} }},
+            .cost_factor_lines = &.{.{ .shape = &.{.{ .ll = .{ .lng = 1, .lat = 2 } }}, .cost_factor = 0.5, .allow_types = 1 }},
+            .recostings = &.{.{ .type = .truck, .name = "slow", .options = .{ .height = 4 } }},
+        }),
+        try apiMessageSeed(a, 5, .{ .contours = &.{.{ .time = std.math.inf(f32), .color = "ff0000" }}, .denoise = 0.5 }),
+        try apiMessageSeed(a, 11, .{ .tile_xyz = .{ .x = 1, .y = 1, .z = 2 }, .tile_options = .{ .exclude_layers = &.{"nodes"} } }),
+    }) });
+}
+
 test "fuzz request" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -2330,6 +2435,52 @@ fn fuzzRangeResponse(_: void, s: *Smith) !void {
     const head = graph.range_http.parseHead(raw, 0, 65_568, 65_536) catch return;
     try std.testing.expectEqual(std.http.Status.partial_content, head.status);
     try std.testing.expectEqual(std.http.ContentEncoding.identity, head.content_encoding);
+}
+
+fn fuzzDownload(_: void, s: *Smith) !void {
+    const download = routing.build.download;
+    const Wire = struct {
+        left: []const u8,
+
+        pub fn read(self: *@This(), out: []u8) !usize {
+            const count = @min(self.left.len, out.len, 700);
+            @memcpy(out[0..count], self.left[0..count]);
+            self.left = self.left[count..];
+            return count;
+        }
+    };
+    const Sink = struct {
+        size: u64 = 0,
+
+        pub fn write(self: *@This(), bytes: []const u8) !void {
+            self.size += bytes.len;
+        }
+    };
+    var buf: [max_input]u8 = undefined;
+    const raw = draw(s, &buf, 0x646f_776e);
+    if (download.Digest.parse(raw)) |digest| {
+        try std.testing.expect(digest.slice().len == 16 or digest.slice().len == 32);
+    } else |_| {}
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var wire: Wire = .{ .left = raw };
+    var sink: Sink = .{};
+    var answer: download.Answer(*Sink) = .{ .a = arena.allocator(), .max_bytes = 4096, .sink = &sink };
+    answer.receive(&wire) catch {};
+    try std.testing.expect(sink.size <= 4096);
+}
+
+test "fuzz download" {
+    var running: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer running.deinit();
+    const corpus = try seeds(running.allocator(), &.{
+        "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+        "HTTP/1.1 302 Found\r\nLocation: /dated\r\n\r\n",
+        "900150983cd24fb0d6963f7d28e17f72  town.osm.pbf\n",
+        "",
+    });
+    try std.testing.fuzz({}, fuzzDownload, .{ .corpus = corpus });
 }
 
 test "fuzz http-range" {
