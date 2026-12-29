@@ -2437,6 +2437,52 @@ fn fuzzRangeResponse(_: void, s: *Smith) !void {
     try std.testing.expectEqual(std.http.ContentEncoding.identity, head.content_encoding);
 }
 
+fn fuzzDownload(_: void, s: *Smith) !void {
+    const download = routing.build.download;
+    const Wire = struct {
+        left: []const u8,
+
+        pub fn read(self: *@This(), out: []u8) !usize {
+            const count = @min(self.left.len, out.len, 700);
+            @memcpy(out[0..count], self.left[0..count]);
+            self.left = self.left[count..];
+            return count;
+        }
+    };
+    const Sink = struct {
+        size: u64 = 0,
+
+        pub fn write(self: *@This(), bytes: []const u8) !void {
+            self.size += bytes.len;
+        }
+    };
+    var buf: [max_input]u8 = undefined;
+    const raw = draw(s, &buf, 0x646f_776e);
+    if (download.Digest.parse(raw)) |digest| {
+        try std.testing.expect(digest.slice().len == 16 or digest.slice().len == 32);
+    } else |_| {}
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var wire: Wire = .{ .left = raw };
+    var sink: Sink = .{};
+    var answer: download.Answer(*Sink) = .{ .a = arena.allocator(), .max_bytes = 4096, .sink = &sink };
+    answer.receive(&wire) catch {};
+    try std.testing.expect(sink.size <= 4096);
+}
+
+test "fuzz download" {
+    var running: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer running.deinit();
+    const corpus = try seeds(running.allocator(), &.{
+        "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+        "HTTP/1.1 302 Found\r\nLocation: /dated\r\n\r\n",
+        "900150983cd24fb0d6963f7d28e17f72  town.osm.pbf\n",
+        "",
+    });
+    try std.testing.fuzz({}, fuzzDownload, .{ .corpus = corpus });
+}
+
 test "fuzz http-range" {
     var running: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer running.deinit();

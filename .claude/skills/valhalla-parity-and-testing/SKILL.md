@@ -45,7 +45,7 @@ zig build perf -Doptimize=ReleaseFast
 `traffic-feed`, `predicted-speed`, `mvt`, `geocode-bundle`, `geocode-address`,
 `geocode-analysis`, `geocode-index`, `geocode-query`, `build-checkpoint`,
 `valhalla-tile`, `costing-reference`, `motor-costing`, `range-manifest`,
-`http-range`, `usage-directory`, `speed-config`, `motor-tags`, `admin-index`,
+`http-range`, `download`, `usage-directory`, `speed-config`, `motor-tags`, `admin-index`,
 `timezone-geojson`, `timezone-rules`, `datetime`, `dissection-cells`):
 
 ```bash
