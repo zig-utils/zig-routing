@@ -351,7 +351,7 @@ pub fn Guide(comptime K: type) type {
 test "a straight line that promises too much is found" {
     const t = std.testing;
     // 111 m along the equator, which count as 74 m.
-    const points = [_]format.Coordinate{ .{ .lng = 0, .lat = 0 }, .{ .lng = 10_000, .lat = 0 } };
+    const points = [_]graph.format.Coordinate{ .{ .lng = 0, .lat = 0 }, .{ .lng = 10_000, .lat = 0 } };
     const from: NodeId = @fromBackingInt(0);
     const goal: NodeId = @fromBackingInt(1);
     var straight: Straight = .{ .line = .{ .coordinates = &points, .goal = points[1], .cost_per_metre = 1 } };
