@@ -316,6 +316,8 @@ pub const Service = struct {
             request.parseProtobuf(a, req.path, req.body, ctx.deadline)
         else
             request.parseHttpWithin(a, req.path, query.items, req.body, native_height, ctx.deadline);
+        // A request that is refused spent its time here too.
+        ctx.record.mark(.parse);
         const parsed = attempt catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.DeadlineExceeded => {
@@ -332,7 +334,6 @@ pub const Service = struct {
             .ok => |o| o,
         };
         ctx.record.action = @backingInt(options.action);
-        ctx.record.mark(.parse);
         if (repeatable) |answer_stays| answer_stays.* = self.isRepeatable(&options);
         if (std.mem.indexOfScalar(Action, self.actions, options.action) == null)
             return writeError(a, res, .{ .code = 106, .extra = try supportedList(a, self.actions) }, options.format);
@@ -472,6 +473,8 @@ fn writePbfError(a: Allocator, res: *http.Response, failure: errors.Failure, act
 
 const testing = std.testing;
 const io = @import("../infra/io.zig");
+const memory = @import("../infra/arena.zig");
+const metrics = @import("../server/metrics.zig");
 
 fn get(port: u16, raw: []const u8, buf: []u8) ![]const u8 {
     const s = try io.Stream.connect(io.Address.loopback(port));
@@ -532,6 +535,35 @@ test "every action path is reachable by GET and POST; errors match upstream" {
 
     const costing = try get(server.port, "GET /route?json=%7B%22costing%22%3A%22rocket%22%7D HTTP/1.1\r\nConnection: close\r\n\r\n", &buf);
     try testing.expectEqualStrings("{\"error_code\":125,\"error\":\"No costing method found: 'rocket'\",\"status_code\":400,\"status\":\"Bad Request\"}", body(costing));
+}
+
+test "a refused request tells where its time went" {
+    var arena: memory.Arena = .init(testing.allocator, .{});
+    defer arena.deinit();
+    var scratch: memory.Arena = .init(testing.allocator, .{});
+    defer scratch.deinit();
+    var svc: Service = .{};
+    var spaces: [64 * 1024]u8 = @splat(' ');
+    spaces[spaces.len - 1] = '{';
+    const Refusal = struct { body: []const u8, status: u16 };
+    for ([_]Refusal{
+        .{ .body = &spaces, .status = 400 },
+        .{ .body = "{\"costing\":\"rocket\"}", .status = 400 },
+        .{ .body = "{}", .status = 501 },
+    }) |refusal| {
+        arena.reset();
+        var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = &scratch, .deadline = .none, .record = .{ .last_ns = io.monotonicNs() } };
+        const req: http.Request = .{ .method = .POST, .target = "/route", .path = "/route", .query = &.{}, .headers = &.{}, .body = refusal.body, .keep_alive = false };
+        var res: http.Response = .{ .gpa = arena.allocator() };
+        const began = ctx.record.last_ns;
+        svc.handle(&ctx, &req, &res);
+        try testing.expectEqual(refusal.status, res.status);
+        const parse = ctx.record.phase_ns[@backingInt(metrics.Phase.parse)];
+        const answer = ctx.record.phase_ns[@backingInt(metrics.Phase.answer)];
+        try testing.expect(parse > 0);
+        // Together they are all of the time.
+        try testing.expectEqual(ctx.record.last_ns - began, parse + answer);
+    }
 }
 
 test "osrm format errors use the OSRM body" {

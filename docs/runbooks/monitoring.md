@@ -11,7 +11,7 @@ Reload with SIGHUP if every reading matters.
 |---|---|
 | `zr_http_requests_total` | Answers by `action` and `status`. Requests that name no action have `none` |
 | `zr_http_request_seconds` | A histogram of the time from the whole request to its answer, by `action` |
-| `zr_http_request_phase_seconds_total` | The same time by `phase`: `wait`, `parse`, `locate`, `search` and `answer`. Only heavy requests have `wait`, the time until a thread took them |
+| `zr_http_request_phase_seconds` | A histogram of the same time by `phase`: `wait`, `parse`, `locate`, `search` and `answer`. Only heavy requests have `wait`, the time until a thread took them |
 | `zr_searches_total` | Requests by what guided their search: `metric`, `scaled` (the metric of similar options) or `tables` |
 | `zr_http_response_bytes_total` | Bytes of all answers, with their headers |
 | `zr_http_open_connections` | Connections open now |
@@ -27,6 +27,15 @@ Reload with SIGHUP if every reading matters.
 
 The time to read a request from the network and to send the answer is not
 counted. The trace actions count finding the streets as `search`.
+
+With `zig_routing.server_timing` every answer has the same times in a
+`Server-Timing` header, in milliseconds. Browsers show them beside the request,
+and `zr bench --budgets` reads them. It is off by default, because it tells
+everybody how much work a request was.
+
+```
+Server-Timing: parse;dur=0.061250, locate;dur=1.902000, search;dur=12.377000, answer;dur=3.861000
+```
 
 Some statuses tell of the load:
 
