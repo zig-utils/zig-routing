@@ -231,6 +231,7 @@ const Task = struct {
         var settings = self.settings.graph;
         settings.path = try self.target(name);
         settings.response_bytes = 0;
+        settings.guide_bytes = 0;
         return dataset.Dataset.open(self.gpa, settings, null);
     }
 

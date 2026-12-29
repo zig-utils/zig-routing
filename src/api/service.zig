@@ -183,6 +183,8 @@ pub const Service = struct {
     graph: ?*const @import("../graph/reader.zig").View = null,
     /// Metrics that guide searches, for graphs with a hierarchy.
     metrics: ?*@import("../accel/cache.zig").Cache = null,
+    /// Guides to places that many routes go to.
+    guides: ?*@import("../accel/kept.zig").Cache = null,
     blocks: ?*@import("../graph/blocks.zig").Blocks = null,
     transit_coverage: ?*const @import("../graph/transit_coverage.zig").Index = null,
     tileset_last_modified: u32 = 0,
