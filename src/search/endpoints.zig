@@ -42,7 +42,9 @@ pub const Ranked = struct {
     }
 };
 
-fn maxScore(costing: request.Costing) f32 {
+/// The most that a location may charge for a street farther away than its
+/// nearest one.
+pub fn maxScore(costing: request.Costing) f32 {
     return switch (costing) {
         .bicycle, .multimodal, .pedestrian, .bikeshare => 7200,
         .motor_scooter, .motorcycle, .transit => 14400,

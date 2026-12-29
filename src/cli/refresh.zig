@@ -266,7 +266,7 @@ const Task = struct {
         defer scratch.deinit();
         for (lines) |line| {
             _ = scratch.reset(.retain_capacity);
-            try diff.scorePair(self.gpa, scratch.allocator(), &report, 0, line, before.ask(line), after.ask(line), null);
+            try diff.scorePair(self.gpa, scratch.allocator(), &report, 0, line, before.ask(line), after.ask(line), null, null);
         }
         var least: f64 = 1;
         for (scorers, &tallies) |scorer, *tally| {
