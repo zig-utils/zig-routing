@@ -10000,7 +10000,7 @@ fn OptionSet(comptime model: type) type {
 
 /// A price that lies below the bound it was promised to keep.
 const BrokenBound = struct {
-    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, shared_bound, scaled_bound },
+    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, exit_bound, recent_bound, shared_bound, scaled_bound },
     edge: u32,
     /// The edge before, where a turn is part of the price.
     from: ?u32 = null,
@@ -10067,10 +10067,14 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
             };
             const bounds: guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
             const metre: f64 = kernel.metreLowerBound();
+            var recent: guide.Recent = .{};
             for (view.edges, 0..) |*edge, index| {
                 const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
                 const slot: u32 = @intCast(index);
                 self.cases += 1;
+                const alone = bounds.lowerBound(slot);
+                const together = bounds.lowerBoundNear(&recent, slot);
+                if (alone != together) return .{ .rule = .recent_bound, .edge = slot, .bound = compiled.costUnits(together), .price = compiled.costUnits(alone) };
                 const price: f64 = (try kernel.edgeCost(view, id, edge, .forward)).cost;
                 // Written so that a NaN fails too.
                 if (!(price >= 0)) return .{ .rule = .price, .edge = slot, .bound = 0, .price = price };
@@ -10081,6 +10085,11 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                 if (twin) |other| {
                     const dearer: f64 = (try other.edgeCost(view, id, edge, .forward)).cost;
                     if (bound > dearer) return .{ .rule = .shared_bound, .edge = slot, .bound = bound, .price = dearer };
+                    // Seeds take the turns of one and weights those of the
+                    // other, so these have to be the same.
+                    const others: guide.Bounds(Kernel) = .{ .view = view, .kernel = other };
+                    if (bounds.turnBound(id) != others.turnBound(id) or bounds.exitBound(id) != others.exitBound(id))
+                        return .{ .rule = .shared_bound, .edge = slot, .bound = compiled.costUnits(bounds.turnBound(id)), .price = compiled.costUnits(others.turnBound(id)) };
                 }
                 if (@hasDecl(Kernel, "edgeCostAt")) {
                     const timed: f64 = (try kernel.edgeCostAt(view, id, edge, .forward, .{ .valid = true, .second_of_week = time })).cost.cost;
@@ -10088,7 +10097,9 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                     if (floor > timed) return .{ .rule = .timed_bound, .edge = slot, .bound = floor, .price = timed };
                 }
                 if (price == std.math.inf(f64)) continue;
-                const folded = compiled.costUnits(bounds.lowerBound(slot));
+                const whole = bounds.lowerBound(slot);
+                const exit = bounds.exitBound(id);
+                const folded = compiled.costUnits(if (whole == compiled.forbidden_tick) whole else whole - exit);
                 const node: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
                 const record = try view.node(node);
                 const range = try view.outEdgeRange(node);
@@ -10127,6 +10138,9 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                         }, .{}, .forward)).cost;
                         if (!(turn >= 0)) return .{ .rule = .turn_price, .edge = slot, .from = @backingInt(incoming), .bound = 0, .price = turn };
                         if (folded > price + turn) return .{ .rule = .turn_bound, .edge = slot, .from = @backingInt(incoming), .bound = folded, .price = price + turn };
+                        // The edge before counts its part of the turn too.
+                        const both = compiled.costUnits(bounds.exitBound(incoming) +| bounds.turnBound(id));
+                        if (both > turn) return .{ .rule = .exit_bound, .edge = slot, .from = @backingInt(incoming), .bound = both, .price = turn };
                     }
                 }
             }
@@ -10140,11 +10154,25 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                     for (0..view.edges.len) |index| {
                         self.cases += 1;
                         const slot: u32 = @intCast(index);
-                        const own = compiled.costUnits(pair[0].lowerBound(slot));
-                        const scaled = compiled.costUnits(pair[1].lowerBound(slot)) * share;
-                        // Both parts of a bound are rounded down to a tick.
-                        if (own != std.math.inf(f64) and scaled > own + 2.0 / @as(f64, compiled.ticks_per_cost))
+                        const id: format.EdgeId = @fromBackingInt(slot);
+                        if (pair[0].lowerBound(slot) == compiled.forbidden_tick) continue;
+                        // Prices are rounded down to a tick.
+                        const tick = 1.0 / @as(f64, compiled.ticks_per_cost);
+                        const own = compiled.costUnits(pair[0].edgeBound(id));
+                        const scaled = compiled.costUnits(pair[1].edgeBound(id)) * share;
+                        if (pair[1].lowerBound(slot) == compiled.forbidden_tick or scaled > own + tick)
                             return .{ .rule = .scaled_bound, .edge = slot, .bound = scaled, .price = own };
+                        // Every turn into it, with the part that the edge
+                        // before counts.
+                        const node: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
+                        const range = try view.outEdgeRange(node);
+                        for (range.first..range.end) |back| {
+                            const incoming = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back))));
+                            if (!pair[0].kernel.tables.allowed(.{ .hot = try view.edge(incoming) })) continue;
+                            const turn = compiled.costUnits(try pair[0].turnTicks(node, try view.node(node), range, incoming, id) orelse continue);
+                            const parts = compiled.costUnits(pair[1].exitBound(incoming) +| pair[1].turnBound(id)) * share;
+                            if (parts > turn + tick) return .{ .rule = .scaled_bound, .edge = slot, .from = @backingInt(incoming), .bound = parts, .price = turn };
+                        }
                     }
                 }
             }
@@ -10258,6 +10286,40 @@ test "no option set that a client can send prices a road below its bound" {
     try checkBounds(costing.truck, kernels.Motor(costing.truck), view, rng, {});
     try checkBounds(costing.bicycle, kernels.Active(costing.bicycle), view, rng, {});
     try checkBounds(costing.pedestrian, kernels.Active(costing.pedestrian), view, rng, {});
+}
+
+test "the metric of other options does not charge twice for the last turn" {
+    const costing = routing.costing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // The way along Side turns into the yard for the price of a new name, and
+    // the way around for the price of a service road. That is cheap with the
+    // known options, so their metric counts most of the first turn for Side.
+    // The asked ones charge as much for both turns.
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\    K
+        \\    |
+        \\A-B-M---N---D
+        \\  |     |
+        \\  |     |
+        \\  C-----E
+    , 50), &.{
+        .{ .label = "ABMN", .tags = &.{ .{ .key = "highway", .value = "service" }, .{ .key = "name", .value = "Side" }, .{ .key = "maxspeed", .value = "30" } } },
+        .{ .label = "BCEN", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = "Main;Side" }, .{ .key = "maxspeed", .value = "30" }, .{ .key = "oneway", .value = "yes" } } },
+        .{ .label = "ND", .tags = &.{ .{ .key = "highway", .value = "service" }, .{ .key = "name", .value = "Main" }, .{ .key = "maxspeed", .value = "30" } } },
+        .{ .label = "KM", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = "Cross" }, .{ .key = "maxspeed", .value = "30" } } },
+    }, &.{}, &.{});
+    var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    var random = std.Random.DefaultPrng.init(328);
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const options = [2]costing.auto.Model.Options{
+        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":500,\"service_penalty\":500}"), &warnings, .none),
+        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":500,\"service_penalty\":5}"), &warnings, .none),
+    };
+    const settled = try compareGuided(costing.auto, routing.match.kernel.Motor(costing.auto), a, &built.bundle.view, random.random(), options[0], options[1], .auto, true, 400);
+    try testing.expect(settled.scaled_routes > 200);
 }
 
 /// Routes with random option sets, half of them with the turns in the bound.
