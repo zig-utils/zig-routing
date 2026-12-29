@@ -136,6 +136,7 @@ fn createCommands(a: Allocator) !*Command {
         option("warmup", "Excluded warm-up (default 2s)", .string),
         option("timeout", "Per-request timeout (default 30s)", .string),
         option("counters", "Record Linux hardware counters when available", .bool),
+        option("budgets", "Fail if the server takes longer than this file allows", .string),
         option("out", "Write the JSON result to a file", .string),
         option("dataset", "Dataset name recorded in the result", .string),
         option("commit", "Server commit recorded in the result", .string),
@@ -619,14 +620,23 @@ fn benchmark(ctx: *Context) !u8 {
         if (!std.math.isFinite(rate) or rate <= 0) return badOption(ctx, "--rate expects a positive finite number");
         opts.rate = rate;
     }
-    try bench.runCommand(std.heap.c_allocator, opts, .{
+    var budgets: bench.Budgets = undefined;
+    if (ctx.getOption("budgets")) |path| {
+        const arena = App.from(ctx).arena;
+        budgets = bench.Budgets.parse(arena, try io.readFileAlloc(arena, path, 1 << 20)) catch |err| {
+            std.debug.print("{s}: {t}\n", .{ path, err });
+            return 1;
+        };
+        opts.budgets = &budgets;
+    }
+    const kept = try bench.runCommand(std.heap.c_allocator, opts, .{
         .target = target,
         .corpus_path = corpus,
         .dataset = ctx.getOption("dataset") orelse "",
         .commit = ctx.getOption("commit") orelse "",
         .label = ctx.getOption("label") orelse "",
     }, ctx.getOption("endpoint") orelse "/route", ctx.getOption("out"), ctx.wantsJson());
-    return 0;
+    return @intFromBool(!kept);
 }
 
 fn benchmarkAutocomplete(ctx: *Context, path: []const u8) !u8 {

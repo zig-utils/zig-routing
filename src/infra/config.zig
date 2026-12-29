@@ -120,6 +120,9 @@ pub const Config = struct {
         log_destination: []const u8 = "stderr",
         /// The share of requests that get a line in the log. Zero writes none.
         log_requests: f32 = 0,
+        /// Tell every client in a `Server-Timing` header where the time of
+        /// its request went.
+        server_timing: bool = false,
         mlock_hot: bool = false,
         threads: usize = 0,
         request_memory_bytes: usize = (http.Config{}).arena_cap_bytes,
@@ -170,6 +173,7 @@ pub const Config = struct {
             .heavy_threads = self.zig_routing.heavy_threads orelse heavyThreads(std.Thread.getCpuCount() catch 2),
             .heavy_queue = self.zig_routing.heavy_queue,
             .max_wait_ms = self.zig_routing.max_wait_ms,
+            .server_timing = self.zig_routing.server_timing,
         };
     }
 
