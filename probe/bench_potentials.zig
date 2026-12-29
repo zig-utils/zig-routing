@@ -84,7 +84,7 @@ const Setup = struct {
         const Bound = struct { name: []const u8, bounds: accel.guide.Bounds(Kernel), stored: accel.metric_file.Stored, share: f64 };
         var list: std.ArrayList(Bound) = .empty;
         defer for (list.items) |*bound| bound.stored.deinit();
-        for ([_]accel.guide.Settings{ .{}, .{ .fold_exits = true }, .{ .fold_exits = true, .label_exits = true } }, [_][]const u8{ "turns", "turns and exits", "exits in labels" }) |settings, name| {
+        for ([_]accel.guide.Settings{ .{ .no_exits = true }, .{}, .{ .exits_first = true } }, [_][]const u8{ "turns on", "turns on and off", "off first" }) |settings, name| {
             const bounds: accel.guide.Bounds(Kernel) = .{ .view = self.view, .kernel = kernel, .settings = settings };
             try list.append(a, .{ .name = name, .bounds = bounds, .stored = try self.price(bounds), .share = 1 });
         }
@@ -210,8 +210,10 @@ const Setup = struct {
 
     fn price(self: *const Setup, bounds: anytype) !accel.metric_file.Stored {
         const view = self.view;
+        const started = io.Timer.start();
         var weights = try accel.metric.customise(self.gpa, &(view.contraction orelse return error.MissingContraction), view.first_edge, view.edges, bounds, self.threads, .{});
         defer weights.deinit(self.gpa);
+        std.debug.print("PRICED in {d:.2} s\n", .{@as(f64, @floatFromInt(started.read())) / std.time.ns_per_s});
         return .compress(self.gpa, &weights, accel.metric_file.keyOf(bounds.kernel, bounds.settings), 0, .none);
     }
 
@@ -369,7 +371,6 @@ fn Runner(comptime Kernel: type) type {
             var rows: Rows = .{};
             var differ: usize = 0;
             var unanswered: usize = 0;
-            var gaps: [5]std.ArrayList(f64) = @splat(.empty);
             // The first round reads the streets from the disk.
             for (0..2) |round| for (given.pairs, given.costs) |pair, *cost| {
                 if (cost.* == null and (round == 1 or !given.first)) {
@@ -406,26 +407,6 @@ fn Runner(comptime Kernel: type) type {
                 if (cost.* == null or @abs(cost.*.? - route.cost) > 0.01 + route.cost * 1e-5) differ += 1;
                 const edges: f64 = @floatFromInt(route.segments.len);
                 const labels: f64 = @floatFromInt(route.settled);
-                if (given.first) {
-                    var gap: Gap = .{};
-                    const bounds = given.bounds;
-                    for (route.segments[0 .. route.segments.len - 1], route.segments[1..]) |e, f| {
-                        const node_id: graph.format.NodeId = @fromBackingInt(view.edges[@backingInt(e.edge)].head);
-                        const turn = try bounds.turnTicks(node_id, try view.node(node_id), try view.outEdgeRange(node_id), e.edge, f.edge) orelse continue;
-                        const into = bounds.turnBound(f.edge);
-                        const out = bounds.exitBound(e.edge);
-                        if (into == costing.compiled.forbidden_tick) continue;
-                        const extra = costing.compiled.costUnits(turn) - costing.compiled.costUnits(into);
-                        if (view.edges[@backingInt(e.edge)].cls.class_id == view.edges[@backingInt(f.edge)].cls.class_id) gap.same += extra else gap.other += extra;
-                        gap.into += costing.compiled.costUnits(into);
-                        if (out != costing.compiled.forbidden_tick) gap.exits += costing.compiled.costUnits(out);
-                    }
-                    const first = route.segments[0];
-                    const begun = costing.compiled.costUnits(bounds.edgeBound(first.edge)) * (first.end - first.begin);
-                    const bound = aimed.estimateOn(first.edge, @fromBackingInt(view.edges[@backingInt(first.edge)].head), 0);
-                    inline for (@typeInfo(Gap).@"struct".field_names) |name| if (comptime !std.mem.eql(u8, name, "total")) try gaps[comptime std.meta.fieldIndex(Gap, name).?].append(a, 100 * @field(gap, name) / route.cost);
-                    try gaps[0].append(a, 100 * (route.cost - begun - bound) / route.cost);
-                }
                 try rows.edges.append(a, edges);
                 try rows.labels.append(a, labels);
                 try rows.per_edge.append(a, labels / edges);
@@ -441,12 +422,9 @@ fn Runner(comptime Kernel: type) type {
                 at(rows.ms, 0.5),        at(rows.ms, 0.95),
                 differ,                  unanswered,
             });
-            if (given.first) std.debug.print("GAP {t} {d} km, percent of the price, p50 (p95): total {d:.2} ({d:.2}), turns beyond the least in one class {d:.2} ({d:.2}), between classes {d:.2} ({d:.2}), least turns {d:.2} ({d:.2}), exits {d:.2} ({d:.2})\n", .{ given.mode, given.km, at(gaps[0], 0.5), at(gaps[0], 0.95), at(gaps[1], 0.5), at(gaps[1], 0.95), at(gaps[2], 0.5), at(gaps[2], 0.95), at(gaps[3], 0.5), at(gaps[3], 0.95), at(gaps[4], 0.5), at(gaps[4], 0.95) });
         }
     };
 }
-
-const Gap = struct { total: f64 = 0, same: f64 = 0, other: f64 = 0, into: f64 = 0, exits: f64 = 0 };
 
 const Rows = struct {
     edges: std.ArrayList(f64) = .empty,

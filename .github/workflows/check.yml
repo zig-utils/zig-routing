@@ -31,4 +31,4 @@ jobs:
           cp probe/guide.zig src/accel/; cp probe/bench_potentials.zig test/; one after
           for i in 1 2 3 4 5; do gh run download 52310024849 -n germany -D dl && break; rm -rf dl; sleep 20; done
           mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; ls -l d/graph; free -m; nproc; lscpu | grep "Model name"
-          for which in after; do echo "| $which |"; /usr/bin/time -v timeout 3000 ./$which d/graph 300 4 ${{ matrix.part }} 2>&1 | grep --line-buffered -E "^\||^GAP|Maximum|rror|Elapsed" || true; done
+          for which in after; do echo "| $which |"; /usr/bin/time -v timeout 3000 ./$which d/graph 300 4 ${{ matrix.part }} 2>&1 | grep --line-buffered -E "^\||^GAP|^PRICED|Maximum|rror|Elapsed" || true; done
