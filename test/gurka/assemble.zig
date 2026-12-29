@@ -8340,6 +8340,71 @@ fn placesJson(a: std.mem.Allocator, points: []const routing.geo.PointLL) ![]cons
     return out.items;
 }
 
+test "a guide that earlier routes filled in changes no answer" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(112);
+    const rng = random.random();
+    const dataset = try townDataset(a, rng, 12, 12);
+    var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    // Options without a metric never get one, so both ask with the same one.
+    var metrics: routing.accel.cache.Cache = .{ .gpa = testing.allocator, .topology = &view.contraction.?, .settings = .{ .threads = 2, .window_ns = 0 }, .directory = null };
+    try metrics.start();
+    defer metrics.deinit();
+    var services: [2]routing.api.service.Service = @splat(.{ .graph = view, .metrics = &metrics });
+    var endpoints: [2]Endpoint = undefined;
+    for (&services, &endpoints) |*svc, *endpoint| {
+        svc.register(.route, routing.api.street_route.handle);
+        endpoint.* = .init(svc);
+    }
+    defer for (&endpoints) |*endpoint| endpoint.deinit();
+    const modes = [_][]const u8{ "auto", "truck", "bicycle", "pedestrian" };
+    for (modes) |mode| try routing.api.street_route.prepare(&services[0], testing.allocator, try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\"}}", .{mode}));
+    metrics.settle();
+
+    var goals: [6]routing.geo.PointLL = undefined;
+    for (&goals) |*goal| goal.* = dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)].location;
+    const extras = [_][]const u8{
+        "",
+        "\"alternates\":2,",
+        "\"costing_options\":{\"auto\":{\"maneuver_penalty\":9},\"pedestrian\":{\"walkway_factor\":0.7}},",
+        "\"date_time\":{\"type\":1,\"value\":\"2026-12-29T08:00\"},",
+        "\"date_time\":{\"type\":2,\"value\":\"2026-12-29T08:00\"},",
+    };
+    // With room for all guides, and for a few of them.
+    for ([_]usize{ 64 << 20, 1 << 20 }) |bytes| {
+        const guides = try testing.allocator.create(routing.accel.kept.Cache);
+        defer testing.allocator.destroy(guides);
+        guides.* = .init(testing.allocator, bytes, .{});
+        defer guides.deinit();
+        services[1].guides = guides;
+        defer services[1].guides = null;
+        var found: usize = 0;
+        for (0..500) |_| {
+            const start = dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)].location;
+            const goal = goals[rng.uintLessThan(usize, goals.len)];
+            const stops = [3]routing.geo.PointLL{ start, goals[0], goal };
+            const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",{s}\"locations\":{s}}}", .{
+                modes[rng.uintLessThan(usize, modes.len)],
+                extras[rng.uintLessThan(usize, extras.len)],
+                try placesJson(a, if (rng.uintLessThan(u8, 4) == 0) &stops else &.{ start, goal }),
+            });
+            const fresh = try endpoints[0].ask("/route", &.{}, body);
+            const guided = try endpoints[1].send("/route", &.{}, body, fresh.status);
+            errdefer std.debug.print("{s}\n", .{body});
+            try testing.expectEqualStrings(fresh.body.items, guided.body.items);
+            found += @intFromBool(fresh.status == 200);
+        }
+        try testing.expect(found > 300);
+        try testing.expect(guides.counters.hits.load(.monotonic) > 100);
+        try testing.expectEqual(bytes == 1 << 20, guides.counters.evicted.load(.monotonic) != 0);
+        try testing.expect(guides.used() <= bytes);
+    }
+}
+
 test "an answer that was kept has the bytes of a new one" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();

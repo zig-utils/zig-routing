@@ -116,6 +116,12 @@ pub const Potential = struct {
         return self;
     }
 
+    /// The metric may have been read again since. Its weights are the same.
+    pub fn use(self: *Potential, weights: metric_file.View, direction: Direction) void {
+        self.climb = if (direction == .to_target) weights.up else weights.down;
+        self.descend = if (direction == .to_target) weights.down else weights.up;
+    }
+
     fn improve(self: *Potential, node: u32, ticks: metric.Weight) !void {
         const slot = try self.swept.at(&self.pool, node);
         slot.* = @min(slot.*, store(@min(ticks, metric.greatest)));

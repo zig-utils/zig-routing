@@ -381,6 +381,7 @@ const Runtime = struct {
         if (!with_metrics) {
             opened.metric_bytes = 0;
             opened.response_bytes = 0;
+            opened.guide_bytes = 0;
         }
         self.datasets = routing.api.dataset.Current.init(std.heap.c_allocator, opened, workers, &io.termination_requested, null) catch |err| {
             switch (err) {
@@ -454,6 +455,8 @@ fn graphSettings(settings: config.Config.ZigRouting) routing.api.dataset.Setting
         .path = "",
         .metric_bytes = settings.metric_cache_bytes orelse defaults.max_bytes,
         .response_bytes = settings.response_cache_bytes,
+        .guide_bytes = settings.guide_cache_bytes,
+        .search_bytes = settings.request_memory_bytes,
         .metric_file_bytes = settings.metric_disk_bytes orelse defaults.max_file_bytes,
         .metric_dir = settings.metric_dir,
         .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, (std.Thread.getCpuCount() catch 2) / 2),

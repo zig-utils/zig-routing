@@ -4,8 +4,9 @@
 //! - of the default prices, scaled down for other options,
 //! - that allow for a time of day or for live traffic, where 30% of the streets
 //!   have half their speed.
+//! `repeated` measures instead what it saves to keep the guides.
 //!
-//! bench-potentials <bundle> [routes per row] [threads] [pedestrian|bicycle|auto|traffic|warm]
+//! bench-potentials <bundle> [routes per row] [threads] [pedestrian|bicycle|auto|traffic|repeated]
 const std = @import("std");
 const routing = @import("routing");
 const io = routing.infra.io;
@@ -23,7 +24,7 @@ const Place = routing.snap.candidates.PathLocation;
 const PathEdge = routing.snap.candidates.PathEdge;
 const View = graph.reader.View;
 
-const Part = enum { pedestrian, bicycle, auto, traffic, warm };
+const Part = enum { pedestrian, bicycle, auto, traffic, repeated };
 
 /// A search that takes this long is on its way through the whole country.
 const longest_ms = 5000;
@@ -58,9 +59,10 @@ pub fn main(init: std.process.Init) !void {
             .bicycle => try setup.measure(costing.bicycle, kernels.Active(costing.bicycle), .bicycle, try costing.bicycle.parse(a, .null, &warnings, .none), null, &.{ 5, 25, 100 }),
             .auto => try setup.measure(costing.auto, kernels.Motor(costing.auto), .auto, try costing.auto.parse(a, .auto, .null, &warnings, .none), null, &.{ 10, 100, 500 }),
             .traffic => try setup.congested(try costing.auto.parse(a, .auto, .null, &warnings, .none), &.{ 10, 100, 350 }),
-            .warm => {
-                try setup.warmed(costing.pedestrian, kernels.Active(costing.pedestrian), .pedestrian, try costing.pedestrian.parse(a, .null, &warnings, .none), &.{ 1, 5 });
-                try setup.warmed(costing.auto, kernels.Motor(costing.auto), .auto, try costing.auto.parse(a, .auto, .null, &warnings, .none), &.{ 10, 100 });
+            .repeated => {
+                std.debug.print("\n| mode | km | % to 20 places | % guided by others | p50 new (ms) | p50 kept | p95 new | p95 kept | MB |\n|---|---|---|---|---|---|---|---|---|\n", .{});
+                try setup.repeated(costing.pedestrian, kernels.Active(costing.pedestrian), .pedestrian, try costing.pedestrian.parse(a, .null, &warnings, .none), &.{ 1, 5 });
+                try setup.repeated(costing.auto, kernels.Motor(costing.auto), .auto, try costing.auto.parse(a, .auto, .null, &warnings, .none), &.{ 10, 100 });
             },
         }
     }
@@ -120,8 +122,8 @@ const Setup = struct {
         }
     }
 
-    /// Many ways to one place, with a new guide each and with one for all.
-    fn warmed(self: *const Setup, comptime model: type, comptime Kernel: type, mode: Mode, options: model.Model.Options, distances: []const f64) !void {
+    /// What it saves to keep the guides of places that are asked for again.
+    fn repeated(self: *const Setup, comptime model: type, comptime Kernel: type, mode: Mode, options: model.Model.Options, distances: []const f64) !void {
         const kernel = try self.compile(model, Kernel, options);
         const bounds: accel.guide.Bounds(Kernel) = .{ .view = self.view, .kernel = kernel };
         var stored = try self.price(bounds);
@@ -130,7 +132,7 @@ const Setup = struct {
         try runner.init(self);
         defer runner.deinit();
         var random = std.Random.DefaultPrng.init(seed);
-        for (distances) |km| try runner.warm(mode, km, .{ .topology = &self.view.contraction.?, .view = stored.view }, bounds, random.random());
+        for (distances) |km| try runner.repeated(mode, km, .{ .topology = &self.view.contraction.?, .view = stored.view }, bounds, random.random());
     }
 
     /// Cars with no time, at a time of day, and now with live speeds.
@@ -302,59 +304,59 @@ fn Runner(comptime Kernel: type) type {
             self.arena.deinit();
         }
 
-        /// How much a guide that others have used before would save.
-        fn warm(self: *Self, mode: Mode, km: f64, weights: accel.guide.Weights, bounds: accel.guide.Bounds(Kernel), rng: std.Random) !void {
-            const visitors = 20;
+        /// Routes of which some share go to one of a few popular places, with
+        /// guides that are kept and without.
+        fn repeated(self: *Self, mode: Mode, km: f64, weights: accel.guide.Weights, bounds: accel.guide.Bounds(Kernel), rng: std.Random) !void {
+            const popular_count = 20;
             const a = self.setup.a;
-            self.scratch.reset();
             var kernel = bounds.kernel;
             if (@hasField(Kernel, "arena")) kernel.arena = self.arena.allocator();
-            var guide: accel.guide.Guide(Kernel) = .init(&self.scratch, weights, bounds);
-            // With a new guide, and with one that has served some already.
-            var times: [2]std.ArrayList(f64) = .{ .empty, .empty };
-            var bytes: std.ArrayList(f64) = .empty;
-            for (0..self.setup.routes / visitors) |_| {
-                const first = try self.setup.apart(kernel.tables, rng, km);
-                const goal = first[1];
-                var starts: [visitors]Place = undefined;
-                starts[0] = first[0];
-                for (starts[1..]) |*start| start.* = try self.setup.near(kernel.tables, rng, goal.edges[0].id, km) orelse first[0];
-                var costs: [visitors]?f64 = @splat(null);
+            var popular: [popular_count]Place = undefined;
+            for (&popular) |*goal| goal.* = (try self.setup.apart(kernel.tables, rng, km))[1];
+            const pairs = try a.alloc([2]Place, self.setup.routes);
+            const costs = try a.alloc(?f64, pairs.len);
+            for ([_]usize{ 0, 5, 10, 20, 50, 100 }) |percent| {
+                for (pairs) |*pair| {
+                    pair.* = try self.setup.apart(kernel.tables, rng, km);
+                    if (rng.uintLessThan(usize, 100) >= percent) continue;
+                    const goal = popular[rng.uintLessThan(usize, popular.len)];
+                    pair.* = .{ try self.setup.near(kernel.tables, rng, goal.edges[0].id, km) orelse continue, goal };
+                }
+                var times: [2]std.ArrayList(f64) = .{ .empty, .empty };
+                const cache = try self.setup.gpa.create(accel.kept.Cache);
+                defer self.setup.gpa.destroy(cache);
+                cache.* = .init(self.setup.gpa, 256 << 20, .{ .cap_bytes = 4 << 30 });
+                defer cache.deinit();
                 // The first round reads the streets from the disk.
                 for (0..3) |round| {
-                    var shared: ?@TypeOf(guide).Aimed = null;
-                    for (starts, &costs, 0..) |start, *cost, i| {
+                    self.scratch.reset();
+                    var guide: accel.guide.Guide(Kernel) = .init(&self.scratch, weights, bounds);
+                    defer guide.deinit();
+                    if (round == 2) guide.source = .{ .cache = cache, .options = @splat(@splat(0)) };
+                    for (pairs, costs) |pair, *cost| {
                         self.arena.reset();
-                        const from = try endpoints.rank(self.arena.allocator(), start, mode, .{});
-                        // The guide keeps what it was aimed at.
-                        const to = try endpoints.rank(self.arena.allocator(), goal, mode, .{});
-                        const clock = try routing.search.multi.startTiming(self.setup.view, start.edges[0].id, .no_time, null, 0, .{});
+                        const from = try endpoints.rank(self.arena.allocator(), pair[0], mode, .{});
+                        const to = try endpoints.rank(self.arena.allocator(), pair[1], mode, .{});
+                        const clock = try routing.search.multi.startTiming(self.setup.view, pair[0].edges[0].id, .no_time, null, 0, .{});
                         const timer = io.Timer.start();
-                        const aimed = if (round == 2 and shared != null) shared.? else try guide.aim(.forward, to.all, .{});
-                        shared = aimed;
+                        const aimed = try guide.aim(.forward, to.all, .{});
                         const found = endpoints.routeRanked(&self.engine, &self.arena, kernel, from, to, .{ .costing = mode, .timing = clock }, aimed, .{}) catch |err|
                             if (err == error.NoPath) null else return err;
-                        const ms = @as(f64, @floatFromInt(timer.read())) / std.time.ns_per_ms;
+                        const took = timer.read();
                         const price: ?f64 = if (found) |route| route.cost else null;
-                        if (round == 0) cost.* = price;
-                        if (round != 0 and !std.meta.eql(cost.*, price)) return error.AnswersDiffer;
-                        // Half of the visitors warm it up.
-                        if (round != 0 and i >= visitors / 2) try times[round - 1].append(a, ms);
+                        if (round == 0) cost.* = price else if (!std.meta.eql(cost.*, price)) return error.AnswersDiffer;
+                        if (round != 0) try times[round - 1].append(a, @as(f64, @floatFromInt(took)) / std.time.ns_per_ms);
                     }
-                    if (round == 2) try bytes.append(a, @as(f64, @floatFromInt(self.scratch.used)) / (1 << 20));
                 }
+                const hits: f64 = @floatFromInt(cache.counters.hits.load(.monotonic));
+                std.debug.print("| {t} | {d} | {d} | {d:.1} | {d:.2} | {d:.2} | {d:.2} | {d:.2} | {d:.1} |\n", .{
+                    mode,                                              km,
+                    percent,                                           100 * hits / @as(f64, @floatFromInt(pairs.len)),
+                    at(times[0], 0.5),                                 at(times[1], 0.5),
+                    at(times[0], 0.95),                                at(times[1], 0.95),
+                    @as(f64, @floatFromInt(cache.used())) / (1 << 20),
+                });
             }
-            std.debug.print("| {t} | {d} | new {d:.2} | warm {d:.2} | MB {d:.1}", .{ mode, km, at(times[0], 0.5), at(times[1], 0.5), at(bytes, 0.5) });
-            // The median if only some of the requests find a guide.
-            for ([_]usize{ 5, 10, 20, 50 }) |percent| {
-                var mixed: std.ArrayList(f64) = .empty;
-                for (0..50) |_| for (0..times[0].items.len) |i| {
-                    const which = @intFromBool(rng.uintLessThan(usize, 100) < percent);
-                    try mixed.append(a, times[which].items[i]);
-                };
-                std.debug.print(" | {d}%: {d:.1}%", .{ percent, 100 * (1 - at(mixed, 0.5) / at(times[0], 0.5)) });
-            }
-            std.debug.print(" |\n", .{});
         }
 
         fn row(self: *Self, given: Row) !void {
