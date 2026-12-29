@@ -361,6 +361,8 @@ const Conn = struct {
     last_active_ns: u64,
     /// Since when the first request may have waited, zero after it.
     waiting_ns: u64 = 0,
+    /// When everything that had been asked for was answered.
+    answered_ns: u64 = 0,
     read_deadline: io.Deadline = .none,
     close_after_flush: bool = false,
     /// The client had closed its side when its requests were read.
@@ -373,6 +375,12 @@ const Conn = struct {
     errand: ?Errand = null,
     /// The next one in a queue.
     next: ?*Conn = null,
+
+    /// The earliest that its next request may have come. A client that waits
+    /// for each answer before it asks again never waits for itself.
+    fn arrival(self: *const Conn, queue: *const Queue) u64 {
+        return @max(self.answered_ns, if (self.waiting_ns != 0) self.waiting_ns else queue.arrived_ns);
+    }
 };
 
 const Errand = struct {
@@ -1178,7 +1186,7 @@ const Worker = struct {
             }
             conn.sent_continue = false;
             const began = io.monotonicNs();
-            const since = if (conn.waiting_ns != 0) conn.waiting_ns else self.queue.arrived_ns;
+            const since = conn.arrival(&self.queue);
             conn.waiting_ns = 0;
             const deadline: io.Deadline = if (cfg.request_timeout_ms) |ms| .{ .at_ns = since +| ms *| std.time.ns_per_ms } else .none;
             const overdue = self.isOverdue(began, since);
@@ -1220,6 +1228,7 @@ const Worker = struct {
             .none
         else
             .fromNowMs(cfg.read_timeout_ms);
+        if (conn.in.items.len == 0) conn.answered_ns = io.monotonicNs();
         if (head.keep_alive and !self.server.stopping.load(.acquire)) return true;
         conn.close_after_flush = true;
         conn.in.clearRetainingCapacity();
@@ -1941,6 +1950,18 @@ test "a connection that comes as the server stops is closed" {
     server.stop();
     var byte: [1]u8 = undefined;
     try testing.expectEqual(0, try client.read(&byte));
+}
+
+test "a request has not waited since before the last answer to its client" {
+    const queue: Queue = .{ .polled_ns = 30, .arrived_ns = 20, .idle_ns = 10 };
+    var conn: Conn = .{ .stream = undefined, .last_active_ns = 0 };
+    try testing.expectEqual(20, conn.arrival(&queue));
+    conn.waiting_ns = 15;
+    try testing.expectEqual(15, conn.arrival(&queue));
+    conn.answered_ns = 25;
+    try testing.expectEqual(25, conn.arrival(&queue));
+    conn.waiting_ns = 0;
+    try testing.expectEqual(25, conn.arrival(&queue));
 }
 
 test "what waited too long is refused only while there is too much to do" {
