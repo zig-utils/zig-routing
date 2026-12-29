@@ -6958,7 +6958,33 @@ fn withDestinationStreets(a: std.mem.Allocator, rng: std.Random, town: gurka.Dat
 
 /// Route between random places with and without the hierarchy. The searches
 /// also check every step they take in a debug build.
+/// Labels that the same routes settled, by what led the search.
+const Settled = struct {
+    routes: usize = 0,
+    plain: usize = 0,
+    guided: usize = 0,
+    straight: usize = 0,
+
+    fn add(self: *Settled, other: Settled) void {
+        self.routes += other.routes;
+        self.plain += other.plain;
+        self.guided += other.guided;
+        self.straight += other.straight;
+    }
+};
+
 fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool) !void {
+    const settled = try compareGuided(model, Kernel, a, view, rng, options, mode, fold_turns, 120);
+    errdefer std.debug.print("{t}: {any}\n", .{ mode, settled });
+    try testing.expect(settled.routes > 40);
+    // Without the turns the bound misses most of what a drive through this
+    // town costs, so there it only has to help.
+    try testing.expect(if (fold_turns) settled.guided * 2 < settled.plain else settled.guided < settled.plain);
+    try testing.expect(settled.guided < settled.straight and settled.straight <= settled.plain + settled.routes);
+}
+
+/// Every route has to cost the same whatever leads the search.
+fn compareGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, options: model.Model.Options, mode: routing.api.request.Costing, fold_turns: bool, pairs: usize) !Settled {
     const accel = routing.accel;
     const endpoints = routing.search.endpoints;
     const Arena = routing.infra.arena.Arena;
@@ -6987,11 +7013,8 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
     var straight_scratch = Arena.init(testing.allocator, .{});
     defer straight_scratch.deinit();
     var straight: accel.guide.Guide(Kernel) = .init(&straight_scratch, null, bounds);
-    var plain: usize = 0;
-    var guided: usize = 0;
-    var straightened: usize = 0;
-    var found: usize = 0;
-    for (0..120) |_| {
+    var settled: Settled = .{};
+    for (0..pairs) |_| {
         defer arena.reset();
         var places: [2][2]routing.snap.candidates.PathEdge = undefined;
         for (&places) |*place| for (place, 0..) |*edge, i| {
@@ -7019,18 +7042,10 @@ fn checkGuided(comptime model: type, comptime Kernel: type, a: std.mem.Allocator
             const line = try straight.aim(direction, if (direction == .forward) to.all else from.all, .{});
             const other = try endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, line, .{});
             try testing.expectEqual(expected.cost, other.cost);
-            straightened += other.settled;
-            plain += expected.settled;
-            guided += path.settled;
-            found += 1;
+            settled.add(.{ .routes = 1, .plain = expected.settled, .guided = path.settled, .straight = other.settled });
         }
     }
-    errdefer std.debug.print("{t}: {d} routes settled {d} labels, {d} unguided\n", .{ mode, found, guided, plain });
-    try testing.expect(found > 40);
-    // Without the turns the bound misses most of what a drive through this
-    // town costs, so there it only has to help.
-    try testing.expect(if (fold_turns) guided * 2 < plain else guided < plain);
-    try testing.expect(guided < straightened and straightened <= plain + found);
+    return settled;
 }
 
 test "a guided search costs the same as an unguided one and settles fewer labels" {
@@ -7714,4 +7729,795 @@ test "a matrix keeps to its limits and to the time of each source" {
     const within = try endpoint.post(a, "/sources_to_targets", timed, 200);
     try testing.expectEqualStrings("timedistancematrix", within.get("algorithm").?.string);
     try testing.expect(within.get("warnings") == null);
+}
+
+/// Whether `point` lies in a GeoJSON polygon or multipolygon geometry.
+fn covers(geometry: std.json.ObjectMap, point: routing.geo.PointLL) bool {
+    const several = std.mem.eql(u8, geometry.get("type").?.string, "MultiPolygon");
+    const items = geometry.get("coordinates").?.array.items;
+    if (!several) return coversRings(items, point);
+    for (items) |polygon| if (coversRings(polygon.array.items, point)) return true;
+    return false;
+}
+
+/// Outlines run between the centres of cells, so a place on a lone road can
+/// lie up to one cell outside.
+fn coversCell(geometry: std.json.ObjectMap, point: routing.geo.PointLL, cell: f64) bool {
+    for ([_]f64{ 0, -cell, cell }) |lat| for ([_]f64{ 0, -cell, cell }) |lng| {
+        if (covers(geometry, .init(point.lng + lng, point.lat + lat))) return true;
+    };
+    return false;
+}
+
+fn coversRings(rings: []const std.json.Value, point: routing.geo.PointLL) bool {
+    var inside = false;
+    for (rings) |ring| {
+        const points = ring.array.items;
+        const last = points[points.len - 1].array.items;
+        for (points[0].array.items, last) |first, end| std.debug.assert(number(first) == number(end));
+        for (points[0 .. points.len - 1], points[1..]) |from, to| {
+            const x1 = number(from.array.items[0]);
+            const y1 = number(from.array.items[1]);
+            const x2 = number(to.array.items[0]);
+            const y2 = number(to.array.items[1]);
+            if ((y1 > point.lat) != (y2 > point.lat) and point.lng < x1 + (point.lat - y1) / (y2 - y1) * (x2 - x1)) inside = !inside;
+        }
+    }
+    return inside;
+}
+
+test "isochrones hold the places that a route reaches in time" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // A straight road and a side road, long enough for several cells.
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\A----B----C----D----E
+        \\          |
+        \\          |
+        \\          |
+        \\          F
+    , 200), &.{
+        .{ .label = "ABCDE", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "maxspeed", .value = "30" } } },
+        .{ .label = "CF", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "oneway", .value = "yes" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.route, routing.api.street_route.handle);
+    svc.register(.isochrone, routing.api.isochrone_action.handle);
+    svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const names = "ABCDEF";
+    var points: [names.len]routing.geo.PointLL = undefined;
+    for (names, &points) |_, *point| point.* = undefined;
+    inline for (names, 0..) |letter, i| points[i] = fixture.findNode(&.{letter}).?.location;
+
+    for ([_]bool{ false, true }) |reverse| for ([_][]const u8{ "auto", "bicycle", "pedestrian" }) |mode| {
+        for (points[0..5]) |start| {
+            const here = try placesJson(a, &.{start});
+            const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":{s},\"reverse\":{},\"polygons\":true,\"denoise\":0,\"generalize\":0,\"id\":\"i\",\"contours\":[{{\"time\":2}},{{\"distance\":1.5,\"color\":\"ff0000\"}},{{\"time\":5}}]}}", .{ mode, here, reverse });
+            const root = try endpoint.post(a, "/isochrone", body, 200);
+            try testing.expectEqualStrings("FeatureCollection", root.get("type").?.string);
+            try testing.expectEqualStrings("i", root.get("id").?.string);
+            const features = root.get("features").?.array.items;
+            try testing.expectEqual(3, features.len);
+            // By metric and then by value, the largest first.
+            for (features, [_][]const u8{ "distance", "time", "time" }, [_]f64{ 1.5, 5, 2 }, 0..) |feature, metric, value, i| {
+                const properties = feature.object.get("properties").?.object;
+                try testing.expectEqualStrings(metric, properties.get("metric").?.string);
+                try testing.expectEqual(value, number(properties.get("contour").?));
+                try testing.expectEqual(0.33, number(properties.get("fill-opacity").?));
+                if (i == 0) try testing.expectEqualStrings("#ff0000", properties.get("color").?.string);
+            }
+            const to = try placesJson(a, &points);
+            const matrix = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"sources\":{s},\"targets\":{s}}}", .{ mode, if (reverse) to else here, if (reverse) here else to });
+            const rows = (try endpoint.post(a, "/sources_to_targets", matrix, 200)).get("sources_to_targets").?.array.items;
+            for (points, 0..) |point, i| {
+                const cell = (if (reverse) rows[i].array.items[0] else rows[0].array.items[i]).object;
+                if (cell.get("time").? == .null) {
+                    try testing.expect(!covers(features[2].object.get("geometry").?.object, point));
+                    continue;
+                }
+                const minutes = number(cell.get("time").?) / 60;
+                const km = number(cell.get("distance").?);
+                // Places near a line are left out.
+                for (features, [_]f64{ km / 1.5, minutes / 5, minutes / 2 }) |feature, share| {
+                    if (share > 0.7 and share < 1.4) continue;
+                    errdefer std.debug.print("{s} from {d},{d} (reverse {}): {c} is at {d} of the contour\n", .{ mode, start.lat, start.lng, reverse, names[i], share });
+                    const outline = feature.object.get("geometry").?.object;
+                    try testing.expect(if (share < 1) coversCell(outline, point, 0.001) else !covers(outline, point));
+                }
+            }
+        }
+    };
+}
+
+test "an isochrone keeps to its limits and writes lines, places and protobuf" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C", 200), &.{
+        .{ .label = "ABC", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.isochrone, routing.api.isochrone_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const points = [_]routing.geo.PointLL{ fixture.findNode("A").?.location, fixture.findNode("B").?.location, fixture.findNode("C").?.location };
+    const one = try placesJson(a, points[1..2]);
+    const two = try placesJson(a, &.{ points[0], points[2] });
+
+    const Failure = struct { places: []const u8, rest: []const u8, code: i64 };
+    for ([_]Failure{
+        .{ .places = "[]", .rest = "\"contours\":[{\"time\":2}]", .code = 120 },
+        .{ .places = one, .rest = "\"polygons\":true", .code = 113 },
+        .{ .places = one, .rest = "\"contours\":[{\"color\":\"ff0000\"}]", .code = 111 },
+        .{ .places = one, .rest = "\"contours\":[{\"time\":1},{\"time\":2},{\"time\":3},{\"time\":4},{\"time\":5}]", .code = 152 },
+        .{ .places = one, .rest = "\"contours\":[{\"time\":121}]", .code = 151 },
+        .{ .places = one, .rest = "\"contours\":[{\"distance\":201}]", .code = 166 },
+        .{ .places = two, .rest = "\"contours\":[{\"time\":2}]", .code = 150 },
+    }) |case| {
+        const root = try endpoint.post(a, "/isochrone", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},{s}}}", .{ case.places, case.rest }), 400);
+        try testing.expectEqual(case.code, root.get("error_code").?.integer);
+    }
+    svc.limits.isochrone.max_locations = 2;
+    svc.limits.isochrone.max_distance = 500;
+    const pair = try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"locations\":{s},\"show_locations\":true,\"denoise\":0,\"contours\":[{{\"time\":3}}]}}", .{two});
+    try testing.expectEqual(154, (try endpoint.post(a, "/isochrone", pair, 400)).get("error_code").?.integer);
+    svc.limits.isochrone.max_distance = 25_000;
+
+    // Two walks that do not meet give a line each, then two features for
+    // each place.
+    const features = (try endpoint.post(a, "/isochrone", pair, 200)).get("features").?.array.items;
+    try testing.expectEqual(6, features.len);
+    for (features, [_][]const u8{ "LineString", "LineString", "MultiPoint", "Point", "MultiPoint", "Point" }) |feature, kind|
+        try testing.expectEqualStrings(kind, feature.object.get("geometry").?.object.get("type").?.string);
+    try testing.expectEqualStrings("snapped", features[4].object.get("properties").?.object.get("type").?.string);
+    try testing.expectEqual(1, features[5].object.get("properties").?.object.get("location_index").?.integer);
+    try testing.expectEqual(1, features[2].object.get("geometry").?.object.get("coordinates").?.array.items.len);
+
+    // The same contour as protobuf.
+    endpoint.arena.reset();
+    endpoint.scratch.reset();
+    var ctx: routing.server.http.Ctx = .{ .worker_id = 0, .arena = &endpoint.arena, .scratch = &endpoint.scratch, .deadline = .none };
+    const body = try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"locations\":{s},\"format\":\"pbf\",\"polygons\":true,\"denoise\":0,\"contours\":[{{\"time\":3}}]}}", .{two});
+    const req: routing.server.http.Request = .{ .method = .POST, .target = "/isochrone", .path = "/isochrone", .query = &.{}, .headers = &.{}, .body = body, .keep_alive = false };
+    var res: routing.server.http.Response = .{ .gpa = endpoint.arena.allocator() };
+    svc.handle(&ctx, &req, &res);
+    try testing.expectEqual(200, res.status);
+    try testing.expectEqualStrings("application/x-protobuf", res.content_type);
+    try testing.expect(res.body.items.len > 40);
+}
+
+test "a trace of a route gives the route back with its maneuvers" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\A----B----C
+        \\     |    |
+        \\     |    |
+        \\     D----E----F
+    , 60), &.{
+        .{ .label = "ABC", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "High Street" } } },
+        .{ .label = "BD", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = "Mill Lane" } } },
+        .{ .label = "CE", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = "School Lane" } } },
+        .{ .label = "DEF", .tags = &.{ .{ .key = "highway", .value = "secondary" }, .{ .key = "name", .value = "Station Road" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.route, routing.api.street_route.handle);
+    svc.register(.trace_route, routing.api.trace_route_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const ends = [_]routing.geo.PointLL{ fixture.findNode("A").?.location, fixture.findNode("F").?.location };
+    const via = fixture.findNode("D").?.location;
+    const wanted = (try endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d},\"type\":\"through\"}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ ends[0].lat, ends[0].lng, via.lat, via.lng, ends[1].lat, ends[1].lng }), 200)).get("trip").?.object;
+    const leg = wanted.get("legs").?.array.items[0].object;
+    const maneuvers = leg.get("maneuvers").?.array.items;
+    try testing.expect(maneuvers.len >= 4);
+    const line = leg.get("shape").?.string;
+    const escaped = try std.json.Stringify.valueAlloc(a, line, .{});
+
+    for ([_][]const u8{ "edge_walk", "map_snap", "walk_or_snap" }) |mode| {
+        const root = try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"{s}\",\"encoded_polyline\":{s},\"id\":\"t\"}}", .{ mode, escaped }), 200);
+        try testing.expectEqualStrings("t", root.get("id").?.string);
+        try testing.expect(root.get("alternates") == null);
+        const trip = root.get("trip").?.object;
+        try testing.expectEqual(1, trip.get("legs").?.array.items.len);
+        const actual = trip.get("legs").?.array.items[0].object;
+        try testing.expectEqualStrings(line, actual.get("shape").?.string);
+        try testing.expectApproxEqAbs(number(leg.get("summary").?.object.get("length").?), number(actual.get("summary").?.object.get("length").?), 0.002);
+        const steps = actual.get("maneuvers").?.array.items;
+        try testing.expectEqual(maneuvers.len, steps.len);
+        for (maneuvers, steps) |expected, step| {
+            try testing.expectEqual(expected.object.get("type").?.integer, step.object.get("type").?.integer);
+            try testing.expectEqualStrings(expected.object.get("instruction").?.string, step.object.get("instruction").?.string);
+        }
+        try testing.expectEqual(2, trip.get("locations").?.array.items.len);
+    }
+
+    // Points a few metres beside the streets, with a stop at D.
+    var shape: std.ArrayList(u8) = .empty;
+    const corners = [_]routing.geo.PointLL{ ends[0], fixture.findNode("B").?.location, via, fixture.findNode("E").?.location, ends[1] };
+    for (corners[0 .. corners.len - 1], corners[1..], 0..) |from, to, part| for (0..4) |i| {
+        const share = (@as(f64, @floatFromInt(i)) + 0.5) / 4;
+        const stop = part == 1 and i == 3;
+        try shape.print(a, "{s}{{\"lat\":{d},\"lon\":{d},\"type\":\"{s}\"}}", .{ if (shape.items.len == 0) "" else ",", from.lat + (to.lat - from.lat) * share + 0.00002, from.lng + (to.lng - from.lng) * share, if (stop) "break" else "via" });
+    };
+    const stopped = (try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":[{s}]}}", .{shape.items}), 200)).get("trip").?.object;
+    const legs = stopped.get("legs").?.array.items;
+    try testing.expectEqual(2, legs.len);
+    try testing.expectEqual(3, stopped.get("locations").?.array.items.len);
+    var length: f64 = 0;
+    for (legs) |part| length += number(part.object.get("summary").?.object.get("length").?);
+    try testing.expectApproxEqAbs(number(stopped.get("summary").?.object.get("length").?), length, 0.002);
+
+    // Too few points, an unknown walk and another format are refused.
+    const Failure = struct { body: []const u8, code: i64 };
+    for ([_]Failure{
+        .{ .body = "{\"costing\":\"auto\"}", .code = 114 },
+        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape\":[{{\"lat\":{d},\"lon\":{d}}}]}}", .{ via.lat, via.lng }), .code = 123 },
+        .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"edge_walk\",\"shape\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ ends[0].lat, ends[0].lng, ends[1].lat, ends[1].lng }), .code = 443 },
+    }) |case| try testing.expectEqual(case.code, (try endpoint.post(a, "/trace_route", case.body, 400)).get("error_code").?.integer);
+}
+
+test "a gap in a trace starts another route" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // Two streets that do not meet.
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A------B      C------D", 40), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.trace_route, routing.api.trace_route_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    var shape: std.ArrayList(u8) = .empty;
+    for ([_][2][]const u8{ .{ "A", "B" }, .{ "C", "D" } }) |street| {
+        const from = fixture.findNode(street[0]).?.location;
+        const to = fixture.findNode(street[1]).?.location;
+        for (0..5) |i| {
+            const share = (@as(f64, @floatFromInt(i)) + 0.5) / 5;
+            try shape.print(a, "{s}{{\"lat\":{d},\"lon\":{d}}}", .{ if (shape.items.len == 0) "" else ",", from.lat + (to.lat - from.lat) * share, from.lng + (to.lng - from.lng) * share });
+        }
+    }
+    const root = try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":[{s}]}}", .{shape.items}), 200);
+    try testing.expectEqual(1, root.get("trip").?.object.get("legs").?.array.items.len);
+    try testing.expectEqual(1, root.get("alternates").?.array.items.len);
+    const second = root.get("alternates").?.array.items[0].object.get("trip").?.object;
+    try testing.expectApproxEqAbs(0.23, number(second.get("summary").?.object.get("length").?), 0.04);
+}
+
+/// Streets with every tag that a costing model gives a price below or above
+/// the ordinary one, so that few option sets leave the bounds untested.
+fn oddTownDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usize) !gurka.Dataset {
+    const Tag = gurka.Tag;
+    const kinds = [_][]const Tag{
+        &.{.{ .key = "highway", .value = "motorway" }},
+        &.{.{ .key = "highway", .value = "motorway_link" }},
+        &.{.{ .key = "highway", .value = "trunk" }},
+        &.{.{ .key = "highway", .value = "primary" }},
+        &.{.{ .key = "highway", .value = "secondary" }},
+        &.{.{ .key = "highway", .value = "tertiary" }},
+        &.{.{ .key = "highway", .value = "residential" }},
+        &.{.{ .key = "highway", .value = "living_street" }},
+        &.{.{ .key = "highway", .value = "service" }},
+        &.{ .{ .key = "highway", .value = "service" }, .{ .key = "service", .value = "alley" } },
+        &.{ .{ .key = "highway", .value = "service" }, .{ .key = "service", .value = "driveway" } },
+        &.{.{ .key = "highway", .value = "track" }},
+        &.{ .{ .key = "highway", .value = "path" }, .{ .key = "sac_scale", .value = "mountain_hiking" } },
+        &.{.{ .key = "highway", .value = "cycleway" }},
+        &.{.{ .key = "highway", .value = "footway" }},
+        &.{ .{ .key = "highway", .value = "footway" }, .{ .key = "footway", .value = "sidewalk" } },
+        &.{.{ .key = "highway", .value = "steps" }},
+        &.{ .{ .key = "route", .value = "ferry" }, .{ .key = "motor_vehicle", .value = "yes" }, .{ .key = "foot", .value = "yes" }, .{ .key = "bicycle", .value = "yes" } },
+    };
+    const extras = [_]Tag{
+        .{ .key = "name", .value = "Mill Lane" },
+        .{ .key = "name", .value = "High Street" },
+        .{ .key = "oneway", .value = "yes" },
+        .{ .key = "toll", .value = "yes" },
+        .{ .key = "surface", .value = "gravel" },
+        .{ .key = "surface", .value = "asphalt" },
+        .{ .key = "maxspeed", .value = "30" },
+        .{ .key = "maxspeed", .value = "100" },
+        .{ .key = "bridge", .value = "yes" },
+        .{ .key = "tunnel", .value = "yes" },
+        .{ .key = "lit", .value = "yes" },
+        .{ .key = "access", .value = "destination" },
+        .{ .key = "access", .value = "private" },
+        .{ .key = "sidewalk", .value = "both" },
+        .{ .key = "shoulder", .value = "yes" },
+        .{ .key = "cycleway", .value = "lane" },
+        .{ .key = "cycleway", .value = "track" },
+        .{ .key = "hgv", .value = "designated" },
+        .{ .key = "hgv", .value = "no" },
+        .{ .key = "maxweight", .value = "7.5" },
+        .{ .key = "junction", .value = "roundabout" },
+        .{ .key = "hov", .value = "designated" },
+    };
+    const spots = [_][]const Tag{
+        &.{.{ .key = "highway", .value = "traffic_signals" }},
+        &.{.{ .key = "highway", .value = "crossing" }},
+        &.{.{ .key = "highway", .value = "elevator" }},
+        &.{.{ .key = "barrier", .value = "gate" }},
+        &.{.{ .key = "barrier", .value = "toll_booth" }},
+        &.{.{ .key = "barrier", .value = "bollard" }},
+        &.{.{ .key = "barrier", .value = "border_control" }},
+    };
+    var nodes: std.ArrayList(gurka.OsmNode) = .empty;
+    var ways: std.ArrayList(gurka.OsmWay) = .empty;
+    for (0..height) |y| for (0..width) |x| {
+        const jitter = rng.float(f64) * 0.0006;
+        try nodes.append(a, .{
+            .id = @intCast(1 + y * width + x),
+            .label = "",
+            .location = .{ .lat = 47.1 + @as(f64, @floatFromInt(y)) * 0.0017 + jitter, .lng = 9.6 + @as(f64, @floatFromInt(x)) * 0.002 + jitter / 2 },
+            .tags = if (rng.uintLessThan(u8, 3) == 0) spots[rng.uintLessThan(usize, spots.len)] else &.{},
+        });
+    };
+    for (0..height) |y| for (0..width) |x| for ([_][2]usize{ .{ 1, 0 }, .{ 0, 1 } }) |step| {
+        if (x + step[0] >= width or y + step[1] >= height) continue;
+        const from: i64 = @intCast(1 + y * width + x);
+        const to: i64 = @intCast(1 + (y + step[1]) * width + x + step[0]);
+        var tags: std.ArrayList(Tag) = .empty;
+        // Half of the streets are ordinary, which keeps the town connected.
+        try tags.appendSlice(a, if (rng.boolean()) &.{.{ .key = "highway", .value = "residential" }} else kinds[rng.uintLessThan(usize, kinds.len)]);
+        for (0..rng.uintLessThan(usize, 4)) |_| {
+            const extra = extras[rng.uintLessThan(usize, extras.len)];
+            for (tags.items) |tag| {
+                if (std.mem.eql(u8, tag.key, extra.key)) break;
+            } else try tags.append(a, extra);
+        }
+        try ways.append(a, .{
+            .id = @intCast(ways.items.len + 1),
+            .label = "",
+            .refs = try a.dupe(i64, if (rng.boolean()) &.{ from, to } else &.{ to, from }),
+            .tags = tags.items,
+        });
+    };
+    return .{ .nodes = nodes.items, .ways = ways.items, .relations = &.{} };
+}
+
+/// Costing options as a client sends them, one byte for each. The parser
+/// puts any value outside an option's range back to its default, so every
+/// set is legal.
+fn OptionSet(comptime model: type) type {
+    return struct {
+        const Self = @This();
+        const base = routing.costing.base;
+        const Kind = enum { number, flag, pedestrian, bicycle };
+        const Name = struct { text: []const u8, kind: Kind };
+
+        const names: []const Name = blk: {
+            @setEvalBranchQuota(20_000);
+            var list: []const Name = &.{.{ .text = "fixed_speed", .kind = .number }};
+            for (std.enums.values(base.FloatOption)) |option| list = list ++ [_]Name{.{ .text = @tagName(option), .kind = .number }};
+            for (std.enums.values(base.Flag)) |flag| list = list ++ [_]Name{.{ .text = @tagName(flag), .kind = .flag }};
+            if (model == routing.costing.pedestrian) list = list ++ [_]Name{.{ .text = "type", .kind = .pedestrian }};
+            if (model == routing.costing.bicycle) list = list ++ [_]Name{.{ .text = "bicycle_type", .kind = .bicycle }};
+            const fields = @typeInfo(model.Options).@"struct";
+            for (fields.field_names, fields.field_types) |name, Field| switch (@typeInfo(Field)) {
+                .float, .int => list = list ++ [_]Name{.{ .text = name, .kind = .number }},
+                .bool => list = list ++ [_]Name{.{ .text = name, .kind = .flag }},
+                else => {},
+            };
+            break :blk list;
+        };
+        const count = names.len;
+        /// Limits of the ranges, and values that a model treats specially.
+        const special = [_]f32{ 0, 0.1, 0.5, 1, 5, 10, 20, 50, 100, 120, 252, 600, 43_200, 100_000 };
+
+        bytes: [count]u8,
+
+        fn random(rng: std.Random) Self {
+            var self: Self = undefined;
+            rng.bytes(&self.bytes);
+            return self;
+        }
+
+        /// The option keeps its default.
+        fn absent(byte: u8) bool {
+            return byte < 128;
+        }
+
+        fn valueOf(byte: u8) f32 {
+            const step = byte - 128;
+            if (step < special.len) return special[step];
+            const rest = step - special.len;
+            // Half of the others lie between zero and one, the rest above.
+            const share = @as(f32, @floatFromInt(rest)) / 57;
+            return if (rest < 57) share else std.math.pow(f32, 10, (share - 1) * 4);
+        }
+
+        fn json(self: *const Self, a: std.mem.Allocator) ![]const u8 {
+            var out: std.ArrayList(u8) = .empty;
+            try out.append(a, '{');
+            for (names, self.bytes) |name, byte| {
+                if (absent(byte)) continue;
+                if (out.items.len > 1) try out.append(a, ',');
+                try out.print(a, "\"{s}\":", .{name.text});
+                switch (name.kind) {
+                    .number => try out.print(a, "{d}", .{valueOf(byte)}),
+                    .flag => try out.appendSlice(a, if (byte & 1 == 0) "true" else "false"),
+                    .pedestrian => try out.print(a, "\"{s}\"", .{([_][]const u8{ "foot", "wheelchair", "blind" })[byte % 3]}),
+                    .bicycle => try out.print(a, "\"{s}\"", .{([_][]const u8{ "road", "cross", "hybrid", "mountain" })[byte % 4]}),
+                }
+            }
+            try out.append(a, '}');
+            return out.items;
+        }
+
+        fn parse(self: *const Self, a: std.mem.Allocator, mode: anytype) !model.Options {
+            var warnings: std.ArrayList(base.Warning) = .empty;
+            const input = try routing.api.json.parse(a, try self.json(a));
+            return if (@TypeOf(mode) == void)
+                model.parse(a, input, &warnings, .none)
+            else
+                model.parse(a, mode, input, &warnings, .none);
+        }
+    };
+}
+
+/// A price that lies below the bound it was promised to keep.
+const BrokenBound = struct {
+    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, shared_bound },
+    edge: u32,
+    /// The edge before, where a turn is part of the price.
+    from: ?u32 = null,
+    bound: f64,
+    price: f64,
+};
+
+fn BoundCheck(comptime model: type, comptime Kernel: type) type {
+    return struct {
+        const Self = @This();
+        const Set = OptionSet(model);
+        const compiled = routing.costing.compiled;
+        const guide = routing.accel.guide;
+
+        view: *const graph.reader.View,
+        arena: *std.heap.ArenaAllocator,
+        cases: usize = 0,
+        /// Option sets that differ but share a metric.
+        shared: usize = 0,
+
+        const Compiled = struct { profile: model.Profile, tables: compiled.Compiled };
+
+        fn compile(self: *Self, set: *const Set, mode: anytype) !?*Compiled {
+            const a = self.arena.allocator();
+            const classes = self.view.classes.?;
+            const out = try a.create(Compiled);
+            out.profile = try model.Model.canonicalize(try set.parse(a, mode));
+            out.tables = compiled.compileInto(model.Model, out.profile, classes, try a.alloc(f32, classes.len), .none) catch |err| switch (err) {
+                // Truck factors can multiply to less than nothing. A request
+                // with such options is refused.
+                error.InvalidClassFactor => return null,
+                else => return err,
+            };
+            return out;
+        }
+
+        fn kernelOf(self: *Self, setup: *const Compiled) Kernel {
+            if (@hasField(Kernel, "arena")) return .{ .profile = &setup.profile, .tables = &setup.tables, .arena = self.arena.allocator(), .control = .{} };
+            return .{ .profile = &setup.profile, .tables = &setup.tables };
+        }
+
+        /// The first promise that an option set breaks. `time` is a second
+        /// of the week for the models whose speeds depend on it.
+        fn find(self: *Self, set: *const Set, mode: anytype, time: u32) !?BrokenBound {
+            defer _ = self.arena.reset(.retain_capacity);
+            const view = self.view;
+            const kernel = self.kernelOf((try self.compile(set, mode)) orelse return null);
+            // The same set with other permissions and vehicle sizes. Where
+            // that leads to the same metric, its bounds have to hold too.
+            var twin_set = set.*;
+            for (Set.names, &twin_set.bytes) |name, *byte| {
+                for ([_][]const u8{ "exclude", "ignore", "include", "height", "width", "length", "weight", "max_distance", "restriction_probability", "axle", "hazmat" }) |prefix| {
+                    if (std.mem.startsWith(u8, name.text, prefix)) byte.* ^= 0x81;
+                }
+            }
+            const twin: ?Kernel = blk: {
+                const other = self.kernelOf((try self.compile(&twin_set, mode)) orelse break :blk null);
+                const settings: guide.Settings = .{};
+                if (!std.mem.eql(u8, &routing.accel.metric_file.keyOf(kernel, settings), &routing.accel.metric_file.keyOf(other, settings))) break :blk null;
+                self.shared += 1;
+                break :blk other;
+            };
+            const bounds: guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
+            const metre: f64 = kernel.metreLowerBound();
+            for (view.edges, 0..) |*edge, index| {
+                const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
+                const slot: u32 = @intCast(index);
+                self.cases += 1;
+                const price: f64 = (try kernel.edgeCost(view, id, edge, .forward)).cost;
+                // Written so that a NaN fails too.
+                if (!(price >= 0)) return .{ .rule = .price, .edge = slot, .bound = 0, .price = price };
+                const bound = compiled.costUnits(try kernel.edgeLowerBound(view, id, .untimed));
+                if (bound > price) return .{ .rule = .bound, .edge = slot, .bound = bound, .price = price };
+                const line = metre * @as(f64, @floatFromInt(edge.geom.len_m));
+                if (line > price) return .{ .rule = .metre_bound, .edge = slot, .bound = line, .price = price };
+                if (twin) |other| {
+                    const dearer: f64 = (try other.edgeCost(view, id, edge, .forward)).cost;
+                    if (bound > dearer) return .{ .rule = .shared_bound, .edge = slot, .bound = bound, .price = dearer };
+                }
+                if (@hasDecl(Kernel, "edgeCostAt")) {
+                    const timed: f64 = (try kernel.edgeCostAt(view, id, edge, .forward, .{ .valid = true, .second_of_week = time })).cost.cost;
+                    const floor = compiled.costUnits(try kernel.edgeLowerBound(view, id, .timed));
+                    if (floor > timed) return .{ .rule = .timed_bound, .edge = slot, .bound = floor, .price = timed };
+                }
+                if (price == std.math.inf(f64)) continue;
+                const folded = compiled.costUnits(bounds.lowerBound(slot));
+                const node: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
+                const record = try view.node(node);
+                const range = try view.outEdgeRange(node);
+                const head = try view.node(@fromBackingInt(edge.head));
+                if (!kernel.tables.allowedNode(record) or !kernel.tables.allowedNode(head)) {
+                    // The bound leaves this edge out, so no route may lead
+                    // through it.
+                    if (@hasDecl(Kernel, "allowedNode") and kernel.allowedNode(record) and kernel.allowedNode(head))
+                        return .{ .rule = .turn_bound, .edge = slot, .bound = folded, .price = price };
+                    continue;
+                }
+                for (range.first..range.end) |back| {
+                    const incoming = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back))));
+                    const incoming_edge = try view.edge(incoming);
+                    if (!kernel.tables.allowed(.{ .hot = incoming_edge })) continue;
+                    const row = try view.turnRowAt(record, range.count(), incoming_edge.cls.opp_local);
+                    // The bound leaves out the way back where no kernel takes it.
+                    if (back == index and !try mayTurnBack(kernel, view, .{
+                        .node = node,
+                        .incoming = incoming,
+                        .incoming_edge = incoming_edge,
+                        .outgoing = id,
+                        .outgoing_edge = edge,
+                        .row = row[edge.cls.local],
+                    })) continue;
+                    for ([_]bool{ false, true }) |measured| {
+                        self.cases += 1;
+                        const turn: f64 = (try kernel.turnCost(view, .{
+                            .node = node,
+                            .incoming = incoming,
+                            .incoming_edge = incoming_edge,
+                            .outgoing = id,
+                            .outgoing_edge = edge,
+                            .row = row[edge.cls.local],
+                            .measured_speed = measured,
+                        }, .{}, .forward)).cost;
+                        if (!(turn >= 0)) return .{ .rule = .turn_price, .edge = slot, .from = @backingInt(incoming), .bound = 0, .price = turn };
+                        if (folded > price + turn) return .{ .rule = .turn_bound, .edge = slot, .from = @backingInt(incoming), .bound = folded, .price = price + turn };
+                    }
+                }
+            }
+            return null;
+        }
+
+        fn mayTurnBack(kernel: Kernel, view: *const graph.reader.View, movement: search.Transition) !bool {
+            if (@hasDecl(Kernel, "allowedTurn")) return kernel.allowedTurn(view, movement, .{}, .forward);
+            return movement.predecessorAtDeadEnd(view, try movement.incomingClass(view));
+        }
+
+        /// Drop every option that the failure does not need.
+        fn shrink(self: *Self, set: *Set, mode: anytype, time: u32) !void {
+            for (&set.bytes) |*byte| {
+                const kept = byte.*;
+                byte.* = 0;
+                if (try self.find(set, mode, time) == null) byte.* = kept;
+            }
+        }
+
+        fn expectSound(self: *Self, set: Set, mode: anytype, time: u32) !void {
+            _ = (try self.find(&set, mode, time)) orelse return;
+            var least = set;
+            try self.shrink(&least, mode, time);
+            const broken = (try self.find(&least, mode, time)).?;
+            std.debug.print("{t} at {d} s of the week, edge {d} after {?d}: {d} is above {d} for {s}\n", .{ broken.rule, time, broken.edge, broken.from, broken.bound, broken.price, try least.json(self.arena.allocator()) });
+            return error.BoundAbovePrice;
+        }
+
+        fn fuzz(self: *Self, smith: *testing.Smith) !void {
+            var bytes: [4 + Set.count]u8 = @splat(0);
+            _ = smith.sliceWithHash(&bytes, 0x626f_756e);
+            // The other modes of a model are covered by the random sets.
+            const mode = if (@hasDecl(model, "Mode")) std.enums.values(model.Mode)[0] else {};
+            try self.expectSound(.{ .bytes = bytes[4..].* }, mode, std.mem.readInt(u32, bytes[0..4], .little) % (7 * 86_400));
+        }
+    };
+}
+
+/// 10^6 cases for a model take the release build a few seconds.
+const bound_cases: usize = if (@import("builtin").mode == .debug) 100_000 else 1_000_000;
+
+fn checkBounds(comptime model: type, comptime Kernel: type, view: *const graph.reader.View, rng: std.Random, mode: anytype) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const Check = BoundCheck(model, Kernel);
+    var check: Check = .{ .view = view, .arena = &arena };
+    // Only defaults first, then random sets.
+    try check.expectSound(.{ .bytes = @splat(0) }, mode, 0);
+    while (check.cases < bound_cases) try check.expectSound(.random(rng), mode, rng.uintLessThan(u32, 7 * 86_400));
+    try testing.expect(check.shared > 0);
+
+    // Seeds in the encoding of `Smith.slice`: no options, and the least and
+    // the greatest value of all of them.
+    var corpus: [4][4 + 4 + Check.Set.count]u8 = undefined;
+    var seeds: [corpus.len][]const u8 = undefined;
+    for (&corpus, &seeds, [_]u8{ 0, 128, 128 + Check.Set.special.len - 1, 131 }) |*bytes, *seed, value| {
+        @memset(bytes, value);
+        std.mem.writeInt(u32, bytes[0..4], 4 + Check.Set.count, .little);
+        seed.* = bytes;
+    }
+    try testing.fuzz(&check, Check.fuzz, .{ .corpus = &seeds });
+}
+
+test "no option set that a client can send prices a road below its bound" {
+    const costing = routing.costing;
+    const kernels = routing.match.kernel;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    var random = std.Random.DefaultPrng.init(99);
+    const rng = random.random();
+    var built = try Built.assemble(try oddTownDataset(storage.allocator(), rng, 12, 10), 2);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for (std.enums.values(costing.auto.Mode)) |mode| try checkBounds(costing.auto, kernels.Motor(costing.auto), view, rng, mode);
+    for (std.enums.values(costing.motorcycle.Mode)) |mode| try checkBounds(costing.motorcycle, kernels.Motor(costing.motorcycle), view, rng, mode);
+    try checkBounds(costing.truck, kernels.Motor(costing.truck), view, rng, {});
+    try checkBounds(costing.bicycle, kernels.Active(costing.bicycle), view, rng, {});
+    try checkBounds(costing.pedestrian, kernels.Active(costing.pedestrian), view, rng, {});
+}
+
+/// Routes with random option sets, half of them with the turns in the bound.
+fn checkGuidedSets(comptime model: type, comptime Kernel: type, view: *const graph.reader.View, rng: std.Random, mode: anytype, costing: routing.api.request.Costing) !Settled {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var settled: Settled = .{};
+    for (0..guided_sets) |i| {
+        defer _ = arena.reset(.retain_capacity);
+        const a = arena.allocator();
+        const set: OptionSet(model) = .random(rng);
+        settled.add(compareGuided(model, Kernel, a, view, rng, try set.parse(a, mode), costing, i % 2 == 0, 6) catch |err| switch (err) {
+            error.InvalidClassFactor => continue,
+            else => {
+                std.debug.print("{t} with {s}\n", .{ costing, try set.json(a) });
+                return err;
+            },
+        });
+    }
+    return settled;
+}
+
+const guided_sets: usize = if (@import("builtin").mode == .debug) 40 else 400;
+
+test "routes cost the same guided and unguided with any option set" {
+    const costing = routing.costing;
+    const kernels = routing.match.kernel;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    var random = std.Random.DefaultPrng.init(101);
+    const rng = random.random();
+    var built = try Built.assembleWithOptions(try oddTownDataset(storage.allocator(), rng, 12, 10), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    for ([_]Settled{
+        try checkGuidedSets(costing.auto, kernels.Motor(costing.auto), view, rng, costing.auto.Mode.auto, .auto),
+        try checkGuidedSets(costing.motorcycle, kernels.Motor(costing.motorcycle), view, rng, costing.motorcycle.Mode.motor_scooter, .motor_scooter),
+        try checkGuidedSets(costing.truck, kernels.Motor(costing.truck), view, rng, {}, .truck),
+        try checkGuidedSets(costing.bicycle, kernels.Active(costing.bicycle), view, rng, {}, .bicycle),
+        try checkGuidedSets(costing.pedestrian, kernels.Active(costing.pedestrian), view, rng, {}, .pedestrian),
+    }) |settled| {
+        errdefer std.debug.print("{any}\n", .{settled});
+        try testing.expect(settled.routes > guided_sets);
+        try testing.expect(settled.guided < settled.plain);
+    }
+}
+
+test "a bound that is too high is found and shrunk to the option at fault" {
+    const auto = routing.costing.auto;
+    // Ferries get a bound one part in a hundred too high at a fixed speed.
+    const Broken = struct {
+        const Self = @This();
+        const Sound = routing.match.kernel.Motor(auto);
+        profile: *const auto.Profile,
+        tables: *const routing.costing.compiled.Compiled,
+        arena: std.mem.Allocator,
+        control: search.Control,
+
+        fn sound(self: Self) Sound {
+            return .{ .profile = self.profile, .tables = self.tables, .arena = self.arena, .control = self.control };
+        }
+
+        pub fn edgeCost(self: Self, view: *const graph.reader.View, id: format.EdgeId, edge: *const format.EdgeHot, direction: search.Direction) !routing.costing.compiled.Cost {
+            return self.sound().edgeCost(view, id, edge, direction);
+        }
+
+        pub fn turnCost(self: Self, view: *const graph.reader.View, movement: search.Transition, previous: search.Label, direction: search.Direction) !routing.costing.compiled.Cost {
+            return self.sound().turnCost(view, movement, previous, direction);
+        }
+
+        pub fn metreLowerBound(self: Self) f32 {
+            return self.sound().metreLowerBound();
+        }
+
+        pub fn edgeLowerBound(self: Self, view: *const graph.reader.View, id: format.EdgeId, ceiling: graph.speed.Ceiling) !routing.costing.compiled.Tick {
+            const ticks = try self.sound().edgeLowerBound(view, id, ceiling);
+            const class = try view.class((try view.edge(id)).cls.class_id);
+            if (self.profile.fixed_speed == 0 or class.category.use != @backingInt(graph.constants.Use.ferry)) return ticks;
+            return ticks +| ticks / 100 +| 1;
+        }
+    };
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    var random = std.Random.DefaultPrng.init(100);
+    const rng = random.random();
+    var built = try Built.assemble(try oddTownDataset(storage.allocator(), rng, 12, 10), 2);
+    defer built.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const Check = BoundCheck(auto, Broken);
+    var check: Check = .{ .view = &built.bundle.view, .arena = &arena };
+    for (0..200) |_| {
+        var set: Check.Set = .random(rng);
+        if (try check.find(&set, auto.Mode.auto, 0) == null) continue;
+        try check.shrink(&set, auto.Mode.auto, 0);
+        const broken = (try check.find(&set, auto.Mode.auto, 0)).?;
+        try testing.expectEqual(.bound, broken.rule);
+        const text = try set.json(storage.allocator());
+        try testing.expect(std.mem.startsWith(u8, text, "{\"fixed_speed\":"));
+        try testing.expect(std.mem.indexOfScalar(u8, text, ',') == null);
+        return;
+    }
+    return error.BrokenBoundNotFound;
+}
+
+test "a trace with recorded times takes as long as it did" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: []const gurka.Tag = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "High Street" } };
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C----D", 40), &.{
+        .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road }, .{ .label = "CD", .tags = road },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.trace_route, routing.api.trace_route_action.handle);
+    svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    var points: [4]routing.geo.PointLL = undefined;
+    for ([_][]const u8{ "A", "B", "C", "D" }, &points) |label, *point| point.* = fixture.findNode(label).?.location;
+    const shape = try placesJson(a, &points);
+    var stamped: std.ArrayList(u8) = .empty;
+    for (points, [_]u32{ 1_700_000_000, 1_700_000_100, 1_700_000_150, 1_700_000_225 }) |point, time|
+        try stamped.print(a, "{s}{{\"lat\":{d},\"lon\":{d},\"time\":{d}}}", .{ if (stamped.items.len == 0) "" else ",", point.lat, point.lng, time });
+
+    for ([_][]const u8{ "edge_walk", "map_snap" }) |mode| for ([_][]const u8{
+        try std.fmt.allocPrint(a, "[{s}]", .{stamped.items}),
+        try std.fmt.allocPrint(a, "{s},\"begin_time\":1700000000,\"durations\":[100,50,75]", .{shape}),
+    }) |trace| {
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"{s}\",\"use_timestamps\":true,\"shape\":{s}}}", .{ mode, trace });
+        const trip = (try endpoint.post(a, "/trace_route", body, 200)).get("trip").?.object;
+        try testing.expectApproxEqAbs(225, number(trip.get("summary").?.object.get("time").?), 0.001);
+        const edges = (try endpoint.post(a, "/trace_attributes", body, 200)).get("edges").?.array.items;
+        try testing.expectEqual(3, edges.len);
+        for (edges, [_]f64{ 100, 150, 225 }) |edge, until|
+            try testing.expectApproxEqAbs(until, number(edge.object.get("end_node").?.object.get("elapsed_time").?), 0.001);
+    };
+    // Otherwise the times only help to match, and the roads tell how long
+    // it takes.
+    const plain = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":[{s}]}}", .{stamped.items});
+    try testing.expect(number((try endpoint.post(a, "/trace_route", plain, 200)).get("trip").?.object.get("summary").?.object.get("time").?) < 100);
+    const uneven = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"use_timestamps\":true,\"durations\":[100,50],\"shape\":{s}}}", .{shape});
+    try testing.expectEqual(136, (try endpoint.post(a, "/trace_route", uneven, 400)).get("error_code").?.integer);
 }
