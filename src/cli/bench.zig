@@ -27,6 +27,7 @@ const perf = @import("perf_counters");
 const io = @import("../infra/io.zig");
 const json = @import("../api/json.zig");
 const JsonWriter = @import("../api/json_writer.zig").Writer;
+const Phase = @import("../server/metrics.zig").Phase;
 const Allocator = std.mem.Allocator;
 
 const ns_per_ms = std.time.ns_per_ms;
@@ -186,6 +187,149 @@ pub fn loadCorpus(gpa: Allocator, text: []const u8, host: []const u8, default_en
 }
 
 // ---------------------------------------------------------------------------
+// Budgets
+// ---------------------------------------------------------------------------
+
+/// What the time at the server may be, as its `Server-Timing` header tells it.
+pub const Limits = struct {
+    p50_us: ?f64 = null,
+    p99_us: ?f64 = null,
+
+    fn isEmpty(self: Limits) bool {
+        return self.p50_us == null and self.p99_us == null;
+    }
+};
+
+/// A budget file under `bench/budgets/`, one for each corpus.
+pub const Budgets = struct {
+    const Action = struct {
+        /// All phases together.
+        total: Limits = .{},
+        phases: std.json.ArrayHashMap(Limits) = .{},
+    };
+
+    note: []const u8 = "",
+    corpus: []const u8 = "",
+    actions: std.json.ArrayHashMap(Action),
+
+    pub fn parse(arena: Allocator, text: []const u8) !Budgets {
+        const budgets = try std.json.parseFromSliceLeaky(Budgets, arena, text, .{});
+        if (budgets.actions.map.count() == 0) return error.EmptyBudget;
+        if (budgets.actions.map.count() > no_action) return error.TooManyActions;
+        for (budgets.actions.map.values()) |*action| {
+            if (action.total.isEmpty() and action.phases.map.count() == 0) return error.EmptyBudget;
+            for (action.phases.map.keys(), action.phases.map.values()) |name, limits| {
+                if (std.meta.stringToEnum(Phase, name) == null) return error.UnknownPhase;
+                if (limits.isEmpty()) return error.EmptyBudget;
+            }
+        }
+        return budgets;
+    }
+
+    /// The place of the action that `request` asks for.
+    fn find(self: *const Budgets, request: []const u8) u8 {
+        const start = (std.mem.indexOfScalar(u8, request, '/') orelse return no_action) + 1;
+        const end = std.mem.indexOfAnyPos(u8, request, start, " ?") orelse return no_action;
+        return @intCast(self.actions.map.getIndex(request[start..end]) orelse no_action);
+    }
+};
+
+const no_action = std.math.maxInt(u8);
+const phase_count = std.enums.values(Phase).len;
+
+/// The times that the server gave for the requests of one action.
+pub const Timing = struct {
+    total: Histogram,
+    phases: [phase_count]Histogram,
+    /// Answers that came without times.
+    untold: u64,
+
+    fn clear(self: *Timing) void {
+        // In place, a histogram is large.
+        for ([_]*Histogram{&self.total} ++ self.each()) |hist| {
+            @memset(&hist.counts, 0);
+            hist.total = 0;
+            hist.min = std.math.maxInt(u64);
+            hist.max = 0;
+            hist.sum = 0;
+        }
+        self.untold = 0;
+    }
+
+    fn each(self: *Timing) [phase_count]*Histogram {
+        var all: [phase_count]*Histogram = undefined;
+        for (&all, &self.phases) |*out, *hist| out.* = hist;
+        return all;
+    }
+
+    fn record(self: *Timing, phase_ns: *const [phase_count]u64) void {
+        var total: u64 = 0;
+        for (phase_ns, &self.phases) |ns, *hist| {
+            total += ns;
+            if (ns != 0) hist.record(ns);
+        }
+        if (total == 0) self.untold += 1 else self.total.record(total);
+    }
+
+    fn merge(self: *Timing, other: *const Timing) void {
+        self.total.merge(&other.total);
+        for (&self.phases, &other.phases) |*hist, *more| hist.merge(more);
+        self.untold += other.untold;
+    }
+};
+
+/// The value of a `Server-Timing` header with durations in milliseconds.
+fn parseTiming(value: []const u8, phase_ns: *[phase_count]u64) void {
+    var parts = std.mem.splitScalar(u8, value, ',');
+    while (parts.next()) |part| {
+        var fields = std.mem.splitScalar(u8, part, ';');
+        const phase = std.meta.stringToEnum(Phase, std.mem.trim(u8, fields.first(), " \t")) orelse continue;
+        while (fields.next()) |field| {
+            const text = std.mem.trim(u8, field, " \t");
+            if (!std.mem.startsWith(u8, text, "dur=")) continue;
+            const ms = std.fmt.parseFloat(f64, text["dur=".len..]) catch continue;
+            // More than a day is no time of a request.
+            if (ms >= 0 and ms < 86_400_000) phase_ns[@backingInt(phase)] = @intFromFloat(ms * ns_per_ms + 0.5);
+        }
+    }
+}
+
+/// Write a line for every limit. True if all of them are kept.
+pub fn checkBudgets(arena: Allocator, out: *std.ArrayList(u8), budgets: *const Budgets, timings: []Timing) !bool {
+    var kept = true;
+    for (budgets.actions.map.keys(), budgets.actions.map.values(), timings) |name, *action, *timing| {
+        if (timing.total.total == 0) {
+            kept = false;
+            try out.print(arena, "budget {s}: {s}\n", .{ name, if (timing.untold == 0)
+                "no request in the corpus was answered"
+            else
+                "the server tells no times, set zig_routing.server_timing" });
+            continue;
+        }
+        if (!try checkLimits(arena, out, name, "total", action.total, &timing.total)) kept = false;
+        for (action.phases.map.keys(), action.phases.map.values()) |phase, limits| {
+            // A phase that no request had took no time.
+            const hist = &timing.phases[@backingInt(std.meta.stringToEnum(Phase, phase).?)];
+            if (!try checkLimits(arena, out, name, phase, limits, hist)) kept = false;
+        }
+    }
+    return kept;
+}
+
+fn checkLimits(arena: Allocator, out: *std.ArrayList(u8), action: []const u8, phase: []const u8, limits: Limits, hist: *const Histogram) !bool {
+    var kept = true;
+    for ([_]?f64{ limits.p50_us, limits.p99_us }, [_]f64{ 50, 99 }) |limit, percentile| {
+        const most = limit orelse continue;
+        const took = if (hist.total == 0) 0 else us(hist.percentile(percentile));
+        // Written so that a NaN fails too.
+        const within = took <= most;
+        if (!within) kept = false;
+        try out.print(arena, "budget {s} {s} p{d}: {d:.1} of {d:.1} us{s}\n", .{ action, phase, percentile, took, most, if (within) "" else ", OVER" });
+    }
+    return kept;
+}
+
+// ---------------------------------------------------------------------------
 // Load generator
 // ---------------------------------------------------------------------------
 
@@ -202,6 +346,7 @@ pub const Options = struct {
     requests: ?u64 = null,
     timeout_ns: u64 = 30 * ns_per_s,
     measure_counters: bool = false,
+    budgets: ?*const Budgets = null,
 };
 
 pub const Result = struct {
@@ -217,6 +362,13 @@ pub const Result = struct {
     window_ns: u64 = 0,
     threads: usize = 0,
     client_counters: ?perf.Counts = null,
+    /// One for each action with a budget.
+    timings: []Timing = &.{},
+
+    pub fn deinit(self: *Result, gpa: Allocator) void {
+        gpa.free(self.timings);
+        self.timings = &.{};
+    }
 
     fn reset(self: *Result, threads: usize) void {
         // Clear the counters in place instead of copying a default histogram.
@@ -263,12 +415,17 @@ const Conn = struct {
     deadline_ns: u64 = 0,
     measured: bool = false,
     retry_at_ns: u64 = 0,
+    /// The place of its action among the budgets.
+    action: u8 = no_action,
+    phase_ns: [phase_count]u64 = @splat(0),
 };
 
 const Worker = struct {
     gpa: Allocator,
     opts: *const Options,
     corpus: *const Corpus,
+    /// The place of each request's action among the budgets, if there are any.
+    actions: []const u8,
     clock: *const Clock,
     id: usize,
     threads: usize,
@@ -406,7 +563,10 @@ const Worker = struct {
     }
 
     fn send(self: *Worker, c: *Conn, start: u64, now: u64) !void {
-        c.req = self.corpus.requests[self.next_req % self.corpus.requests.len];
+        const index = self.next_req % self.corpus.requests.len;
+        c.req = self.corpus.requests[index];
+        c.action = if (self.actions.len == 0) no_action else self.actions[index];
+        c.phase_ns = @splat(0);
         self.next_req += self.threads;
         c.written = 0;
         c.got = 0;
@@ -467,6 +627,7 @@ const Worker = struct {
             self.result.hist.record(now -| c.start_ns);
             self.result.status[@min(c.status, 599)] += 1;
             self.result.bytes_in += c.got;
+            if (c.action != no_action) self.result.timings[c.action].record(&c.phase_ns);
             self.last_done_ns = @max(self.last_done_ns, now);
         }
         c.state = .idle;
@@ -516,6 +677,8 @@ fn parseHead(c: *Conn) !void {
             length = std.fmt.parseInt(usize, value, 10) catch return error.BadResponse;
         } else if (std.ascii.eqlIgnoreCase(name, "connection")) {
             c.close_after = std.ascii.eqlIgnoreCase(value, "close");
+        } else if (c.action != no_action and std.ascii.eqlIgnoreCase(name, "server-timing")) {
+            parseTiming(value, &c.phase_ns);
         } else if (std.ascii.eqlIgnoreCase(name, "transfer-encoding")) {
             return error.ChunkedUnsupported; // neither Valhalla nor zr chunk responses
         }
@@ -539,6 +702,15 @@ pub fn run(gpa: Allocator, opts: Options, corpus: *const Corpus) !Result {
         .open_interval_ns = if (opts.rate) |r| ns_per_s / r else 0,
     };
 
+    const watched = if (opts.budgets) |budgets| budgets.actions.map.count() else 0;
+    const actions = try gpa.alloc(u8, if (watched == 0) 0 else corpus.requests.len);
+    defer gpa.free(actions);
+    for (actions, corpus.requests[0..actions.len]) |*action, request| action.* = opts.budgets.?.find(request);
+    // One set for each thread. The first one gets the sum.
+    const timings = try gpa.alloc(Timing, watched * threads);
+    defer gpa.free(timings);
+    for (timings) |*timing| timing.clear();
+
     const workers = try gpa.alloc(Worker, threads);
     defer gpa.free(workers);
     const conns = try gpa.alloc(Conn, opts.connections);
@@ -554,6 +726,7 @@ pub fn run(gpa: Allocator, opts: Options, corpus: *const Corpus) !Result {
             .gpa = gpa,
             .opts = &opts,
             .corpus = corpus,
+            .actions = actions,
             .clock = &clock,
             .id = t,
             .threads = threads,
@@ -563,6 +736,7 @@ pub fn run(gpa: Allocator, opts: Options, corpus: *const Corpus) !Result {
             .next_req = t,
         };
         w.result.reset(0);
+        w.result.timings = timings[watched * t ..][0..watched];
         made += 1;
         first_conn += n;
         if (opts.requests) |total| w.quota = total / threads + @intFromBool(t < total % threads);
@@ -611,6 +785,8 @@ pub fn run(gpa: Allocator, opts: Options, corpus: *const Corpus) !Result {
             }
         }
     }
+    for (workers[1..]) |*w| for (timings[0..watched], w.result.timings) |*sum, *more| sum.merge(more);
+    result.timings = try gpa.dupe(Timing, timings[0..watched]);
     result.client_counters = if (counters_complete) client_counters else null;
     result.window_ns = last_done -| clock.warm_end_ns;
     return result;
@@ -853,7 +1029,8 @@ pub fn compareFiles(gpa: Allocator, a_path: []const u8, b_path: []const u8, json
     try io.writeStdout(out.items);
 }
 
-pub fn runCommand(gpa: Allocator, opts: Options, meta: Meta, endpoint: []const u8, out_path: ?[]const u8, json_output: bool) !void {
+/// False if the server took longer than the budgets allow.
+pub fn runCommand(gpa: Allocator, opts: Options, meta: Meta, endpoint: []const u8, out_path: ?[]const u8, json_output: bool) !bool {
     var arena_state = std.heap.ArenaAllocator.init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -865,9 +1042,11 @@ pub fn runCommand(gpa: Allocator, opts: Options, meta: Meta, endpoint: []const u
     const result = try gpa.create(Result);
     defer gpa.destroy(result);
     result.* = try run(gpa, opts, &corpus);
+    defer result.deinit(gpa);
 
     var out: std.ArrayList(u8) = .empty;
     try writeSummary(&out, arena, result);
+    const kept = if (opts.budgets) |budgets| try checkBudgets(arena, &out, budgets, result.timings) else true;
     if (opts.measure_counters) {
         if (result.client_counters) |counts| {
             if (counts.perUnit(result.hist.total)) |per| {
@@ -889,6 +1068,9 @@ pub fn runCommand(gpa: Allocator, opts: Options, meta: Meta, endpoint: []const u
         if (out_path) |path| try io.writeFile(path, file_bytes.items);
         if (json_output) try io.writeStdout(file_bytes.items);
     }
+    // The program that reads the JSON sees only the status.
+    if (json_output and !kept) std.debug.print("{s}", .{out.items});
+    return kept;
 }
 
 // ---------------------------------------------------------------------------
@@ -1036,6 +1218,84 @@ test "closed loop drives a server and counts statuses" {
     try testing.expectEqual(12_000, json.get(i64, measured, "/client_hardware_counters/instructions", -1));
     try testing.expectEqual(5, json.get(f64, measured, "/client_hardware_counters/per_request/cache_misses", -1));
     try testing.expectEqual(2, json.get(f64, measured, "/client_hardware_counters/per_request/l1_data_load_misses", -1));
+}
+
+test "budgets fail when the server takes longer or tells no times" {
+    const Clerk = struct {
+        /// Half a millisecond for parsing and two for the rest.
+        fn handle(_: *anyopaque, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) void {
+            res.status = 400;
+            if (std.mem.eql(u8, req.path, "/silent")) return;
+            ctx.record.phase_ns[@backingInt(Phase.parse)] = 500_000;
+            ctx.record.phase_ns[@backingInt(Phase.answer)] = 2_000_000;
+        }
+    };
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const arena = state.allocator();
+    var dummy: u8 = 0;
+    var server: http.Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = 2, .server_timing = true }, .{ .context = &dummy, .handle = Clerk.handle });
+    try server.start();
+    defer server.stop();
+    const host = try std.fmt.allocPrint(arena, "127.0.0.1:{d}", .{server.port});
+    const corpus = try loadCorpus(testing.allocator, "/route\t{\n/silent?a=1\n/locate\t{\n", host, "/route");
+    defer corpus.deinit(testing.allocator);
+
+    const Case = struct { text: []const u8, kept: bool, said: []const u8 };
+    for ([_]Case{
+        .{ .kept = true, .said = "budget route answer p99: 20", .text =
+        \\{"actions":{"route":{"total":{"p99_us":2600},"phases":{"parse":{"p50_us":510,"p99_us":510},"answer":{"p99_us":2100},"search":{"p99_us":1}}}}}
+        },
+        .{ .kept = false, .said = " of 1.0 us, OVER", .text =
+        \\{"note":"no server is this fast","actions":{"locate":{"total":{"p99_us":2600}},"route":{"phases":{"parse":{"p50_us":1}}}}}
+        },
+        .{ .kept = false, .said = "budget route total p50: 25", .text = "{\"actions\":{\"route\":{\"total\":{\"p50_us\":2000}}}}" },
+        .{ .kept = false, .said = "tells no times", .text = "{\"actions\":{\"silent\":{\"total\":{\"p50_us\":9000}}}}" },
+        .{ .kept = false, .said = "no request", .text = "{\"actions\":{\"status\":{\"total\":{\"p50_us\":9000}}}}" },
+    }) |case| {
+        const budgets: Budgets = try .parse(arena, case.text);
+        const result = try testing.allocator.create(Result);
+        defer testing.allocator.destroy(result);
+        result.* = try run(testing.allocator, .{ .target = try parseTarget(host), .connections = 4, .threads = 2, .warmup_ns = 0, .requests = 60, .budgets = &budgets }, &corpus);
+        defer result.deinit(testing.allocator);
+        var out: std.ArrayList(u8) = .empty;
+        const kept = try checkBudgets(arena, &out, &budgets, result.timings);
+        errdefer std.debug.print("{s}\n{s}", .{ case.text, out.items });
+        try testing.expectEqual(case.kept, kept);
+        try testing.expect(std.mem.indexOf(u8, out.items, case.said) != null);
+    }
+    const Wrong = struct { []const u8, anyerror };
+    for ([_]Wrong{
+        .{ "{\"actions\":{}}", error.EmptyBudget },
+        .{ "{\"actions\":{\"route\":{}}}", error.EmptyBudget },
+        .{ "{\"actions\":{\"route\":{\"phases\":{\"parse\":{}}}}}", error.EmptyBudget },
+        .{ "{\"actions\":{\"route\":{\"phases\":{\"lunch\":{\"p50_us\":1}}}}}", error.UnknownPhase },
+        .{ "{\"actions\":{\"route\":{\"total\":{\"p50\":1}}}}", error.UnknownField },
+    }) |wrong| try testing.expectError(wrong[1], Budgets.parse(arena, wrong[0]));
+}
+
+test "every action in a budget file has requests in its corpus" {
+    var state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer state.deinit();
+    const arena = state.allocator();
+    const budgets: Budgets = try .parse(arena, try io.readFileAlloc(arena, "bench/budgets/refused.json", 1 << 20));
+    const corpus = try loadCorpus(testing.allocator, try io.readFileAlloc(arena, budgets.corpus, 1 << 20), "h", "/route");
+    defer corpus.deinit(testing.allocator);
+    const asked = try arena.alloc(usize, budgets.actions.map.count());
+    @memset(asked, 0);
+    for (corpus.requests) |request| {
+        const action = budgets.find(request);
+        if (action != no_action) asked[action] += 1;
+    }
+    try testing.expect(std.mem.indexOfScalar(usize, asked, 0) == null);
+}
+
+test "a timing header is read and others are left alone" {
+    var phase_ns: [phase_count]u64 = @splat(0);
+    parseTiming(" parse;dur=0.061250, cdn;dur=5 ,search;desc=\"x\";dur=12, answer, wait;dur=nan,locate;dur=-1", &phase_ns);
+    try testing.expectEqual(61_250, phase_ns[@backingInt(Phase.parse)]);
+    try testing.expectEqual(12_000_000, phase_ns[@backingInt(Phase.search)]);
+    for ([_]Phase{ .answer, .wait, .locate }) |phase| try testing.expectEqual(0, phase_ns[@backingInt(phase)]);
 }
 
 test "open loop holds the requested rate" {

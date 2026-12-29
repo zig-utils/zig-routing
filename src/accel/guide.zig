@@ -213,6 +213,20 @@ const Straight = struct {
         const spare = self.radius * line.cost_per_metre;
         return search.roundedDown(@max(0, line.estimateAt(node, cost) - spare) * (1 - 0x1p-20));
     }
+
+    /// Whether the line gets no shorter over a step than the step costs. The
+    /// allowance for rounding depends on the size of the bound and not on the
+    /// step, so the bound is taken without it.
+    fn consistent(self: Straight, from: NodeId, next: ?NodeId, cost: f64, floor: f32) bool {
+        const line = self.line orelse return true;
+        const before = self.exactly(line, from);
+        const after = if (next) |node| self.exactly(line, node) else 0;
+        return (before - after) * floor <= cost * (1 + 0x1p-20) + before * 0x1p-40;
+    }
+
+    fn exactly(self: Straight, line: search.L2, node: NodeId) f64 {
+        return @max(0, line.metresFrom(node) - self.radius) * line.cost_per_metre;
+    }
 };
 
 const nowhere: Straight = .{};
@@ -278,7 +292,7 @@ pub fn Guide(comptime K: type) type {
             /// there the potential may drop by that much more. It is still
             /// admissible, and the search reopens a label where it has to.
             pub fn consistent(self: Aimed, last: EdgeId, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) bool {
-                const estimator = self.estimator orelse return true;
+                const estimator = self.estimator orelse return self.straight.consistent(from, next, cost, floor);
                 const turn: f64 = if (self.direction == .forward) 0 else @floatFromInt(self.bounds.turnBound(edge));
                 const ticks = cost * compiled.ticks_per_cost + turn;
                 if (self.prices.count() == 0) return estimator.consistent(from, next, ticks, floor);
@@ -332,4 +346,22 @@ pub fn Guide(comptime K: type) type {
             return .{ .estimator = self.current.estimator(weights.share), .straight = &self.straight, .bounds = &self.bounds, .direction = direction, .prices = &self.prices };
         }
     };
+}
+
+test "a straight line that promises too much is found" {
+    const t = std.testing;
+    // 111 m along the equator, which count as 74 m.
+    const points = [_]graph.format.Coordinate{ .{ .lng = 0, .lat = 0 }, .{ .lng = 10_000, .lat = 0 } };
+    const from: NodeId = @fromBackingInt(0);
+    const goal: NodeId = @fromBackingInt(1);
+    var straight: Straight = .{ .line = .{ .coordinates = &points, .goal = points[1], .cost_per_metre = 1 } };
+    try t.expect(straight.consistent(from, goal, 75, 1));
+    try t.expect(straight.consistent(from, null, 75, 1));
+    try t.expect(!straight.consistent(from, goal, 73, 1));
+    try t.expect(!straight.consistent(from, null, 73, 1));
+    try t.expect(straight.consistent(from, goal, 73, 0.9));
+    // Nothing is promised about a step away from the goal.
+    try t.expect(straight.consistent(goal, from, 0, 1));
+    straight.radius = 2;
+    try t.expect(straight.consistent(from, goal, 73, 1));
 }

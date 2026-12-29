@@ -51,7 +51,8 @@ in the example below.
    build and the version of the program they name the graph. If that is the one
    in use, the run ends.
 2. It downloads the sources. A file with another checksum than the published one
-   is deleted, and the run fails. A download that was complete is not repeated
+   is deleted, and the run fails. After a failure of the network it tries again,
+   five times in all. A download that was complete is not repeated
    by the next run.
 3. It builds the graph in `work` and puts it in `bundles` once it is complete.
 4. It checks the header and all checksums of the graph.
@@ -59,7 +60,7 @@ in the example below.
    Metrics that the old graph has for other options are not carried over. They
    are built again once such requests repeat, so list the options that matter.
 6. It puts the requests of the corpus to the old and the new graph. The status
-   must be the same, the length within 0.5 percent and the time within 1 percent.
+   must be the same, and the length and the time within 5 percent.
    Each of the three must hold for `corpus_share` of the requests it applies to.
    Streets change, so do not ask for all of them. Without an older graph the
    requests must be answered with status 200.

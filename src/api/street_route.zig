@@ -247,6 +247,7 @@ pub fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outc
 
 fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits, control: search.Control) !?errors.Failure {
     const locations = options.locations;
+    if (locations.len == 0) return .{ .code = 110 };
     if (locations.len < 2) return .{ .code = 120 };
     if (options.costing == .none) return .{ .code = 124 };
     const limit = limits.of(options.costing);

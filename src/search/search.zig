@@ -383,10 +383,14 @@ pub const L2 = struct {
         return self.estimateAt(node, 0);
     }
 
+    /// No way to the goal is shorter than this in the metres of the graph.
+    pub fn metresFrom(self: L2, node: NodeId) f64 {
+        return self.coordinates[@backingInt(node)].toPoint().distance(self.goal.toPoint()) * (2.0 / 3.0) * (1 - 0x1p-20);
+    }
+
     pub fn estimateAt(self: L2, node: NodeId, cost: f32) f32 {
         if (self.cost_per_metre == 0) return 0;
-        const here = self.coordinates[@backingInt(node)];
-        const metres = here.toPoint().distance(self.goal.toPoint()) * (2.0 / 3.0) * (1 - 0x1p-20);
+        const metres = self.metresFrom(node);
         const upper: f32 = @floatCast(@min(std.math.floatMax(f32), @as(f64, cost) + metres * self.cost_per_metre));
         const bits: u32 = @bitCast(upper);
         const next: f32 = @bitCast(bits + 1);

@@ -101,7 +101,8 @@ URI form. `timeout_seconds` sets the processing deadline (`-1` disables it), and
 
 `zig_routing.threads` defaults to one worker per CPU when set to zero.
 `request_memory_bytes`, `max_header_bytes` and `max_body_bytes` set the corresponding
-server limits. `bundle_path` names the graph.
+server limits. `spare_memory_bytes` (128 MiB) is how much unused memory the server keeps for the threads
+of later matrices and isochrones. `bundle_path` names the graph.
 
 A bundle built with `--order nested_dissection` has a hierarchy that guides the search. A set of
 costing options needs a metric for it, which is built in the background once the options repeat
@@ -159,6 +160,12 @@ In a build configuration, `zig_routing.build` accepts `inputs`, `dem_dir`,
 `work_dir`, `bundle_path`, `order` and `threads`. Command-line values override configuration.
 
 ## Profiling
+
+`zr bench URL --corpus FILE --budgets BUDGETS` exits with status 1 when the server takes longer than
+the budget file allows. The file sets the median and the 99th percentile in microseconds for an action
+and for each phase of it: `wait`, `parse`, `locate`, `search` and `answer`. The server has to run with
+`zig_routing.server_timing`, so the times are its own and leave the network out.
+[bench/budgets/refused.json](bench/budgets/refused.json) is the budget for requests that are refused.
 
 `zr bench --counters` records cycles, instructions, cache misses and branch misses for the Linux
 load-generator threads after warm-up. Its JSON includes totals and counts per completed request.

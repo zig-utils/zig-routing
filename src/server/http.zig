@@ -142,6 +142,8 @@ pub const Config = struct {
     /// Time to drain writes at shutdown. Null uses the idle timeout.
     drain_timeout_ms: ?u64 = null,
     arena_cap_bytes: usize = 512 * 1024 * 1024,
+    /// Unused memory that is kept for the threads of later requests.
+    spare_memory_bytes: usize = 128 * 1024 * 1024,
     max_connections_per_worker: usize = 8192,
     /// Threads for heavy requests. With none the workers run them.
     heavy_threads: usize = 0,
@@ -156,6 +158,8 @@ pub const Config = struct {
     /// refuses anything. Shorter bursts are worked off. It goes on refusing
     /// until all that is asked for in as long would fit.
     patience_ms: u32 = 1000,
+    /// Tell the client in a `Server-Timing` header where the time went.
+    server_timing: bool = false,
 };
 
 // ---------------------------------------------------------------------------
@@ -305,6 +309,15 @@ fn writeHead(arena: Allocator, res: *const Response, keep_alive: bool) Allocator
     }
     try head.appendSlice(arena, "\r\n");
     return head.items;
+}
+
+noinline fn addTiming(arena: Allocator, res: *Response, record: *const metrics.Record) Allocator.Error!void {
+    const name = "Server-Timing: ";
+    var line: [name.len + 256]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&line);
+    w.writeAll(name) catch unreachable;
+    record.writeTiming(&w) catch return;
+    if (w.end != name.len) try res.addHeader(try arena.dupe(u8, w.buffered()));
 }
 
 // ---------------------------------------------------------------------------
@@ -479,6 +492,8 @@ pub const Server = struct {
     config: Config,
     handler: Handler,
     observer: ?Observer = null,
+    /// Where all memory of requests comes from.
+    stock: arena_mod.Stock,
     stopping: std.atomic.Value(bool) = .init(false),
     threads: std.ArrayList(std.Thread) = .empty,
     heavy: ?Heavy = null,
@@ -489,7 +504,7 @@ pub const Server = struct {
     port: u16 = 0,
 
     pub fn init(gpa: Allocator, config: Config, handler: Handler) Server {
-        return .{ .gpa = gpa, .config = config, .handler = handler };
+        return .{ .gpa = gpa, .config = config, .handler = handler, .stock = .{ .backing = gpa, .limit = config.spare_memory_bytes } };
     }
 
     /// Starts the workers. Each binds its own SO_REUSEPORT listener.
@@ -545,6 +560,7 @@ pub const Server = struct {
         self.wakes.deinit(self.gpa);
         self.wakes = .empty;
         self.heavy = null;
+        self.stock.deinit();
     }
 };
 
@@ -569,7 +585,7 @@ const Desk = struct {
 
     fn init(server: *Server, id: usize, share: ?crew.Share, heavy: ?*Heavy) Desk {
         const memory: arena_mod.ArenaOptions = .{ .cap_bytes = server.config.arena_cap_bytes };
-        return .{ .server = server, .id = id, .share = share, .heavy = heavy, .arena = .init(server.gpa, memory), .scratch = .init(server.gpa, memory) };
+        return .{ .server = server, .id = id, .share = share, .heavy = heavy, .arena = .init(server.stock.allocator(), memory), .scratch = .init(server.stock.allocator(), memory) };
     }
 
     fn deinit(self: *Desk) void {
@@ -648,6 +664,7 @@ const Desk = struct {
             res = .{ .gpa = a, .status = 413, .content_type = "text/plain" };
             try res.writeBody(reason(413));
         }
+        if (self.server.config.server_timing) try addTiming(a, &res, &ctx.record);
         const keep = head.keep_alive and !self.server.stopping.load(.acquire);
         const head_bytes = try writeHead(a, &res, keep);
         const body = if (req.method == .HEAD) "" else res.content();
@@ -678,7 +695,7 @@ const Desk = struct {
         if (from_arena and conn.pending.count != 0) {
             conn.pending.arena = self.arena;
             self.arena = self.spare_arenas.pop() orelse
-                arena_mod.Arena.init(self.server.gpa, .{ .cap_bytes = self.server.config.arena_cap_bytes });
+                arena_mod.Arena.init(self.server.stock.allocator(), .{ .cap_bytes = self.server.config.arena_cap_bytes });
         }
     }
 
@@ -1180,7 +1197,6 @@ const testing = std.testing;
 
 const Echo = struct {
     fn handle(_: *anyopaque, ctx: *Ctx, req: *const Request, res: *Response) void {
-        _ = ctx;
         if (std.mem.eql(u8, req.path, "/big")) {
             res.body.appendNTimes(res.gpa, 'x', 4 * 1024 * 1024) catch {};
             return;
@@ -1188,6 +1204,11 @@ const Echo = struct {
         if (std.mem.eql(u8, req.path, "/fill")) {
             while (res.gpa.alloc(u8, 64)) |_| {} else |_| {}
             while (res.gpa.alloc(u8, 1)) |_| {} else |_| {}
+            return;
+        }
+        if (std.mem.eql(u8, req.path, "/forever")) {
+            while (!ctx.deadline.expired()) std.atomic.spinLoopHint();
+            res.status = 504;
             return;
         }
         if (std.mem.eql(u8, req.path, "/slow")) {
@@ -1368,6 +1389,54 @@ test "a request that fills its memory is told so" {
         try testing.expect(std.mem.startsWith(u8, try readResponse(stream, &buf), "HTTP/1.1 413"));
         try stream.writeAll("GET /echo HTTP/1.1\r\n\r\n");
         try testing.expect(std.mem.endsWith(u8, try readResponse(stream, &buf), "GET /echo q=0"));
+    }
+}
+
+test "a handler that would go on for ever ends at the deadline" {
+    var server: Server = undefined;
+    server = Server.init(testing.allocator, .{
+        .threads = 1,
+        .address = .loopback_any_port,
+        .request_timeout_ms = 100,
+    }, .{ .context = &server, .handle = Echo.handle });
+    try server.start();
+    defer server.stop();
+    const stream = try io.Stream.connect(.loopback(server.port));
+    defer stream.close();
+    var buf: [512]u8 = undefined;
+    for (0..2) |_| {
+        const began = io.monotonicNs();
+        try stream.writeAll("GET /forever HTTP/1.1\r\n\r\n");
+        try testing.expect(std.mem.startsWith(u8, try readResponse(stream, &buf), "HTTP/1.1 504"));
+        try testing.expect(io.monotonicNs() - began >= 100 * std.time.ns_per_ms);
+        // The only worker is there for the next request.
+        try stream.writeAll("GET /echo HTTP/1.1\r\n\r\n");
+        try testing.expect(std.mem.endsWith(u8, try readResponse(stream, &buf), "GET /echo q=0"));
+    }
+}
+
+test "the client is told where the time went if the operator wants it" {
+    const Clerk = struct {
+        fn handle(_: *anyopaque, ctx: *Ctx, req: *const Request, res: *Response) void {
+            res.writeBody("done") catch {};
+            if (std.mem.eql(u8, req.path, "/none")) return;
+            ctx.record.phase_ns[@backingInt(metrics.Phase.parse)] = 61_250;
+            ctx.record.phase_ns[@backingInt(metrics.Phase.search)] = 12_000_000;
+        }
+    };
+    for ([_]bool{ true, false }) |told| {
+        var server: Server = undefined;
+        server = Server.init(testing.allocator, .{ .threads = 1, .address = .loopback_any_port, .server_timing = told }, .{ .context = &server, .handle = Clerk.handle });
+        try server.start();
+        defer server.stop();
+        const stream = try io.Stream.connect(.loopback(server.port));
+        defer stream.close();
+        var buf: [512]u8 = undefined;
+        try stream.writeAll("GET /some HTTP/1.1\r\n\r\n");
+        const line = "\r\nServer-Timing: parse;dur=0.061250, search;dur=12.000000\r\n";
+        try testing.expectEqual(told, std.mem.indexOf(u8, try readResponse(stream, &buf), line) != null);
+        try stream.writeAll("GET /none HTTP/1.1\r\n\r\n");
+        try testing.expect(std.mem.indexOf(u8, try readResponse(stream, &buf), "Server-Timing") == null);
     }
 }
 
