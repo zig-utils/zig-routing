@@ -1,0 +1,43 @@
+name: Refresh steps
+on:
+  push:
+    branches: ['check/steps']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: speed
+      - name: Build
+        run: zig build -Doptimize=ReleaseFast --prefix out
+      - name: Download alone
+        timeout-minutes: 5
+        run: time curl -sSfL --retry 5 -o l.osm.pbf https://download.geofabrik.de/europe/luxembourg-261201.osm.pbf; ls -l l.osm.pbf
+      - name: Build alone
+        timeout-minutes: 10
+        run: |
+          time out/bin/zr build l.osm.pbf --output one --work-dir w --threads 4 --order nested_dissection
+          time out/bin/zr metrics build one '{"costing":"auto"}'
+      - name: First refresh
+        timeout-minutes: 12
+        run: |
+          python3 - <<'P'
+          import json
+          json.dump({'zig_routing': {'bundle_path': 'data/current', 'metric_preload': ['{"costing":"auto"}'], 'build': {'order': 'nested_dissection', 'threads': 4},
+            'refresh': {'directory': 'data', 'sources': ['https://download.geofabrik.de/europe/luxembourg-261201.osm.pbf']}}}, open('c.json', 'w'))
+          P
+          mkdir -p data; (sleep 500; pid=$(pgrep -x zr); [ -n "$pid" ] && { for t in /proc/$pid/task/*; do echo "$t $(cat $t/wchan) $(cat $t/stat | cut -d' ' -f3,14,15)"; done; ls -lR data | head -40; }) &
+          time out/bin/zr --config c.json refresh; rm -rf data
+      - name: The whole
+        if: always()
+        timeout-minutes: 25
+        run: python3 -u probe/refresh.py
