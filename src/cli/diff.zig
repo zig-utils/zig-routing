@@ -711,7 +711,10 @@ fn offers(gpa: Allocator, arena: Allocator, server: *Client, request: Value, num
     try w.beginObject();
     try w.beginArrayField("locations");
     try w.beginObject();
-    if (place.object.get(unneeded) == null) try w.field(unneeded, @as(u32, 0));
+    if (place.object.get(unneeded) == null) {
+        try w.key(unneeded);
+        try w.raw("0");
+    }
     for (place.object.keys(), place.object.values()) |name, value| {
         try w.key(name);
         try w.raw(try std.json.Stringify.valueAlloc(arena, value, .{}));
