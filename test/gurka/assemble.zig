@@ -9775,6 +9775,38 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
             return error.BoundAbovePrice;
         }
 
+        /// Change one option after another. Where a bound moves, the metric
+        /// has to get another key, or it would be used for the wrong prices.
+        fn expectOwnKeys(self: *Self, mode: anytype) !void {
+            defer _ = self.arena.reset(.retain_capacity);
+            const usual = (try self.compile(&.{ .bytes = @splat(0) }, mode)).?;
+            const before: guide.Bounds(Kernel) = .{ .view = self.view, .kernel = self.kernelOf(usual) };
+            const key = routing.accel.metric_file.keyOf(before.kernel, before.settings);
+            var moved: usize = 0;
+            for (Set.names, 0..) |name, option| {
+                var moves = false;
+                // The special values, and one between zero and one.
+                for (0..Set.special.len + 1) |step| {
+                    var set: Set = .{ .bytes = @splat(0) };
+                    set.bytes[option] = @intCast(if (step < Set.special.len) 128 + step else 128 + Set.special.len + 20);
+                    const changed = (try self.compile(&set, mode)) orelse continue;
+                    const after: guide.Bounds(Kernel) = .{ .view = self.view, .kernel = self.kernelOf(changed) };
+                    const apart = for (0..self.view.edges.len) |index| {
+                        const slot: u32 = @intCast(index);
+                        if (before.lowerBound(slot) != after.lowerBound(slot)) break true;
+                    } else false;
+                    if (!apart) continue;
+                    moves = true;
+                    errdefer std.debug.print("{s} moves a bound but not the key\n", .{name.text});
+                    try testing.expect(!std.mem.eql(u8, &key, &routing.accel.metric_file.keyOf(after.kernel, after.settings)));
+                }
+                moved += @intFromBool(moves);
+            }
+            // The town has most of what the options are about.
+            errdefer std.debug.print("{d} of {d} options move a bound\n", .{ moved, Set.count });
+            try testing.expect(moved >= 5);
+        }
+
         fn fuzz(self: *Self, smith: *testing.Smith) !void {
             var bytes: [4 + Set.count]u8 = @splat(0);
             _ = smith.sliceWithHash(&bytes, 0x626f_756e);
@@ -9793,6 +9825,7 @@ fn checkBounds(comptime model: type, comptime Kernel: type, view: *const graph.r
     defer arena.deinit();
     const Check = BoundCheck(model, Kernel);
     var check: Check = .{ .view = view, .arena = &arena };
+    try check.expectOwnKeys(mode);
     // Only defaults first, then random sets.
     try check.expectSound(.{ .bytes = @splat(0) }, mode, 0);
     while (check.cases < bound_cases) try check.expectSound(.random(rng), mode, rng.uintLessThan(u32, 7 * 86_400));
