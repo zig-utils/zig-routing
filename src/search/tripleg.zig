@@ -11,6 +11,7 @@ const Control = @import("search.zig").Control;
 const Segment = @import("endpoints.zig").Segment;
 const multi = @import("multi.zig");
 const legs = @import("legs.zig");
+const heights = @import("heights.zig");
 const transit = @import("transit_leg.zig");
 const Ride = @import("multimodal.zig").Ride;
 const Cost = @import("../costing/compiled.zig").Cost;
@@ -31,6 +32,10 @@ pub const Input = struct {
     algorithms: []const []const u8 = &.{},
     trace: bool = false,
     leg_id: u32 = 0,
+    /// What other vehicles need up to every node.
+    recosts: []const []const model.PathCost = &.{},
+    /// Where the heights along the edges come from.
+    elevation: ?@import("../elevation/root.zig").Source = null,
     leg_count: u32 = 1,
 };
 
@@ -49,6 +54,7 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
     const geometry = input.geometry;
     if (input.segments.len == 0 or input.segments.len != geometry.edges.len or geometry.shape.len == 0)
         return error.InvalidRoute;
+    if (input.recosts.len != 0 and input.recosts.len != input.segments.len + 1) return error.InvalidRoute;
 
     const attrs = input.attributes;
     const include_dataset_id = attrs.has(.osm_changeset) and view.dataset_id != null;
@@ -130,6 +136,11 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
     last.* = .{ .cost = nodeCost(attrs, elapsed, .{}) };
     if (attrs.has(.@"node.admin_index"))
         last.admin_index = try adminIndex(a, &admins, try view.nodeAdmin(end_node), control);
+    if (attrs.has(.@"edge.elevation")) try heights.annotate(a, view, input.elevation, input.segments, geometry, nodes, control);
+    if (input.recosts.len != 0) for (nodes, input.recosts, 0..) |*node, costs, i| {
+        if (i % 256 == 0) try control.check();
+        node.recosts = costs;
+    };
     const bbox: model.BoundingBox = .{
         .min_ll = latLng(geometry.summary.bounds.minpt()),
         .max_ll = latLng(geometry.summary.bounds.maxpt()),

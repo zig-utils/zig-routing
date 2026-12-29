@@ -14,29 +14,44 @@ const Encoder = std.base64.standard.Encoder;
 /// The caller supplies the shape in travel order.
 pub fn pointAlongEdge(out: *[max_encoded_bytes]u8, shape: []const geo.PointLL, class: EdgeClass, length: u24, fraction: f32, deadline: Deadline) ![]const u8 {
     if (shape.len < 2) return error.IncompleteShape;
+    var bytes: [17]u8 = undefined;
+    try references(bytes[0..16], shape, class.category.road_class, formOfWay(class), @floatFromInt(length), deadline);
+    bytes[0] |= 0x20;
+    bytes[7] |= 0x40;
+    const offset: u8 = @intFromFloat(@min(255, fraction * 255 + 0.5));
+    if (offset != 0) bytes[15] |= 0x40;
+    bytes[16] = offset;
+    return Encoder.encode(out, bytes[0 .. 16 + @as(usize, @intFromBool(offset != 0))]);
+}
+
+/// A line from the first to the last point of a shape in travel order.
+pub fn line(out: *[max_encoded_bytes]u8, shape: []const geo.PointLL, road_class: u3, form_of_way: u8, metres: f64, deadline: Deadline) ![]const u8 {
+    if (shape.len == 0) return error.IncompleteShape;
+    var bytes: [16]u8 = undefined;
+    try references(&bytes, shape, road_class, form_of_way, metres, deadline);
+    return Encoder.encode(out, &bytes);
+}
+
+/// Version 3 of the binary format, with attributes and without offsets.
+fn references(bytes: *[16]u8, shape: []const geo.PointLL, road_class: u3, form_of_way: u8, metres: f64, deadline: Deadline) !void {
     const first = shape[0];
     const last = shape[shape.len - 1];
-    const fow = formOfWay(class);
-    const frc: u8 = class.category.road_class;
-    const forward = try geo.line.tangentAngle(shape, 0, first, 20, true, deadline);
-    const reverse = try geo.line.tangentAngle(shape, shape.len - 2, last, 20, false, deadline);
-    var bytes: [17]u8 = undefined;
-    bytes[0] = 0x2b;
+    const frc: u8 = road_class;
+    const forward = if (shape.len < 2) 0 else try geo.line.tangentAngle(shape, 0, first, 20, true, deadline);
+    const reverse = if (shape.len < 2) 0 else try geo.line.tangentAngle(shape, shape.len - 2, last, 20, false, deadline);
+    bytes[0] = 0x0b;
     const lng = roundTripCoordinate(first.lng);
     const lat = roundTripCoordinate(first.lat);
     std.mem.writeInt(i24, bytes[1..4], @truncate(absoluteCoordinate(lng)), .big);
     std.mem.writeInt(i24, bytes[4..7], @truncate(absoluteCoordinate(lat)), .big);
-    bytes[7] = 0x40 | (frc << 3) | fow;
+    bytes[7] = (frc << 3) | form_of_way;
     bytes[8] = (frc << 5) | bearing(forward);
-    const dnp = @trunc(@as(f64, @floatFromInt(length)) / 58.6) * 58.6;
+    const dnp = @trunc(metres / 58.6) * 58.6;
     bytes[9] = @truncate(@as(u32, @intFromFloat(dnp / 58.6)));
     std.mem.writeInt(i16, bytes[10..12], relativeCoordinate(lng, last.lng), .big);
     std.mem.writeInt(i16, bytes[12..14], relativeCoordinate(lat, last.lat), .big);
-    bytes[14] = (frc << 3) | fow;
-    const offset: u8 = @intFromFloat(@min(255, fraction * 255 + 0.5));
-    bytes[15] = (if (offset != 0) @as(u8, 0x40) else 0) | bearing(reverse);
-    bytes[16] = offset;
-    return Encoder.encode(out, bytes[0 .. 16 + @as(usize, @intFromBool(offset != 0))]);
+    bytes[14] = (frc << 3) | form_of_way;
+    bytes[15] = bearing(reverse);
 }
 
 fn absoluteCoordinate(value: f64) i32 {
@@ -86,4 +101,26 @@ test "Utrecht point-along-line matches the pinned locate reference" {
         "KwOi8iUI/XPOAwCe/1AzXfM=",
         try pointAlongEdge(&encoded, &shape, class, 225, 0.95318586, .none),
     );
+}
+
+// Ported from test/openlr.cc (Valhalla 3.9.3).
+test "a line reference holds its ends, bearings and length" {
+    var encoded: [max_encoded_bytes]u8 = undefined;
+    const shape = [_]geo.PointLL{ .init(5.08531221, 52.0938563), .init(5.0865867, 52.0930211) };
+    const text = try line(&encoded, &shape, 2, 3, 127, .none);
+    var bytes: [16]u8 = undefined;
+    try std.base64.standard.Decoder.decode(&bytes, text);
+    try std.testing.expectEqual(0x0b, bytes[0]);
+    const lng: f64 = @floatFromInt(std.mem.readInt(i24, bytes[1..4], .big));
+    const lat: f64 = @floatFromInt(std.mem.readInt(i24, bytes[4..7], .big));
+    try std.testing.expectApproxEqAbs(5.08531221, (lng - 0.5) * 360 / full_circle, 1e-5);
+    try std.testing.expectApproxEqAbs(52.0938563, (lat - 0.5) * 360 / full_circle, 1e-5);
+    try std.testing.expectEqual((2 << 3) | 3, bytes[7]);
+    // South-east and back: 137 and 317 degrees, in steps of 11.25.
+    try std.testing.expectEqual((2 << 5) | 12, bytes[8]);
+    try std.testing.expectEqual(28, bytes[15]);
+    try std.testing.expectEqual(2, bytes[9]);
+    // The first point is rounded, and the other one is relative to it.
+    try std.testing.expect(@abs(std.mem.readInt(i16, bytes[10..12], .big) - 127) <= 2);
+    try std.testing.expect(@abs(std.mem.readInt(i16, bytes[12..14], .big) + 84) <= 2);
 }

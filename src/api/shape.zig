@@ -41,6 +41,15 @@ pub fn writePoints(a: std.mem.Allocator, w: *Writer, points: []const geo.PointLL
     }
 }
 
+/// The same line with five decimals.
+pub fn polyline5(a: std.mem.Allocator, line: []const u8, deadline: io.Deadline) ![]const u8 {
+    const points = try decode(a, line, deadline);
+    defer a.free(points);
+    const text = try a.alloc(u8, geo.polyline.maxEncodedLen(.polyline, points.len));
+    errdefer a.free(text);
+    return a.realloc(text, try geo.polyline.encodeWithDeadline(.polyline, 5, points, text, deadline));
+}
+
 pub fn decode(a: std.mem.Allocator, line: []const u8, deadline: io.Deadline) ![]geo.PointLL {
     var points: std.ArrayList(geo.PointLL) = .empty;
     errdefer points.deinit(a);

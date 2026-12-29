@@ -825,6 +825,17 @@ test "writer output: commas, keys, nesting, escaping" {
     );
 }
 
+test "a fixed number of decimals" {
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(testing.allocator);
+    var w: Writer = .init(testing.allocator, &out);
+    try w.beginArray();
+    for ([_]f64{ 0, 1.5, 12.3456, -0.0004, 1e9, std.math.nan(f64), std.math.inf(f64) }) |v| try w.fixed(v, 3);
+    try w.fixed(8.2, 6);
+    try w.endArray();
+    try testing.expectEqualStrings("[0.000,1.500,12.346,-0.000,1000000000.000,null,null,8.200000]", out.items);
+}
+
 test "non-finite doubles become null" {
     var out: std.ArrayList(u8) = .empty;
     defer out.deinit(testing.allocator);
