@@ -32,7 +32,7 @@ jobs:
           git diff --stat
           for v in before after; do
             if [ $v = before ]; then cp probe/partition_before.zig src/accel/partition.zig; else cp after.zig src/accel/partition.zig; fi
-            zig build test -Dtest-filter='alternates keep to the limits' > log.txt 2>&1 || true
+            zig build test > log.txt 2>&1 || true
             grep -E "alternates for|error:" log.txt | sed "s/^/RESULT $v /" | head -5
           done
   build:
