@@ -308,13 +308,20 @@ fn Runner(comptime Kernel: type) type {
                 const timer = io.Timer.start();
                 const aimed = try guide.aim(.forward, to.all, .{});
                 const aiming = timer.read();
+                var cut_off = false;
                 const found = endpoints.routeRanked(&self.engine, &self.arena, kernel, from, to, .{ .costing = given.mode, .timing = clock }, aimed, .{ .deadline = .fromNowMs(longest_ms) }) catch |err| switch (err) {
                     // At 8:00 a destination may be closed.
-                    error.NoPath, error.Cancelled => null,
+                    error.NoPath => null,
+                    error.Cancelled, error.DeadlineExceeded => blk: {
+                        cut_off = true;
+                        break :blk null;
+                    },
                     else => return err,
                 };
                 const took = timer.read();
                 if (given.first) cost.* = if (found) |route| route.cost else null;
+                // Slow answers that nobody waited for belong to the times.
+                if (cut_off and (given.first or round == 1)) try rows.ms.append(a, longest_ms);
                 if (round == 0) continue;
                 const route = found orelse {
                     unanswered += 1;
