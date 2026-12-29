@@ -59,7 +59,7 @@ test "the best way over a node is one of its streets and costs what it says" {
             least = @min(least, distance[from.node * n + to.node] + from.ticks + to.ticks);
         };
         arena.reset();
-        const found: vias.Vias = try .init(&arena, &topology.view, small.view, &ends[0], &ends[1], 1.5, .{});
+        var found: vias.Vias = try .init(&arena, &topology.view, small.view, &ends[0], &ends[1], 1.5, .{});
         try testing.expectEqual(least >= metric.no_path, found.list.len == 0);
         if (found.list.len == 0) continue;
         try testing.expectEqual(least, found.list[0].ticks);

@@ -1,7 +1,9 @@
-//! Experiments E2 and E3. How many labels a guided search settles, and how
+//! Experiments E2, E3 and E7. How many labels a guided search settles, and how
 //! long it takes, with bounds
 //! - of the same prices, with and without the cheapest turn into each edge,
-//! - of the default prices, scaled down for other options.
+//! - of the default prices, scaled down for other options,
+//! - that allow for a time of day or for live traffic, where 30% of the streets
+//!   have half their speed.
 //!
 //! bench-potentials <bundle> [routes per row] [threads]
 const std = @import("std");
@@ -14,6 +16,7 @@ const kernels = routing.match.kernel;
 const core = routing.search.search;
 const endpoints = routing.search.endpoints;
 const queue = routing.search.queue;
+const live = routing.traffic.live;
 const Arena = routing.infra.arena.Arena;
 const Mode = routing.api.request.Costing;
 const Place = routing.snap.candidates.PathLocation;
@@ -43,6 +46,7 @@ pub fn main(init: std.process.Init) !void {
     try setup.measure(costing.pedestrian, kernels.Active(costing.pedestrian), .pedestrian, try costing.pedestrian.parse(a, walkways, &warnings, .none), walker, &.{ 1, 5, 10 });
     try setup.measure(costing.bicycle, kernels.Active(costing.bicycle), .bicycle, try costing.bicycle.parse(a, .null, &warnings, .none), null, &.{ 5, 25, 100 });
     try setup.measure(costing.auto, kernels.Motor(costing.auto), .auto, try costing.auto.parse(a, .auto, .null, &warnings, .none), null, &.{ 10, 100, 500 });
+    try setup.congested(try costing.auto.parse(a, .auto, .null, &warnings, .none), &.{ 10, 100, 350 });
 }
 
 const seed = 100;
@@ -71,63 +75,86 @@ const Setup = struct {
             const share = accel.guide.boundShare(self.view, kernel, other, .{ settings, settings });
             if (share == 0) return error.NoBound;
             std.debug.print("| | | the default prices count {d:.4} times | | | | | | | | | |\n", .{share});
-            try list.append(a, .{ .name = "default, scaled", .bounds = .{ .view = self.view, .kernel = kernel, .settings = settings }, .stored = try self.price(.{ .view = self.view, .kernel = other, .settings = settings }), .share = share });
+            try list.append(a, .{ .name = "default, scaled", .bounds = .{ .view = self.view, .kernel = kernel, .settings = settings }, .stored = try self.price(accel.guide.Bounds(Kernel){ .view = self.view, .kernel = other, .settings = settings }), .share = share });
         }
 
-        var arena = Arena.init(self.gpa, .{ .cap_bytes = 4 << 30 });
-        defer arena.deinit();
-        var scratch = Arena.init(self.gpa, .{ .cap_bytes = 4 << 30 });
-        defer scratch.deinit();
-        var searcher = kernel;
-        if (@hasField(Kernel, "arena")) searcher.arena = arena.allocator();
-        var engine = try core.Search(Kernel, queue.Heap).init(scratch.allocator(), self.view);
-        defer engine.deinit();
-        const mark = scratch.mark();
+        var runner: Runner(Kernel) = undefined;
+        try runner.init(self);
+        defer runner.deinit();
         var random = std.Random.DefaultPrng.init(seed);
         for (distances) |km| {
             const pairs = try a.alloc([2]Place, self.routes);
             for (pairs) |*pair| pair.* = try self.apart(kernel.tables, random.random(), km);
             const costs = try a.alloc(?f64, pairs.len);
             for (list.items, 0..) |*bound, which| {
-                scratch.rewind(mark);
-                var guide: accel.guide.Guide(Kernel) = .init(&scratch, .{ .topology = &self.view.contraction.?, .view = bound.stored.view, .share = bound.share }, bound.bounds);
-                var rows: Rows = .{};
-                var differ: usize = 0;
-                // The first round reads the streets from the disk.
-                for (0..2) |round| for (pairs, costs) |pair, *cost| {
-                    arena.reset();
-                    const from = try endpoints.rank(arena.allocator(), pair[0], mode, .{});
-                    const to = try endpoints.rank(arena.allocator(), pair[1], mode, .{});
-                    const timer = io.Timer.start();
-                    const aimed = try guide.aim(.forward, to.all, .{});
-                    const aiming = timer.read();
-                    const found = endpoints.routeRanked(&engine, &arena, searcher, from, to, .{ .costing = mode }, aimed, .{}) catch |err| switch (err) {
-                        error.NoPath => null,
-                        else => return err,
-                    };
-                    const took = timer.read();
-                    if (round == 0) continue;
-                    if (which == 0) cost.* = if (found) |route| route.cost else null;
-                    const route = found orelse {
-                        differ += @intFromBool(cost.* != null);
-                        continue;
-                    };
-                    if (cost.* == null or @abs(cost.*.? - route.cost) > 0.01 + route.cost * 1e-5) differ += 1;
-                    const edges: f64 = @floatFromInt(route.segments.len);
-                    const labels: f64 = @floatFromInt(route.settled);
-                    try rows.edges.append(a, edges);
-                    try rows.labels.append(a, labels);
-                    try rows.per_edge.append(a, labels / edges);
-                    try rows.aim_us.append(a, @as(f64, @floatFromInt(aiming)) / std.time.ns_per_us);
-                    try rows.ms.append(a, @as(f64, @floatFromInt(took)) / std.time.ns_per_ms);
-                };
-                std.debug.print("| {t}{s} | {d} | {s} | {d:.0} | {d:.0} | {d:.0} | {d:.1} | {d:.1} | {d:.0} | {d:.2} | {d:.2} | {d} |\n", .{
-                    mode,                    if (known == null) "" else ", walkways", km,                    bound.name,
-                    at(rows.edges, 0.5),     at(rows.labels, 0.5),                    at(rows.labels, 0.95), at(rows.per_edge, 0.5),
-                    at(rows.per_edge, 0.95), at(rows.aim_us, 0.5),                    at(rows.ms, 0.5),      at(rows.ms, 0.95),
-                    differ,
+                try runner.row(.{
+                    .mode = mode,
+                    .label = if (known == null) "" else ", walkways",
+                    .km = km,
+                    .name = bound.name,
+                    .weights = .{ .topology = &self.view.contraction.?, .view = bound.stored.view, .share = bound.share },
+                    .bounds = bound.bounds,
+                    .pairs = pairs,
+                    .costs = costs,
+                    .first = which == 0,
                 });
             }
+        }
+    }
+
+    /// Cars with no time, at a time of day, and now with live speeds.
+    fn congested(self: *const Setup, options: costing.auto.Model.Options, distances: []const f64) !void {
+        const a = self.a;
+        const Kernel = kernels.Motor(costing.auto);
+        const view = self.view;
+        const plain = try self.compile(costing.auto, Kernel, options);
+        const parent = try io.Directory.open(".");
+        defer parent.close();
+        const temp = try parent.temporaryChild();
+        defer {
+            temp.dir.deleteFile(live.filename) catch {};
+            temp.dir.close();
+            parent.deleteDir(&temp.name) catch {};
+        }
+        const streets = try view.liveTrafficGraph();
+        var writer = try live.Writer.create(temp.dir, streets, .none);
+        defer writer.close();
+        const now: u64 = @intCast(io.wallSeconds());
+        const slowed = try slowDown(&writer, view, now);
+        var jammed = plain;
+        jammed.traffic.observations = .init(writer.view, now, std.math.maxInt(u32));
+        std.debug.print("| | | {d} of {d} streets at half speed | | | | | | | | | |\n", .{ slowed, view.edges.len });
+
+        const Case = struct { name: []const u8, kernel: Kernel, speeds: graph.speed.Ceiling, time: routing.api.request.DateTimeType, stored: accel.metric_file.Stored };
+        var cases = [_]Case{
+            .{ .name = "no time", .kernel = plain, .speeds = .untimed, .time = .no_time, .stored = undefined },
+            .{ .name = "at 8:00", .kernel = plain, .speeds = .timed, .time = .depart_at, .stored = undefined },
+            .{ .name = "now, congested", .kernel = jammed, .speeds = .traffic, .time = .current, .stored = undefined },
+        };
+        for (&cases) |*case| case.stored = try self.price(accel.guide.Bounds(Kernel){ .view = view, .kernel = case.kernel, .settings = .{ .speeds = case.speeds } });
+        defer for (&cases) |*case| case.stored.deinit();
+        var runner: Runner(Kernel) = undefined;
+        try runner.init(self);
+        defer runner.deinit();
+        var random = std.Random.DefaultPrng.init(seed);
+        for (distances) |km| {
+            const pairs = try a.alloc([2]Place, self.routes);
+            for (pairs) |*pair| pair.* = try self.apart(plain.tables, random.random(), km);
+            const costs = try a.alloc(?f64, pairs.len);
+            for (&cases) |*case| try runner.row(.{
+                .mode = .auto,
+                .label = ", traffic",
+                .km = km,
+                .name = case.name,
+                .weights = .{ .topology = &view.contraction.?, .view = case.stored.view },
+                .bounds = .{ .view = view, .kernel = case.kernel, .settings = .{ .speeds = case.speeds } },
+                .pairs = pairs,
+                .costs = costs,
+                // These have other prices, so there is nothing to compare.
+                .first = true,
+                .time = case.time,
+                .now = @intCast(now),
+            });
         }
     }
 
@@ -183,6 +210,114 @@ const Setup = struct {
         return .{ .edges = try self.a.dupe(PathEdge, if (both) &.{ there, back } else &.{there}), .filtered_edges = &.{}, .rank_candidates = true };
     }
 };
+
+/// Half the speed for three streets in ten that cars may use.
+fn slowDown(writer: *live.Writer, view: *const View, now: u64) !usize {
+    var random = std.Random.DefaultPrng.init(seed);
+    var batch = try writer.begin(now);
+    var count: usize = 0;
+    for (view.edges, 0..) |edge, i| {
+        const id: graph.format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+        if (writer.view.slot(id) == null or edge.speed[0] == 0 or random.random().uintLessThan(u8, 10) >= 3) continue;
+        // Speeds are stored in steps of 2 km/h.
+        const encoded: u7 = @intCast(std.math.clamp(edge.speed[0] / 4, 1, 125));
+        _ = try batch.put(id, .{ .overall = encoded, .speed1 = encoded, .breakpoint1 = 255 });
+        count += 1;
+    }
+    _ = batch.finish();
+    return count;
+}
+
+/// Searches one row after another with the same memory.
+fn Runner(comptime Kernel: type) type {
+    return struct {
+        const Self = @This();
+        const Engine = core.Search(Kernel, queue.Heap);
+
+        setup: *const Setup,
+        arena: Arena,
+        scratch: Arena,
+        engine: Engine,
+
+        const Row = struct {
+            mode: Mode,
+            label: []const u8,
+            km: f64,
+            name: []const u8,
+            weights: accel.guide.Weights,
+            bounds: accel.guide.Bounds(Kernel),
+            pairs: []const [2]Place,
+            /// Written by the first of the rows that have to agree.
+            costs: []?f64,
+            first: bool,
+            time: routing.api.request.DateTimeType = .no_time,
+            now: i64 = 0,
+        };
+
+        fn init(self: *Self, setup: *const Setup) !void {
+            const limits: routing.infra.arena.ArenaOptions = .{ .cap_bytes = 4 << 30 };
+            self.setup = setup;
+            self.arena = .init(setup.gpa, limits);
+            self.scratch = .init(setup.gpa, limits);
+            self.engine = try .init(setup.gpa, setup.view);
+        }
+
+        fn deinit(self: *Self) void {
+            self.engine.deinit();
+            self.scratch.deinit();
+            self.arena.deinit();
+        }
+
+        fn row(self: *Self, given: Row) !void {
+            const a = self.setup.a;
+            const view = self.setup.view;
+            self.scratch.reset();
+            var kernel = given.bounds.kernel;
+            if (@hasField(Kernel, "arena")) kernel.arena = self.arena.allocator();
+            var guide: accel.guide.Guide(Kernel) = .init(&self.scratch, given.weights, given.bounds);
+            var rows: Rows = .{};
+            var differ: usize = 0;
+            // The first round reads the streets from the disk.
+            for (0..2) |round| for (given.pairs, given.costs) |pair, *cost| {
+                self.arena.reset();
+                const from = try endpoints.rank(self.arena.allocator(), pair[0], given.mode, .{});
+                const to = try endpoints.rank(self.arena.allocator(), pair[1], given.mode, .{});
+                const clock = try routing.search.multi.startTiming(view, pair[0].edges[0].id, given.time, if (given.time == .depart_at) "2026-12-29T08:00" else null, given.now, .{});
+                const timer = io.Timer.start();
+                const aimed = try guide.aim(.forward, to.all, .{});
+                const aiming = timer.read();
+                const found = endpoints.routeRanked(&self.engine, &self.arena, kernel, from, to, .{ .costing = given.mode, .timing = clock }, aimed, .{}) catch |err| switch (err) {
+                    error.NoPath => null,
+                    else => return err,
+                };
+                const took = timer.read();
+                if (round == 0) continue;
+                if (given.first) cost.* = if (found) |route| route.cost else null;
+                const route = found orelse {
+                    differ += @intFromBool(cost.* != null);
+                    continue;
+                };
+                if (cost.* == null or @abs(cost.*.? - route.cost) > 0.01 + route.cost * 1e-5) differ += 1;
+                const edges: f64 = @floatFromInt(route.segments.len);
+                const labels: f64 = @floatFromInt(route.settled);
+                try rows.edges.append(a, edges);
+                try rows.labels.append(a, labels);
+                try rows.per_edge.append(a, labels / edges);
+                try rows.aim_us.append(a, @as(f64, @floatFromInt(aiming)) / std.time.ns_per_us);
+                try rows.ms.append(a, @as(f64, @floatFromInt(took)) / std.time.ns_per_ms);
+            };
+            std.debug.print("| {t}{s} | {d} | {s} | {d:.0} | {d:.0} | {d:.0} | {d:.1} | {d:.1} | {d:.0} | {d:.2} | {d:.2} | {d} |\n", .{
+                given.mode,              given.label,
+                given.km,                given.name,
+                at(rows.edges, 0.5),     at(rows.labels, 0.5),
+                at(rows.labels, 0.95),   at(rows.per_edge, 0.5),
+                at(rows.per_edge, 0.95), at(rows.aim_us, 0.5),
+                at(rows.ms, 0.5),        at(rows.ms, 0.95),
+                differ,
+            });
+        }
+    };
+}
 
 const Rows = struct {
     edges: std.ArrayList(f64) = .empty,

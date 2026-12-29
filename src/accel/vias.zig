@@ -104,7 +104,23 @@ const Sweep = struct {
 };
 
 /// An arc still to be replaced by the streets below it.
-const Step = struct { low: u32, high: u32, arc: u32, up: bool };
+const Step = struct {
+    low: u32,
+    high: u32,
+    arc: u32,
+    up: bool,
+
+    fn key(self: Step) u64 {
+        return @as(u64, self.arc) << 1 | @intFromBool(self.up);
+    }
+};
+
+/// What an arc stands for: a street, or a way over a node below both ends.
+const Meaning = union(enum) {
+    street: EdgeId,
+    corner: struct { node: u32, first: u32, second: u32 },
+    nothing,
+};
 
 /// All memory comes from the arena and is gone when it rewinds.
 pub const Vias = struct {
@@ -114,6 +130,9 @@ pub const Vias = struct {
     back: Sweep,
     /// The cheapest first.
     list: []const Via,
+    a: std.mem.Allocator,
+    /// Ways over different nodes have most of their arcs in common.
+    known: std.AutoHashMapUnmanaged(u64, Meaning) = .empty,
 
     /// Ways over a node are only kept up to `stretch` times the best one.
     pub fn init(arena: *memory.Arena, topology: *const cch.View, weights: metric_file.View, starts: []const potential.Seed, goals: []const potential.Seed, stretch: f64, control: search.Control) !Vias {
@@ -140,12 +159,12 @@ pub const Vias = struct {
             kept += 1;
         }
         std.mem.sortUnstable(Via, list.items[0..kept], {}, Via.before);
-        return .{ .topology = topology, .weights = weights, .there = there, .back = back, .list = list.items[0..kept] };
+        return .{ .topology = topology, .weights = weights, .there = there, .back = back, .list = list.items[0..kept], .a = a };
     }
 
     /// The streets of the best way over a node. Null if the prices of
     /// `bounds` forbid one that the metric counted on.
-    pub fn way(self: *const Vias, a: std.mem.Allocator, view: anytype, bounds: anytype, node: u32, control: search.Control) !?Way {
+    pub fn way(self: *Vias, a: std.mem.Allocator, view: anytype, bounds: anytype, node: u32, control: search.Control) !?Way {
         const top = [2]*const Sweep.Reached{ self.there.get(node) orelse return null, self.back.get(node) orelse return null };
         if (top[0].ticks == metric.no_path or top[1].ticks == metric.no_path) return null;
         var edges: std.ArrayList(EdgeId) = .empty;
@@ -170,47 +189,59 @@ pub const Vias = struct {
     }
 
     /// Replace the arcs on the stack, of which the last is travelled first.
-    fn unpack(self: *const Vias, a: std.mem.Allocator, view: anytype, bounds: anytype, stack: *std.ArrayList(Step), edges: *std.ArrayList(EdgeId), control: search.Control) !bool {
-        const t = self.topology;
+    fn unpack(self: *Vias, a: std.mem.Allocator, view: anytype, bounds: anytype, stack: *std.ArrayList(Step), edges: *std.ArrayList(EdgeId), control: search.Control) !bool {
         var steps: usize = 0;
         while (stack.pop()) |step| : (steps += 1) {
             if (steps % 64 == 0) try control.check();
-            var least: Weight = metric.no_path;
-            var street: ?EdgeId = null;
-            const tail, const head = if (step.up) .{ step.low, step.high } else .{ step.high, step.low };
-            const range = try view.outEdgeRange(@fromBackingInt(tail));
-            for (range.first..range.end) |i| {
-                const id: EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
-                if ((try view.edge(id)).head != head) continue;
-                const ticks = bounds.lowerBound(@as(u32, @intCast(i)));
-                if (ticks == compiled.forbidden_tick) continue;
-                const weight: Weight = @intCast(@min(ticks -| metric.slack_ticks, metric.greatest));
-                if (street != null and weight >= least) continue;
-                least = weight;
-                street = id;
+            const slot = try self.known.getOrPut(self.a, step.key());
+            if (!slot.found_existing) {
+                errdefer _ = self.known.remove(step.key());
+                slot.value_ptr.* = try self.meaning(view, bounds, step);
             }
-            // Or the way over a node below both. Weights in the file have
-            // lost their last bits, so it is the cheapest and not an equal.
-            var corner: ?[3]u32 = null;
-            const from = t.first_down[step.low];
-            const end = t.first_down[step.low + 1];
-            for (t.down_tails[from..end], t.down_arcs[from..end]) |below, first| {
-                const near = metric_file.unpack(if (step.up) self.weights.down[first] else self.weights.up[first]);
-                if (near >= least) continue;
-                const second = t.arc(below, step.high) orelse continue;
-                const ticks = metric.add(near, metric_file.unpack(if (step.up) self.weights.up[second] else self.weights.down[second]));
-                if (ticks >= least) continue;
-                least = ticks;
-                corner = .{ below, first, second };
+            switch (slot.value_ptr.*) {
+                .street => |street| try edges.append(a, street),
+                .corner => |corner| {
+                    const low: Step = .{ .low = corner.node, .high = step.low, .arc = corner.first, .up = !step.up };
+                    const high: Step = .{ .low = corner.node, .high = step.high, .arc = corner.second, .up = step.up };
+                    // Up it goes down to the corner first, down it ends there.
+                    try stack.append(a, if (step.up) high else low);
+                    try stack.append(a, if (step.up) low else high);
+                },
+                .nothing => return false,
             }
-            if (corner) |found| {
-                const low: Step = .{ .low = found[0], .high = step.low, .arc = found[1], .up = !step.up };
-                const high: Step = .{ .low = found[0], .high = step.high, .arc = found[2], .up = step.up };
-                // Up it goes down to the corner first, down it ends there.
-                try stack.append(a, if (step.up) high else low);
-                try stack.append(a, if (step.up) low else high);
-            } else try edges.append(a, street orelse return false);
         }
         return true;
+    }
+
+    fn meaning(self: *const Vias, view: anytype, bounds: anytype, step: Step) !Meaning {
+        const t = self.topology;
+        var least: Weight = metric.no_path;
+        var found: Meaning = .nothing;
+        const tail, const head = if (step.up) .{ step.low, step.high } else .{ step.high, step.low };
+        const range = try view.outEdgeRange(@fromBackingInt(tail));
+        for (range.first..range.end) |i| {
+            const id: EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+            if ((try view.edge(id)).head != head) continue;
+            const ticks = bounds.lowerBound(@as(u32, @intCast(i)));
+            if (ticks == compiled.forbidden_tick) continue;
+            const weight: Weight = @intCast(@min(ticks -| metric.slack_ticks, metric.greatest));
+            if (found != .nothing and weight >= least) continue;
+            least = weight;
+            found = .{ .street = id };
+        }
+        // Or the way over a node below both. Weights in the file have lost
+        // their last bits, so it is the cheapest and not an equal.
+        const from = t.first_down[step.low];
+        const end = t.first_down[step.low + 1];
+        for (t.down_tails[from..end], t.down_arcs[from..end]) |below, first| {
+            const near = metric_file.unpack(if (step.up) self.weights.down[first] else self.weights.up[first]);
+            if (near >= least) continue;
+            const second = t.arc(below, step.high) orelse continue;
+            const ticks = metric.add(near, metric_file.unpack(if (step.up) self.weights.up[second] else self.weights.down[second]));
+            if (ticks >= least) continue;
+            least = ticks;
+            found = .{ .corner = .{ .node = below, .first = first, .second = second } };
+        }
+        return found;
     }
 };
