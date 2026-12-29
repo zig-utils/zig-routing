@@ -458,6 +458,16 @@ pub fn build(b: *std.Build) void {
     run_bench_matrix.addPassthruArgs();
     b.step("bench-matrix", "Compare matrices from tables between cells with a search per pair").dependOn(&run_bench_matrix.step);
 
+    const bench_contraction = b.addExecutable(.{ .name = "bench-contraction", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/bench_contraction.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "routing", .module = lib_mod }},
+    }) });
+    const run_bench_contraction = b.addRunArtifact(bench_contraction);
+    run_bench_contraction.addPassthruArgs();
+    b.step("bench-contraction", "Contract the graph of a bundle again and price it").dependOn(&run_bench_contraction.step);
+
     const bench_isochrone_cells = b.addExecutable(.{ .name = "bench-isochrone-cells", .root_module = b.createModule(.{
         .root_source_file = b.path("test/bench_isochrone_cells.zig"),
         .target = target,
