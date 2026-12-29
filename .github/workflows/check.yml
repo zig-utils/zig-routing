@@ -25,7 +25,7 @@ jobs:
           /tmp/after build oracle/data/utrecht/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
           python3 -I probe/make.py
           run() {
-            echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8003"}},"zig_routing":{"bundle_path":"graph","metric_preload":[{"costing":"auto"}]}}' > z.json
+            echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8003"}},"zig_routing":{"bundle_path":"graph","metric_preload":["{\"costing\":\"auto\"}"]}}' > z.json
             /tmp/$1 --config z.json serve > zs.log 2>&1 & P=$!
             for i in $(seq 60); do curl -sf localhost:8003/status > /dev/null && break; sleep 1; done; sleep 15
             for c in m5 m25 m50 iso; do for n in 1 4; do
