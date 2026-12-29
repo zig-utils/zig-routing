@@ -15,6 +15,13 @@ const c = std.c;
 const is_linux = builtin.os.tag == .linux;
 const is_darwin = builtin.os.tag.isDarwin();
 
+/// Intel Macs have two of these. `c.fdopendir` is the old one there, and gives
+/// entries that `c.readdir`, which is the new one, misreads: every name lacks
+/// its first letter.
+const fdopendir = if (is_darwin and builtin.cpu.arch == .x86_64) struct {
+    extern "c" fn @"fdopendir$INODE64"(fd: c_int) ?*c.DIR;
+}.@"fdopendir$INODE64" else c.fdopendir;
+
 comptime {
     if (!is_linux and !is_darwin) @compileError("zig-routing supports Linux and macOS");
 }
@@ -30,6 +37,7 @@ pub const Error = error{
     WouldBlock,
     Interrupted,
     OutOfMemory,
+    NoSpaceLeft,
     InvalidArgument,
     Misaligned,
     OutOfBounds,
@@ -45,6 +53,7 @@ noinline fn failErrno(code: c.E) Error {
         .ACCES, .PERM => error.AccessDenied,
         .NOENT => error.FileNotFound,
         .EXIST => error.PathAlreadyExists,
+        .NOSPC, .DQUOT => error.NoSpaceLeft,
         .ADDRINUSE => error.AddressInUse,
         .CONNREFUSED => error.ConnectionRefused,
         .CONNRESET => error.ConnectionReset,
@@ -248,6 +257,30 @@ pub const File = struct {
         _ = try checkInt(c.ftruncate(self.fd, size_bytes));
     }
 
+    /// Give an empty file this length together with its disk space, so that
+    /// writing to a mapping of it cannot run out of space.
+    pub noinline fn reserve(self: File, len: u64) Error!void {
+        const size_bytes = std.math.cast(c.off_t, len) orelse return error.OutOfBounds;
+        if (len == 0) return;
+        if (is_linux) while (true) {
+            const linux = std.os.linux;
+            const code = linux.errno(linux.fallocate(self.fd, 0, 0, size_bytes));
+            switch (code) {
+                .SUCCESS => return,
+                .INTR => continue,
+                .OPNOTSUPP, .NOSYS => break,
+                else => return failErrno(code),
+            }
+        };
+        const zeros: [64 * 1024]u8 = @splat(0);
+        var at: u64 = 0;
+        while (at < len) {
+            const chunk = zeros[0..@intCast(@min(len - at, zeros.len))];
+            try self.pwriteAll(chunk, at);
+            at += chunk.len;
+        }
+    }
+
     /// Hint that upcoming positional reads will need this file range.
     pub fn prefetch(self: File, offset: u64, len: u32) void {
         const start = std.math.cast(c.off_t, offset) orelse return;
@@ -426,6 +459,21 @@ pub const Directory = struct {
 
     pub fn sync(self: Directory) Error!void {
         try syncFd(self.fd);
+    }
+
+    /// Call `visit(context, name)` for the regular files right in here. Files
+    /// that come or go meanwhile may be missed.
+    pub fn eachFile(self: Directory, context: anytype, comptime visit: anytype) !void {
+        const fd = try checkInt(c.openat(self.fd, ".", directory_flags));
+        const stream = fdopendir(fd) orelse {
+            _ = c.close(fd);
+            return error.Unexpected;
+        };
+        defer _ = c.closedir(stream);
+        while (c.readdir(stream)) |entry| {
+            // Some file systems do not tell.
+            if (entry.type == c.DT.REG or entry.type == c.DT.UNKNOWN) try visit(context, std.mem.sliceTo(&entry.name, 0));
+        }
     }
 
     /// Atomically publish a sibling name. Existing paths stay intact.

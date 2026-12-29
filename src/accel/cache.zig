@@ -1,6 +1,7 @@
 //! Metrics and tables between cells that requests share: built in the
 //! background when an option set repeats, and evicted under a memory bound.
-//! Metrics are also kept on disk. Tables are priced again after a restart.
+//! With a directory they are files that are mapped. The kernel can take the
+//! pages of those back, so they have a bound of their own.
 const std = @import("std");
 const io = @import("../infra/io.zig");
 const graph = @import("../graph/root.zig");
@@ -9,12 +10,17 @@ const cch = @import("cch.zig");
 const metric = @import("metric.zig");
 const overlay = @import("overlay.zig");
 const metric_file = @import("metric_file.zig");
+const files = @import("files.zig");
+const overlay_file = @import("overlay_file.zig");
 const guide = @import("guide.zig");
 const Key = compiled.MetricKey;
 
 pub const Settings = struct {
-    /// Memory for metrics and tables, counting mapped files whole.
+    /// Memory for metrics and tables that are in no file, and for building
+    /// one. What needs more is not built.
     max_bytes: u64 = 8 * 1024 * 1024 * 1024,
+    /// All files in the directory together.
+    max_file_bytes: u64 = 64 * 1024 * 1024 * 1024,
     /// A new option set gets a metric once it is seen twice in this time.
     window_ns: u64 = 60 * std.time.ns_per_s,
     /// Threads that build one metric. Only one is built at a time.
@@ -45,10 +51,17 @@ const Content = union(enum) {
         };
     }
 
-    fn deinit(self: *Content, gpa: std.mem.Allocator) void {
+    fn mapped(self: *const Content) bool {
+        return switch (self.*) {
+            .metric => |*stored| stored.source == .mapping,
+            .tables => |*tables| tables.source == .mapping,
+        };
+    }
+
+    fn deinit(self: *Content) void {
         switch (self.*) {
             .metric => |*stored| stored.deinit(),
-            .tables => |*tables| tables.deinit(gpa),
+            .tables => |*tables| tables.deinit(),
         }
     }
 };
@@ -99,6 +112,7 @@ pub const Cache = struct {
         /// Tells the kernels apart.
         kind: *const u8,
         content: std.meta.Tag(Content),
+        view: *const graph.reader.View,
         run: *const fn (*Job, *Cache) anyerror!Content,
         discard: *const fn (*Job, std.mem.Allocator) void,
     };
@@ -106,13 +120,19 @@ pub const Cache = struct {
     gpa: std.mem.Allocator,
     topology: *const cch.View,
     settings: Settings,
-    /// Where finished metrics are kept. Without one they are only in memory.
+    /// Where metrics and tables are kept. Without one they are only in memory.
     directory: ?io.Directory,
+    /// Of the graph, by `View.contentHash`. Files of another are not used.
+    graph_hash: u64 = 0,
     slots: [slot_count]Slot = @splat(.{}),
     counters: Counters = .{},
     /// Set before the first tables are ready, and kept.
     cells: ?overlay.Topology = null,
     cells_arena: ?std.heap.ArenaAllocator = null,
+    /// The file that `cells` is in, if it is in one.
+    borders: ?overlay_file.Borders = null,
+    /// What the log was told once. Only the building thread uses it.
+    told: std.EnumSet(std.meta.Tag(Content)) = .empty,
 
     mutex: io.Mutex = .{},
     changed: io.Condition = .{},
@@ -123,6 +143,7 @@ pub const Cache = struct {
     queued: usize = 0,
     building: ?Key = null,
     bytes: u64 = 0,
+    file_bytes: u64 = 0,
     stopping: std.atomic.Value(bool) = .init(false),
     thread: ?std.Thread = null,
 
@@ -144,6 +165,7 @@ pub const Cache = struct {
             std.debug.assert(state & ~Slot.ready == 0);
             if (state & Slot.ready != 0) self.empty(slot);
         }
+        if (self.borders) |borders| borders.mapping.unmap();
         if (self.cells_arena) |*arena| arena.deinit();
         if (self.directory) |directory| directory.close();
         self.* = undefined;
@@ -281,7 +303,7 @@ pub const Cache = struct {
             if (result) |content| {
                 self.insert(content, job);
             } else |err| {
-                if (err != error.Cancelled) std.log.warn("no {t} built ({t})", .{ job.content, err });
+                self.tell(job.content, err);
                 job.discard(job, self.gpa);
                 _ = self.counters.failed.fetchAdd(1, .monotonic);
             }
@@ -290,28 +312,141 @@ pub const Cache = struct {
         }
     }
 
-    fn make(self: *Cache, job: *Job) !Content {
-        if (job.content == .tables or self.directory == null) {
-            const content = try job.run(job, self);
-            _ = self.counters.built.fetchAdd(1, .monotonic);
-            return content;
+    fn tell(self: *Cache, content: std.meta.Tag(Content), err: anyerror) void {
+        switch (err) {
+            error.Cancelled => {},
+            // It is the same for every option set of a graph.
+            error.NeedsMoreMemory => {
+                if (self.told.contains(content)) return;
+                self.told.insert(content);
+                std.log.warn("no {t} can be built within {d} bytes of memory, so only finished files are used", .{ content, self.settings.max_bytes });
+            },
+            else => std.log.warn("no {t} built ({t})", .{ content, err }),
         }
-        const directory = self.directory.?;
-        if (metric_file.Stored.open(directory, job.key, self.topology.header.topology_hash, .none)) |stored| {
-            _ = self.counters.opened.fetchAdd(1, .monotonic);
-            return .{ .metric = stored };
-        } else |err| if (err != error.FileNotFound) std.log.warn("a metric file is built again ({t})", .{err});
+    }
+
+    fn make(self: *Cache, job: *Job) !Content {
+        if (self.directory) |directory| {
+            if (self.open(directory, job)) |content| {
+                _ = self.counters.opened.fetchAdd(1, .monotonic);
+                return content;
+            } else |err| switch (err) {
+                error.FileNotFound => {},
+                error.Cancelled => return err,
+                else => std.log.warn("a file with {t} is made again ({t})", .{ job.content, err }),
+            }
+        }
         const content = try job.run(job, self);
-        var stored = content.metric;
         _ = self.counters.built.fetchAdd(1, .monotonic);
-        // A mapped file can leave memory under pressure, a copy cannot.
-        stored.save(directory) catch |err| {
+        return content;
+    }
+
+    fn open(self: *Cache, directory: io.Directory, job: *const Job) !Content {
+        switch (job.content) {
+            .metric => return .{ .metric = try self.openMetric(directory, job.key) },
+            .tables => {
+                _ = try self.cellsOf(job.view);
+                const borders = if (self.borders) |*borders| borders else return error.FileNotFound;
+                return .{ .tables = try overlay_file.openTables(directory, borders, self.graph_hash, job.key) };
+            },
+        }
+    }
+
+    /// Refuse to build what the memory bound has no room for.
+    fn afford(self: *const Cache, bytes: u64) error{NeedsMoreMemory}!void {
+        if (bytes > self.settings.max_bytes) return error.NeedsMoreMemory;
+    }
+
+    /// Keep a new metric in a file if possible. A mapped one can leave memory
+    /// under pressure, a copy cannot.
+    fn keep(self: *Cache, stored: metric_file.Stored) metric_file.Stored {
+        const directory = self.directory orelse return stored;
+        const mapped = self.saveMetric(directory, &stored) catch |err| {
             std.log.warn("a metric stays in memory only ({t})", .{err});
-            return content;
+            return stored;
         };
-        const mapped = metric_file.Stored.open(directory, job.key, self.topology.header.topology_hash, .none) catch return content;
-        stored.deinit();
-        return .{ .metric = mapped };
+        var copy = stored;
+        copy.deinit();
+        return mapped;
+    }
+
+    fn saveMetric(self: *Cache, directory: io.Directory, stored: *const metric_file.Stored) !metric_file.Stored {
+        try self.makeRoom(directory, stored.bytes.len);
+        try stored.save(directory);
+        return self.openMetric(directory, stored.view.key);
+    }
+
+    fn openMetric(self: *const Cache, directory: io.Directory, key: Key) !metric_file.Stored {
+        var stored = try metric_file.Stored.open(directory, key, self.graph_hash, .none);
+        errdefer stored.deinit();
+        // The potentials insist on it.
+        if (stored.view.topology_hash != self.topology.header.topology_hash) return error.MetricMismatch;
+        return stored;
+    }
+
+    fn priceTables(self: *Cache, view: *const graph.reader.View, kernel: anytype, key: Key) !overlay.Tables {
+        const topology = try self.cellsOf(view);
+        const threads = self.settings.threads;
+        const control: @import("../search/search.zig").Control = .{ .cancel = &self.stopping };
+        const scratch = overlay.scratchBytes(topology, threads);
+        try self.afford(scratch);
+        if (self.borders) |*borders| {
+            const directory = self.directory.?;
+            const bytes = overlay_file.tablesBytes(topology);
+            if (self.makeRoom(directory, bytes)) {
+                if (overlay_file.createTables(self.gpa, directory, borders, view, kernel, self.graph_hash, key, threads, control)) {
+                    return overlay_file.openTables(directory, borders, self.graph_hash, key);
+                } else |err| switch (err) {
+                    error.Cancelled, error.OutOfMemory => return err,
+                    else => std.log.warn("tables stay in memory only ({t})", .{err}),
+                }
+            } else |err| std.log.warn("tables stay in memory only ({t})", .{err});
+        }
+        try self.afford(scratch + overlay.priceCount(topology) * @sizeOf(f32));
+        return overlay.customise(self.gpa, topology, view, kernel, threads, control);
+    }
+
+    /// Delete files until `bytes` more fit: first those that nobody has open
+    /// here, then the ones that were not used for longest.
+    fn makeRoom(self: *Cache, directory: io.Directory, bytes: u64) !void {
+        const bound = self.settings.max_file_bytes;
+        if (bytes > bound) return error.NoSpaceLeft;
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const entries = try files.list(arena.allocator(), directory, self.graph_hash, false, .none);
+        var sum = bytes;
+        for (entries) |entry| sum += entry.bytes;
+        for (entries) |entry| {
+            if (sum <= bound) return;
+            if (self.uses(entry.id)) continue;
+            try remove(directory, entry.id);
+            sum -= entry.bytes;
+        }
+        while (sum > bound) {
+            const freed = blk: {
+                self.mutex.lock();
+                defer self.mutex.unlock();
+                break :blk self.evict(true) orelse return error.NoSpaceLeft;
+            };
+            try remove(directory, freed.id);
+            sum -|= freed.bytes;
+        }
+    }
+
+    /// A process that has it open can go on reading it.
+    fn remove(directory: io.Directory, id: files.Id) !void {
+        directory.deleteFile(&files.filename(id.kind, id.key)) catch |err| if (err != error.FileNotFound) return err;
+    }
+
+    fn uses(self: *Cache, id: files.Id) bool {
+        if (id.kind == .borders) return std.mem.eql(u8, &id.key, &overlay_file.bordersKey(self.graph_hash));
+        // `find` would make it look recently used.
+        for (&self.slots) |*slot| {
+            const lease = hold(slot) orelse continue;
+            defer lease.release();
+            if (std.mem.eql(u8, &slot.key, &id.key)) return true;
+        }
+        return false;
     }
 
     /// The cells of the graph, found once by the thread that builds.
@@ -322,21 +457,46 @@ pub const Cache = struct {
                 self.cells_arena.?.deinit();
                 self.cells_arena = null;
             }
-            self.cells = try overlay.build(self.cells_arena.?.allocator(), self.gpa, view, self.topology, .{}, .{ .cancel = &self.stopping });
+            if (self.directory) |directory| self.borders = try self.bordersIn(directory, view);
+            self.cells = if (self.borders) |borders| borders.topology else try self.findCells(self.cells_arena.?.allocator(), view);
         }
         return &self.cells.?;
+    }
+
+    fn findCells(self: *Cache, a: std.mem.Allocator, view: *const graph.reader.View) !overlay.Topology {
+        return overlay.build(a, self.gpa, view, self.topology, .{}, .{ .cancel = &self.stopping });
+    }
+
+    /// The file with the cells, written first if there is none.
+    fn bordersIn(self: *Cache, directory: io.Directory, view: *const graph.reader.View) !?overlay_file.Borders {
+        const kept = self.cells_arena.?.allocator();
+        if (overlay_file.Borders.open(kept, directory, self.graph_hash, .none)) |borders| return borders else |err| {
+            if (err != error.FileNotFound) std.log.warn("a file with borders is made again ({t})", .{err});
+        }
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const topology = try self.findCells(a, view);
+        overlay_file.saveBorders(a, directory, &topology, self.graph_hash, .none) catch |err| {
+            std.log.warn("borders and tables stay in memory only ({t})", .{err});
+            return null;
+        };
+        return try overlay_file.Borders.open(kept, directory, self.graph_hash, .none);
     }
 
     /// Put a metric in a slot, taking out the longest unused ones first when
     /// it does not fit. Metrics in use stay, so the bound can be passed.
     fn insert(self: *Cache, content: Content, origin: *Job) void {
+        const mapped = content.mapped();
         const size = content.bytes();
-        while (self.bytes + size > self.settings.max_bytes) if (!self.evict()) break;
+        if (!mapped) while (self.bytes + size > self.settings.max_bytes) {
+            _ = self.evict(false) orelse break;
+        };
         const slot = self.vacant() orelse blk: {
-            _ = self.evict();
+            _ = self.evict(null);
             break :blk self.vacant() orelse {
                 var unused = content;
-                unused.deinit(self.gpa);
+                unused.deinit();
                 origin.discard(origin, self.gpa);
                 return;
             };
@@ -346,12 +506,12 @@ pub const Cache = struct {
         slot.origin = origin;
         slot.last_use.store(io.monotonicNs(), .monotonic);
         slot.prefix.store(prefix(origin.key), .monotonic);
-        self.bytes += size;
+        (if (mapped) &self.file_bytes else &self.bytes).* += size;
         slot.state.store(Slot.ready, .release);
     }
 
     fn empty(self: *Cache, slot: *Slot) void {
-        slot.content.deinit(self.gpa);
+        slot.content.deinit();
         slot.origin.discard(slot.origin, self.gpa);
     }
 
@@ -360,22 +520,39 @@ pub const Cache = struct {
         return null;
     }
 
-    fn evict(self: *Cache) bool {
+    const Freed = struct { id: files.Id, bytes: u64 };
+
+    /// Take out what was not used for longest, of all or only of what is or
+    /// is not `mapped`. Null if everything is in use.
+    fn evict(self: *Cache, mapped: ?bool) ?Freed {
         while (true) {
             var oldest: ?*Slot = null;
             for (&self.slots) |*slot| {
                 if (slot.state.load(.acquire) != Slot.ready) continue;
+                // Only the holder of the mutex changes what is in a slot.
+                if (mapped) |wanted| if (slot.content.mapped() != wanted) continue;
                 if (oldest == null or slot.last_use.load(.monotonic) < oldest.?.last_use.load(.monotonic)) oldest = slot;
             }
-            const slot = oldest orelse return false;
+            const slot = oldest orelse return null;
             // A request may have taken it since. Then look again.
             if (slot.state.cmpxchgStrong(Slot.ready, 0, .acquire, .monotonic) != null) continue;
             slot.prefix.store(0, .monotonic);
-            self.bytes -= slot.content.bytes();
+            const freed: Freed = .{
+                .id = .{ .kind = if (slot.content == .metric) .metric else .tables, .key = slot.key },
+                .bytes = slot.content.bytes(),
+            };
+            (if (slot.content.mapped()) &self.file_bytes else &self.bytes).* -= freed.bytes;
             self.empty(slot);
             _ = self.counters.evicted.fetchAdd(1, .monotonic);
-            return true;
+            return freed;
         }
+    }
+
+    /// Bytes in memory and in mapped files.
+    pub fn held(self: *Cache) struct { u64, u64 } {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return .{ self.bytes, self.file_bytes };
     }
 };
 
@@ -388,7 +565,6 @@ fn Build(comptime K: type) type {
         var kind: u8 = 0;
 
         job: Cache.Job,
-        view: *const graph.reader.View,
         kernel: K,
         settings: guide.Settings,
         profile: Profile,
@@ -398,8 +574,7 @@ fn Build(comptime K: type) type {
             const self = try gpa.create(Self);
             errdefer gpa.destroy(self);
             self.* = .{
-                .job = .{ .key = key, .kind = &kind, .content = content, .run = run, .discard = discard },
-                .view = view,
+                .job = .{ .key = key, .kind = &kind, .content = content, .view = view, .run = run, .discard = discard },
                 .kernel = kernel,
                 .settings = settings,
                 .profile = kernel.profile.*,
@@ -419,17 +594,22 @@ fn Build(comptime K: type) type {
 
         fn run(job: *Cache.Job, cache: *Cache) anyerror!Content {
             const self: *Self = @fieldParentPtr("job", job);
+            const view = job.view;
             if (job.content == .tables) {
-                const cells = try cache.cellsOf(self.view);
                 const start = io.Timer.start();
-                const tables = try overlay.customise(cache.gpa, cells, self.view, self.kernel, cache.settings.threads, .{ .cancel = &cache.stopping });
+                const tables = try cache.priceTables(view, self.kernel, job.key);
                 std.log.info("tables of {s} priced in {d} ms, {d} bytes", .{ std.fmt.bytesToHex(job.key, .lower), start.read() / std.time.ns_per_ms, tables.size() });
                 return .{ .tables = tables };
             }
-            const bounds: guide.Bounds(K) = .{ .view = self.view, .kernel = self.kernel, .settings = self.settings };
-            var weights = try metric.customise(cache.gpa, cache.topology, self.view.first_edge, self.view.edges, bounds, cache.settings.threads, .{ .cancel = &cache.stopping });
-            defer weights.deinit(cache.gpa);
-            return .{ .metric = try metric_file.Stored.compress(cache.gpa, &weights, job.key, .none) };
+            try cache.afford(metric_file.buildBytes(cache.topology.heads.len));
+            const bounds: guide.Bounds(K) = .{ .view = view, .kernel = self.kernel, .settings = self.settings };
+            var stored = blk: {
+                var weights = try metric.customise(cache.gpa, cache.topology, view.first_edge, view.edges, bounds, cache.settings.threads, .{ .cancel = &cache.stopping });
+                defer weights.deinit(cache.gpa);
+                break :blk try metric_file.Stored.compress(cache.gpa, &weights, job.key, cache.graph_hash, .none);
+            };
+            stored = cache.keep(stored);
+            return .{ .metric = stored };
         }
 
         fn discard(job: *Cache.Job, gpa: std.mem.Allocator) void {

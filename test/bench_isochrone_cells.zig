@@ -46,7 +46,7 @@ fn measure(comptime model: type, comptime Kernel: type, a: std.mem.Allocator, gp
     else
         kernel = .{ .profile = &profile, .tables = &compiled };
     var tables = try overlay.customise(gpa, topology, view, kernel, 4, .{});
-    defer tables.deinit(gpa);
+    defer tables.deinit();
     var engine = try iso.Isochrone(Kernel).init(gpa, view);
     defer engine.deinit();
     var arena: memory.Arena = .init(gpa, .{ .cap_bytes = 4 << 30 });

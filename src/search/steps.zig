@@ -13,7 +13,7 @@ const NodeId = graph.format.NodeId;
 const View = graph.reader.View;
 
 /// A directed edge that has been driven to its end.
-pub const State = struct {
+pub const State = extern struct {
     edge: u32,
     /// The restriction context, and in the top bit whether it is an alias.
     history: u32 = 0,

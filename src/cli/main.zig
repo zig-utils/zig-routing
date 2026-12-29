@@ -174,11 +174,18 @@ fn createCommands(a: Allocator) !*Command {
     }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Newline-delimited trace requests") });
     const metrics_cmd = try command(root, "metrics", "Manage the cached metrics of a graph bundle", null, &.{}, &.{});
     const metric_dir = option("dir", "Directory with the metric files (default: the bundle)", .string);
+    _ = try command(metrics_cmd, "build", "Build the metrics and tables of costing options ahead of a server", buildMetrics, &.{
+        metric_dir,
+        option("threads", "Threads that build one (default: all CPUs)", .int),
+    }, &.{
+        arg("BUNDLE", "Graph bundle directory"),
+        arg("OPTIONS", "Request JSON without locations (default: metric_preload of the configuration)").withRequired(false).withVariadic(true),
+    });
     _ = try command(metrics_cmd, "list", "List metric files and whether this graph can use them", listMetrics, &.{metric_dir}, &.{arg("BUNDLE", "Graph bundle directory")});
     _ = try command(metrics_cmd, "verify", "Check every metric file, and fail if one cannot be used", verifyMetrics, &.{metric_dir}, &.{arg("BUNDLE", "Graph bundle directory")});
     _ = try command(metrics_cmd, "delete", "Delete metric files", deleteMetrics, &.{
         metric_dir,
-        option("key", "Delete one metric", .string),
+        option("key", "Delete the file with this key", .string),
         option("unusable", "Delete those that this graph cannot use", .bool),
         option("all", "Delete all of them", .bool),
     }, &.{arg("BUNDLE", "Graph bundle directory")});
@@ -369,6 +376,7 @@ const Runtime = struct {
             .path = settings.bundle_path orelse return,
             .metric_bytes = if (with_metrics) settings.metric_cache_bytes orelse defaults.max_bytes else 0,
             .response_bytes = if (with_metrics) settings.response_cache_bytes else 0,
+            .metric_file_bytes = settings.metric_disk_bytes orelse defaults.max_file_bytes,
             .metric_dir = settings.metric_dir,
             .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, cpus / 2),
             .metric_preload = settings.metric_preload,
@@ -798,30 +806,61 @@ fn inspectGraph(ctx: *Context) !u8 {
     return 0;
 }
 
-const metric_file = routing.accel.metric_file;
+const files = routing.accel.files;
 
-fn findMetrics(ctx: *Context, payload: bool) ![]metric_file.Entry {
+fn findMetrics(ctx: *Context, payload: bool) ![]files.Entry {
     const path = ctx.getArgument(0).?;
     var diagnostic: routing.graph.reader.Diagnostic = .{};
     var bundle = routing.graph.reader.Bundle.openDescribed(path, &diagnostic) catch |err| return graphDiagnostic(ctx, "open", diagnostic, err);
     defer bundle.close();
-    const topology = bundle.view.contraction orelse {
-        ctx.setDiagnostic("the bundle has no contraction topology, so it has no metrics");
-        return error.MissingContraction;
-    };
-    return metric_file.list(ctx.allocator, ctx.getOption("dir") orelse path, topology.header.topology_hash, payload, .none);
+    if (bundle.view.contraction == null) return missingContraction(ctx);
+    const directory = try io.Directory.open(ctx.getOption("dir") orelse path);
+    defer directory.close();
+    return files.list(ctx.allocator, directory, bundle.view.contentHash(), payload, .none);
 }
 
-fn writeMetrics(ctx: *Context, entries: []const metric_file.Entry) !void {
-    const Row = struct { key: []const u8, bytes: u64, state: metric_file.State };
+fn missingContraction(ctx: *Context) error{MissingContraction} {
+    ctx.setDiagnostic("the bundle has no contraction topology, so it has no metrics");
+    return error.MissingContraction;
+}
+
+fn buildMetrics(ctx: *Context) !u8 {
+    const path = ctx.getArgument(0).?;
+    const given = try ctx.allocator.alloc([]const u8, ctx.getArgumentCount() - 1);
+    for (given, 1..) |*body, i| body.* = ctx.getArgument(i).?;
+    const bodies = if (given.len != 0) given else (try App.from(ctx).load(ctx, ctx.getOption("config"))).config.zig_routing.metric_preload;
+    if (bodies.len == 0) return badOption(ctx, "name the costing options to build for, like '{\"costing\":\"auto\"}', or set metric_preload");
+    const threads = if (ctx.getOption("threads")) |text| std.fmt.parseInt(usize, text, 10) catch 0 else (std.Thread.getCpuCount() catch 2);
+    if (threads == 0) return badOption(ctx, "--threads expects a positive number");
+    var diagnostic: routing.graph.reader.Diagnostic = .{};
+    const dataset = routing.api.dataset.Dataset.open(std.heap.c_allocator, .{
+        .path = path,
+        .metric_dir = ctx.getOption("dir"),
+        // Whoever runs this decides what there is room for.
+        .metric_bytes = std.math.maxInt(u64),
+        .metric_file_bytes = std.math.maxInt(u64),
+        .metric_threads = threads,
+    }, &diagnostic) catch |err| return graphDiagnostic(ctx, "open", diagnostic, err);
+    defer dataset.close();
+    const metrics = dataset.metrics orelse return missingContraction(ctx);
+    const svc: routing.api.service.Service = .{};
+    try dataset.prepare(&svc, bodies, &io.termination_requested);
+    if (metrics.counters.failed.load(.monotonic) != 0) return 1;
+    try writeMetrics(ctx, try findMetrics(ctx, false));
+    return 0;
+}
+
+fn writeMetrics(ctx: *Context, entries: []const files.Entry) !void {
+    const Row = struct { kind: files.Kind, key: []const u8, bytes: u64, state: files.State };
     const rows = try ctx.allocator.alloc(Row, entries.len);
     for (entries, rows) |entry, *row| row.* = .{
-        .key = try std.fmt.allocPrint(ctx.allocator, "{x}", .{&entry.key}),
+        .kind = entry.id.kind,
+        .key = try std.fmt.allocPrint(ctx.allocator, "{x}", .{&entry.id.key}),
         .bytes = entry.bytes,
         .state = entry.state,
     };
     if (ctx.wantsJson()) return ctx.writeJson(rows);
-    for (rows) |row| try ctx.out.?.print("{s}  {d:>14}  {t}\n", .{ row.key, row.bytes, row.state });
+    for (rows) |row| try ctx.out.?.print("{t:<7}  {s}  {d:>14}  {t}\n", .{ row.kind, row.key, row.bytes, row.state });
 }
 
 fn listMetrics(ctx: *Context) !u8 {
@@ -840,9 +879,9 @@ fn verifyMetrics(ctx: *Context) !u8 {
 fn deleteMetrics(ctx: *Context) !u8 {
     const all = std.mem.eql(u8, ctx.getOption("all") orelse "false", "true");
     const unusable = std.mem.eql(u8, ctx.getOption("unusable") orelse "false", "true");
-    var key: ?metric_file.Key = null;
+    var key: ?routing.accel.metric_file.Key = null;
     if (ctx.getOption("key")) |text| {
-        var bytes: metric_file.Key = undefined;
+        var bytes: routing.accel.metric_file.Key = undefined;
         if (text.len != bytes.len * 2) return badOption(ctx, "--key expects the 32 hex digits that zr metrics list prints");
         _ = std.fmt.hexToBytes(&bytes, text) catch return badOption(ctx, "--key expects the 32 hex digits that zr metrics list prints");
         key = bytes;
@@ -854,8 +893,8 @@ fn deleteMetrics(ctx: *Context) !u8 {
     defer directory.close();
     var kept: usize = 0;
     for (entries) |entry| {
-        if (!all and (if (key) |wanted| !std.mem.eql(u8, &wanted, &entry.key) else entry.state == .usable)) continue;
-        directory.deleteFile(&metric_file.filename(entry.key)) catch |err| if (err != error.FileNotFound) return err;
+        if (!all and (if (key) |wanted| !std.mem.eql(u8, &wanted, &entry.id.key) else entry.state == .usable)) continue;
+        directory.deleteFile(&files.filename(entry.id.kind, entry.id.key)) catch |err| if (err != error.FileNotFound) return err;
         entries[kept] = entry;
         kept += 1;
     }

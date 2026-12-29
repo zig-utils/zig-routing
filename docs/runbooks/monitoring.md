@@ -22,6 +22,7 @@ Reload with SIGHUP if every reading matters.
 | `zr_log_lines_dropped_total` | Log lines that were dropped |
 | `zr_dataset_reloads_total` | Changes to a newer graph |
 | `zr_metric_cache_*_total` | Hits, misses and builds of the metrics that guide searches. They start again at zero with every graph |
+| `zr_metric_cache_file_bytes`, `zr_metric_cache_bytes` | Metrics and tables that are mapped from files, and those that no file could be written for |
 | `zr_response_cache_*` | Hits, misses, evictions and bytes of the kept answers, if `response_cache_bytes` is set. They start again at zero with every graph |
 
 The time to read a request from the network and to send the answer is not
