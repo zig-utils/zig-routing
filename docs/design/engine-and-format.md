@@ -60,6 +60,8 @@ Per-request customisation is infeasible above metro scale. Top-level CCH arcs de
 
 A timed search first keeps the cheapest label per state, as an untimed one does. Arriving later can still pay where a gate or a turn has opening hours, so if they closed anything on the way, a second search keeps the cheapest label of each minute. It may settle twice as many labels as the first one and 10,000 more. If that is not enough, the first answer stands. Speeds change with the time too, but entering a road later to be priced at the next five minutes' speed is no real gain.
 
+A search from an arrival time runs backwards and prices each street at the moment one leaves it. The response reports those prices, so that the departure plus the duration is the arrival that was asked for.
+
 **Expected p2p cost, exact key cached, one thread (est.).**
 
 | Route | Labels | Latency |
