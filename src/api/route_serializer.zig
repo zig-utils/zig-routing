@@ -341,7 +341,7 @@ fn elapsed(leg: model.TripLeg) model.Cost {
     return if (leg.node.len == 0) .{} else elapsedAt(leg.node[leg.node.len - 1]);
 }
 
-fn elapsedAt(node: model.Node) model.Cost {
+pub fn elapsedAt(node: model.Node) model.Cost {
     const cost = node.cost orelse return .{};
     return cost.elapsed_cost orelse .{};
 }
