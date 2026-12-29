@@ -20,8 +20,10 @@
 //! it, the pair is counted apart. Valhalla 3.9.3 crashes on some of these walks
 //! by car, so this is not the default.
 //!
-//! Scorers are plain entries in `default_scorers`; later phases append matrix
-//! cells (gate E), isochrone IoU (F) and trace edges (G).
+//! The gate for matrices counts cells, all others count requests.
+//!
+//! Scorers are plain entries in `default_scorers`; later phases append
+//! isochrone IoU (gate F) and trace edges (G).
 //! The worst failures of each scorer are written as one-line corpora with both
 //! responses beside them, so `zr diff A B --corpus worst/x.tsv` reproduces one.
 
@@ -212,6 +214,14 @@ pub const Walked = struct {
     alike: bool = false,
 };
 
+pub const Cells = struct {
+    passed: u64 = 0,
+    failed: u64 = 0,
+    /// Of the worst one that failed.
+    severity: f64 = 0,
+    detail: []const u8 = "",
+};
+
 pub const Verdict = union(enum) {
     skip,
     pass,
@@ -221,6 +231,8 @@ pub const Verdict = union(enum) {
         /// The first difference, for the report.
         detail: []const u8,
     },
+    /// An answer with many values that count one by one.
+    cells: Cells,
     /// A difference explained rather than failed (e.g. "cheaper"); counted
     /// apart and not against the gate.
     classified: []const u8,
@@ -244,6 +256,7 @@ pub const default_scorers = [_]Scorer{
     .{ .name = "route-length", .gate = "D", .min_rate = 0.95, .score = scoreRouteLength },
     .{ .name = "route-time", .gate = "D", .min_rate = 0.95, .score = scoreRouteTime },
     .{ .name = "route-shape", .gate = "D", .min_rate = 0.95, .score = scoreRouteShape },
+    .{ .name = "matrix-times", .gate = "E", .min_rate = 0.99, .score = scoreMatrix },
 };
 
 /// Gates that need `Options.costs`.
@@ -263,6 +276,10 @@ pub const route_length_tolerance = 0.005;
 pub const route_time_tolerance = 0.01;
 pub const route_min_overlap = 0.98;
 pub const overlap_tolerance_m = 5.0;
+
+/// Gate E (docs/PLAN.md): a cell is within 1% or within 5 seconds.
+pub const matrix_tolerance = 0.01;
+pub const matrix_seconds = 5.0;
 
 fn fail(arena: Allocator, severity: f64, comptime fmt: []const u8, args: anytype) Allocator.Error!Verdict {
     return .{ .fail = .{ .severity = severity, .detail = try std.fmt.allocPrint(arena, fmt, args) } };
@@ -540,6 +557,53 @@ fn scoreRouteLength(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdi
 
 fn scoreRouteTime(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     return scoreSummary(arena, ex, "/trip/summary/time", route_time_tolerance);
+}
+
+/// The times of a matrix, in rows of any form that `verbose` gives them.
+fn matrixTimes(response: Value) ?[]const Value {
+    return json.array(response, "/sources_to_targets/durations") orelse json.array(response, "/sources_to_targets");
+}
+
+fn matrixTime(cell: Value) ?f64 {
+    return numberOf(json.pointer(cell, "/time") orelse cell);
+}
+
+/// An answer has no costs, so a time that differs may belong to a cheaper way.
+/// Those count as failures as well, within the 1% that the gate allows.
+fn scoreMatrix(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
+    if (!std.mem.eql(u8, ex.path, "/sources_to_targets") or !ex.bothOk()) return .skip;
+    const ours = matrixTimes(ex.a.json.?) orelse return fail(arena, std.math.inf(f64), "A has no matrix", .{});
+    const theirs = matrixTimes(ex.b.json.?) orelse return fail(arena, std.math.inf(f64), "B has no matrix", .{});
+    if (ours.len != theirs.len) return fail(arena, std.math.inf(f64), "{d} rows vs {d}", .{ ours.len, theirs.len });
+    var result: Cells = .{};
+    for (ours, theirs, 0..) |a_row, b_row, from| {
+        const a_cells = json.array(a_row, "") orelse return fail(arena, std.math.inf(f64), "row {d} of A is no list", .{from});
+        const b_cells = json.array(b_row, "") orelse return fail(arena, std.math.inf(f64), "row {d} of B is no list", .{from});
+        if (a_cells.len != b_cells.len) return fail(arena, std.math.inf(f64), "row {d}: {d} cells vs {d}", .{ from, a_cells.len, b_cells.len });
+        for (a_cells, b_cells, 0..) |a_cell, b_cell, to| {
+            const a = matrixTime(a_cell);
+            const b = matrixTime(b_cell);
+            const severity = if (a != null and b != null) blk: {
+                const apart = @abs(a.? - b.?);
+                if (apart <= matrix_seconds or relativeDiff(a.?, b.?) <= matrix_tolerance) {
+                    result.passed += 1;
+                    continue;
+                }
+                break :blk apart;
+            } else if (a == null and b == null) {
+                result.passed += 1;
+                continue;
+            } else std.math.inf(f64);
+            result.failed += 1;
+            if (severity <= result.severity) continue;
+            result.severity = severity;
+            result.detail = if (a == null or b == null)
+                try std.fmt.allocPrint(arena, "from {d} to {d}: only {s} finds a way", .{ from, to, if (a == null) "B" else "A" })
+            else
+                try std.fmt.allocPrint(arena, "from {d} to {d}: {d} vs {d} seconds", .{ from, to, a.?, b.? });
+        }
+    }
+    return .{ .cells = result };
 }
 
 /// The shapes of all legs, decoded per the request's `shape_format`
@@ -953,6 +1017,13 @@ pub fn scorePair(gpa: Allocator, arena: Allocator, report: *Report, keep: usize,
                 t.failed += 1;
                 try t.offer(gpa, keep, .{ .line = line.number, .severity = f.severity, .detail = f.detail, .a_status = a.status, .b_status = b.status, .a_body = a.body, .b_body = b.body });
             },
+            .cells => |cells| {
+                t.passed += cells.passed;
+                t.failed += cells.failed;
+                t.applied += cells.passed + cells.failed;
+                if (cells.failed != 0) try t.offer(gpa, keep, .{ .line = line.number, .severity = cells.severity, .detail = cells.detail, .a_status = a.status, .b_status = b.status, .a_body = a.body, .b_body = b.body });
+                continue;
+            },
             .classified => |cause| {
                 const gop = try t.classified.getOrPut(gpa, cause);
                 if (!gop.found_existing) {
@@ -1286,6 +1357,32 @@ test "a search that B had to repeat is no difference in the schema" {
     var other = try scoreBodies("/route", "{}", 200, "{\"trip\":{\"status\":0}}", 200, "{\"trip\":{\"warnings\":[{\"code\":401},{\"code\":208}],\"status\":0}}");
     defer other.deinit(testing.allocator);
     try testing.expectEqualStrings("/trip/warnings: only in B", tally(&other, "json-schema").worst.items[0].detail);
+}
+
+test "the gate for matrices counts cells" {
+    // Within a second, within 1%, without a way on both sides, and too far apart.
+    const ours = "{\"sources_to_targets\":[[{\"time\":10},{\"time\":1000}],[{\"time\":null},{\"time\":120}]]}";
+    const theirs = "{\"sources_to_targets\":[[{\"time\":11},{\"time\":1009}],[{\"time\":null},{\"time\":100}]]}";
+    var r = try scoreBodies("/sources_to_targets", "{}", 200, ours, 200, theirs);
+    defer r.deinit(testing.allocator);
+    const t = tally(&r, "matrix-times");
+    try testing.expectEqual(4, t.applied);
+    try testing.expectEqual(3, t.passed);
+    try testing.expectEqual(1, t.failed);
+    try testing.expect(!r.ok());
+    try testing.expectEqualStrings("from 1 to 1: 120 vs 100 seconds", t.worst.items[0].detail);
+
+    // Without the names of the fields, and with a way that only one finds.
+    var short_form = try scoreBodies("/sources_to_targets", "{}", 200, "{\"sources_to_targets\":{\"durations\":[[7,null]]}}", 200, "{\"sources_to_targets\":{\"durations\":[[7,30]]}}");
+    defer short_form.deinit(testing.allocator);
+    const other = tally(&short_form, "matrix-times");
+    try testing.expectEqual(1, other.passed);
+    try testing.expectEqualStrings("from 0 to 1: only B finds a way", other.worst.items[0].detail);
+
+    // Another size is no matter of cells.
+    var smaller = try scoreBodies("/sources_to_targets", "{}", 200, "{\"sources_to_targets\":[[{\"time\":1}]]}", 200, "{\"sources_to_targets\":[]}");
+    defer smaller.deinit(testing.allocator);
+    try testing.expectEqual(1, tally(&smaller, "matrix-times").failed);
 }
 
 test "error responses compare codes and statuses" {
