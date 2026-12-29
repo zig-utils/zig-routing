@@ -20,7 +20,10 @@
 //! it, the pair is counted apart. Valhalla 3.9.3 crashes on some of these walks
 //! by car, so this is not the default.
 //!
-//! The gate for matrices counts cells, all others count requests.
+//! The gate for matrices counts cells, all others count requests. With
+//! `--costs` every cell that differs is asked again from both servers as a
+//! `/route`. It is counted apart if B's own route agrees with A, or if A's
+//! costs no more, and fails otherwise. A's matrix has to agree with A's route.
 //!
 //! Scorers are plain entries in `default_scorers`; later phases append
 //! isochrone IoU (gate F) and trace edges (G).
@@ -33,6 +36,8 @@ const json = @import("../api/json.zig");
 const JsonWriter = @import("../api/json_writer.zig").Writer;
 const bench = @import("bench.zig");
 const geo = @import("../geo/root.zig");
+const maxScore = @import("../search/endpoints.zig").maxScore;
+const Costing = @import("../api/request.zig").Costing;
 const PointLL = geo.PointLL;
 const Allocator = std.mem.Allocator;
 const Value = json.Value;
@@ -195,6 +200,9 @@ pub const Exchange = struct {
     b: Side,
     /// What A says about the route of B, if it was asked.
     walked: ?Walked = null,
+    /// What the routes say about the cells of a matrix that differ, in their
+    /// order, if they were asked for.
+    settled: ?[]const Verdict = null,
 
     fn bothOk(self: *const Exchange) bool {
         return self.a.status == 200 and self.b.status == 200 and self.a.json != null and self.b.json != null;
@@ -220,6 +228,8 @@ pub const Cells = struct {
     /// Of the worst one that failed.
     severity: f64 = 0,
     detail: []const u8 = "",
+    /// Cells that differ for a known cause.
+    classified: std.StringArrayHashMapUnmanaged(u64) = .empty,
 };
 
 pub const Verdict = union(enum) {
@@ -276,6 +286,8 @@ pub const route_length_tolerance = 0.005;
 pub const route_time_tolerance = 0.01;
 pub const route_min_overlap = 0.98;
 pub const overlap_tolerance_m = 5.0;
+
+const matrix_path = "/sources_to_targets";
 
 /// Gate E (docs/PLAN.md): a cell is within 1% or within 5 seconds.
 pub const matrix_tolerance = 0.01;
@@ -568,42 +580,128 @@ fn matrixTime(cell: Value) ?f64 {
     return numberOf(json.pointer(cell, "/time") orelse cell);
 }
 
-/// An answer has no costs, so a time that differs may belong to a cheaper way.
-/// Those count as failures as well, within the 1% that the gate allows.
-fn scoreMatrix(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
-    if (!std.mem.eql(u8, ex.path, "/sources_to_targets") or !ex.bothOk()) return .skip;
-    const ours = matrixTimes(ex.a.json.?) orelse return fail(arena, std.math.inf(f64), "A has no matrix", .{});
-    const theirs = matrixTimes(ex.b.json.?) orelse return fail(arena, std.math.inf(f64), "B has no matrix", .{});
-    if (ours.len != theirs.len) return fail(arena, std.math.inf(f64), "{d} rows vs {d}", .{ ours.len, theirs.len });
-    var result: Cells = .{};
+fn sameTime(a: ?f64, b: ?f64) bool {
+    const x = a orelse return b == null;
+    const y = b orelse return false;
+    return @abs(x - y) <= matrix_seconds or relativeDiff(x, y) <= matrix_tolerance;
+}
+
+const Cell = struct { from: usize, to: usize, a: ?f64, b: ?f64 };
+
+/// The cells of two matrices that differ, or why they cannot be compared.
+fn differingCells(arena: Allocator, a: Value, b: Value, same: *u64) Allocator.Error!union(enum) { cells: []const Cell, wrong: Verdict } {
+    const inf = std.math.inf(f64);
+    const ours = matrixTimes(a) orelse return .{ .wrong = try fail(arena, inf, "A has no matrix", .{}) };
+    const theirs = matrixTimes(b) orelse return .{ .wrong = try fail(arena, inf, "B has no matrix", .{}) };
+    if (ours.len != theirs.len) return .{ .wrong = try fail(arena, inf, "{d} rows vs {d}", .{ ours.len, theirs.len }) };
+    var cells: std.ArrayList(Cell) = .empty;
     for (ours, theirs, 0..) |a_row, b_row, from| {
-        const a_cells = json.array(a_row, "") orelse return fail(arena, std.math.inf(f64), "row {d} of A is no list", .{from});
-        const b_cells = json.array(b_row, "") orelse return fail(arena, std.math.inf(f64), "row {d} of B is no list", .{from});
-        if (a_cells.len != b_cells.len) return fail(arena, std.math.inf(f64), "row {d}: {d} cells vs {d}", .{ from, a_cells.len, b_cells.len });
+        const a_cells = json.array(a_row, "") orelse return .{ .wrong = try fail(arena, inf, "row {d} of A is no list", .{from}) };
+        const b_cells = json.array(b_row, "") orelse return .{ .wrong = try fail(arena, inf, "row {d} of B is no list", .{from}) };
+        if (a_cells.len != b_cells.len) return .{ .wrong = try fail(arena, inf, "row {d}: {d} cells vs {d}", .{ from, a_cells.len, b_cells.len }) };
         for (a_cells, b_cells, 0..) |a_cell, b_cell, to| {
-            const a = matrixTime(a_cell);
-            const b = matrixTime(b_cell);
-            const severity = if (a != null and b != null) blk: {
-                const apart = @abs(a.? - b.?);
-                if (apart <= matrix_seconds or relativeDiff(a.?, b.?) <= matrix_tolerance) {
-                    result.passed += 1;
-                    continue;
-                }
-                break :blk apart;
-            } else if (a == null and b == null) {
-                result.passed += 1;
-                continue;
-            } else std.math.inf(f64);
-            result.failed += 1;
-            if (severity <= result.severity) continue;
-            result.severity = severity;
-            result.detail = if (a == null or b == null)
-                try std.fmt.allocPrint(arena, "from {d} to {d}: only {s} finds a way", .{ from, to, if (a == null) "B" else "A" })
-            else
-                try std.fmt.allocPrint(arena, "from {d} to {d}: {d} vs {d} seconds", .{ from, to, a.?, b.? });
+            const cell: Cell = .{ .from = from, .to = to, .a = matrixTime(a_cell), .b = matrixTime(b_cell) };
+            if (sameTime(cell.a, cell.b)) same.* += 1 else try cells.append(arena, cell);
         }
     }
+    return .{ .cells = cells.items };
+}
+
+/// A matrix has no costs, so a time that differs may belong to a cheaper way.
+/// The routes tell if they were asked for. Without them it is a failure.
+fn scoreMatrix(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
+    if (!std.mem.eql(u8, ex.path, matrix_path) or !ex.bothOk()) return .skip;
+    var result: Cells = .{};
+    const cells = switch (try differingCells(arena, ex.a.json.?, ex.b.json.?, &result.passed)) {
+        .cells => |cells| cells,
+        .wrong => |verdict| return verdict,
+    };
+    for (cells, 0..) |cell, i| {
+        const verdict: Verdict = if (ex.settled) |settled| settled[i] else .skip;
+        var severity = if (cell.a != null and cell.b != null) @abs(cell.a.? - cell.b.?) else std.math.inf(f64);
+        var reason: []const u8 = "";
+        switch (verdict) {
+            .classified => |cause| {
+                (try result.classified.getOrPutValue(arena, cause, 0)).value_ptr.* += 1;
+                continue;
+            },
+            .fail => |f| {
+                reason = f.detail;
+                severity = f.severity;
+            },
+            else => {},
+        }
+        result.failed += 1;
+        if (severity <= result.severity) continue;
+        result.severity = severity;
+        const sep: []const u8 = if (reason.len == 0) "" else ", ";
+        result.detail = if (cell.a == null or cell.b == null)
+            try std.fmt.allocPrint(arena, "from {d} to {d}: only {s} finds a way{s}{s}", .{ cell.from, cell.to, if (cell.a == null) "B" else "A", sep, reason })
+        else
+            try std.fmt.allocPrint(arena, "from {d} to {d}: {d} vs {d} seconds{s}{s}", .{ cell.from, cell.to, cell.a.?, cell.b.?, sep, reason });
+    }
     return .{ .cells = result };
+}
+
+const agrees = "B's own route agrees with A";
+const cheaper = "B's own route costs more than A's";
+
+/// Ask both servers for the route of every cell that differs. Null if there
+/// are none, or if the answers are no matrices of one size.
+fn settle(gpa: Allocator, arena: Allocator, routers: [2]*Client, walkers: [2]*Client, both: bool, line: Line, answers: [2]Response) !?[]const Verdict {
+    if (!std.mem.eql(u8, line.path, matrix_path) or answers[0].status != 200 or answers[1].status != 200) return null;
+    const request = json.parse(arena, line.body) catch return null;
+    const sources = json.array(request, "/sources") orelse return null;
+    const targets = json.array(request, "/targets") orelse return null;
+    var same: u64 = 0;
+    const cells = switch (try differingCells(arena, json.parse(arena, answers[0].body) catch return null, json.parse(arena, answers[1].body) catch return null, &same)) {
+        .cells => |cells| cells,
+        .wrong => return null,
+    };
+    if (cells.len == 0) return null;
+    const verdicts = try arena.alloc(Verdict, cells.len);
+    for (cells, verdicts) |cell, *verdict| {
+        if (cell.from >= sources.len or cell.to >= targets.len) return null;
+        var body: std.ArrayList(u8) = .empty;
+        var w = JsonWriter.init(arena, &body);
+        try w.beginObject();
+        try w.key("locations");
+        try w.beginArray();
+        for ([_]Value{ sources[cell.from], targets[cell.to] }) |place| try w.raw(try std.json.Stringify.valueAlloc(arena, place, .{}));
+        try w.endArray();
+        try w.field("directions_type", "none");
+        inline for (.{ "costing", "costing_options", "date_time" }) |name| if (json.pointer(request, "/" ++ name)) |value| {
+            try w.key(name);
+            try w.raw(try std.json.Stringify.valueAlloc(arena, value, .{}));
+        };
+        try w.endObject();
+        const pair: Line = .{ .path = "/route", .body = body.items, .number = line.number };
+        const routes = [2]Response{ try routers[0].exchange(gpa, pair), try routers[1].exchange(gpa, pair) };
+        verdict.* = try settleCell(arena, cell, pair, routes, try walk(gpa, arena, walkers, both, pair, routes));
+    }
+    return verdicts;
+}
+
+fn settleCell(arena: Allocator, cell: Cell, pair: Line, routes: [2]Response, walked: ?Walked) !Verdict {
+    const ex: Exchange = .{
+        .path = pair.path,
+        .request = null,
+        .a = .{ .status = routes[0].status, .body = routes[0].body, .json = json.parse(arena, routes[0].body) catch null },
+        .b = .{ .status = routes[1].status, .body = routes[1].body, .json = json.parse(arena, routes[1].body) catch null },
+        .walked = walked,
+    };
+    var times: [2]?f64 = .{ null, null };
+    for ([_]Side{ ex.a, ex.b }, &times) |side, *time| {
+        if (side.status == 200) time.* = numberOf(json.pointer(side.json orelse continue, "/trip/summary/time") orelse continue);
+    }
+    if (!sameTime(cell.a, times[0])) return fail(arena, std.math.inf(f64), "but A's route takes {?d}", .{times[0]});
+    if (sameTime(cell.a, times[1])) return .{ .classified = agrees };
+    if (missedByB(&ex)) return .{ .classified = missed };
+    return switch (try scoreOptimality(arena, &ex)) {
+        .pass => .{ .classified = cheaper },
+        .classified => |cause| .{ .classified = cause },
+        else => |verdict| verdict,
+    };
 }
 
 /// The shapes of all legs, decoded per the request's `shape_format`
@@ -770,18 +868,25 @@ fn scoreCostRatio(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict
     return fail(arena, apart, "cost {d} vs {d} ({d:.3}%)", .{ ours, theirs, apart * 100 });
 }
 
-/// What a location far from the street adds to the cost of a route.
+/// What an end of B's route costs more than that of A's, since a location may
+/// use streets farther away than its nearest one.
 const Snapped = struct {
     cost: f64 = 0,
     /// A shape has six decimals, so an end may be this much off.
     doubt: f64 = 0,
 
-    fn at(location: Value, end: PointLL) Snapped {
-        if (!json.get(bool, location, "/rank_candidates", true)) return .{};
+    /// The closer one of the two ends counts as the nearest street.
+    fn between(location: Value, ours: PointLL, theirs: PointLL, most: f64) Snapped {
+        if (ours.eql(theirs) or !json.get(bool, location, "/rank_candidates", true)) return .{};
         const place: PointLL = .init(numberOf(json.pointer(location, "/lon") orelse return .{}) orelse 0, numberOf(json.pointer(location, "/lat") orelse return .{}) orelse 0);
-        const metres = place.distance(end);
+        const a = place.distance(ours);
+        const b = place.distance(theirs);
         const blur = 0.1;
-        return .{ .cost = 10 * metres * metres, .doubt = 10 * ((metres + blur) * (metres + blur) - metres * metres) };
+        const score = 10 * @abs(b * b - a * a);
+        const doubt = 20 * blur * (a + b + blur);
+        const sign: f64 = if (b < a) -1 else 1;
+        if (score - doubt >= most) return .{ .cost = sign * most };
+        return .{ .cost = sign * @min(score, most), .doubt = @min(doubt, most) };
     }
 };
 
@@ -816,6 +921,7 @@ fn walk(gpa: Allocator, arena: Allocator, servers: [2]*Client, both: bool, line:
         if (i == 0) own = json.array(response, "/trip/legs") orelse return null;
     }
     const locations = json.array(request, "/locations") orelse return null;
+    const most: f64 = maxScore(std.meta.stringToEnum(Costing, json.get([]const u8, request, "/costing", "")) orelse return null);
     const alike = both and !sameCost(totals[0], totals[1]) and try chargeAlike(gpa, arena, servers, line, request, own, shapes[0]);
     if (shapes[0].len != shapes[1].len) return .{ .alike = alike };
     var walked: Walked = .{ .same = true, .cost = totals[0], .alike = alike };
@@ -830,12 +936,11 @@ fn walk(gpa: Allocator, arena: Allocator, servers: [2]*Client, both: bool, line:
             numberOf(json.pointer(own[i], "/summary/cost") orelse return null) orelse return null,
             try drive(gpa, arena, servers[0], line, request, theirs) orelse return .{ .alike = alike },
         };
-        for ([_][]const PointLL{ ours, theirs }, costs, [_]f64{ -1, 1 }) |shape, cost, sign| {
-            walked.cost.? += sign * cost;
-            for ([_]Snapped{ .at(locations[i], shape[0]), .at(locations[i + 1], shape[shape.len - 1]) }) |end| {
-                walked.cost.? += sign * end.cost;
-                walked.doubt += end.doubt;
-            }
+        walked.cost.? += costs[1] - costs[0];
+        if (ours.len == 0 or theirs.len == 0) return .{ .alike = alike };
+        for ([_]Snapped{ .between(locations[i], ours[0], theirs[0], most), .between(locations[i + 1], ours[ours.len - 1], theirs[theirs.len - 1], most) }) |end| {
+            walked.cost.? += end.cost;
+            walked.doubt += end.doubt;
         }
     }
     return walked;
@@ -949,18 +1054,23 @@ pub const Tally = struct {
         self.classified.deinit(gpa);
     }
 
+    fn classify(self: *Tally, gpa: Allocator, cause: []const u8, count: u64) !void {
+        const gop = try self.classified.getOrPut(gpa, cause);
+        if (!gop.found_existing) {
+            gop.key_ptr.* = gpa.dupe(u8, cause) catch |err| {
+                self.classified.swapRemoveAt(gop.index);
+                return err;
+            };
+            gop.value_ptr.* = 0;
+        }
+        gop.value_ptr.* += count;
+    }
+
     fn merge(self: *Tally, gpa: Allocator, keep: usize, other: *const Tally) !void {
         self.applied += other.applied;
         self.passed += other.passed;
         self.failed += other.failed;
-        for (other.classified.keys(), other.classified.values()) |k, v| {
-            const gop = try self.classified.getOrPut(gpa, k);
-            if (!gop.found_existing) {
-                gop.key_ptr.* = try gpa.dupe(u8, k);
-                gop.value_ptr.* = 0;
-            }
-            gop.value_ptr.* += v;
-        }
+        for (other.classified.keys(), other.classified.values()) |cause, count| try self.classify(gpa, cause, count);
         for (other.worst.items) |o| try self.offer(gpa, keep, o);
     }
 };
@@ -1001,13 +1111,14 @@ pub const Report = struct {
 };
 
 /// Scores one pair of responses into `report` (one thread's report).
-pub fn scorePair(gpa: Allocator, arena: Allocator, report: *Report, keep: usize, line: Line, a: Response, b: Response, walked: ?Walked) !void {
+pub fn scorePair(gpa: Allocator, arena: Allocator, report: *Report, keep: usize, line: Line, a: Response, b: Response, walked: ?Walked, settled: ?[]const Verdict) !void {
     const ex: Exchange = .{
         .path = line.path,
         .request = if (line.body.len > 0) json.parse(arena, line.body) catch null else null,
         .a = .{ .status = a.status, .body = a.body, .json = json.parse(arena, a.body) catch null },
         .b = .{ .status = b.status, .body = b.body, .json = json.parse(arena, b.body) catch null },
         .walked = walked,
+        .settled = settled,
     };
     for (report.scorers, report.tallies) |s, *t| {
         switch (try s.score(arena, &ex)) {
@@ -1021,16 +1132,15 @@ pub fn scorePair(gpa: Allocator, arena: Allocator, report: *Report, keep: usize,
                 t.passed += cells.passed;
                 t.failed += cells.failed;
                 t.applied += cells.passed + cells.failed;
+                for (cells.classified.keys(), cells.classified.values()) |cause, count| {
+                    t.applied += count;
+                    try t.classify(gpa, cause, count);
+                }
                 if (cells.failed != 0) try t.offer(gpa, keep, .{ .line = line.number, .severity = cells.severity, .detail = cells.detail, .a_status = a.status, .b_status = b.status, .a_body = a.body, .b_body = b.body });
                 continue;
             },
             .classified => |cause| {
-                const gop = try t.classified.getOrPut(gpa, cause);
-                if (!gop.found_existing) {
-                    gop.key_ptr.* = try gpa.dupe(u8, cause);
-                    gop.value_ptr.* = 0;
-                }
-                gop.value_ptr.* += 1;
+                try t.classify(gpa, cause, 1);
             },
         }
         t.applied += 1;
@@ -1065,6 +1175,8 @@ const Worker = struct {
         // The answers of the other two stay in their buffers.
         var again: [2]Client = .{ try .init(self.shared.opts.a, self.shared.opts.timeout_ms), try .init(self.shared.opts.b, self.shared.opts.timeout_ms) };
         defer for (&again) |*client| client.deinit(gpa);
+        var routers: [2]Client = .{ try .init(self.shared.opts.a, self.shared.opts.timeout_ms), try .init(self.shared.opts.b, self.shared.opts.timeout_ms) };
+        defer for (&routers) |*client| client.deinit(gpa);
         var arena_state = std.heap.ArenaAllocator.init(gpa);
         defer arena_state.deinit();
         while (true) {
@@ -1089,7 +1201,14 @@ const Worker = struct {
                     continue;
                 },
             };
-            try scorePair(gpa, arena, &self.report, self.shared.opts.worst, line, ra, rb, walked);
+            const settled = if (self.shared.opts.costs == .no) null else settle(gpa, arena, .{ &routers[0], &routers[1] }, .{ &again[0], &again[1] }, self.shared.opts.costs == .both, line, .{ ra, rb }) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => {
+                    self.transport(line);
+                    continue;
+                },
+            };
+            try scorePair(gpa, arena, &self.report, self.shared.opts.worst, line, ra, rb, walked, settled);
         }
     }
 
@@ -1289,7 +1408,7 @@ fn scoreBodies(path: []const u8, request: []const u8, a_status: u16, a: []const 
     errdefer report.deinit(testing.allocator);
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
-    try scorePair(testing.allocator, arena_state.allocator(), &report, 3, .{ .path = path, .body = request, .number = 7 }, .{ .status = a_status, .body = a }, .{ .status = b_status, .body = b }, null);
+    try scorePair(testing.allocator, arena_state.allocator(), &report, 3, .{ .path = path, .body = request, .number = 7 }, .{ .status = a_status, .body = a }, .{ .status = b_status, .body = b }, null, null);
     return report;
 }
 
@@ -1385,6 +1504,88 @@ test "the gate for matrices counts cells" {
     try testing.expectEqual(1, tally(&smaller, "matrix-times").failed);
 }
 
+test "an end farther from its location costs more, up to a limit" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const place = try json.parse(arena_state.allocator(), "{\"lat\":0,\"lon\":0}");
+    const near: PointLL = .init(0.0001, 0);
+    const far: PointLL = .init(0.0002, 0);
+    const a = PointLL.init(0, 0).distance(near);
+    const b = PointLL.init(0, 0).distance(far);
+    const more: Snapped = .between(place, near, far, 43200);
+    try testing.expectApproxEqAbs(10 * (b * b - a * a), more.cost, 1e-6);
+    try testing.expect(more.doubt > 60 and more.doubt < 70);
+    try testing.expectEqual(-more.cost, Snapped.between(place, far, near, 43200).cost);
+    try testing.expectEqual(Snapped{}, Snapped.between(place, far, far, 43200));
+    // A kilometre more would be 10,000,000, but no location charges that.
+    try testing.expectEqual(Snapped{ .cost = 7200 }, Snapped.between(place, near, .init(0.01, 0), 7200));
+    try testing.expectEqual(Snapped{}, Snapped.between(try json.parse(arena_state.allocator(), "{\"lat\":0,\"lon\":0,\"rank_candidates\":false}"), near, far, 43200));
+}
+
+/// Two servers whose matrices differ. The latitude of a target tells what
+/// their routes to it are.
+const Matrices = struct {
+    first: bool,
+
+    const Way = struct { secs: f64, cost: f64, shape: []const u8 };
+
+    fn handle(ctx: *anyopaque, _: *http.Ctx, req: *const http.Request, res: *http.Response) void {
+        const self: *Matrices = @ptrCast(@alignCast(ctx));
+        self.answer(req, res) catch {
+            res.status = 500;
+        };
+    }
+
+    fn answer(self: *Matrices, req: *const http.Request, res: *http.Response) !void {
+        if (std.mem.eql(u8, req.path, matrix_path)) return res.body.print(res.gpa, "{{\"sources_to_targets\":[[{s}]]}}", .{
+            if (self.first) "{\"time\":100},{\"time\":200},{\"time\":300},{\"time\":400},{\"time\":500}" else "{\"time\":100},{\"time\":250},{\"time\":350},{\"time\":450},{\"time\":550}",
+        });
+        if (std.mem.eql(u8, req.path, "/trace_route")) return res.body.print(res.gpa, "{{\"trip\":{{\"summary\":{{\"cost\":600}}}}}}", .{});
+        const at = std.mem.indexOf(u8, req.body, "\"lat\":1.").? + 8;
+        const way: Way = switch (req.body[at]) {
+            // B's route is that of A.
+            '1' => .{ .secs = 200, .cost = 500, .shape = "one" },
+            // B's costs more.
+            '2' => if (self.first) .{ .secs = 300, .cost = 500, .shape = "one" } else .{ .secs = 350, .cost = 600, .shape = "two" },
+            // B's costs less.
+            '3' => if (self.first) .{ .secs = 400, .cost = 700, .shape = "one" } else .{ .secs = 450, .cost = 600, .shape = "two" },
+            // A's is another than in its matrix.
+            else => .{ .secs = 550, .cost = 500, .shape = "one" },
+        };
+        const points: [3]PointLL = .{ .init(1, 1), if (std.mem.eql(u8, way.shape, "one")) .init(1.1, 1) else .init(1.2, 1), .init(1, 2) };
+        const shape = try geo.polyline.encodeAlloc(res.gpa, .polyline, 6, &points);
+        defer res.gpa.free(shape);
+        try res.body.print(res.gpa, "{{\"trip\":{{\"summary\":{{\"cost\":{d},\"time\":{d},\"length\":1}},\"legs\":[{{\"summary\":{{\"cost\":{d},\"time\":{d},\"length\":1}},\"shape\":\"{s}\"}}]}}}}", .{ way.cost, way.secs, way.cost, way.secs, shape });
+    }
+};
+
+test "routes settle the cells that differ" {
+    var servers: [2]Matrices = .{ .{ .first = true }, .{ .first = false } };
+    var a = http.Server.init(testing.allocator, .{ .address = .loopback_any_port, .threads = 2 }, .{ .context = &servers[0], .handle = Matrices.handle });
+    try a.start();
+    defer a.stop();
+    var b = http.Server.init(testing.allocator, .{ .address = .loopback_any_port, .threads = 2 }, .{ .context = &servers[1], .handle = Matrices.handle });
+    try b.start();
+    defer b.stop();
+    var buffers: [2][32]u8 = undefined;
+    const host_a = try std.fmt.bufPrint(&buffers[0], "127.0.0.1:{d}", .{a.port});
+    const host_b = try std.fmt.bufPrint(&buffers[1], "127.0.0.1:{d}", .{b.port});
+    const body = "{\"costing\":\"auto\",\"sources\":[{\"lat\":2.5,\"lon\":1}],\"targets\":[{\"lat\":1.01,\"lon\":1},{\"lat\":1.11,\"lon\":1},{\"lat\":1.21,\"lon\":1},{\"lat\":1.31,\"lon\":1},{\"lat\":1.41,\"lon\":1}]}";
+    const lines = [_]Line{.{ .path = matrix_path, .body = body, .number = 1 }};
+    for ([_]bool{ false, true }) |costs| {
+        var report = try run(testing.allocator, .{ .a = try bench.parseTarget(host_a), .b = try bench.parseTarget(host_b), .costs = if (costs) .ours else .no }, &lines, &cost_scorers);
+        defer report.deinit(testing.allocator);
+        try testing.expectEqual(0, report.transport_errors);
+        const t = tally(&report, "matrix-times");
+        try testing.expectEqual(5, t.applied);
+        try testing.expectEqual(1, t.passed);
+        try testing.expectEqual(@as(u64, if (costs) 2 else 4), t.failed);
+        try testing.expectEqual(@intFromBool(costs), t.classified.get(agrees) orelse 0);
+        try testing.expectEqual(@intFromBool(costs), t.classified.get(cheaper) orelse 0);
+        if (costs) try testing.expectEqualStrings("from 0 to 4: 500 vs 550 seconds, but A's route takes 550", t.worst.items[0].detail);
+    }
+}
+
 test "error responses compare codes and statuses" {
     const e442 = "{\"error_code\":442,\"error\":\"No path could be found for input\",\"status_code\":400,\"status\":\"Bad Request\"}";
     var same = try scoreBodies("/route", "{}", 400, e442, 400, e442);
@@ -1473,7 +1674,7 @@ test "a route that only the other server misses is no failure once it charges th
         try scorePair(testing.allocator, arena_state.allocator(), &report, 1, .{ .path = "/route", .body = "{}", .number = 1 }, .{
             .status = 200,
             .body = "{\"trip\":{\"summary\":{\"cost\":100}}}",
-        }, .{ .status = 400, .body = refused }, .{ .alike = alike });
+        }, .{ .status = 400, .body = refused }, .{ .alike = alike }, null);
         for ([_][]const u8{ "status", "errors" }) |name| {
             try testing.expectEqual(@intFromBool(!alike), tally(&report, name).failed);
             try testing.expectEqual(@intFromBool(alike), tally(&report, name).classified.get(missed) orelse 0);
@@ -1510,7 +1711,7 @@ test "a route that costs more than the other server's fails" {
         try scorePair(testing.allocator, arena, &report, 1, .{ .path = "/route", .body = "{}", .number = 1 }, .{
             .status = 200,
             .body = try std.fmt.allocPrint(arena, form, .{case.ours}),
-        }, .{ .status = 200, .body = try std.fmt.allocPrint(arena, form, .{case.theirs}) }, case.walked);
+        }, .{ .status = 200, .body = try std.fmt.allocPrint(arena, form, .{case.theirs}) }, case.walked, null);
         const optimality = tally(&report, "optimality");
         const ratio = tally(&report, "cost-ratio");
         try testing.expectEqual(case.optimal, [2]u64{ optimality.passed, optimality.failed });
