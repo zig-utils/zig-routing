@@ -10315,8 +10315,8 @@ test "the metric of other options does not charge twice for the last turn" {
     var random = std.Random.DefaultPrng.init(328);
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
     const options = [2]costing.auto.Model.Options{
-        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":50,\"service_penalty\":50}"), &warnings, .none),
-        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":50,\"service_penalty\":5}"), &warnings, .none),
+        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":500,\"service_penalty\":500}"), &warnings, .none),
+        try costing.auto.parse(a, .auto, try routing.api.json.parse(a, "{\"maneuver_penalty\":500,\"service_penalty\":5}"), &warnings, .none),
     };
     const settled = try compareGuided(costing.auto, routing.match.kernel.Motor(costing.auto), a, &built.bundle.view, random.random(), options[0], options[1], .auto, true, 400);
     try testing.expect(settled.scaled_routes > 200);
