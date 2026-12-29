@@ -69,5 +69,6 @@ jobs:
               if s['gate'] in 'BC':
                   print('GATE', s['name'], s['applied'], s['passed'], s['failed'], s['classified'])
                   for w in s['worst'][:6]: print('  WORST line', w['line'], w['detail'])"
+            python3 -I probe/odd.py $f r.json $p 8002 || true
           done; done
           tail -3 d/same.log d/graph.log

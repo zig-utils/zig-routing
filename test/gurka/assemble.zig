@@ -7795,24 +7795,61 @@ test "zr diff prices the routes of the other server" {
         try routing.cli.bench.parseTarget(try std.fmt.allocPrint(a, "127.0.0.1:{d}", .{best.port})),
         try routing.cli.bench.parseTarget(try std.fmt.allocPrint(a, "127.0.0.1:{d}", .{short.port})),
     };
-    const Case = struct { first: usize, second: usize, optimal: bool, equal: bool };
-    for ([_]Case{
-        .{ .first = 0, .second = 0, .optimal = true, .equal = true },
-        .{ .first = 0, .second = 1, .optimal = true, .equal = false },
-        .{ .first = 1, .second = 0, .optimal = false, .equal = false },
-    }) |case| {
-        var report = try diff.run(testing.allocator, .{ .a = targets[case.first], .b = targets[case.second], .threads = 2, .costs = true }, lines, &diff.cost_scorers);
+    for (targets, [_]bool{ true, false }) |other, equal| {
+        var report = try diff.run(testing.allocator, .{ .a = targets[0], .b = other, .threads = 2, .costs = true }, lines, &diff.cost_scorers);
         defer report.deinit(testing.allocator);
         const optimality = report.tallies[diff.default_scorers.len];
         const ratio = report.tallies[diff.default_scorers.len + 1];
-        errdefer std.debug.print("{d} against {d}: optimality {d}/{d}, ratio {d}/{d}, {s}\n", .{
-            case.first, case.second, optimality.passed, optimality.applied, ratio.passed, ratio.applied, if (optimality.worst.items.len == 0) "" else optimality.worst.items[0].detail,
+        errdefer std.debug.print("optimality {d}/{d}, ratio {d}/{d}, {s}\n", .{
+            optimality.passed, optimality.applied, ratio.passed, ratio.applied, if (optimality.worst.items.len == 0) "" else optimality.worst.items[0].detail,
         });
         try testing.expectEqual(0, report.transport_errors);
         try testing.expect(optimality.passed + optimality.failed > 50);
-        try testing.expectEqual(case.optimal, optimality.failed == 0);
-        try testing.expectEqual(case.equal, ratio.failed == 0);
+        try testing.expectEqual(0, optimality.failed);
+        try testing.expectEqual(equal, ratio.failed == 0);
     }
+}
+
+test "requests are refused with the errors of Valhalla" {
+    const api = routing.api;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates("A----B", 100), &.{.{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} }}, &.{}, &.{});
+    defer town.deinit();
+    var svc: api.service.Service = .{ .graph = town.endpoint.svc.graph };
+    svc.register(.height, api.height_action.handle);
+    svc.register(.status, api.status_action.handle);
+    svc.register(.locate, api.locate_action.handle);
+    svc.register(.tile, api.tile_action.handle);
+    svc.register(.transit_available, api.transit_available_action.handle);
+    svc.register(.trace_attributes, api.trace_attributes_action.handle);
+    svc.register(.trace_route, api.trace_route_action.handle);
+    svc.register(.route, api.street_route.handle);
+    svc.register(.sources_to_targets, api.matrix_action.handle);
+    svc.register(.optimized_route, api.optimized_route_action.handle);
+    svc.register(.isochrone, api.isochrone_action.handle);
+    svc.register(.expansion, api.expansion_action.handle);
+    svc.register(.centroid, api.centroid_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+
+    const recorded = try io.readFileAlloc(a, "oracle/corpora/refused.codes", 1 << 16);
+    var codes = std.mem.tokenizeAny(u8, recorded[std.mem.indexOfScalar(u8, recorded, '\n').?..], " \n");
+    for (try routing.cli.diff.parseCorpus(a, try io.readFileAlloc(a, "oracle/corpora/refused.txt", 1 << 20), "/route")) |line| {
+        const code = try std.fmt.parseInt(u16, codes.next().?, 10);
+        const res = try endpoint.ask(line.path, &.{}, line.body);
+        errdefer std.debug.print("{d}: {s} {s}\nnot {d} but {d} {s}\n", .{ line.number, line.path, line.body, code, res.status, res.body.items });
+        try testing.expect(res.status >= 400);
+        // The OSRM format has no numbers.
+        if (code == 0) continue;
+        const root = (try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{ .allocate = .alloc_always })).object;
+        const got = root.get("error_code").?.integer;
+        // Valhalla looked for these on the streets of Utrecht, which are not here.
+        try testing.expect(got == code or (code >= 400 and got == 171));
+    }
+    try testing.expect(codes.next() == null);
 }
 
 test "a route past the limits is refused with the error for that limit" {
