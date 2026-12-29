@@ -7686,6 +7686,72 @@ test "Gurka route endpoint costs the same with and without a metric" {
     };
 }
 
+test "matrices and isochrones take no memory from the heap once a server is warm" {
+    const http = routing.server.http;
+    const memory = routing.infra.arena;
+    const api = routing.api;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(160);
+    const dataset = try townDataset(a, random.random(), 12, 12);
+    var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var cache: routing.accel.cache.Cache = .{ .gpa = testing.allocator, .topology = &view.contraction.?, .settings = .{ .threads = 2 }, .directory = null };
+    try cache.start();
+    defer cache.deinit();
+    var plain: api.service.Service = .{ .graph = view };
+    var guided: api.service.Service = .{ .graph = view, .metrics = &cache };
+    for ([_]*api.service.Service{ &plain, &guided }) |svc| {
+        svc.register(.sources_to_targets, api.matrix_action.handle);
+        svc.register(.isochrone, api.isochrone_action.handle);
+        svc.register(.centroid, api.centroid_action.handle);
+        svc.register(.expansion, api.expansion_action.handle);
+        svc.register(.optimized_route, api.optimized_route_action.handle);
+    }
+    try api.street_route.prepare(&guided, testing.allocator, "{\"costing\":\"auto\"}");
+    cache.settle();
+
+    var places: [6]routing.geo.PointLL = undefined;
+    for (&places, 0..) |*place, i| place.* = dataset.nodes[i * (dataset.nodes.len - 1) / (places.len - 1)].location;
+    const all = try placesJson(a, &places);
+    const pair = try placesJson(a, places[2..4]);
+    const Case = struct { path: []const u8, body: []const u8 };
+    const cases = [_]Case{
+        .{ .path = "/sources_to_targets", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"sources\":{s},\"targets\":{s}}}", .{ all, all }) },
+        .{ .path = "/sources_to_targets", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_format\":\"polyline6\",\"sources\":{s},\"targets\":{s}}}", .{ all, pair }) },
+        .{ .path = "/isochrone", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"contours\":[{{\"time\":3}},{{\"time\":6}}],\"locations\":{s}}}", .{try placesJson(a, places[2..3])}) },
+        .{ .path = "/centroid", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{pair}) },
+        .{ .path = "/expansion", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"action\":\"route\",\"locations\":{s}}}", .{pair}) },
+        .{ .path = "/optimized_route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{all}) },
+    };
+    for ([_]*api.service.Service{ &plain, &guided }) |svc| {
+        // As in a server: the memory of all threads comes from one stock.
+        var counting = memory.CountingAllocator.init(testing.allocator);
+        var stock: memory.Stock = .{ .backing = counting.allocator(), .limit = 128 * 1024 * 1024 };
+        defer stock.deinit();
+        var arena = memory.Arena.init(stock.allocator(), .{});
+        defer arena.deinit();
+        var workspace = memory.Arena.init(stock.allocator(), .{});
+        defer workspace.deinit();
+        var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = &workspace, .deadline = .none };
+        for (0..4) |round| {
+            if (round == 2) counting.resetCounts();
+            for (cases) |case| {
+                arena.reset();
+                workspace.reset();
+                var res: http.Response = .{ .gpa = arena.allocator() };
+                const req: http.Request = .{ .method = .POST, .target = case.path, .path = case.path, .query = &.{}, .headers = &.{}, .body = case.body, .keep_alive = false };
+                svc.handle(&ctx, &req, &res);
+                errdefer std.debug.print("{s} {s}\n{d} {s}\n", .{ case.path, case.body, res.status, res.body.items });
+                try testing.expectEqual(200, res.status);
+                if (round >= 2) try testing.expectEqual(0, counting.calls());
+            }
+        }
+    }
+}
+
 test "a route past the limits is refused with the error for that limit" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();

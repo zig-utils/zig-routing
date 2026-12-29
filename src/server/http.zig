@@ -142,6 +142,8 @@ pub const Config = struct {
     /// Time to drain writes at shutdown. Null uses the idle timeout.
     drain_timeout_ms: ?u64 = null,
     arena_cap_bytes: usize = 512 * 1024 * 1024,
+    /// Unused memory that is kept for the threads of later requests.
+    spare_memory_bytes: usize = 128 * 1024 * 1024,
     max_connections_per_worker: usize = 8192,
     /// Threads for heavy requests. With none the workers run them.
     heavy_threads: usize = 0,
@@ -490,6 +492,8 @@ pub const Server = struct {
     config: Config,
     handler: Handler,
     observer: ?Observer = null,
+    /// Where all memory of requests comes from.
+    stock: arena_mod.Stock,
     stopping: std.atomic.Value(bool) = .init(false),
     threads: std.ArrayList(std.Thread) = .empty,
     heavy: ?Heavy = null,
@@ -500,7 +504,7 @@ pub const Server = struct {
     port: u16 = 0,
 
     pub fn init(gpa: Allocator, config: Config, handler: Handler) Server {
-        return .{ .gpa = gpa, .config = config, .handler = handler };
+        return .{ .gpa = gpa, .config = config, .handler = handler, .stock = .{ .backing = gpa, .limit = config.spare_memory_bytes } };
     }
 
     /// Starts the workers. Each binds its own SO_REUSEPORT listener.
@@ -556,6 +560,7 @@ pub const Server = struct {
         self.wakes.deinit(self.gpa);
         self.wakes = .empty;
         self.heavy = null;
+        self.stock.deinit();
     }
 };
 
@@ -580,7 +585,7 @@ const Desk = struct {
 
     fn init(server: *Server, id: usize, share: ?crew.Share, heavy: ?*Heavy) Desk {
         const memory: arena_mod.ArenaOptions = .{ .cap_bytes = server.config.arena_cap_bytes };
-        return .{ .server = server, .id = id, .share = share, .heavy = heavy, .arena = .init(server.gpa, memory), .scratch = .init(server.gpa, memory) };
+        return .{ .server = server, .id = id, .share = share, .heavy = heavy, .arena = .init(server.stock.allocator(), memory), .scratch = .init(server.stock.allocator(), memory) };
     }
 
     fn deinit(self: *Desk) void {
@@ -690,7 +695,7 @@ const Desk = struct {
         if (from_arena and conn.pending.count != 0) {
             conn.pending.arena = self.arena;
             self.arena = self.spare_arenas.pop() orelse
-                arena_mod.Arena.init(self.server.gpa, .{ .cap_bytes = self.server.config.arena_cap_bytes });
+                arena_mod.Arena.init(self.server.stock.allocator(), .{ .cap_bytes = self.server.config.arena_cap_bytes });
         }
     }
 
