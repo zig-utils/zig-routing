@@ -10,7 +10,6 @@ const metric = @import("metric.zig");
 const metric_file = @import("metric_file.zig");
 const near = @import("near.zig");
 const potential = @import("potential.zig");
-const vias = @import("vias.zig");
 const EdgeId = graph.format.EdgeId;
 const NodeId = graph.format.NodeId;
 
@@ -214,31 +213,10 @@ const Straight = struct {
         const spare = self.radius * line.cost_per_metre;
         return search.roundedDown(@max(0, line.estimateAt(node, cost) - spare) * (1 - 0x1p-20));
     }
-
-    /// Whether the line gets no shorter over a step than the step costs. The
-    /// allowance for rounding depends on the size of the bound and not on the
-    /// step, so the bound is taken without it.
-    fn consistent(self: Straight, from: NodeId, next: ?NodeId, cost: f64, floor: f32) bool {
-        const line = self.line orelse return true;
-        const before = self.exactly(line, from);
-        const after = if (next) |node| self.exactly(line, node) else 0;
-        return (before - after) * floor <= cost * (1 + 0x1p-20) + before * 0x1p-40;
-    }
-
-    fn exactly(self: Straight, line: search.L2, node: NodeId) f64 {
-        return @max(0, line.metresFrom(node) - self.radius) * line.cost_per_metre;
-    }
 };
 
 const nowhere: Straight = .{};
 const no_prices: near.Prices = .empty;
-
-/// Ways over single nodes, and which candidates their ends are.
-pub const Between = struct {
-    vias: vias.Vias,
-    starts: []const u32,
-    goals: []const u32,
-};
 
 /// Potentials for one route after another. The memory of the last one is
 /// taken back when the next is aimed, so nothing else may stay in `arena`.
@@ -300,7 +278,7 @@ pub fn Guide(comptime K: type) type {
             /// there the potential may drop by that much more. It is still
             /// admissible, and the search reopens a label where it has to.
             pub fn consistent(self: Aimed, last: EdgeId, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) bool {
-                const estimator = self.estimator orelse return self.straight.consistent(from, next, cost, floor);
+                const estimator = self.estimator orelse return true;
                 const turn: f64 = if (self.direction == .forward) 0 else @floatFromInt(self.bounds.turnBound(edge));
                 const ticks = cost * compiled.ticks_per_cost + turn;
                 if (self.prices.count() == 0) return estimator.consistent(from, next, ticks, floor);
@@ -320,31 +298,6 @@ pub fn Guide(comptime K: type) type {
         /// For a search that ends nowhere in particular.
         pub fn unaimed(self: *const Self) Aimed {
             return .{ .estimator = null, .straight = &nowhere, .bounds = &self.bounds, .direction = .forward, .prices = &no_prices };
-        }
-
-        /// The ways over every node that both ends may lead over, with their
-        /// memory in `arena`. Null without a metric. A way joins the seeds of
-        /// `starts` and `goals`, which `Between` maps to the candidates.
-        pub fn between(self: *const Self, arena: *memory.Arena, starts: []const endpoints.Candidate, goals: []const endpoints.Candidate, stretch: f64, control: search.Control) !?Between {
-            const weights = self.metric orelse return null;
-            const a = arena.allocator();
-            var seeds: [2]std.ArrayList(potential.Seed) = .{ .empty, .empty };
-            var places: [2]std.ArrayList(u32) = .{ .empty, .empty };
-            for ([_][]const endpoints.Candidate{ starts, goals }, [_]search.Direction{ .reverse, .forward }, &seeds, &places) |candidates, direction, *list, *from| {
-                for (candidates, 0..) |candidate, i| {
-                    try control.check();
-                    const last = try self.bounds.end(candidate, direction) orelse continue;
-                    var seed = try self.bounds.seed(last, direction) orelse continue;
-                    seed.ticks = @intFromFloat(@min(@as(f64, @floatFromInt(seed.ticks)) / weights.share, metric.greatest));
-                    try list.append(a, seed);
-                    try from.append(a, @intCast(i));
-                }
-            }
-            return .{
-                .vias = try .init(arena, weights.topology, weights.view, seeds[0].items, seeds[1].items, stretch, control),
-                .starts = places[0].items,
-                .goals = places[1].items,
-            };
         }
 
         /// `goal` holds every place where a search in this direction may end.
@@ -379,22 +332,4 @@ pub fn Guide(comptime K: type) type {
             return .{ .estimator = self.current.estimator(weights.share), .straight = &self.straight, .bounds = &self.bounds, .direction = direction, .prices = &self.prices };
         }
     };
-}
-
-test "a straight line that promises too much is found" {
-    const t = std.testing;
-    // 111 m along the equator, which count as 74 m.
-    const points = [_]graph.format.Coordinate{ .{ .lng = 0, .lat = 0 }, .{ .lng = 10_000, .lat = 0 } };
-    const from: NodeId = @fromBackingInt(0);
-    const goal: NodeId = @fromBackingInt(1);
-    var straight: Straight = .{ .line = .{ .coordinates = &points, .goal = points[1], .cost_per_metre = 1 } };
-    try t.expect(straight.consistent(from, goal, 75, 1));
-    try t.expect(straight.consistent(from, null, 75, 1));
-    try t.expect(!straight.consistent(from, goal, 73, 1));
-    try t.expect(!straight.consistent(from, null, 73, 1));
-    try t.expect(straight.consistent(from, goal, 73, 0.9));
-    // Nothing is promised about a step away from the goal.
-    try t.expect(straight.consistent(goal, from, 0, 1));
-    straight.radius = 2;
-    try t.expect(straight.consistent(from, goal, 73, 1));
 }

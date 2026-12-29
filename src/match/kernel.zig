@@ -205,10 +205,7 @@ pub fn Motor(comptime model: type) type {
         /// The least price of an edge in ticks, for speeds up to the ceiling.
         pub fn edgeLowerBound(self: Self, view: *const View, id: EdgeId, ceiling: graph.speed.Ceiling) !costing.compiled.Tick {
             const edge = try view.edge(id);
-            return self.classLowerBound(id, edge, try view.class(edge.cls.class_id), ceiling);
-        }
-
-        pub fn classLowerBound(self: Self, id: EdgeId, edge: *const Hot, class: *const Class, ceiling: graph.speed.Ceiling) costing.compiled.Tick {
+            const class = try view.class(edge.cls.class_id);
             const hot = if (self.traffic.forecasts) |overlay| overlay.applyStatic(id, edge.*) else edge.*;
             const upper = switch (ceiling) {
                 .untimed => self.profile.untimedSpeed(hot).kph,

@@ -6,7 +6,6 @@ const io = @import("../infra/io.zig");
 const geo = @import("../geo/root.zig");
 const graph = @import("../graph/root.zig");
 const automaton = @import("../graph/restriction_automaton.zig");
-const predicted_codec = @import("../traffic/predicted_codec.zig");
 
 pub const local_level = 2;
 pub const transit_level = 3;
@@ -401,9 +400,6 @@ pub const Tile = struct {
     reverse_restrictions: []const u8,
     edge_info: []const u8,
     text: []const u8,
-    /// Where the weekly speeds of each edge start in `profiles`.
-    profile_offsets: []align(1) const u32,
-    profiles: []align(1) const i16,
 
     pub fn signText(self: *const Tile, offset: u32) ![]const u8 {
         if (offset >= self.text.len) return error.InvalidSignOffset;
@@ -450,15 +446,7 @@ pub const Tile = struct {
             if (end < previous) return error.InvalidTileBinOffsets;
             previous = end;
         }
-        // Weekly speeds are added behind a finished tile, and offsets of
-        // missing sections still name the end it had before.
-        const profile_start = if (header.counts.predicted_speeds != 0) header.predicted_speed_offset else header.tile_size;
-        const offsets_len = if (header.counts.predicted_speeds != 0) @as(usize, header.counts.edges) * @sizeOf(u32) else 0;
-        const profiles_len = @as(usize, header.counts.predicted_speeds) * @sizeOf(predicted_codec.Profile);
-        if (profile_start < header.lane_connectivity_offset or offsets_len + profiles_len > bytes.len - @min(profile_start, bytes.len))
-            return error.InvalidValhallaPredictedSpeeds;
-        const has_circles = header.bounding_circles_offset != 0 and header.bounding_circles_offset != header.tile_size and
-            header.bounding_circles_offset != profile_start;
+        const has_circles = header.bounding_circles_offset != 0 and header.bounding_circles_offset != header.tile_size;
         const bin_end = if (has_circles) header.bounding_circles_offset else header.forward_restriction_offset;
         if (bin_end < sign_end or bin_end > header.forward_restriction_offset or previous > (bin_end - sign_end) / @sizeOf(u64))
             return error.InvalidTileBinOffsets;
@@ -480,8 +468,6 @@ pub const Tile = struct {
             .reverse_restrictions = bytes[header.reverse_restriction_offset..header.edge_info_offset],
             .edge_info = bytes[header.edge_info_offset..header.text_offset],
             .text = bytes[header.text_offset..header.lane_connectivity_offset],
-            .profile_offsets = std.mem.bytesAsSlice(u32, bytes[profile_start..][0..offsets_len]),
-            .profiles = std.mem.bytesAsSlice(i16, bytes[profile_start..][offsets_len..][0..profiles_len]),
         };
         try tile.verifyRestrictions(deadline);
         try tile.transit.verify(tile.text, deadline);
@@ -520,14 +506,6 @@ pub const Tile = struct {
     fn verifyRestrictionId(self: Tile, id: GraphId) !void {
         if (id.level > local_level or (id.tileKey() == self.header.tile.id.tileKey() and id.index >= self.edges.len))
             return error.InvalidValhallaComplexRestriction;
-    }
-
-    /// The weekly speeds of an edge that is marked to have them.
-    pub fn profile(self: *const Tile, index: u21) !predicted_codec.Profile {
-        if (index >= self.profile_offsets.len) return error.InvalidValhallaPredictedSpeeds;
-        const start: usize = self.profile_offsets[index];
-        if (start + predicted_codec.coefficient_count > self.profiles.len) return error.InvalidValhallaPredictedSpeeds;
-        return self.profiles[start..][0..predicted_codec.coefficient_count].*;
     }
 
     pub fn complexRestrictions(self: Tile, reverse: bool) ComplexIterator {

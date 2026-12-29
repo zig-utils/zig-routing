@@ -43,14 +43,13 @@ fn run(svc: *const service.Service, view: *const graph.reader.View, ctx: *http.C
 /// The limits are those of a matrix, since the route is one of its tours.
 fn validate(a: Allocator, options: *request.Options, limits: service.Limits, control: Control) !?errors.Failure {
     const locations = options.locations;
-    if (locations.len == 0) return .{ .code = 112 };
     if (locations.len < 2) return .{ .code = 120 };
     if (options.costing == .none) return .{ .code = 124 };
     if (options.costing == .multimodal) return .{ .code = 140, .extra = @tagName(options.action) };
     if (!street_route.served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
     const limit = limits.route.of(options.costing);
     if (try std.math.mul(usize, locations.len, locations.len) > limit.max_matrix_location_pairs)
-        return .{ .code = 150, .extra = try std.fmt.allocPrint(a, "{d}.000000", .{limit.max_matrix_location_pairs}) };
+        return .{ .code = 150, .extra = try std.fmt.allocPrint(a, "{d}", .{limit.max_matrix_location_pairs}) };
     // From and to the places with a time.
     var furthest: f64 = 0;
     for (locations, 0..) |from, i| {

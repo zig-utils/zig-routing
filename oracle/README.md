@@ -517,23 +517,6 @@ zig-out/bin/zr diff "$native_url" "$valhalla_url" --corpus oracle/corpora/date-t
 
 All 24 requests match the stock service's status, JSON schema and error code.
 
-### Requests that are refused
-
-`oracle/corpora/refused.txt` has requests for all actions that are malformed,
-incomplete or past the default limits.
-
-```bash
-zig-out/bin/zr diff "$native_url" "$valhalla_url" --corpus oracle/corpora/refused.txt
-```
-
-Both servers need elevation data. `oracle/corpora/refused.codes` has the error codes
-that Valhalla gave, and a test compares ours with them.
-
-Two kinds of requests are not in it because the answers differ on purpose. JSON
-that is not an object is error 100 with status 400 here, where Valhalla fails with
-status 500. A contour of less than nothing is error 111, where Valhalla answers
-with no contours.
-
 ### Simple turn restrictions
 
 The build resolves ordinary single-node restrictions into the existing turn

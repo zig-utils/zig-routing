@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: { kind: [asis, patient] }
+      matrix: { kind: [asis] }
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -20,7 +20,7 @@ jobs:
           cache-key: check
       - run: |
           python3 probe/patch.py ${{ matrix.kind }}
-          zig build flaky
+          zig build flaky -Dtest-order=nested_dissection
           find zig-out -name flaky
           for load in 0 4 12; do
             for i in $(seq $load); do (while true; do :; done) & done

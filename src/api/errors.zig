@@ -25,17 +25,11 @@ pub const Failure = struct {
 /// Upstream has no limit to the requests that wait.
 const busy: Entry = .{ .code = 198, .message = "The service is busy, try again later", .http_code = 503, .osrm = "{\"code\":\"ServiceUnavailable\",\"message\":\"The service is busy, try again later.\"}", .statsd_key = "busy" };
 
-/// Upstream searches with such costs, although driving to and fro would make
-/// a route ever cheaper, so that no route is the best one.
-pub const negative_cost: Failure = .{ .code = negative.code };
-const negative: Entry = .{ .code = 197, .message = "The costing options make some roads cost less than nothing", .http_code = 400, .osrm = "{\"code\":\"InvalidOptions\",\"message\":\"The costing options make some roads cost less than nothing.\"}", .statsd_key = "negative_cost" };
-
 /// Upstream returns a default-constructed exception for unknown codes;
 /// we map those to a generic 500 so nothing is ever silently blank.
 pub fn lookup(code: u16) Entry {
     for (table.errors) |e| if (e.code == code) return e;
     if (code == busy.code) return busy;
-    if (code == negative.code) return negative;
     return .{ .code = code, .message = "Unknown error", .http_code = 500, .osrm = "{\"code\":\"InvalidUrl\",\"message\":\"Failed to serialize route.\"}", .statsd_key = "unknown" };
 }
 
@@ -66,8 +60,7 @@ test "table is complete and lookups work" {
     try std.testing.expectEqualStrings("jsonp has been deprecated, use CORS instead", warningText(104).?);
     try std.testing.expectEqual(@as(u16, 500), lookup(9999).http_code);
     try std.testing.expectEqual(@as(u16, 503), lookup(198).http_code);
-    try std.testing.expectEqual(@as(u16, 400), negative_cost.entry().http_code);
-    for (table.errors) |entry| try std.testing.expect(entry.code != busy.code and entry.code != negative.code);
+    for (table.errors) |entry| try std.testing.expect(entry.code != busy.code);
     // Codes are unique.
     for (table.errors, 0..) |a, i| for (table.errors[i + 1 ..]) |b| try std.testing.expect(a.code != b.code);
 }

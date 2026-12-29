@@ -9,14 +9,12 @@
 //! Upstream Valhalla's per-worker heap ratchets up over time (issues 5172,
 //! 4322, 4667); wholesale arena resets are the fix.
 //!
-//! Also here: `Stock` (keeps the chunks of short-lived arenas for the next
-//! ones), `PagePool` (fixed-size pages for paged status arrays),
+//! Also here: `PagePool` (fixed-size pages for paged status arrays),
 //! `CountingAllocator` (what the backing allocator saw), the
 //! `expectNoSteadyStateAlloc` test helper, and `Scratch` (a growable byte
 //! buffer that lives inside an arena, for serializers).
 
 const std = @import("std");
-const io = @import("io.zig");
 const Allocator = std.mem.Allocator;
 const Alignment = std.mem.Alignment;
 
@@ -348,114 +346,6 @@ pub const CountingAllocator = struct {
     const vtable: Allocator.VTable = .{ .alloc = vAlloc, .resize = vResize, .remap = vRemap, .free = vFree };
 };
 
-/// Keeps blocks that are given back, for the next one who needs that size.
-///
-/// The threads of a matrix or an isochrone have arenas that end with the
-/// request. Through a stock their chunks serve the next request instead of
-/// going back to the system, which would have to map and clear them again.
-/// Any thread may use it. It has to stay where it is while in use.
-pub const Stock = struct {
-    backing: Allocator,
-    /// Blocks that would make the unused ones larger than this in total go
-    /// back to `backing`.
-    limit: usize,
-    mutex: io.Mutex = .{},
-    free: [size_count]?*Block = @splat(null),
-    /// Bytes in unused blocks.
-    kept: usize = 0,
-
-    /// Written into a block while nobody uses it.
-    const Block = struct { next: ?*Block };
-    const block_alignment: Alignment = .@"16";
-    const smallest_log2 = 6;
-    const largest = 1 << 44;
-    const size_count = (44 - smallest_log2) * 4 + 1;
-
-    const Size = struct { index: usize, bytes: usize };
-
-    /// Four sizes for every doubling, so at most a quarter is left over.
-    fn sizeOf(len: usize) Size {
-        const wanted = @max(len, 1 << smallest_log2);
-        const log2 = std.math.log2_int(usize, wanted);
-        const quarter: std.math.Log2Int(usize) = log2 - 2;
-        const quarters = ((wanted - 1) >> quarter) + 1;
-        return .{ .index = (@as(usize, log2) - smallest_log2) * 4 + quarters - 4, .bytes = quarters << quarter };
-    }
-
-    fn fits(len: usize, alignment: Alignment) bool {
-        return len <= largest and alignment.compare(.lte, block_alignment);
-    }
-
-    /// Everything has to be given back by now.
-    pub fn deinit(self: *Stock) void {
-        for (&self.free) |*first| while (first.*) |block| {
-            first.* = block.next;
-            const bytes = sizeAt(@divExact(@intFromPtr(first) - @intFromPtr(&self.free), @sizeOf(?*Block)));
-            self.kept -= bytes;
-            self.release(block, bytes);
-        };
-        std.debug.assert(self.kept == 0);
-    }
-
-    fn sizeAt(index: usize) usize {
-        return (4 + index % 4) << @intCast(index / 4 + smallest_log2 - 2);
-    }
-
-    fn release(self: *Stock, block: *Block, bytes: usize) void {
-        self.backing.rawFree(@as([*]u8, @ptrCast(block))[0..bytes], block_alignment, @returnAddress());
-    }
-
-    pub fn allocator(self: *Stock) Allocator {
-        return .{ .ptr = self, .vtable = &vtable };
-    }
-
-    fn vAlloc(ctx: *anyopaque, len: usize, alignment: Alignment, ret_addr: usize) ?[*]u8 {
-        const self: *Stock = @ptrCast(@alignCast(ctx));
-        if (!fits(len, alignment)) return self.backing.rawAlloc(len, alignment, ret_addr);
-        const size = sizeOf(len);
-        {
-            self.mutex.lock();
-            defer self.mutex.unlock();
-            if (self.free[size.index]) |block| {
-                self.free[size.index] = block.next;
-                self.kept -= size.bytes;
-                return @ptrCast(block);
-            }
-        }
-        return self.backing.rawAlloc(size.bytes, block_alignment, ret_addr);
-    }
-
-    fn vResize(ctx: *anyopaque, memory: []u8, alignment: Alignment, new_len: usize, ret_addr: usize) bool {
-        const self: *Stock = @ptrCast(@alignCast(ctx));
-        if (!fits(memory.len, alignment)) return !fits(new_len, alignment) and self.backing.rawResize(memory, alignment, new_len, ret_addr);
-        return fits(new_len, alignment) and sizeOf(new_len).index == sizeOf(memory.len).index;
-    }
-
-    fn vRemap(ctx: *anyopaque, memory: []u8, alignment: Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
-        return if (vResize(ctx, memory, alignment, new_len, ret_addr)) memory.ptr else null;
-    }
-
-    fn vFree(ctx: *anyopaque, memory: []u8, alignment: Alignment, ret_addr: usize) void {
-        const self: *Stock = @ptrCast(@alignCast(ctx));
-        if (!fits(memory.len, alignment)) return self.backing.rawFree(memory, alignment, ret_addr);
-        const size = sizeOf(memory.len);
-        const block: *Block = @ptrCast(@alignCast(memory.ptr));
-        {
-            self.mutex.lock();
-            defer self.mutex.unlock();
-            if (self.kept + size.bytes <= self.limit) {
-                block.* = .{ .next = self.free[size.index] };
-                self.free[size.index] = block;
-                self.kept += size.bytes;
-                return;
-            }
-        }
-        self.release(block, size.bytes);
-    }
-
-    const vtable: Allocator.VTable = .{ .alloc = vAlloc, .resize = vResize, .remap = vRemap, .free = vFree };
-};
-
 /// Runs `work(arena, context)` twice on an arena backed by a counting
 /// allocator, resetting in between, and fails if the second run reached the
 /// backing allocator at all. Every endpoint gets one of these tests.
@@ -598,64 +488,6 @@ test "newest allocation can grow, shrink and be freed in place" {
     const tmp = try a.alloc(u8, 100);
     a.free(tmp);
     try testing.expectEqual(before, arena.used);
-}
-
-test "a stock keeps what is given back, up to its limit" {
-    for (0..Stock.size_count) |index| {
-        const bytes = Stock.sizeAt(index);
-        try testing.expectEqual(Stock.Size{ .index = index, .bytes = bytes }, Stock.sizeOf(bytes));
-        if (index + 1 < Stock.size_count) try testing.expectEqual(Stock.Size{ .index = index + 1, .bytes = Stock.sizeAt(index + 1) }, Stock.sizeOf(bytes + 1));
-    }
-    try testing.expectEqual(Stock.Size{ .index = 0, .bytes = 64 }, Stock.sizeOf(1));
-
-    var counting = CountingAllocator.init(testing.allocator);
-    var stock: Stock = .{ .backing = counting.allocator(), .limit = 100_000 };
-    const a = stock.allocator();
-    const first = try a.alloc(u8, 60_000);
-    const second = try a.alloc(u8, 30_000);
-    const third = try a.alloc(u8, 30_000);
-    try testing.expect(a.resize(second, 32_768) and !a.resize(second, 32_769));
-    a.free(first);
-    a.free(second);
-    // This one would be too much.
-    try testing.expectEqual(0, counting.frees);
-    a.free(third);
-    try testing.expectEqual(1, counting.frees);
-    counting.resetCounts();
-    const again = try a.alloc(u64, 7_900);
-    try testing.expectEqual(@intFromPtr(first.ptr), @intFromPtr(again.ptr));
-    a.free(again);
-    try testing.expectEqual(0, counting.calls());
-    // Blocks with a wider alignment go past it.
-    const wide = try a.alignedAlloc(u8, .@"64", 100);
-    a.free(wide);
-    try testing.expectEqual(2, counting.calls());
-    stock.deinit();
-    try testing.expectEqual(0, stock.kept);
-}
-
-test "threads share a stock" {
-    var stock: Stock = .{ .backing = testing.allocator, .limit = 1 << 20 };
-    defer stock.deinit();
-    const Worker = struct {
-        fn run(shared: *Stock, seed: u8, wrong: *std.atomic.Value(bool)) void {
-            for (0..300) |round| {
-                var arena = Arena.init(shared.allocator(), .{ .first_chunk_bytes = 256 });
-                defer arena.deinit();
-                var blocks: [12][]u8 = undefined;
-                for (&blocks, 0..) |*block, i| {
-                    block.* = arena.allocator().alloc(u8, (round * 37 + i * 211) % 5000 + 1) catch return wrong.store(true, .release);
-                    @memset(block.*, seed);
-                }
-                for (blocks) |block| if (!std.mem.allEqual(u8, block, seed)) wrong.store(true, .release);
-            }
-        }
-    };
-    var wrong: std.atomic.Value(bool) = .init(false);
-    var threads: [4]std.Thread = undefined;
-    for (&threads, 1..) |*thread, seed| thread.* = try std.Thread.spawn(.{}, Worker.run, .{ &stock, @as(u8, @intCast(seed)), &wrong });
-    for (threads) |thread| thread.join();
-    try testing.expect(!wrong.load(.acquire));
 }
 
 test "trim releases chunks beyond what is kept" {

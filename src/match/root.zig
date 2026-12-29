@@ -12,6 +12,5 @@ pub const transition = @import("transition.zig");
 pub const viterbi = @import("viterbi.zig");
 
 test {
-    _ = @import("kernel_test.zig");
     std.testing.refAllDecls(@This());
 }

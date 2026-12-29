@@ -103,19 +103,6 @@ pub fn guidedRoute(engine: anytype, arena: *scratch.Arena, kernel: anytype, loca
     return assemble(a, engine.view, locations, ranked, paths, retried, options.search.timing.invariant, control);
 }
 
-/// The route of a path that was found by other means, between two locations.
-/// `clock` starts at the first one.
-pub fn single(a: std.mem.Allocator, view: *const graph.reader.View, locations: []const api.Location, ranked: []const endpoints.Ranked, path: endpoints.Path, clock: search.Timing, control: search.Control) !Route {
-    if (locations.len != 2 or ranked.len != 2) return error.InvalidLocations;
-    var times: []TimeInfo = &.{};
-    if (clock.start.valid) {
-        times = try a.alloc(TimeInfo, 2);
-        times[0] = clock.start;
-        times[1] = try clock.at(view, try edgeHead(view, path.segments[path.segments.len - 1].edge), @floor(path.secs + 0.5), .forward);
-    }
-    return assemble(a, view, locations, ranked, .{ .paths = &.{path}, .times = times }, false, clock.invariant, control);
-}
-
 fn isThrough(kind: api.LocationType) bool {
     return kind == .through or kind == .break_through;
 }

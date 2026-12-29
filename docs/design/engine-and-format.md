@@ -49,7 +49,7 @@ Per-request customisation is infeasible above metro scale. Top-level CCH arcs de
 
 - **I1.** `edgeLB(class, len, lb_speed) <= EdgeCost(e, t, traffic)` for every time and traffic state. `lb_speed` is a build-time per-edge maximum over speed limit, free-flow, constrained and every predicted bucket.
 - **I2.** `0 <= turnLB(e_out) <= TransitionCost(pred, e_out)` for every legal predecessor.
-- **I3.** Costs are non-negative and either finite or infinite. Infinite means forbidden. Truck options can take a class factor below zero (`low_class_factor` 0.1 gives 0.85 - 0.9 on a residential road). With a negative cost, driving to and fro makes every route cheaper, so there is no cheapest one: such options are refused with error 197.
+- **I3.** Costs are non-negative and either finite or infinite. Infinite means forbidden.
 - **I4.** Request features declare themselves monotone (they only remove edges or add cost) or else supply a scalar floor `rho <= 1`. Avoid polygons, excludes, closures, conditional access and restrictions are monotone. Per-edge user cost factors (`EdgeFactor`) and live speeds above `lb_speed` need the floor; traffic ingest maintains the global live-to-bound ratio, normally 1.
 - **I5.** Lower-bound weights are floor-rounded to integer ticks and potentials are multiplied by `(1 - 2^-20)` to absorb f32 rounding.
 - **Enforcement.** A comptime-enabled relax-time assertion `h(u) <= c(u,v) + h(v)`, plus a property fuzzer over the full legal option ranges.

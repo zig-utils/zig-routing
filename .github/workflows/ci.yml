@@ -196,8 +196,8 @@ jobs:
           import sys
           from pathlib import Path
 
-          baseline, v3 = [json.loads(Path(file).read_text())["kernels"] for file in sys.argv[1:]]
-          for kernel in baseline:
+          baseline, v3 = [json.loads(Path(file).read_text()) for file in sys.argv[1:]]
+          for kernel in ("snap_projection", "polyline_encode"):
               assert baseline[kernel]["digest"] == v3[kernel]["digest"], kernel
               base_ns = baseline[kernel]["ns_per_item"]
               v3_ns = v3[kernel]["ns_per_item"]

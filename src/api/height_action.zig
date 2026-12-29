@@ -41,9 +41,10 @@ fn coordinate(v: f64, buf: *[40]u8) []const u8 {
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, res: *http.Response) Allocator.Error!?errors.Failure {
     const a = res.gpa;
+    const source: *const dem.Source = @ptrCast(@alignCast(svc.state orelse return .{ .code = 107, .extra = "no elevation data configured" }));
+
     const shape = try options.heightPoints(a);
     if (shape.len == 0) return .{ .code = 312 };
-    const source: *const dem.Source = @ptrCast(@alignCast(svc.state orelse return .{ .code = 107, .extra = "no elevation data configured" }));
 
     if (options.resample_distance) |rd| {
         if (rd < svc.limits.skadi_min_resample) return try resampleLimit(a, svc.limits.skadi_min_resample);

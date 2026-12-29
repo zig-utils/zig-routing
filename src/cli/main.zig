@@ -136,7 +136,6 @@ fn createCommands(a: Allocator) !*Command {
         option("warmup", "Excluded warm-up (default 2s)", .string),
         option("timeout", "Per-request timeout (default 30s)", .string),
         option("counters", "Record Linux hardware counters when available", .bool),
-        option("budgets", "Fail if the server takes longer than this file allows", .string),
         option("out", "Write the JSON result to a file", .string),
         option("dataset", "Dataset name recorded in the result", .string),
         option("commit", "Server commit recorded in the result", .string),
@@ -146,8 +145,6 @@ fn createCommands(a: Allocator) !*Command {
         option("edge-keys", "Compare the stable edge keys of two graph bundles", .bool),
         option("corpus", "Request corpus file for HTTP comparison", .string),
         option("endpoint", "Default path for requests (default /route)", .string),
-        option("costs", "Price the routes of B on A, for gates B and C", .bool),
-        option("costs-both", "Also price the routes of A on B where the answers differ", .bool),
         option("timeout", "Per-response timeout (default 60s)", .string),
         option("out", "Write the JSON report to a file", .string),
         option("worst", "Write worst cases to an existing directory", .string),
@@ -622,23 +619,14 @@ fn benchmark(ctx: *Context) !u8 {
         if (!std.math.isFinite(rate) or rate <= 0) return badOption(ctx, "--rate expects a positive finite number");
         opts.rate = rate;
     }
-    var budgets: bench.Budgets = undefined;
-    if (ctx.getOption("budgets")) |path| {
-        const arena = App.from(ctx).arena;
-        budgets = bench.Budgets.parse(arena, try io.readFileAlloc(arena, path, 1 << 20)) catch |err| {
-            std.debug.print("{s}: {t}\n", .{ path, err });
-            return 1;
-        };
-        opts.budgets = &budgets;
-    }
-    const kept = try bench.runCommand(std.heap.c_allocator, opts, .{
+    try bench.runCommand(std.heap.c_allocator, opts, .{
         .target = target,
         .corpus_path = corpus,
         .dataset = ctx.getOption("dataset") orelse "",
         .commit = ctx.getOption("commit") orelse "",
         .label = ctx.getOption("label") orelse "",
     }, ctx.getOption("endpoint") orelse "/route", ctx.getOption("out"), ctx.wantsJson());
-    return @intFromBool(!kept);
+    return 0;
 }
 
 fn benchmarkAutocomplete(ctx: *Context, path: []const u8) !u8 {
@@ -672,8 +660,6 @@ fn compareServers(ctx: *Context) !u8 {
     };
     opts.threads = (try workerCount(ctx)) orelse opts.threads;
     opts.worst = (try unsigned(ctx, usize, "keep")) orelse opts.worst;
-    if (std.mem.eql(u8, ctx.getOption("costs") orelse "false", "true")) opts.costs = .ours;
-    if (std.mem.eql(u8, ctx.getOption("costs-both") orelse "false", "true")) opts.costs = .both;
     if (try duration(ctx, "timeout")) |ns| {
         opts.timeout_ms = std.math.cast(u32, ns / std.time.ns_per_ms) orelse return badOption(ctx, "--timeout is out of range");
     }

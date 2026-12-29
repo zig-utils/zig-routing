@@ -1,9 +1,7 @@
 // Ported from src/thor/alternates.cc (Valhalla 3.9.3): the limits on
 // stretch, sharing and detours. Upstream takes its candidates from the
 // connections of a bidirectional search and leaves local optimality open.
-// Here a candidate is the best way over a node that the contraction puts
-// above both ends. Without a metric it is the best route once the routes so
-// far cost more.
+// Here a candidate is the best route once the routes so far cost more.
 
 const std = @import("std");
 const api = @import("../api/request.zig");
@@ -148,10 +146,6 @@ pub fn find(engine: anytype, arena: *Arena, kernel: anytype, best: multi.Route, 
     const total = chosen[0].cost();
     if (!(total > 0)) return &.{};
     const sharing = maxSharing(try apart(query.correlations));
-    // A search back from an arrival time has no clock at its start.
-    if (query.settings.date_time_type != .arrive_by) {
-        if (try overNodes(engine, arena, kernel, chosen, routes, sharing, timing, query, guide, control)) |count| return routes[0..count];
-    }
 
     // At this share the first candidate stays within the stretch limit.
     const share: f32 = @floatCast((maxStretch(total) - 1) / 2);
@@ -180,7 +174,7 @@ pub fn find(engine: anytype, arena: *Arena, kernel: anytype, best: multi.Route, 
         const priced = try price(a, view, kernel, candidate, timing, control);
         latest = priced.segments;
         if (!try viable(a, chosen[0 .. count + 1], priced, sharing, control)) continue;
-        if (!try locallyOptimal(engine, arena, kernel, chosen[0], priced, null, query.settings, timing, guide, control)) continue;
+        if (!try locallyOptimal(engine, arena, kernel, chosen[0], priced, query.settings, timing, guide, control)) continue;
         routes[count] = candidate;
         routes[count].total = priced.steps[priced.steps.len - 1].elapsed;
         count += 1;
@@ -190,144 +184,8 @@ pub fn find(engine: anytype, arena: *Arena, kernel: anytype, best: multi.Route, 
     return routes[0..count];
 }
 
-/// How many ways over a node are looked at for each route that is asked for.
-/// Most of them share too much with a route that is there already.
-const looks = 24;
-/// How many of these, at most, a search has to judge.
-const tries = 4;
-
-/// Take the ways over single nodes, the cheapest first. Null without a metric.
-fn overNodes(engine: anytype, arena: *Arena, kernel: anytype, chosen: []Priced, routes: []multi.Route, sharing: f64, timing: core.Timing, query: Query, guide: anytype, control: core.Control) !?usize {
-    const a = arena.allocator();
-    const view = engine.view;
-    const total = chosen[0].cost();
-    var ranked: [2]endpoints.Ranked = undefined;
-    for (query.correlations, &ranked) |location, *out| out.* = try endpoints.rank(a, location, query.settings.search.costing, control);
-    const filtered = query.settings.search.allow_filtered_retry orelse (query.settings.search.costing == .pedestrian);
-    const starts = ranked[0].candidates(filtered);
-    const goals = ranked[1].candidates(filtered);
-    // The bounds leave out most turns, which weigh less the longer a route.
-    var between = try guide.between(arena, starts, goals, maxStretch(total), control) orelse return null;
-    const taken = try a.alloc(Position, query.count + 1);
-    taken[0] = try positions(a, chosen[0].segments);
-    // A way over a node of an earlier way that is no dearer is that way.
-    var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
-    var count: usize = 0;
-    var looked: usize = 0;
-    var tried: usize = 0;
-    for (between.vias.list) |via| {
-        if (count == query.count or looked == looks * query.count or tried == tries * query.count) break;
-        try control.check();
-        if (seen.contains(via.node)) continue;
-        looked += 1;
-        const way = try between.vias.way(a, view, &guide.bounds, via.node, control) orelse continue;
-        try seen.put(a, via.node, {});
-        for (way.edges) |edge| try seen.put(a, (try view.edge(edge)).head, {});
-        if (way.before == 0 or way.before == way.edges.len) continue;
-        // Most share too much, which needs no prices to find out.
-        if (try sharesTooMuch(view, chosen[0 .. count + 1], taken[0 .. count + 1], way.edges, sharing)) continue;
-
-        const rough = try a.alloc(Segment, way.edges.len + 2);
-        const from = starts[between.starts[way.from]];
-        const to = goals[between.goals[way.to]];
-        rough[0] = .{ .edge = from.edge, .begin = from.fraction, .end = 1 };
-        for (way.edges, rough[1..][0..way.edges.len]) |edge, *segment| segment.* = .{ .edge = edge, .begin = 0, .end = 1 };
-        rough[rough.len - 1] = .{ .edge = to.edge, .begin = 0, .end = to.fraction };
-        // The metric does not know which turns are allowed or what they cost.
-        const guess = pricePath(a, view, kernel, rough, timing, control) catch |err| switch (err) {
-            error.InvalidRouteCost => continue,
-            else => return err,
-        };
-        if (!try viable(a, chosen[0 .. count + 1], guess, sharing, control)) continue;
-        tried += 1;
-        if (!try locallyOptimal(engine, arena, kernel, chosen[0], guess, way.before, query.settings, timing, guide, control)) continue;
-
-        const found = try over(engine, arena, kernel, ranked, rough[way.before].edge, query.settings, timing, guide, control) orelse continue;
-        const candidate = try multi.single(a, view, query.locations, &ranked, found.path, timing, control);
-        const priced = try price(a, view, kernel, candidate, timing, control);
-        if (!try allowed(view, kernel, priced, timing, control)) continue;
-        if (!try viable(a, chosen[0 .. count + 1], priced, sharing, control)) continue;
-        if (!try locallyOptimal(engine, arena, kernel, chosen[0], priced, found.middle, query.settings, timing, guide, control)) continue;
-        routes[count] = candidate;
-        routes[count].total = priced.steps[priced.steps.len - 1].elapsed;
-        count += 1;
-        chosen[count] = priced;
-        taken[count] = try positions(a, priced.segments);
-    }
-    return count;
-}
-
-/// Whether these streets alone, without the pieces at either end, are more
-/// than a candidate may have in common with a route.
-fn sharesTooMuch(view: *const View, chosen: []const Priced, taken: []const Position, edges: []const EdgeId, sharing: f64) !bool {
-    for (chosen, taken) |route, on_route| {
-        const limit = sharing * route.length();
-        var shared: f64 = 0;
-        for (edges) |edge| {
-            if (!on_route.contains(edge)) continue;
-            shared += @floatFromInt((try view.edge(edge)).geom.len_m);
-            if (shared > limit) return true;
-        }
-    }
-    return false;
-}
-
-/// A path of two searches, and the place of the edge where they meet.
-const Joined = struct { path: endpoints.Path, middle: usize };
-
-/// The best route to an edge and the best one on from it. Null if there is
-/// none, or if it takes an edge twice.
-fn over(engine: anytype, arena: *Arena, kernel: anytype, ranked: [2]endpoints.Ranked, middle: EdgeId, settings: multi.Options, timing: core.Timing, guide: anytype, control: core.Control) !?Joined {
-    const a = arena.allocator();
-    const here = [_]endpoints.Candidate{.{ .edge = middle, .fraction = 1, .score = 0, .begin_node = false, .end_node = true }};
-    const meeting: endpoints.Ranked = .{ .all = &here, .preferred_count = 1, .ignored_filter = false };
-    var options = settings.search;
-    options.direction = .forward;
-    options.timing = timing;
-    const first = endpoints.routeRanked(engine, arena, kernel, ranked[0], meeting, options, try guide.aim(.forward, &here, control), control) catch |err| switch (err) {
-        error.NoPath => return null,
-        else => return err,
-    };
-    if (timing.start.valid) {
-        const node: graph.format.NodeId = @fromBackingInt((try engine.view.edge(middle)).head);
-        options.timing.start = try timing.at(engine.view, node, first.secs, .forward);
-    }
-    options.forbid_initial_uturn = true;
-    const second = endpoints.routeRanked(engine, arena, kernel, meeting, ranked[1], options, try guide.aim(.forward, ranked[1].all, control), control) catch |err| switch (err) {
-        error.NoPath => return null,
-        else => return err,
-    };
-    // The second one starts at the end of the last edge of the first.
-    const segments = try std.mem.concat(a, Segment, &.{ first.segments, second.segments[1..] });
-    var taken: Position = .empty;
-    try taken.ensureTotalCapacity(a, @intCast(segments.len));
-    for (segments) |segment| if (taken.fetchPutAssumeCapacity(segment.edge, 0) != null) return null;
-    return .{ .middle = first.segments.len - 1, .path = .{
-        .segments = segments,
-        .cost = first.cost + second.cost,
-        .secs = first.secs + second.secs,
-        .distance = first.distance +| second.distance,
-        .ignored_filter = .{ ranked[0].ignored_filter, ranked[1].ignored_filter },
-        .retried = first.retried or second.retried,
-        .settled = first.settled + second.settled,
-    } };
-}
-
-/// Whether the route may be driven as a whole. Each search only knew what
-/// had come before on its own half.
-fn allowed(view: *const View, kernel: anytype, route: Priced, timing: core.Timing, control: core.Control) !bool {
-    _ = Recost.walk(view, kernel, route.segments, null, .forward, .{ .timing = timing, .control = control, .ignore_access = false }) catch |err| switch (err) {
-        error.InvalidRouteAccess => return false,
-        else => return err,
-    };
-    return core.restrictionsAllow(view, kernel, route.segments, route.steps, timing, control);
-}
-
 pub fn price(a: std.mem.Allocator, view: *const View, kernel: anytype, route: multi.Route, timing: core.Timing, control: core.Control) !Priced {
-    return pricePath(a, view, kernel, route.legs[0].segments, timing, control);
-}
-
-fn pricePath(a: std.mem.Allocator, view: *const View, kernel: anytype, segments: []const Segment, timing: core.Timing, control: core.Control) !Priced {
+    const segments = route.legs[0].segments;
     const steps = try a.alloc(Recost.Step, segments.len);
     _ = try Recost.walk(view, kernel, segments, steps, .forward, .{ .timing = timing, .control = control });
     return .{ .segments = segments, .steps = steps };
@@ -345,10 +203,8 @@ fn apart(correlations: []const snap.PathLocation) !f64 {
 
 /// Look for a cheaper way between the ends of overlapping pieces of each
 /// detour. With pieces of the given share that start half a piece apart,
-/// every part up to half a piece lies within one of them. A candidate of two
-/// best routes that meet at the end of the edge `middle` can only have a
-/// cheaper way past that place.
-pub fn locallyOptimal(engine: anytype, arena: *Arena, kernel: anytype, best: Priced, candidate: Priced, middle: ?usize, settings: multi.Options, timing: core.Timing, guide: anytype, control: core.Control) !bool {
+/// every part up to half a piece lies within one of them.
+pub fn locallyOptimal(engine: anytype, arena: *Arena, kernel: anytype, best: Priced, candidate: Priced, settings: multi.Options, timing: core.Timing, guide: anytype, control: core.Control) !bool {
     const a = arena.allocator();
     const piece = optimal_share * best.cost();
     for (try detours(a, best, candidate)) |detour| {
@@ -359,11 +215,10 @@ pub fn locallyOptimal(engine: anytype, arena: *Arena, kernel: anytype, best: Pri
             try control.check();
             var end = first + 1;
             while (end < last and candidate.between(first + 1, end + 2) <= piece) end += 1;
-            if (middle == null or (first < middle.? and middle.? < end)) {
-                const point = arena.mark();
-                defer arena.rewind(point);
-                if (try cheaper(engine, arena, kernel, candidate, first, end, settings, timing, guide, control)) return false;
-            }
+            const point = arena.mark();
+            const better = try cheaper(engine, arena, kernel, candidate, first, end, settings, timing, guide, control);
+            arena.rewind(point);
+            if (better) return false;
             if (end == last) break;
             const from = first;
             while (first + 1 < end and candidate.between(from + 1, first + 2) <= piece / 2) first += 1;

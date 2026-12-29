@@ -48,7 +48,6 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
             res.status = 504;
             break :blk null;
         },
-        error.InvalidClassFactor => errors.negative_cost,
         error.NoCandidates => .{ .code = 171 },
         else => blk: {
             std.log.err("/isochrone failed ({t})", .{err});
@@ -173,7 +172,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
 }
 
 fn validate(a: Allocator, options: *request.Options, limits: service.IsochroneLimits, control: search.Control) !?errors.Failure {
-    if (options.locations.len == 0) return .{ .code = 110 };
+    if (options.locations.len == 0) return .{ .code = 120 };
     for (options.locations) |*location| location.heading = null;
     if (options.contours.len == 0) return .{ .code = 113 };
     if (options.contours.len > limits.max_contours) return over(a, 152, limits.max_contours);

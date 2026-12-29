@@ -383,14 +383,10 @@ pub const L2 = struct {
         return self.estimateAt(node, 0);
     }
 
-    /// No way to the goal is shorter than this in the metres of the graph.
-    pub fn metresFrom(self: L2, node: NodeId) f64 {
-        return self.coordinates[@backingInt(node)].toPoint().distance(self.goal.toPoint()) * (2.0 / 3.0) * (1 - 0x1p-20);
-    }
-
     pub fn estimateAt(self: L2, node: NodeId, cost: f32) f32 {
         if (self.cost_per_metre == 0) return 0;
-        const metres = self.metresFrom(node);
+        const here = self.coordinates[@backingInt(node)];
+        const metres = here.toPoint().distance(self.goal.toPoint()) * (2.0 / 3.0) * (1 - 0x1p-20);
         const upper: f32 = @floatCast(@min(std.math.floatMax(f32), @as(f64, cost) + metres * self.cost_per_metre));
         const bits: u32 = @bitCast(upper);
         const next: f32 = @bitCast(bits + 1);
@@ -675,41 +671,6 @@ const TemporalInputs = struct {
 const ClosureEdge = enum { none, closed, connector };
 const TerminalClosures = paged.Array(ClosureEdge, .none);
 
-/// Whether no turn restriction forbids a path, for one that is put together
-/// from several searches. Each of `steps` tells when its segment ends.
-pub fn restrictionsAllow(view: *const View, kernel: anytype, segments: anytype, steps: anytype, timing: Timing, control: Control) !bool {
-    const permission = permissionOf(kernel);
-    const restrictions: Restrictions = .{
-        .access = .{ .view = view, .permission = permission, .direction = .forward, .timing = timing, .control = control, .check_access = false },
-        .states = view.restriction_automaton orelse &.{},
-        .modes = permission.restrictionModes(),
-        .has_exclusions = false,
-        .linear_costs = linearCosts(kernel),
-        .keep_time = false,
-    };
-    var previous: Label = .{};
-    var context: TurnContext = .{};
-    var node: NodeId = @fromBackingInt(@as(u32, 0));
-    for (segments, steps, 0..) |segment, step, i| {
-        if (i % 64 == 0) try control.check();
-        context = try restrictions.advance(context, previous, node, segment.edge);
-        if (context.blocked()) return false;
-        previous = .{ .edge = @backingInt(segment.edge), .secs = step.elapsed.secs };
-        node = @fromBackingInt((try view.edge(segment.edge)).head);
-    }
-    return true;
-}
-
-fn permissionOf(kernel: anytype) base.Permission {
-    const K = @TypeOf(kernel);
-    return if (comptime @hasDecl(K, "restrictionPermission")) kernel.restrictionPermission() else .{
-        .flags = .empty,
-        .flow = .{},
-        .access_mask = if (comptime @hasDecl(K, "restrictionModes")) @bitCast(kernel.restrictionModes()) else .{ .auto = true },
-        .filter_closures = false,
-    };
-}
-
 /// K supplies edgeCost(view, edge_id, hot, direction), turnCost(view,
 /// transition, predecessor, direction), and optionally slowAllowed for
 /// cold edges, allowedTurn for checking a pair of directed edges and
@@ -837,7 +798,12 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         }
 
         fn runDirection(self: *Self, comptime direction: Direction, arena: *memory.Arena, kernel: K, query: anytype, potential: anytype, control: Control) !Result {
-            const permission = permissionOf(kernel);
+            const permission: base.Permission = if (model_access) kernel.restrictionPermission() else .{
+                .flags = .empty,
+                .flow = .{},
+                .access_mask = if (comptime @hasDecl(K, "restrictionModes")) @bitCast(kernel.restrictionModes()) else .{ .auto = true },
+                .filter_closures = false,
+            };
             const modes = permission.restrictionModes();
             const simple = if (self.view.turn_restrictions) |rows| rows.len != 0 else false;
             const check_access = !permission.flags.contains(.ignore_restrictions) and (query.timing.start.valid or model_access);

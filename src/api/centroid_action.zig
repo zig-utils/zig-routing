@@ -33,7 +33,6 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
 
 fn validate(a: Allocator, options: *request.Options, limits: service.CentroidLimits, control: search.Control) !?errors.Failure {
     const locations = options.locations;
-    if (locations.len == 0) return .{ .code = 110 };
     if (locations.len < 2) return .{ .code = 120 };
     if (options.costing == .none) return .{ .code = 124 };
     if (!street_route.served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };

@@ -62,7 +62,6 @@ pub fn failed(path: []const u8, err: anyerror, res: *http.Response) Allocator.Er
             res.status = 504;
             break :blk null;
         },
-        error.InvalidClassFactor => errors.negative_cost,
         error.NoPath, error.NoCandidates => .{ .code = 442 },
         else => blk: {
             std.log.err("{s} failed ({t})", .{ path, err });
@@ -248,7 +247,6 @@ pub fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outc
 
 fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits, control: search.Control) !?errors.Failure {
     const locations = options.locations;
-    if (locations.len == 0) return .{ .code = 110 };
     if (locations.len < 2) return .{ .code = 120 };
     if (options.costing == .none) return .{ .code = 124 };
     const limit = limits.of(options.costing);
