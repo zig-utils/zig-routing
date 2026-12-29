@@ -4951,7 +4951,7 @@ test "timed routes price each leg at its clock, apply break waiting and report l
             try testing.expectEqual(ab, leg.segments[0].edge);
         }
         seen = .{ false, false };
-        const leg_clocks: [2]i64 = .{ departure, if (mode == .invariant) departure else departure + 180 };
+        const leg_clocks: [2]i64 = if (mode == .arrive_by) expected else .{ departure, if (mode == .invariant) departure else departure + 180 };
         const trip = try routing.search.legs.build(arena.allocator(), view, FixedCost{ .expected_times = leg_clocks, .seen = &seen }, route, &correlations, .{});
         try testing.expectEqual([2]bool{ true, true }, seen);
         try testing.expectEqual(@as(f64, route.total.secs), trip.summary.time);
@@ -5017,6 +5017,67 @@ test "timed routes price each leg at its clock, apply break waiting and report l
         try testing.expectEqualStrings("America/Los_Angeles", route.waypoints[1].time_zone_name);
         arena.reset();
     }
+}
+
+test "a leg that was searched from its arrival takes as long as its departure says" {
+    const multi = routing.search.multi;
+    const RushHour = struct {
+        begins: i64,
+
+        pub fn edgeCost(_: @This(), _: *const graph.reader.View, _: format.EdgeId, _: *const format.EdgeHot, _: search.Direction) !Cost {
+            return .{ .cost = 100, .secs = 100 };
+        }
+
+        pub fn edgeCostAt(self: @This(), _: *const graph.reader.View, _: format.EdgeId, _: *const format.EdgeHot, _: search.Direction, time: graph.time_info.TimeInfo) !search.Traversal {
+            const secs: f32 = if (time.unix_time < self.begins) 100 else 200;
+            return .{ .cost = .{ .cost = secs, .secs = secs } };
+        }
+
+        pub fn turnCost(_: @This(), _: *const graph.reader.View, _: search.Transition, _: search.Label, _: search.Direction) !Cost {
+            return .{ .cost = 12, .secs = 10 };
+        }
+    };
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A---B---C", 20), &.{
+        .{ .label = "AB", .tags = road },
+        .{ .label = "BC", .tags = road },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const ab = try directedBetween(view, &fixture, "A", "B");
+    const bc = try directedBetween(view, &fixture, "B", "C");
+    const correlations = [_]routing.snap.candidates.PathLocation{
+        snapLocation(&.{snapEdge(ab, 0, 0)}, &.{}),
+        snapLocation(&.{snapEdge(bc, 1, 0)}, &.{}),
+    };
+    const arrival = "2026-11-02T12:00";
+    const arrives = (try restrictionTiming(arrival, false)).start.unix_time;
+    var arena = routing.infra.arena.Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var engine = try search.Search(RushHour, routing.search.queue.Heap).init(testing.allocator, view);
+    defer engine.deinit();
+    // It begins on the way through BC, which is left at the arrival.
+    const kernel: RushHour = .{ .begins = arrives - 50 };
+    const route = try multi.route(&engine, &arena, kernel, &.{ .{ .lat = 0, .lng = 0 }, .{ .lat = 0, .lng = 0, .date_time = arrival } }, &correlations, .{
+        .search = .{ .costing = .auto },
+        .date_time_type = .arrive_by,
+        .now = arrives,
+    }, .{});
+    try testing.expectEqual(@as(f32, 310), route.total.secs);
+    try testing.expectEqual(arrives - 310, route.waypoints[0].clock.unix_time);
+    const trip = try routing.search.legs.build(arena.allocator(), view, kernel, route, &correlations, .{});
+    try testing.expectEqual(@as(f64, 310), trip.summary.time);
+    try testing.expectEqual(@as(f64, 312), trip.summary.cost);
+    const edges = trip.legs[0].edges;
+    try testing.expectEqual(2, edges.len);
+    try testing.expectEqual(Cost{ .cost = 100, .secs = 100 }, edges[0].elapsed);
+    try testing.expectEqual(Cost{}, edges[0].transition);
+    try testing.expectEqual(Cost{ .cost = 312, .secs = 310 }, edges[1].elapsed);
+    try testing.expectEqual(Cost{ .cost = 12, .secs = 10 }, edges[1].transition);
 }
 
 test "multi-location route types split legs and preserve through direction" {

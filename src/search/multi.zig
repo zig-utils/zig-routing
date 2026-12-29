@@ -43,6 +43,8 @@ pub const Route = struct {
     total: Cost,
     retried: bool,
     invariant_time: bool = false,
+    /// Searched backwards from the clock of the last waypoint.
+    arrive_by: bool = false,
 };
 
 pub const Options = struct {
@@ -100,7 +102,9 @@ pub fn guidedRoute(engine: anytype, arena: *scratch.Arena, kernel: anytype, loca
         retried = true;
         break :blk try findPairs(engine, arena, kernel, locations, reachable, options, false, guide, control);
     };
-    return assemble(a, engine.view, locations, ranked, paths, retried, options.search.timing.invariant, control);
+    var found = try assemble(a, engine.view, locations, ranked, paths, retried, options.search.timing.invariant, control);
+    found.arrive_by = options.date_time_type == .arrive_by;
+    return found;
 }
 
 /// The route of a path that was found by other means, between two locations.
