@@ -20,6 +20,13 @@ def ways(port, shape, q):
     return [(e.get('way_id'), e.get('use'), round(e.get('length', 0) * 1000)) for e in d.get('edges', [])] or d.get('error')
 seen = set()
 for s in json.load(open(report))['scorers']:
+    if s['name'] != 'json-schema': continue
+    for w in s['worst'][:4]:
+        raw = lines[w['line'] - 1]; path, body = raw.split('\t', 1) if '\t' in raw else ('/route', raw)
+        a, b = post(ours, path, body), post(theirs, path, body)
+        print('ODD json-schema', w['line'], w['detail'], body[:700])
+        for name, d in (('ours', a), ('theirs', b)): print('  H', name, json.dumps([d.get('trip', {}).get('warnings'), d.get('trip', {}).get('locations')])[:900])
+for s in json.load(open(report))['scorers']:
     if s['gate'] not in 'BC' and s['name'] not in ('status', 'errors'): continue
     for w in s['worst'][:8]:
         n = w['line']
