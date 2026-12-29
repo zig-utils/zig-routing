@@ -76,6 +76,9 @@ jobs:
           done
           for p in 8001 8002 8003 8004; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
           cd ..; mkdir -p worst; nproc; lscpu | grep "Model name"
-          for c in auto pedestrian bicycle; do timeout 1500 python3 -I probe/cells.py corpora/$c.tsv 8003 8002 || true; done
+          echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8005"}},"zig_routing":{"bundle_path":"d/same","metric_cache_bytes":0}}' > plain.json
+          nohup zr --config plain.json serve > plain.log 2>&1 &
+          sleep 3; tail -3 plain.log
+          for c in pedestrian auto bicycle; do timeout 1500 python3 -I probe/why.py corpora/$c.tsv || true; done
           grep VmHWM /proc/$(pgrep -f "graph.json serve")/status
           grep -c RESTARTED d/vs.log d/ls.log || true; tail -3 d/same.log d/graph.log; exit 0
