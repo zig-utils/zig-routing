@@ -8132,6 +8132,97 @@ test "a matrix keeps to its limits and to the time of each source" {
     try testing.expect(within.get("warnings") == null);
 }
 
+test "an optimized route visits its places in the best order" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const map =
+        \\A----B----C----D----E----F
+        \\
+        \\
+        \\X----Y
+    ;
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(map, 100), &.{
+        .{ .label = "ABCDEF", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "name", .value = "Main" } } },
+        .{ .label = "XY", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view, .matrix_threads = 2 };
+    svc.register(.optimized_route, routing.api.optimized_route_action.handle);
+    svc.register(.route, routing.api.street_route.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const spots = struct {
+        fn json(gpa: std.mem.Allocator, from: anytype, names: []const u8) ![]const u8 {
+            const points = try gpa.alloc(routing.geo.PointLL, names.len);
+            for (names, points) |*name, *point| point.* = from.findNode(name[0..1]).?.location;
+            return placesJson(gpa, points);
+        }
+    }.json;
+
+    // Asked as A E C B D F, and there is a round trip too.
+    const Case = struct { names: []const u8, costing: []const u8 = "auto", extra: []const u8 = "", order: []const i64 };
+    const cases = [_]Case{
+        .{ .names = "AECBDF", .order = &.{ 0, 3, 2, 4, 1, 5 } },
+        .{ .names = "AECBDF", .costing = "pedestrian", .order = &.{ 0, 3, 2, 4, 1, 5 } },
+        .{ .names = "ACBD", .costing = "bicycle", .order = &.{ 0, 2, 1, 3 } },
+        .{ .names = "ACB", .order = &.{ 0, 1, 2 } },
+        .{ .names = "AF", .order = &.{ 0, 1 } },
+        .{ .names = "AECBDF", .extra = ",\"date_time\":{\"type\":1,\"value\":\"2026-12-28T08:00\"}", .order = &.{ 0, 3, 2, 4, 1, 5 } },
+        .{ .names = "AECBDF", .extra = ",\"date_time\":{\"type\":2,\"value\":\"2026-12-28T08:00\"}", .order = &.{ 0, 3, 2, 4, 1, 5 } },
+        .{ .names = "AECBDF", .extra = ",\"date_time\":{\"type\":3,\"value\":\"2026-12-28T08:00\"}", .order = &.{ 0, 3, 2, 4, 1, 5 } },
+    };
+    // The default limit ignores times, and this one does not.
+    for ([_]u32{ 0, 50_000 }) |limit| {
+        svc.limits.max_timedep_distance_matrix = limit;
+        for (cases) |case| {
+            errdefer std.debug.print("{s} {s}{s}\n", .{ case.names, case.costing, case.extra });
+            const sorted = try a.alloc(u8, case.order.len);
+            for (case.order, sorted) |visit, *name| name.* = case.names[@intCast(visit)];
+            const form = "{{\"costing\":\"{s}\"{s},\"locations\":{s}}}";
+            const trip = (try endpoint.post(a, "/optimized_route", try std.fmt.allocPrint(a, form, .{ case.costing, case.extra, try spots(a, fixture, case.names) }), 200)).get("trip").?.object;
+            for (trip.get("locations").?.array.items, case.order) |stop, visit| try testing.expectEqual(visit, stop.object.get("original_index").?.integer);
+            // It is the route through the places in that order.
+            const plain = (try endpoint.post(a, "/route", try std.fmt.allocPrint(a, form, .{ case.costing, if (limit == 0) "" else case.extra, try spots(a, fixture, sorted) }), 200)).get("trip").?.object;
+            for (trip.get("legs").?.array.items, plain.get("legs").?.array.items) |leg, same|
+                try testing.expectEqualStrings(same.object.get("shape").?.string, leg.object.get("shape").?.string);
+            for ([_][]const u8{ "length", "time" }) |field|
+                try testing.expectApproxEqAbs(number(plain.get("summary").?.object.get(field).?), number(trip.get("summary").?.object.get(field).?), 0.002);
+            const times = if (trip.get("locations").?.array.items[0].object.get("date_time")) |_| true else false;
+            if (limit != 0 and case.extra.len != 0) try testing.expect(times);
+        }
+    }
+
+    // OSRM keeps the order of the request and tells where each place went.
+    const osrm = try endpoint.post(a, "/optimized_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"format\":\"osrm\",\"locations\":{s}}}", .{try spots(a, fixture, "AECBDF")}), 200);
+    const waypoints = osrm.get("waypoints").?.array.items;
+    try testing.expectEqual(6, waypoints.len);
+    for (waypoints, "AECBDF", [_]i64{ 0, 4, 2, 1, 3, 5 }) |waypoint, name, visit| {
+        try testing.expectEqual(visit, waypoint.object.get("waypoint_index").?.integer);
+        try testing.expectEqual(0, waypoint.object.get("trips_index").?.integer);
+        try testing.expectApproxEqAbs(fixture.findNode(&.{name}).?.location.lng, number(waypoint.object.get("location").?.array.items[0]), 1e-5);
+    }
+
+    const good = try spots(a, fixture, "AECF");
+    const Failure = struct { costing: []const u8 = "auto", places: []const u8, code: i64, status: u16 = 400 };
+    for ([_]Failure{
+        .{ .places = try spots(a, fixture, "A"), .code = 120 },
+        .{ .costing = "multimodal", .places = good, .code = 140 },
+        .{ .costing = "bikeshare", .places = good, .code = 107, .status = 501 },
+        .{ .places = try spots(a, fixture, "ACXF"), .code = 170 },
+    }) |case| {
+        const root = try endpoint.post(a, "/optimized_route", try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":{s}}}", .{ case.costing, case.places }), case.status);
+        try testing.expectEqual(case.code, root.get("error_code").?.integer);
+    }
+    const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{good});
+    svc.limits.route.auto.max_matrix_location_pairs = 15;
+    try testing.expectEqual(150, (try endpoint.post(a, "/optimized_route", body, 400)).get("error_code").?.integer);
+    svc.limits.route.auto.max_matrix_location_pairs = 16;
+    svc.limits.route.auto.max_matrix_distance = 2_000;
+    try testing.expectEqual(154, (try endpoint.post(a, "/optimized_route", body, 400)).get("error_code").?.integer);
+}
+
 /// Whether `point` lies in a GeoJSON polygon or multipolygon geometry.
 fn covers(geometry: std.json.ObjectMap, point: routing.geo.PointLL) bool {
     const several = std.mem.eql(u8, geometry.get("type").?.string, "MultiPolygon");

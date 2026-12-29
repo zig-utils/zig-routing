@@ -388,6 +388,7 @@ const Runtime = struct {
         self.svc.register(.trace_route, routing.api.trace_route_action.handle);
         self.svc.register(.route, routing.api.street_route.handle);
         self.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        self.svc.register(.optimized_route, routing.api.optimized_route_action.handle);
         self.svc.register(.isochrone, routing.api.isochrone_action.handle);
     }
 
@@ -520,7 +521,7 @@ fn route(ctx: *Context) !u8 {
     defer runtime.close();
     try runtime.open(loaded.config.additional_data.elevation);
     const open_graph = switch (action) {
-        .locate, .route, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
+        .locate, .route, .optimized_route, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
         .status => runtime.svc.allow_status_verbose,
         else => false,
     };

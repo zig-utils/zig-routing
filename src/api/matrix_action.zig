@@ -62,6 +62,46 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         else => return .{ .code = 107, .extra = @tagName(options.format) },
     }
 
+    var found = switch (try compute(svc, view, ctx, options, control)) {
+        .ok => |found| found,
+        .failure => |failure| return failure,
+    };
+    const correlated = found.correlated;
+    const result = &found.matrix;
+    defer result.deinit();
+
+    const algorithm = Algorithm.of(options);
+    if (options.matrix_locations) |count| {
+        if (algorithm == .costmatrix) {
+            try options.warnings.append(a, 211);
+        } else try nearest(a, result.cells, count);
+    }
+    if (!svc.limits.allow_hard_exclusions and street_route.hardExclusion(options.costing_options orelse .null)) try options.warnings.append(a, 208);
+    const warnings = try street_route.responseWarnings(a, options.warnings.items, found.clamped, found.failed_lines, control);
+    switch (options.format) {
+        .osrm => {
+            const from = try places(a, view, options.sources, correlated[0..options.sources.len], control);
+            const to = try places(a, view, options.targets, correlated[options.sources.len..], control);
+            try osrm.table(a, &res.body, from, to, result.cells, @tagName(algorithm), control.deadline);
+        },
+        .pbf => try pbf.respond(a, res, options, .{ .matrix = try message(a, options, result.cells, correlated, algorithm, control), .warnings = warnings }, control.deadline),
+        else => try json(a, &res.body, options, result.cells, correlated, algorithm, warnings, control),
+    }
+    return null;
+}
+
+pub const Computed = struct {
+    /// The caller frees it.
+    matrix: matrix.Matrix,
+    /// Every source, then every target.
+    correlated: []const candidates.PathLocation,
+    clamped: []const costing.base.Warning,
+    failed_lines: []const u8,
+};
+
+/// Fill the matrix of a request that keeps to its limits.
+pub fn compute(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, control: search.Control) !union(enum) { ok: Computed, failure: errors.Failure } {
+    const a = ctx.arena.allocator();
     var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
     defer local_scratch.deinit();
     const scratch = ctx.scratch orelse &local_scratch;
@@ -69,11 +109,11 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .{}
     else switch (try linear_snap.resolve(view, a, scratch, options.linear_cost_factors, svc.limits.linear_costs, control)) {
         .ok => |features| features,
-        .failure => |failure| return failure,
+        .failure => |failure| return .{ .failure = failure },
     };
     var clamped: std.ArrayList(costing.base.Warning) = .empty;
     var correlated: []const candidates.PathLocation = &.{};
-    var result = switch (try street_route.dispatch(.{
+    const result = switch (try street_route.dispatch(.{
         .view = view,
         .arena = ctx.arena,
         .scratch = scratch,
@@ -85,30 +125,11 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .matrix = .{ .threads = svc.matrix_threads, .correlated = &correlated },
     }, &clamped)) {
         .matrix => |found| found,
-        .failure => |failure| return failure,
+        .failure => |failure| return .{ .failure = failure },
         .routes, .reach, .prepared => unreachable,
     };
-    defer result.deinit();
     ctx.record.mark(.search);
-
-    const algorithm = Algorithm.of(options);
-    if (options.matrix_locations) |count| {
-        if (algorithm == .costmatrix) {
-            try options.warnings.append(a, 211);
-        } else try nearest(a, result.cells, count);
-    }
-    if (!svc.limits.allow_hard_exclusions and street_route.hardExclusion(options.costing_options orelse .null)) try options.warnings.append(a, 208);
-    const warnings = try street_route.responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control);
-    switch (options.format) {
-        .osrm => {
-            const from = try places(a, view, options.sources, correlated[0..options.sources.len], control);
-            const to = try places(a, view, options.targets, correlated[options.sources.len..], control);
-            try osrm.table(a, &res.body, from, to, result.cells, @tagName(algorithm), control.deadline);
-        },
-        .pbf => try pbf.respond(a, res, options, .{ .matrix = try message(a, options, result.cells, correlated, algorithm, control), .warnings = warnings }, control.deadline),
-        else => try json(a, &res.body, options, result.cells, correlated, algorithm, warnings, control),
-    }
-    return null;
+    return .{ .ok = .{ .matrix = result, .correlated = correlated, .clamped = clamped.items, .failed_lines = resolved.failed } };
 }
 
 /// Called with the kernel of the request's costing.
