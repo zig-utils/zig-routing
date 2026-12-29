@@ -19,8 +19,9 @@ jobs:
       - run: |
           set -euo pipefail
           target=(-Dtarget=x86_64-linux-gnu -Dcpu=baseline -Doptimize=ReleaseFast)
-          for rev in origin/main origin/feat/table-files HEAD; do
-            mkdir s; git archive $rev | tar -x -C s; (cd s; zig build "${target[@]}" -Dcommit=x --prefix ../out); rm -rf s; echo "SIZE $rev"; python3 scripts/size-budget.py out/bin/zr | head -4 || true
+          sizes() { nm -S --defined-only out/bin/zr | awk '{n=$4; for(i=5;i<=NF;i++) n=n" "$i; gsub(/__anon_[0-9]+|__struct_[0-9]+/,"",n); t[n]+=strtonum("0x"$2)} END {for(n in t) printf "%s\t%d\n", n, t[n]}' | sort -t"$(printf '\t')" -k1,1; }
+          for rev in $(cat probe/revs); do
+            mkdir s; git archive $rev | tar -x -C s; (cd s; zig build "${target[@]}" -Dcommit=x --prefix ../out); rm -rf s; echo "SIZE $rev $(git log -1 --format=%s $rev)"; python3 scripts/size-budget.py out/bin/zr | head -4 || true
+            sizes > new.tsv; if [ -f old.tsv ]; then join -t"$(printf '\t')" -a1 -a2 -e0 -o 0,1.2,2.2 old.tsv new.tsv | awk -F'\t' '{d=$3-$2; if(d>1200||d<-1200) printf "SYM %d %s\n", d, substr($1,1,140)}' | sort -k2,2nr | head -25; fi; mv new.tsv old.tsv
           done
-          nm -S --defined-only --size-sort -r out/bin/zr | grep -E "refresh|download|range_http|eachEntry|buildGraph|refreshGraph" | awk '{n=$4; for(i=5;i<=NF;i++) n=n" "$i; printf "SYM %d %s\n", strtonum("0x"$2), substr(n,1,150)}' | head -50
           size -A out/bin/zr | awk '$2>200000{print "SEC",$1,$2}'
