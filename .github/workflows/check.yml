@@ -1,0 +1,37 @@
+name: Spare memory
+on:
+  push:
+    branches: ['check/spare']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  spare:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: parity-arm
+      - run: |
+          zig build -Doptimize=ReleaseFast; cp zig-out/bin/zr /tmp/after
+          git checkout -q ${{ github.sha }}^2~1; zig build -Doptimize=ReleaseFast; cp zig-out/bin/zr /tmp/before
+          git checkout -q ${{ github.sha }}
+          bash oracle/fetch.sh utrecht
+          /tmp/after build oracle/data/utrecht/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
+          python3 -I probe/make.py
+          run() {
+            echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8003"}},"zig_routing":{"bundle_path":"graph","metric_preload":[{"costing":"auto"}]}}' > z.json
+            /tmp/$1 --config z.json serve > zs.log 2>&1 & P=$!
+            for i in $(seq 60); do curl -sf localhost:8003/status > /dev/null && break; sleep 1; done; sleep 15
+            for c in m5 m25 m50 iso; do for n in 1 4; do
+              echo "SPEED $1 $c x$n $(/tmp/after bench http://127.0.0.1:8003 --corpus $c.tsv --connections $n --warmup 2s --duration 8s | tr '\n' ' ' | cut -c1-420)"
+            done; done
+            echo "MEMORY $1 $(grep -E 'VmHWM|RssAnon' /proc/$P/status | tr '\n' ' ') faults $(awk '{print $10}' /proc/$P/stat)"
+            kill $P; wait $P || true
+          }
+          run before; run after; run before; run after
