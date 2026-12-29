@@ -75,7 +75,7 @@ const Setup = struct {
             const share = accel.guide.boundShare(self.view, kernel, other, .{ settings, settings });
             if (share == 0) return error.NoBound;
             std.debug.print("| | | the default prices count {d:.4} times | | | | | | | | | |\n", .{share});
-            try list.append(a, .{ .name = "default, scaled", .bounds = .{ .view = self.view, .kernel = kernel, .settings = settings }, .stored = try self.price(.{ .view = self.view, .kernel = other, .settings = settings }), .share = share });
+            try list.append(a, .{ .name = "default, scaled", .bounds = .{ .view = self.view, .kernel = kernel, .settings = settings }, .stored = try self.price(accel.guide.Bounds(Kernel){ .view = self.view, .kernel = other, .settings = settings }), .share = share });
         }
 
         var runner: Runner(Kernel) = undefined;
