@@ -1,0 +1,75 @@
+name: Isochrone gate
+on:
+  push:
+    branches: ['check/isop']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  parity:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: [utrecht]
+    env:
+      D: ${{ matrix.dataset }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: parity-arm
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+          bash oracle/fetch.sh $D; ls -l oracle/data/$D
+          bun tools/corpus/generate.ts --only $D --out corpora || true
+      - uses: pantry-pm/pantry/packages/action@main
+        with:
+          install: 'false'
+          packages: protobuf.dev@34.1.0 abseil.io@20250127.2.pantry1 zlib.net lz4.org curl.se sqlite.org gaia-gis.it/libspatialite libgeos.org luajit.org github.com/kevinkreiser/prime_server zeromq.org zeromq.org/czmq python.org gaia-gis.it/spatialite-tools info-zip.org/unzip
+      - run: |
+          set -euo pipefail
+          M=https://registry.pantry.dev/binaries/github.com/valhalla/valhalla
+          read V T H < <(curl -fsSL $M/metadata.json | python3 -I -c "
+          import json,sys
+          d=json.load(sys.stdin)['versions']; v=max(d,key=lambda s:[int(x) for x in s.split('.')]); p=d[v]['platforms']['linux-arm64']
+          print(v, p.get('tarball') or f'binaries/github.com/valhalla/valhalla/{v}/linux-arm64/github.com-valhalla-valhalla-{v}.tar.gz', p['sha256'])")
+          echo "Valhalla $V"; mkdir -p $HOME/valhalla
+          curl -fsSL --retry 3 -o v.tgz https://registry.pantry.dev/${T#https://registry.pantry.dev/}; echo "$H  v.tgz" | sha256sum -c
+          tar xzf v.tgz -C $HOME/valhalla
+          L=$( (find -L $GITHUB_WORKSPACE/pantry -maxdepth 6 -type d -name lib 2>/dev/null || true) | sort -u | paste -sd: -)
+          export PATH="$HOME/valhalla/bin:$PATH"; P="$HOME/valhalla/lib:$L"; pbf=$PWD/oracle/data/$D/extract.osm.pbf
+          mkdir -p d; cd d
+          LD_LIBRARY_PATH=$P valhalla_build_config --mjolnir-tile-dir $PWD/tiles --mjolnir-tile-extract $PWD/tiles.tar --mjolnir-admin $PWD/admin.sqlite --mjolnir-timezone $PWD/tz.sqlite --service-limits-max-distance-disable-hierarchy-culling 5000000 --mjolnir-hierarchy False --mjolnir-shortcuts False > v.json
+          # The driving side, border and clock data that a normal installation has.
+          LD_LIBRARY_PATH=$P valhalla_build_admins -c v.json $pbf > v.log 2>&1 || { tail -30 v.log; exit 1; }
+          LD_LIBRARY_PATH=$P valhalla_build_timezones > tz.sqlite 2> tz.log || { tail -20 tz.log; rm -f tz.sqlite; }
+          ls -l *.sqlite; head -c 16 tz.sqlite; echo
+          LD_LIBRARY_PATH=$P valhalla_build_tiles -c v.json $pbf >> v.log 2>&1 || { tail -30 v.log; exit 1; }
+          LD_LIBRARY_PATH=$P valhalla_build_extract -c v.json --overwrite >> v.log 2>&1
+          sed -i 's/"allow_verbose": *false/"allow_verbose":true/g' v.json; grep -c allow_verbose v.json
+          (while true; do LD_LIBRARY_PATH=$P valhalla_service v.json 2 >> vs.log 2>&1 || true; echo RESTARTED >> vs.log; sleep 0.5; done) &
+          zr import-valhalla $PWD/tiles.tar --output same | tail -3
+          zr build $pbf --output graph --work-dir work --threads 4 | tail -3
+          for g in same graph; do
+            [ $g = same ] && p=8003 || p=8004
+            echo "{\"httpd\":{\"service\":{\"listen\":\"tcp://127.0.0.1:$p\"}},\"service_limits\":{\"status\":{\"allow_verbose\":true}},\"zig_routing\":{\"server_timing\":true,\"bundle_path\":\"$g\"}}" > $g.json
+            nohup zr --config $g.json serve > $g.log 2>&1 &
+          done
+          for p in 8002 8003 8004; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
+          cd ..; nproc; lscpu | grep -i "model name"
+          python3 -I probe/turn.py
+          python3 -I probe/make.py corpora/matrix-urban.$D.tsv
+          sudo apt-get update -qq; sudo apt-get install -y -qq linux-tools-common linux-tools-$(uname -r) > apt.log 2>&1 || tail -3 apt.log
+          sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          PID=$(pgrep -f 'config graph.json'); echo "pid $PID"
+          for f in a5 a10 a30 b20; do
+            zr bench http://127.0.0.1:8004 --corpus $f.tsv --connections 1 --duration 12s > $f.log 2>&1 &
+            sleep 4; perf record -e cpu-clock -F 2000 -g -o $f.data -p $PID -- sleep 6 > /dev/null 2>&1 || true; wait %% || true
+            echo "BENCH $f $(tr '\n' ' ' < $f.log | cut -c1-300)"
+            perf report -i $f.data --no-children --stdio -g none 2>/dev/null | grep -E '^ +[0-9]' | head -28 | sed "s/^/PERF $f /"
+          done
+          timeout 600 zig build bench-isochrone-cells -Doptimize=ReleaseFast -- d/graph 2>&1 | grep '^|' | sed 's/^/CELLS /' || true
