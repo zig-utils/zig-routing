@@ -410,6 +410,47 @@ test "leaf ordering lays a shuffled road out at consecutive ranks" {
     try std.testing.expectEqual(@min(ids[0], ids[count - 1]), @backingInt(order.nodes[0]));
 }
 
+test "a road goes on at consecutive ranks from one range into the next" {
+    const count = 300;
+    var ids: [count]u32 = undefined;
+    for (&ids, 0..) |*id, i| id.* = @intCast(i);
+    var prng = std.Random.DefaultPrng.init(271);
+    prng.random().shuffle(u32, &ids);
+    var points: [count]format.Coordinate = undefined;
+    var places: [count]u32 = undefined;
+    for (ids, 0..) |id, i| {
+        points[id] = .{ .lng = @intCast(1_000 * i), .lat = 0 };
+        places[id] = @intCast(i);
+    }
+    var links: [count - 1]Link = undefined;
+    for (&links, 1..) |*link, i| link.* = .{ ids[i - 1], ids[i] };
+    const fixture = try Fixture.init(&points, &links);
+    defer fixture.deinit();
+    const options: partition.Options = .{ .leaf_edges = 64, .fine_edges = 8, .max_link_gap = std.math.maxInt(u32) };
+    const order = try partition.build(a, &fixture.view, options);
+    defer order.deinit(a);
+    try validate(order, &fixture.view, options);
+    var joined: usize = 0;
+    for (order.ranges[1..], order.ranges[0 .. order.ranges.len - 1]) |range, before| {
+        // The road runs through both when a node of one is a neighbour of a node of the other.
+        const touches = for (order.nodes[before.begin..before.end]) |u| {
+            const near = for (order.nodes[range.begin..range.end]) |v| {
+                const x = places[@backingInt(u)];
+                const y = places[@backingInt(v)];
+                if (@max(x, y) - @min(x, y) == 1) break true;
+            } else false;
+            if (near) break true;
+        } else false;
+        if (!touches) continue;
+        const x = places[@backingInt(order.nodes[before.end - 1])];
+        const y = places[@backingInt(order.nodes[range.begin])];
+        try std.testing.expectEqual(@as(u32, 1), @max(x, y) - @min(x, y));
+        joined += 1;
+    }
+    // Every separator follows a piece that it borders.
+    try std.testing.expect(joined >= 20);
+}
+
 test "CSR input gives the same order as the bundle view and rejects broken arcs" {
     const width = 13;
     const height = 11;

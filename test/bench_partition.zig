@@ -103,7 +103,8 @@ pub fn main(init: std.process.Init) !void {
     try stdout.interface.flush();
 }
 
-/// Only how near neighbours are in the order that the bundle was built in.
+/// How near neighbours are in the order that the bundle was built in, and
+/// how large the hierarchy over that order is.
 fn measureOwnOrder(init: std.process.Init, path: []const u8) !void {
     var bundle = try routing.graph.reader.Bundle.open(path);
     defer bundle.close();
@@ -115,6 +116,8 @@ fn measureOwnOrder(init: std.process.Init, path: []const u8) !void {
         .nodes = bundle.view.nodes.len,
         .directed_edges = bundle.view.edges.len,
         .adjacent_id_distance = distance,
+        .hierarchy_arcs = if (bundle.view.contraction) |view| @as(?u32, view.header.arc_count) else null,
+        .hierarchy_levels = if (bundle.view.contraction) |view| @as(?u32, view.header.level_count) else null,
     }, .{}, &stdout.interface);
     try stdout.interface.writeByte('\n');
     try stdout.interface.flush();
