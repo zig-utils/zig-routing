@@ -7796,7 +7796,7 @@ test "zr diff prices the routes of the other server" {
         try routing.cli.bench.parseTarget(try std.fmt.allocPrint(a, "127.0.0.1:{d}", .{short.port})),
     };
     for (targets, [_]bool{ true, false }) |other, equal| {
-        var report = try diff.run(testing.allocator, .{ .a = targets[0], .b = other, .threads = 2, .costs = true }, lines, &diff.cost_scorers);
+        var report = try diff.run(testing.allocator, .{ .a = targets[0], .b = other, .threads = 2, .costs = .both }, lines, &diff.cost_scorers);
         defer report.deinit(testing.allocator);
         const optimality = report.tallies[diff.default_scorers.len];
         const ratio = report.tallies[diff.default_scorers.len + 1];
