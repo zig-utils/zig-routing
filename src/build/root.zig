@@ -3,6 +3,7 @@
 const std = @import("std");
 
 pub const driver = @import("driver.zig");
+pub const download = @import("download.zig");
 pub const checkpoint = @import("checkpoint.zig");
 pub const osm = @import("osm.zig");
 pub const osmxml = @import("osmxml.zig");

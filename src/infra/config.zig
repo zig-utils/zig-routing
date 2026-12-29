@@ -5,6 +5,7 @@ const zig_config = @import("zig_config");
 const io = @import("io.zig");
 const http = @import("../server/http.zig");
 const service = @import("../api/service.zig");
+const OrderingKind = @import("../graph/format.zig").OrderingKind;
 
 pub const Diagnostic = zig_config.Diagnostic;
 pub const env_prefix = "ZR";
@@ -87,10 +88,30 @@ pub const Config = struct {
         bundle_path: ?[]const u8 = null,
         threads: ?usize = null,
         pbf_buffer_bytes: ?usize = null,
+        order: ?OrderingKind = null,
     };
+
+    /// Where `zr refresh` gets newer data, and what it asks of it.
+    pub const Refresh = struct {
+        /// Holds the bundles, and the link `current` to the one in use.
+        directory: ?[]const u8 = null,
+        /// OSM PBF files to download. Each has its checksum beside it, under
+        /// the same address with `.md5` or `.sha256` behind it.
+        sources: []const []const u8 = &.{},
+        checksum: Checksum = .md5,
+        /// Requests to put to the old and the new graph, as `zr diff` reads them.
+        corpus: ?[]const u8 = null,
+        /// The share of them that must be answered alike.
+        corpus_share: f32 = 0.9,
+        /// How long the servers with the sources may stay silent.
+        idle_seconds: u32 = 60,
+    };
+
+    pub const Checksum = enum { md5, sha256 };
 
     pub const ZigRouting = struct {
         build: Build = .{},
+        refresh: Refresh = .{},
         bundle_path: ?[]const u8 = null,
         /// Where an operator can ask for a reload, in the form of
         /// `httpd.service.listen`, and read `/metrics`. Off by default.
@@ -235,6 +256,7 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
     });
     _ = try config.httpConfig();
     if (!(config.zig_routing.log_requests >= 0 and config.zig_routing.log_requests <= 1)) return error.InvalidLogShare;
+    if (!(config.zig_routing.refresh.corpus_share >= 0 and config.zig_routing.refresh.corpus_share <= 1)) return error.InvalidCorpusShare;
     if (config.loki.actions.len == 0 or std.mem.indexOfScalar(service.Action, config.loki.actions, .no_action) != null)
         return error.InvalidLokiActions;
     if (!std.math.isFinite(config.service_limits.skadi.min_resample) or config.service_limits.skadi.min_resample <= 0)

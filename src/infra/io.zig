@@ -33,6 +33,7 @@ pub const Error = error{
     AddressInUse,
     ConnectionRefused,
     ConnectionReset,
+    NetworkUnreachable,
     BrokenPipe,
     WouldBlock,
     Interrupted,
@@ -57,6 +58,7 @@ noinline fn failErrno(code: c.E) Error {
         .ADDRINUSE => error.AddressInUse,
         .CONNREFUSED => error.ConnectionRefused,
         .CONNRESET => error.ConnectionReset,
+        .NETUNREACH, .HOSTUNREACH, .NETDOWN, .TIMEDOUT => error.NetworkUnreachable,
         .PIPE => error.BrokenPipe,
         .AGAIN => error.WouldBlock,
         .INTR => error.Interrupted,
@@ -461,9 +463,23 @@ pub const Directory = struct {
         try syncFd(self.fd);
     }
 
+    /// The child directory of this name, made if there is none.
+    pub fn ensureChild(self: Directory, name: [:0]const u8) Error!Directory {
+        return self.createChild(name) catch |err| if (err == error.PathAlreadyExists) self.child(name) else err;
+    }
+
     /// Call `visit(context, name)` for the regular files right in here. Files
     /// that come or go meanwhile may be missed.
     pub fn eachFile(self: Directory, context: anytype, comptime visit: anytype) !void {
+        return self.each(true, context, visit);
+    }
+
+    /// As `eachFile`, for everything right in here.
+    pub fn eachEntry(self: Directory, context: anytype, comptime visit: anytype) !void {
+        return self.each(false, context, visit);
+    }
+
+    fn each(self: Directory, files_only: bool, context: anytype, comptime visit: anytype) !void {
         const fd = try checkInt(c.openat(self.fd, ".", directory_flags));
         const stream = fdopendir(fd) orelse {
             _ = c.close(fd);
@@ -472,8 +488,74 @@ pub const Directory = struct {
         defer _ = c.closedir(stream);
         while (c.readdir(stream)) |entry| {
             // Some file systems do not tell.
-            if (entry.type == c.DT.REG or entry.type == c.DT.UNKNOWN) try visit(context, std.mem.sliceTo(&entry.name, 0));
+            if (files_only and entry.type != c.DT.REG and entry.type != c.DT.UNKNOWN) continue;
+            const name = std.mem.sliceTo(&entry.name, 0);
+            if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+            try visit(context, name);
         }
+    }
+
+    /// Delete a file, a link, or a directory with what is in it. Links are
+    /// not followed. Directories below `max_tree_depth` are refused.
+    pub fn deleteTree(self: Directory, name: [:0]const u8) Error!void {
+        return self.deleteBelow(name, max_tree_depth);
+    }
+
+    const max_tree_depth = 8;
+
+    fn deleteBelow(self: Directory, name: [:0]const u8, depth: usize) Error!void {
+        const dir = self.child(name) catch |err| switch (err) {
+            error.FileNotFound => return,
+            // Not a directory, whatever each system calls that.
+            else => return self.deleteFile(name),
+        };
+        {
+            defer dir.close();
+            if (depth == 0) return error.InvalidArgument;
+            const Visit = struct {
+                dir: Directory,
+                depth: usize,
+                found: usize = 0,
+
+                fn one(visit: *@This(), entry: []const u8) Error!void {
+                    var buf: [std.fs.max_name_bytes + 1]u8 = undefined;
+                    if (entry.len >= buf.len) return error.InvalidArgument;
+                    @memcpy(buf[0..entry.len], entry);
+                    buf[entry.len] = 0;
+                    visit.found += 1;
+                    try visit.dir.deleteBelow(buf[0..entry.len :0], visit.depth);
+                }
+            };
+            // Deleting may hide entries from the listing that is under way.
+            while (true) {
+                var visit: Visit = .{ .dir = dir, .depth = depth - 1 };
+                try dir.eachEntry(&visit, Visit.one);
+                if (visit.found == 0) break;
+            }
+        }
+        try self.deleteDir(name);
+    }
+
+    /// Where a symbolic link leads, or null if there is none of this name.
+    pub fn readLink(self: Directory, name: [:0]const u8, buf: []u8) Error!?[]const u8 {
+        try checkChildName(name);
+        const rc = c.readlinkat(self.fd, name, buf.ptr, buf.len);
+        if (rc < 0) return if (c.errno(rc) == .NOENT) null else fail(rc);
+        const len: usize = @intCast(rc);
+        // A full buffer may have cut it short.
+        if (len == buf.len) return error.InvalidArgument;
+        return buf[0..len];
+    }
+
+    /// Point a symbolic link somewhere else, or make it. Whoever opens it
+    /// meanwhile finds the old or the new target.
+    pub fn link(self: Directory, target: [:0]const u8, name: [:0]const u8) Error!void {
+        try checkChildName(name);
+        const staged = try randomTempName();
+        _ = try checkInt(c.symlinkat(target, self.fd, &staged));
+        errdefer self.deleteFile(&staged) catch {};
+        try self.replaceFile(&staged, name);
+        try self.sync();
     }
 
     /// Atomically publish a sibling name. Existing paths stay intact.
@@ -1219,6 +1301,8 @@ pub const TcpPeer = union(enum) {
 pub const DeadlineStream = struct {
     fd: c.fd_t,
     deadline: Deadline,
+    /// How long the peer may stay silent.
+    idle_ms: ?u64 = null,
 
     fn connect(family: c_uint, address: *const c.sockaddr, len: c.socklen_t, deadline: Deadline) !DeadlineStream {
         if (deadline.expired()) return error.DeadlineExceeded;
@@ -1276,8 +1360,9 @@ pub const DeadlineStream = struct {
 
     fn wait(self: DeadlineStream, events: i16) !void {
         var descriptor: [1]c.pollfd = .{.{ .fd = self.fd, .events = events, .revents = 0 }};
+        const until = if (self.idle_ms) |ms| self.deadline.min(.fromNowMs(ms)) else self.deadline;
         while (true) {
-            const left = self.deadline.remainingNs();
+            const left = until.remainingNs();
             if (left == 0) return error.DeadlineExceeded;
             const ms: c_int = @intCast(@min((left +| (std.time.ns_per_ms - 1)) / std.time.ns_per_ms, std.math.maxInt(c_int)));
             const rc = c.poll(&descriptor, 1, ms);

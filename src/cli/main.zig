@@ -117,6 +117,9 @@ fn createCommands(a: Allocator) !*Command {
         option("order", "Dense node ordering (hilbert, encounter or nested_dissection)", .string),
         option("drive-side", "Default driving side (right or left)", .string),
     }, &.{arg("OSM_PBF", "Source OSM PBF files").withRequired(false).withVariadic(true)});
+    _ = try command(root, "refresh", "Download newer map data, build and check it, and have the server use it", refreshGraph, &.{
+        option("rollback", "Go back to the graph before, until the sources change", .bool),
+    }, &.{});
     _ = try command(root, "route", "Run one request in process", route, &.{
         option("action", "Valhalla action (default route)", .string),
         option("file", "Read the request JSON from a file", .string),
@@ -370,18 +373,13 @@ const Runtime = struct {
 
     /// `workers` is how many requests can be under way at once.
     fn openGraph(self: *Runtime, ctx: *Context, settings: config.Config.ZigRouting, workers: usize, with_metrics: bool) !void {
-        const defaults: routing.accel.cache.Settings = .{};
-        const cpus = std.Thread.getCpuCount() catch 2;
-        self.datasets = routing.api.dataset.Current.init(std.heap.c_allocator, .{
-            .path = settings.bundle_path orelse return,
-            .metric_bytes = if (with_metrics) settings.metric_cache_bytes orelse defaults.max_bytes else 0,
-            .response_bytes = if (with_metrics) settings.response_cache_bytes else 0,
-            .metric_file_bytes = settings.metric_disk_bytes orelse defaults.max_file_bytes,
-            .metric_dir = settings.metric_dir,
-            .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, cpus / 2),
-            .metric_preload = settings.metric_preload,
-            .lock_hot = settings.mlock_hot,
-        }, workers, &io.termination_requested, null) catch |err| {
+        var opened = graphSettings(settings);
+        opened.path = settings.bundle_path orelse return;
+        if (!with_metrics) {
+            opened.metric_bytes = 0;
+            opened.response_bytes = 0;
+        }
+        self.datasets = routing.api.dataset.Current.init(std.heap.c_allocator, opened, workers, &io.termination_requested, null) catch |err| {
             switch (err) {
                 error.LiveTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-live.bin dataset UUID does not match the configured graph bundle"),
                 error.PredictedTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-pred.bin dataset UUID does not match the configured graph bundle"),
@@ -390,6 +388,10 @@ const Runtime = struct {
             return err;
         };
         self.svc.datasets = &self.datasets.?;
+        self.registerGraph();
+    }
+
+    fn registerGraph(self: *Runtime) void {
         self.svc.register(.locate, routing.api.locate_action.handle);
         self.svc.register(.tile, routing.api.tile_action.handle);
         self.svc.register(.transit_available, routing.api.transit_available_action.handle);
@@ -441,6 +443,21 @@ const Runtime = struct {
         }
     }
 };
+
+/// How the server keeps a graph, without its path.
+fn graphSettings(settings: config.Config.ZigRouting) routing.api.dataset.Settings {
+    const defaults: routing.accel.cache.Settings = .{};
+    return .{
+        .path = "",
+        .metric_bytes = settings.metric_cache_bytes orelse defaults.max_bytes,
+        .response_bytes = settings.response_cache_bytes,
+        .metric_file_bytes = settings.metric_disk_bytes orelse defaults.max_file_bytes,
+        .metric_dir = settings.metric_dir,
+        .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, (std.Thread.getCpuCount() catch 2) / 2),
+        .metric_preload = settings.metric_preload,
+        .lock_hot = settings.mlock_hot,
+    };
+}
 
 fn serve(ctx: *Context) !u8 {
     const app = App.from(ctx);
@@ -683,78 +700,91 @@ fn compareEdgeKeys(ctx: *Context) !u8 {
     return 0;
 }
 
+fn buildFailure(a: Allocator, diagnostic: routing.build.driver.Diagnostic, err: anyerror) ![]const u8 {
+    const stage = if (diagnostic.stage) |stage| @tagName(stage) else "setup";
+    return if (diagnostic.input) |path| blk: {
+        const table = diagnostic.gtfs_table;
+        if (table.file.len != 0)
+            break :blk try std.fmt.allocPrint(a, "build {s} could not read {s} {s} row {d}, column {d} ({s})", .{
+                stage, path, table.file, table.row, table.column, @errorName(err),
+            });
+        break :blk try std.fmt.allocPrint(a, "build {s} could not read {s} ({s})", .{ stage, path, @errorName(err) });
+    } else switch (err) {
+        error.MissingOsmInput => "provide at least one OSM PBF input",
+        error.MissingGtfsInput => "provide a GTFS schedule ZIP for the transit stage",
+        error.MissingBundlePath => "provide --output to finalize the bundle",
+        error.InvalidStageRange => "--from must precede or equal --to",
+        error.PbfDecodeBudgetExceeded => "PBF decode buffer budget cannot fit the largest compressed block",
+        error.BuildWorkDirectoryBusy => "another build is using this work directory",
+        error.MissingCheckpoint => try std.fmt.allocPrint(a, "build checkpoint for {s} is missing", .{stage}),
+        error.StaleCheckpoint => try std.fmt.allocPrint(a, "build checkpoint for {s} is stale, restart from {s}", .{ stage, stage }),
+        error.PathAlreadyExists => "the bundle destination already contains different data",
+        error.CheckpointInputMismatch => "the work directory belongs to different build inputs",
+        else => try std.fmt.allocPrint(a, "build {s} failed ({s})", .{ stage, @errorName(err) }),
+    };
+}
+
+/// What the configuration says about building a graph.
+fn buildSettings(loaded: config.Config) routing.build.driver.Options {
+    const configured = loaded.zig_routing;
+    const settings = configured.build;
+    const processing = loaded.mjolnir.data_processing;
+    return .{
+        .inputs = settings.inputs,
+        .gtfs_inputs = settings.gtfs_inputs,
+        .edge_key_hash = settings.edge_key_hash,
+        .output = settings.bundle_path orelse configured.bundle_path,
+        .work_dir = settings.work_dir orelse "",
+        .dem_dir = settings.dem_dir orelse loaded.additional_data.elevation,
+        .timezone_geojson = settings.timezone_geojson,
+        .timezone_rules = settings.timezone_rules,
+        .default_speeds_config = loaded.mjolnir.default_speeds_config,
+        .dataset_id = loaded.mjolnir.dataset_id,
+        .reclassify_links = loaded.mjolnir.reclassify_links,
+        .infer_turn_channels = processing.infer_turn_channels,
+        .infer_internal_intersections = processing.infer_internal_intersections,
+        .apply_country_overrides = processing.apply_country_overrides,
+        .use_admin_db = processing.use_admin_db,
+        .allow_alt_name = processing.allow_alt_name,
+        .use_direction_on_ways = processing.use_direction_on_ways,
+        .order = settings.order,
+        .workers = settings.threads orelse configured.threads,
+        .pbf_buffer_bytes = settings.pbf_buffer_bytes orelse routing.build.driver.default_pbf_buffer_bytes,
+    };
+}
+
 fn buildGraph(ctx: *Context) !u8 {
     const driver = routing.build.driver;
     const loaded = try App.from(ctx).load(ctx, ctx.getOption("config"));
-    const configured = loaded.config.zig_routing;
-    const settings = configured.build;
-    const output = ctx.getOption("output") orelse settings.bundle_path orelse configured.bundle_path;
-    const work_dir = ctx.getOption("work-dir") orelse settings.work_dir orelse
-        if (output) |path| try std.fmt.allocPrint(ctx.allocator, "{s}.work", .{path}) else return badOption(ctx, "provide --work-dir or --output");
-    const from = std.meta.stringToEnum(driver.Stage, ctx.getOption("from") orelse "read") orelse
+    var options = buildSettings(loaded.config);
+    if (ctx.getOption("output")) |path| options.output = path;
+    if (ctx.getOption("work-dir")) |path| options.work_dir = path;
+    if (options.work_dir.len == 0) options.work_dir = if (options.output) |path|
+        try std.fmt.allocPrint(ctx.allocator, "{s}.work", .{path})
+    else
+        return badOption(ctx, "provide --work-dir or --output");
+    options.from = std.meta.stringToEnum(driver.Stage, ctx.getOption("from") orelse "read") orelse
         return badOption(ctx, "unknown --from stage");
-    const to = std.meta.stringToEnum(driver.Stage, ctx.getOption("to") orelse "finalize") orelse
+    options.to = std.meta.stringToEnum(driver.Stage, ctx.getOption("to") orelse "finalize") orelse
         return badOption(ctx, "unknown --to stage");
-    const order = if (ctx.getOption("order")) |text|
-        std.meta.stringToEnum(routing.graph.format.OrderingKind, text) orelse return badOption(ctx, "--order expects hilbert, encounter or nested_dissection")
-    else
-        null;
-    const side = if (ctx.getOption("drive-side")) |text|
-        std.meta.stringToEnum(routing.build.edge_class.DriveSide, text) orelse return badOption(ctx, "--drive-side expects right or left")
-    else
-        null;
+    if (ctx.getOption("order")) |text| options.order =
+        std.meta.stringToEnum(routing.graph.format.OrderingKind, text) orelse return badOption(ctx, "--order expects hilbert, encounter or nested_dissection");
+    if (ctx.getOption("drive-side")) |text| options.drive_side =
+        std.meta.stringToEnum(routing.build.edge_class.DriveSide, text) orelse return badOption(ctx, "--drive-side expects right or left");
     const arguments = try ctx.allocator.alloc([]const u8, ctx.getArgumentCount());
     for (arguments, 0..) |*value, i| value.* = ctx.getArgument(i).?;
-    const options: driver.Options = .{
-        .inputs = if (arguments.len == 0) settings.inputs else arguments,
-        .gtfs_inputs = if (ctx.getOption("gtfs")) |path| &.{path} else settings.gtfs_inputs,
-        .edge_key_hash = if (ctx.getOption("edge-key-hash")) |enabled| std.mem.eql(u8, enabled, "true") else settings.edge_key_hash,
-        .output = output,
-        .work_dir = work_dir,
-        .dem_dir = ctx.getOption("dem") orelse settings.dem_dir orelse loaded.config.additional_data.elevation,
-        .timezone_geojson = ctx.getOption("timezones") orelse settings.timezone_geojson,
-        .timezone_rules = ctx.getOption("timezone-rules") orelse settings.timezone_rules,
-        .default_speeds_config = loaded.config.mjolnir.default_speeds_config,
-        .dataset_id = loaded.config.mjolnir.dataset_id,
-        .reclassify_links = loaded.config.mjolnir.reclassify_links,
-        .infer_turn_channels = loaded.config.mjolnir.data_processing.infer_turn_channels,
-        .infer_internal_intersections = loaded.config.mjolnir.data_processing.infer_internal_intersections,
-        .apply_country_overrides = loaded.config.mjolnir.data_processing.apply_country_overrides,
-        .use_admin_db = loaded.config.mjolnir.data_processing.use_admin_db,
-        .allow_alt_name = loaded.config.mjolnir.data_processing.allow_alt_name,
-        .use_direction_on_ways = loaded.config.mjolnir.data_processing.use_direction_on_ways,
-        .drive_side = side,
-        .order = order,
-        .workers = (try unsigned(ctx, usize, "threads")) orelse settings.threads orelse configured.threads,
-        .pbf_buffer_bytes = (try unsigned(ctx, usize, "pbf-buffer-bytes")) orelse settings.pbf_buffer_bytes orelse driver.default_pbf_buffer_bytes,
-        .from = from,
-        .to = to,
-    };
+    if (arguments.len != 0) options.inputs = arguments;
+    if (ctx.getOption("gtfs")) |path| options.gtfs_inputs = try ctx.allocator.dupe([]const u8, &.{path});
+    if (ctx.getOption("edge-key-hash")) |enabled| options.edge_key_hash = std.mem.eql(u8, enabled, "true");
+    if (ctx.getOption("dem")) |path| options.dem_dir = path;
+    if (ctx.getOption("timezones")) |path| options.timezone_geojson = path;
+    if (ctx.getOption("timezone-rules")) |path| options.timezone_rules = path;
+    if (try unsigned(ctx, usize, "threads")) |threads| options.workers = threads;
+    if (try unsigned(ctx, usize, "pbf-buffer-bytes")) |bytes| options.pbf_buffer_bytes = bytes;
     var diagnostic: driver.Diagnostic = .{};
     const allocator = std.heap.c_allocator;
     const result = driver.run(allocator, options, if (ctx.wantsJson()) null else ctx.out, &diagnostic) catch |err| {
-        const stage = if (diagnostic.stage) |stage| @tagName(stage) else "setup";
-        const message = if (diagnostic.input) |path| blk: {
-            const table = diagnostic.gtfs_table;
-            if (table.file.len != 0)
-                break :blk try std.fmt.allocPrint(ctx.allocator, "build {s} could not read {s} {s} row {d}, column {d} ({s})", .{
-                    stage, path, table.file, table.row, table.column, @errorName(err),
-                });
-            break :blk try std.fmt.allocPrint(ctx.allocator, "build {s} could not read {s} ({s})", .{ stage, path, @errorName(err) });
-        } else switch (err) {
-            error.MissingOsmInput => "provide at least one OSM PBF input",
-            error.MissingGtfsInput => "provide a GTFS schedule ZIP for the transit stage",
-            error.MissingBundlePath => "provide --output to finalize the bundle",
-            error.InvalidStageRange => "--from must precede or equal --to",
-            error.PbfDecodeBudgetExceeded => "PBF decode buffer budget cannot fit the largest compressed block",
-            error.BuildWorkDirectoryBusy => "another build is using this work directory",
-            error.MissingCheckpoint => try std.fmt.allocPrint(ctx.allocator, "build checkpoint for {s} is missing", .{stage}),
-            error.StaleCheckpoint => try std.fmt.allocPrint(ctx.allocator, "build checkpoint for {s} is stale, restart from {s}", .{ stage, stage }),
-            error.PathAlreadyExists => "the bundle destination already contains different data",
-            error.CheckpointInputMismatch => "the work directory belongs to different build inputs",
-            else => try std.fmt.allocPrint(ctx.allocator, "build {s} failed ({s})", .{ stage, @errorName(err) }),
-        };
-        ctx.setDiagnostic(message);
+        ctx.setDiagnostic(try buildFailure(ctx.allocator, diagnostic, err));
         return err;
     };
     defer result.deinit(allocator);
@@ -767,6 +797,53 @@ fn buildGraph(ctx: *Context) !u8 {
                 report.missing_coordinates, report.no_pedestrian_street, report.no_pathway_to_street, report.one_way_only,
             });
     }
+    return 0;
+}
+
+fn refreshGraph(ctx: *Context) !u8 {
+    const refresh = routing.cli.refresh;
+    const loaded = try App.from(ctx).load(ctx, ctx.getOption("config"));
+    const configured = loaded.config.zig_routing;
+    var runtime: Runtime = .{ .svc = loaded.config.serviceConfig() };
+    defer runtime.close();
+    try runtime.open(loaded.config.additional_data.elevation);
+    runtime.registerGraph();
+    var graph = graphSettings(configured);
+    // The server is still using its own memory. This is only for building.
+    graph.lock_hot = false;
+    const operator = try loaded.config.adminConfig();
+    var host: [32]u8 = undefined;
+    const settings: refresh.Settings = .{
+        .directory = configured.refresh.directory orelse return badOption(ctx, "set zig_routing.refresh.directory in the configuration"),
+        .sources = configured.refresh.sources,
+        .checksum = configured.refresh.checksum,
+        .idle_ms = @as(u64, configured.refresh.idle_seconds) * std.time.ms_per_s,
+        .build = buildSettings(loaded.config),
+        .fingerprint = try std.json.Stringify.valueAlloc(ctx.allocator, .{ configured.build, loaded.config.mjolnir, loaded.config.additional_data }, .{}),
+        .graph = graph,
+        .corpus = configured.refresh.corpus,
+        .corpus_share = configured.refresh.corpus_share,
+        .reload = if (operator) |listener| .{
+            .address = if (std.mem.eql(u8, &listener.address.ip, &.{ 0, 0, 0, 0 })) .loopback(listener.address.port) else listener.address,
+            .host = try std.fmt.bufPrint(&host, "localhost:{d}", .{listener.address.port}),
+        } else null,
+    };
+    var diagnostic: refresh.Diagnostic = .{};
+    const progress = if (ctx.wantsJson()) null else ctx.out;
+    const back = std.mem.eql(u8, ctx.getOption("rollback") orelse "false", "true");
+    const outcome = (if (back)
+        refresh.rollback(ctx.allocator, std.heap.c_allocator, settings, progress, &diagnostic)
+    else
+        refresh.run(ctx.allocator, std.heap.c_allocator, settings, &runtime.svc, progress, &diagnostic)) catch |err| {
+        ctx.setDiagnostic(if (diagnostic.step == .build)
+            try buildFailure(ctx.allocator, diagnostic.build, err)
+        else
+            try std.fmt.allocPrint(ctx.allocator, "{s} failed at {t} of {s} ({s}), nothing has changed for the server", .{
+                if (back) "rollback" else "refresh", diagnostic.step, diagnostic.subject orelse "the graph", @errorName(err),
+            }));
+        return err;
+    };
+    if (ctx.wantsJson()) try ctx.writeJson(.{ .outcome = @tagName(outcome), .share = diagnostic.share });
     return 0;
 }
 
