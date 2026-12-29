@@ -1,0 +1,38 @@
+name: Mac hang
+on:
+  push:
+    branches: ['check/hang']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  hang:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-14, macos-15] }
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: hang
+      - run: |
+          sysctl -n hw.ncpu machdep.cpu.brand_string; sw_vers -productVersion
+          zig build test --summary all > out.txt 2>&1 &
+          build=$!
+          for i in $(seq 1 260); do
+            sleep 10
+            kill -0 $build 2>/dev/null || break
+            for p in $(pgrep -x test); do
+              t=$(ps -o etime= -p $p | tr -d ' '); m=$(echo $t | awk -F: '{print (NF>2)?$1*60+$2:$1}')
+              if [ "$m" -ge 8 ]; then
+                echo "STUCK pid $p for $t cpu $(ps -o %cpu= -p $p)"; ps -M -p $p | head -30
+                sample $p 3 -file s.txt >/dev/null 2>&1; echo "SAMPLE"; sed -n '/Call graph/,/Total number in stack/p' s.txt | cut -c1-220 | head -170
+                sudo lldb -p $p --batch -o 'thread backtrace all' 2>/dev/null | cut -c1-240 | head -150 || true
+                kill -9 $p; stuck=1
+              fi
+            done
+          done
+          grep -aE "error|FAIL|passed|Summary" out.txt | cut -c1-300 | tail -30
