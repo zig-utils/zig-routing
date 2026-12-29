@@ -10000,7 +10000,7 @@ fn OptionSet(comptime model: type) type {
 
 /// A price that lies below the bound it was promised to keep.
 const BrokenBound = struct {
-    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, shared_bound, scaled_bound },
+    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, exit_bound, shared_bound, scaled_bound },
     edge: u32,
     /// The edge before, where a turn is part of the price.
     from: ?u32 = null,
@@ -10081,6 +10081,11 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                 if (twin) |other| {
                     const dearer: f64 = (try other.edgeCost(view, id, edge, .forward)).cost;
                     if (bound > dearer) return .{ .rule = .shared_bound, .edge = slot, .bound = bound, .price = dearer };
+                    // Seeds take the turns of one and weights those of the
+                    // other, so these have to be the same.
+                    const others: guide.Bounds(Kernel) = .{ .view = view, .kernel = other };
+                    if (bounds.turnBound(id) != others.turnBound(id) or bounds.exitBound(id) != others.exitBound(id))
+                        return .{ .rule = .shared_bound, .edge = slot, .bound = compiled.costUnits(bounds.turnBound(id)), .price = compiled.costUnits(others.turnBound(id)) };
                 }
                 if (@hasDecl(Kernel, "edgeCostAt")) {
                     const timed: f64 = (try kernel.edgeCostAt(view, id, edge, .forward, .{ .valid = true, .second_of_week = time })).cost.cost;
@@ -10088,7 +10093,9 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                     if (floor > timed) return .{ .rule = .timed_bound, .edge = slot, .bound = floor, .price = timed };
                 }
                 if (price == std.math.inf(f64)) continue;
-                const folded = compiled.costUnits(bounds.lowerBound(slot));
+                const whole = bounds.lowerBound(slot);
+                const exit = bounds.exitBound(id);
+                const folded = compiled.costUnits(if (whole == compiled.forbidden_tick) whole else whole - exit);
                 const node: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
                 const record = try view.node(node);
                 const range = try view.outEdgeRange(node);
@@ -10127,6 +10134,9 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                         }, .{}, .forward)).cost;
                         if (!(turn >= 0)) return .{ .rule = .turn_price, .edge = slot, .from = @backingInt(incoming), .bound = 0, .price = turn };
                         if (folded > price + turn) return .{ .rule = .turn_bound, .edge = slot, .from = @backingInt(incoming), .bound = folded, .price = price + turn };
+                        // The edge before counts its part of the turn too.
+                        const both = compiled.costUnits(bounds.exitBound(incoming) +| bounds.turnBound(id));
+                        if (both > turn) return .{ .rule = .exit_bound, .edge = slot, .from = @backingInt(incoming), .bound = both, .price = turn };
                     }
                 }
             }
@@ -10140,11 +10150,25 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
                     for (0..view.edges.len) |index| {
                         self.cases += 1;
                         const slot: u32 = @intCast(index);
-                        const own = compiled.costUnits(pair[0].lowerBound(slot));
-                        const scaled = compiled.costUnits(pair[1].lowerBound(slot)) * share;
-                        // Both parts of a bound are rounded down to a tick.
-                        if (own != std.math.inf(f64) and scaled > own + 2.0 / @as(f64, compiled.ticks_per_cost))
+                        const id: format.EdgeId = @fromBackingInt(slot);
+                        if (pair[0].lowerBound(slot) == compiled.forbidden_tick) continue;
+                        // Prices are rounded down to a tick.
+                        const tick = 1.0 / @as(f64, compiled.ticks_per_cost);
+                        const own = compiled.costUnits(pair[0].edgeBound(id));
+                        const scaled = compiled.costUnits(pair[1].edgeBound(id)) * share;
+                        if (pair[1].lowerBound(slot) == compiled.forbidden_tick or scaled > own + tick)
                             return .{ .rule = .scaled_bound, .edge = slot, .bound = scaled, .price = own };
+                        // Every turn into it, with the part that the edge
+                        // before counts.
+                        const node: format.NodeId = @fromBackingInt((try view.edge(try view.oppEdge(id))).head);
+                        const range = try view.outEdgeRange(node);
+                        for (range.first..range.end) |back| {
+                            const incoming = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(back))));
+                            if (!pair[0].kernel.tables.allowed(.{ .hot = try view.edge(incoming) })) continue;
+                            const turn = compiled.costUnits(try pair[0].turnTicks(node, try view.node(node), range, incoming, id) orelse continue);
+                            const parts = compiled.costUnits(pair[1].exitBound(incoming) +| pair[1].turnBound(id)) * share;
+                            if (parts > turn + tick) return .{ .rule = .scaled_bound, .edge = slot, .from = @backingInt(incoming), .bound = parts, .price = turn };
+                        }
                     }
                 }
             }

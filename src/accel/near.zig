@@ -1,6 +1,6 @@
 //! What the last stretch of a route costs exactly.
 //!
-//! The hierarchy knows one price for each road and the cheapest turn into it.
+//! The hierarchy knows one price for each road and its cheapest turns.
 //! That leaves out what a route pays to enter a private street from outside,
 //! if the street can also be reached from inside, and what its last turns
 //! cost. A small search from the places where the guided search may end runs
@@ -47,8 +47,10 @@ const Reached = struct {
 };
 
 /// Settle up to `limit` edges around the ends, and append the places on the
-/// rim to `seeds`. `bounds` is a `guide.Bounds`.
-pub fn explore(arena: std.mem.Allocator, bounds: anytype, direction: search.Direction, ends: []const End, limit: usize, seeds: *std.ArrayList(potential.Seed), control: search.Control) !Prices {
+/// rim to `seeds`. `bounds` is a `guide.Bounds`. `own` if the weights that
+/// lead to the rim are its own: those of other options split the price of a
+/// turn between two edges in another way, so the parts do not add up.
+pub fn explore(arena: std.mem.Allocator, bounds: anytype, direction: search.Direction, ends: []const End, limit: usize, own: bool, seeds: *std.ArrayList(potential.Seed), control: search.Control) !Prices {
     var state: Explorer(@TypeOf(bounds)) = .{ .arena = arena, .bounds = bounds, .direction = direction };
     for (ends) |end| {
         try control.check();
@@ -73,7 +75,7 @@ pub fn explore(arena: std.mem.Allocator, bounds: anytype, direction: search.Dire
         var ticks = entry.value_ptr.ticks +| (state.whole(edge) orelse continue);
         // The search pays for the turn into the edge on the way to it, but a
         // search against the traffic pays when it leaves the edge.
-        if (direction == .forward) {
+        if (direction == .forward and own) {
             const turn = bounds.turnBound(edge);
             if (turn == compiled.forbidden_tick) continue;
             ticks +|= turn;

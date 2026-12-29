@@ -26,7 +26,7 @@ pub const Weights = struct {
 pub const Settings = struct {
     /// The fastest speeds the metric has to allow for.
     speeds: graph.speed.Ceiling = .untimed,
-    /// Add the cheapest turn into an edge to its weight.
+    /// Add what the turns around an edge cost at least to its weight.
     fold_turns: bool = true,
 };
 
@@ -37,8 +37,8 @@ pub const default_reach = 256;
 /// A share says no more than this, however much dearer the asked options are.
 const greatest_share = 1024;
 
-/// How much of the known options' bound the asked ones pay at least for every
-/// edge and the turn into it. Zero if they may use a road, a node or a way
+/// How much of what the known options charge the asked ones pay at least for
+/// every edge and every turn. Zero if they may use a road, a node or a way
 /// back that the known options' metric leaves out.
 pub fn boundShare(view: *const graph.reader.View, asked: anytype, known: @TypeOf(asked), settings: [2]Settings) f64 {
     const classes = view.classes orelse return 0;
@@ -57,7 +57,10 @@ pub fn boundShare(view: *const graph.reader.View, asked: anytype, known: @TypeOf
     const Model = @TypeOf(asked).Model;
     const turns = settings[0].fold_turns and view.headings != null;
     // The prices are f32 products and sums with a few roundings each.
-    return @min(greatest_share, Model.Kernel.boundShare(asked.profile, known.profile, prices, classes, turns) * (1 - 0x1p-18));
+    const rounding = 1 - 0x1p-18;
+    const share = @min(greatest_share, Model.Kernel.boundShare(asked.profile, known.profile, prices, classes, turns) * rounding);
+    // One is for the asked options themselves.
+    return if (share == 1) rounding else share;
 }
 
 fn forecastHash(kernel: anytype) u64 {
@@ -79,7 +82,7 @@ pub fn Bounds(comptime K: type) type {
             const ticks = self.edgeBound(id);
             if (ticks == compiled.forbidden_tick or !self.leadsThrough(id)) return compiled.forbidden_tick;
             // Forbidden is the greatest tick, so it stays forbidden.
-            return ticks +| self.turnBound(id);
+            return ticks +| self.turnBound(id) +| self.exitBound(id);
         }
 
         /// Whether a route may have this edge in its middle. No turn is
@@ -123,6 +126,41 @@ pub fn Bounds(comptime K: type) type {
             if (least != compiled.forbidden_tick) return least;
             // A request may open single edges that the tables forbid.
             return if (self.kernel.profile.may_allow_edges) 0 else compiled.forbidden_tick;
+        }
+
+        /// What the cheapest way off an edge costs beyond `turnBound` of the
+        /// edge it leads to. A turn pays at least both: this for the edge
+        /// before it, and `turnBound` for the one behind it.
+        pub fn exitBound(self: Self, id: EdgeId) compiled.Tick {
+            return self.cheapestExit(id, true);
+        }
+
+        /// The cheapest way off an edge. Zero if there is none, as a route
+        /// can then only end there. `beyond` leaves out what the edges behind
+        /// already count.
+        fn cheapestExit(self: Self, id: EdgeId, beyond: bool) compiled.Tick {
+            if (!self.settings.fold_turns or self.view.headings == null) return 0;
+            const least = self.leastExit(id, beyond) catch return 0;
+            return if (least == compiled.forbidden_tick) 0 else least;
+        }
+
+        fn leastExit(self: Self, id: EdgeId, beyond: bool) !compiled.Tick {
+            const view = self.view;
+            const at: NodeId = @fromBackingInt((try view.edge(id)).head);
+            const node = try view.node(at);
+            const range = try view.outEdgeRange(at);
+            var least: compiled.Tick = compiled.forbidden_tick;
+            for (range.first..range.end) |index| {
+                const next: EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
+                if (!self.kernel.tables.allowed(.{ .hot = try view.edge(next) })) continue;
+                const turn = try self.turnTicks(at, node, range, id, next) orelse continue;
+                if (turn == 0) return 0;
+                const counted = if (beyond) self.turnBound(next) else 0;
+                if (counted == compiled.forbidden_tick) continue;
+                least = @min(least, turn -| counted);
+                if (least == 0) return 0;
+            }
+            return least;
         }
 
         /// The least price of a turn, or null if no route may take it.
@@ -181,10 +219,11 @@ pub fn Bounds(comptime K: type) type {
             return .{ .edge = candidate.edge, .ticks = ticks -| (metric.slack_ticks + metric.addition_ticks) };
         }
 
-        fn seed(self: Self, last: near.End, direction: search.Direction) !?potential.Seed {
+        /// `own` as in `near.explore`.
+        fn seed(self: Self, last: near.End, direction: search.Direction, own: bool) !?potential.Seed {
             // The search turns into a destination edge but not into an
             // origin edge.
-            const turn = if (direction == .forward) self.turnBound(last.edge) else 0;
+            const turn = if (direction == .forward and own) self.turnBound(last.edge) else 0;
             if (turn == compiled.forbidden_tick) return null;
             return .{ .node = try self.front(last.edge, direction), .ticks = @intCast(@min(last.ticks +| turn, metric.greatest)) };
         }
@@ -307,13 +346,17 @@ pub fn Guide(comptime K: type) type {
                 return @min(exact, @as(f64, @floatFromInt(ticks)) * estimator.share);
             }
 
-            /// Debug searches check every step they take. A reverse search
-            /// pays the turn into an edge one step after the edge itself, so
-            /// there the potential may drop by that much more. It is still
-            /// admissible, and the search reopens a label where it has to.
+            /// Debug searches check every step they take. The potential counts
+            /// the way off an edge with the edge, but a search pays for it one
+            /// step later. A search against the traffic does so for the turn
+            /// into an edge. The potential may drop by that much more. It is
+            /// still admissible, and the search reopens a label where it has
+            /// to.
             pub fn consistent(self: Aimed, last: EdgeId, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) bool {
                 const estimator = self.estimator orelse return self.straight.consistent(from, next, cost, floor);
-                const turn: f64 = if (self.direction == .forward) 0 else @floatFromInt(self.bounds.turnBound(edge));
+                // Other options may count more of a turn for the way off an
+                // edge than these do, but never more than the turn.
+                const turn: f64 = @floatFromInt(if (self.direction == .reverse) self.bounds.turnBound(edge) else self.bounds.cheapestExit(edge, estimator.share == 1));
                 const ticks = cost * compiled.ticks_per_cost + turn;
                 if (self.prices.count() == 0) return estimator.consistent(from, next, ticks, floor);
                 const before = self.remaining(estimator, last, from) orelse return true;
@@ -357,7 +400,7 @@ pub fn Guide(comptime K: type) type {
                 for (candidates, 0..) |candidate, i| {
                     try control.check();
                     const last = try self.bounds.end(candidate, direction) orelse continue;
-                    var seed = try self.bounds.seed(last, direction) orelse continue;
+                    var seed = try self.bounds.seed(last, direction, weights.share == 1) orelse continue;
                     seed.ticks = @intFromFloat(@min(@as(f64, @floatFromInt(seed.ticks)) / weights.share, metric.greatest));
                     try list.append(a, seed);
                     try from.append(a, @intCast(i));
@@ -421,11 +464,12 @@ pub fn Guide(comptime K: type) type {
             const a = arena.allocator();
             var seeds: std.ArrayList(potential.Seed) = .empty;
             // Without stored headings a turn reads both shapes from disk.
+            const own = if (self.metric) |weights| weights.share == 1 else true;
             const exact = self.metric != null and self.reach != 0 and self.bounds.view.headings != null;
             if (exact) {
-                prices.* = try near.explore(a, self.bounds, direction, ends, self.reach, &seeds, control);
+                prices.* = try near.explore(a, self.bounds, direction, ends, self.reach, own, &seeds, control);
             } else for (ends) |last| {
-                if (try self.bounds.seed(last, direction)) |seed| try seeds.append(a, seed);
+                if (try self.bounds.seed(last, direction, own)) |seed| try seeds.append(a, seed);
             }
             return seeds.items;
         }
