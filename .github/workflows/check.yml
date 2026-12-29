@@ -62,4 +62,4 @@ jobs:
           for p in 8002 8003; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
           cd ..
           python3 -I probe/eta.py http://127.0.0.1:8003 http://127.0.0.1:8002 corpora/route-*.tsv
-          grep -c RESTARTED d/vs.log || true; tail -3 d/same.log; exit 0
+          grep -c RESTARTED d/vs.log || true; grep -B4 -m3 RESTARTED d/vs.log | sed 's/^/VSLOG /' || true; tail -3 d/same.log; exit 0

@@ -1,12 +1,14 @@
 """Travel times of both engines for the same routes at a time of day."""
-import collections, json, random, sys, urllib.request, urllib.error
+import collections, json, random, sys, time, urllib.request, urllib.error
 ours, theirs, corpora = sys.argv[1], sys.argv[2], sys.argv[3:]
-rnd = random.Random(200)
-def ask(server, path, body):
+rnd = random.Random(200); crashes = []
+def ask(server, path, body, left=8):
     try:
         with urllib.request.urlopen(urllib.request.Request(server + path, json.dumps(body).encode(), {'Content-Type': 'application/json'}), timeout=30) as r: return json.load(r)
     except urllib.error.HTTPError as e: return {'error': e.read()[:200].decode(errors='replace')}
-    except Exception as e: return {'error': str(e)}
+    except Exception as e:
+        if left == 0: return {'error': str(e)}
+        crashes.append((path, json.dumps(body))); time.sleep(1); return ask(server, path, body, left - 1)
 def total(r, key='time'): return sum(l['summary'][key] for l in r['trip']['legs'])
 def shapes(r): return [l['shape'] for l in r['trip']['legs']]
 rows, bad = [], collections.Counter(); worst = []; dear = []
@@ -50,3 +52,5 @@ for w in sorted([w for w in worst if w[2]], reverse=True)[:5] + sorted(dear, rev
     print('PARTS', w[1], w[3], body['date_time'], w[5], w[6])
     if 'trip' in a and 'trip' in b:
         for x, y in zip(parts(a), parts(b)): print('PARTS   ', '*' if abs(x[3] - y[3]) > .02 * max(1, y[3]) else ' ', x[0][0][:24], x[1], x[2], 'time', x[3], y[3], 'cost', x[4], y[4])
+
+print('CRASHES', len(crashes)); [print('CRASHED', c, x[0], x[1][:400]) for x, c in collections.Counter(crashes).most_common(4)]
