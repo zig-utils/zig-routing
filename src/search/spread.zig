@@ -225,7 +225,10 @@ const Job = struct {
     fn work(self: *Job, worker: *Worker, helper: bool) bool {
         const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped };
         while (true) {
-            if (helper and self.share.left()) return true;
+            if (helper and self.share.left()) {
+                self.leave();
+                return true;
+            }
             const task = self.take() orelse return false;
             worker.children.clearRetainingCapacity();
             self.handle(worker, task, control) catch |err| self.fail(err);
@@ -239,6 +242,14 @@ const Job = struct {
         while (self.tasks.items.len == 0 and self.open != 0) self.changed.wait(&self.mutex);
         if (self.open == 0) return null;
         return self.tasks.pop();
+    }
+
+    /// Call when a thread stops while there may be tasks left. Whoever hands
+    /// in a single one wakes nobody, since it goes on with that one itself.
+    fn leave(self: *Job) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.tasks.items.len != 0) self.changed.broadcast();
     }
 
     /// Hand in a finished task with those that come from it.
@@ -452,4 +463,41 @@ const Job = struct {
 
 fn labelOf(way: Way, edge: u32) core.Label {
     return .{ .cost = way.cost, .secs = way.secs, .edge = edge, .dist_m = @intFromFloat(way.metres + 0.5) };
+}
+
+const testing = std.testing;
+
+test "a helper that leaves passes its last task on" {
+    const Waiter = struct {
+        job: *Job,
+        found: std.atomic.Value(bool) = .init(false),
+
+        fn run(self: *@This()) void {
+            if (self.job.take() != null) self.found.store(true, .release);
+        }
+    };
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    // Only the queue is used.
+    var job: Job = undefined;
+    job.stopped = .init(false);
+    job.mutex = .{};
+    job.changed = .{};
+    job.a = storage.allocator();
+    job.tasks = .empty;
+    job.failure = null;
+    // The helper is at work on the only task.
+    job.open = 1;
+    var waiter: Waiter = .{ .job = &job };
+    const thread = try std.Thread.spawn(.{}, Waiter.run, .{&waiter});
+    defer thread.join();
+    defer job.fail(error.Cancelled);
+    io.sleepMs(20);
+    try job.give(&.{.{ .level = 1, .cell = 0, .entries = &.{} }});
+    job.leave();
+    for (0..500) |_| {
+        if (waiter.found.load(.acquire)) return;
+        io.sleepMs(10);
+    }
+    return error.NobodyTookTheTask;
 }
