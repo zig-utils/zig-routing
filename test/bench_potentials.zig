@@ -124,7 +124,7 @@ const Setup = struct {
     fn warmed(self: *const Setup, comptime model: type, comptime Kernel: type, mode: Mode, options: model.Model.Options, distances: []const f64) !void {
         const kernel = try self.compile(model, Kernel, options);
         const bounds: accel.guide.Bounds(Kernel) = .{ .view = self.view, .kernel = kernel };
-        const stored = try self.price(bounds);
+        var stored = try self.price(bounds);
         defer stored.deinit();
         var runner: Runner(Kernel) = undefined;
         try runner.init(self);
