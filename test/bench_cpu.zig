@@ -160,7 +160,7 @@ const Graph = struct {
 
     /// Square blocks in the order of a nested dissection.
     fn blocks(a: std.mem.Allocator) !Graph {
-        const side = 256;
+        const side = 128;
         const Part = struct { x: usize, y: usize, w: usize, h: usize };
         const place = try a.alloc(u32, side * side);
         var left: u32 = side * side;
