@@ -15,6 +15,9 @@ const NodeId = graph.format.NodeId;
 pub const Weights = struct {
     topology: *const cch.View,
     view: metric_file.View,
+    /// One for the metric of the same prices. Another metric is a bound once
+    /// it is scaled by `boundShare`.
+    share: f64 = 1,
 };
 
 pub const Settings = struct {
@@ -23,6 +26,36 @@ pub const Settings = struct {
     /// Add the cheapest turn into an edge to its weight.
     fold_turns: bool = true,
 };
+
+/// A share says no more than this, however much dearer the asked options are.
+const greatest_share = 1024;
+
+/// How much of the known options' bound the asked ones pay at least for every
+/// edge and the turn into it. Zero if they may use a road, a node or a way
+/// back that the known options' metric leaves out.
+pub fn boundShare(view: *const graph.reader.View, asked: anytype, known: @TypeOf(asked), settings: [2]Settings) f64 {
+    const classes = view.classes orelse return 0;
+    const prices = [2]*const compiled.Compiled{ asked.tables, known.tables };
+    if (!std.meta.eql(settings[0], settings[1]) or prices[0].class_factor.len != classes.len or prices[1].class_factor.len != classes.len) return 0;
+    if (asked.profile.may_allow_edges and !known.profile.may_allow_edges) return 0;
+    const masks = [2]u16{ prices[0].node_access_mask, prices[1].node_access_mask };
+    if (masks[1] != 0 and (masks[0] == 0 or masks[0] & ~masks[1] != 0)) return 0;
+    if (@hasField(@TypeOf(asked), "traffic")) {
+        const forecasts = [2]u64{ forecastHash(asked), forecastHash(known) };
+        if (forecasts[0] != forecasts[1]) return 0;
+    }
+    for (prices[0].class_factor, prices[1].class_factor) |first, second| {
+        if (first != std.math.inf(f32) and second == std.math.inf(f32)) return 0;
+    }
+    const Model = @TypeOf(asked).Model;
+    const turns = settings[0].fold_turns and view.headings != null;
+    // The prices are f32 products and sums with a few roundings each.
+    return @min(greatest_share, Model.Kernel.boundShare(asked.profile, known.profile, prices, classes, turns) * (1 - 0x1p-18));
+}
+
+fn forecastHash(kernel: anytype) u64 {
+    return if (kernel.traffic.forecasts) |forecasts| forecasts.payload_hash else 0;
+}
 
 /// Lower bounds of a kernel's prices, for `metric.customise`. Several threads
 /// may share one.
@@ -38,6 +71,7 @@ pub fn Bounds(comptime K: type) type {
             const id: EdgeId = @fromBackingInt(edge);
             const ticks = self.edgeBound(id);
             if (ticks == compiled.forbidden_tick or !self.leadsThrough(id)) return compiled.forbidden_tick;
+            // Forbidden is the greatest tick, so it stays forbidden.
             return ticks +| self.turnBound(id);
         }
 
@@ -59,6 +93,8 @@ pub fn Bounds(comptime K: type) type {
             return self.kernel.edgeLowerBound(self.view, id, self.settings.speeds) catch 0;
         }
 
+        /// The cheapest way onto an edge from another one. Forbidden if there
+        /// is none, as a route can then only start there.
         fn turnBound(self: Self, id: EdgeId) compiled.Tick {
             // Without stored headings a turn reads both shapes from disk.
             if (!self.settings.fold_turns or self.view.headings == null) return 0;
@@ -97,7 +133,9 @@ pub fn Bounds(comptime K: type) type {
                 }
                 if (least <= 0) return 0;
             }
-            return if (least == std.math.inf(f64)) 0 else compiled.floorTicks(least);
+            if (least != std.math.inf(f64)) return compiled.floorTicks(least);
+            // A request may open single edges that the tables forbid.
+            return if (self.kernel.profile.may_allow_edges) 0 else compiled.forbidden_tick;
         }
 
         /// Whether a route may leave a node on the street it came by. Every
@@ -123,7 +161,11 @@ pub fn Bounds(comptime K: type) type {
             var ticks = compiled.floorTicks(compiled.costUnits(whole) * share);
             // The search turns into a destination edge but not into an
             // origin edge.
-            if (forward) ticks +|= self.turnBound(candidate.edge);
+            if (forward) {
+                const turn = self.turnBound(candidate.edge);
+                if (turn == compiled.forbidden_tick) return null;
+                ticks +|= turn;
+            }
             ticks +|= compiled.floorTicks(candidate.score);
             return .{
                 .node = node,
@@ -214,12 +256,17 @@ pub fn Guide(comptime K: type) type {
                 try control.check();
                 if (try self.bounds.seed(candidate, direction)) |seed| seeds.appendAssumeCapacity(seed);
             }
-            const exact = self.metric orelse {
+            const weights = self.metric orelse {
                 self.straight = try .init(self.bounds.view, seeds.items, self.bounds.kernel.metreLowerBound());
                 return .{ .estimator = null, .straight = &self.straight, .bounds = &self.bounds, .direction = direction };
             };
-            self.current = try .init(self.arena, exact.topology, exact.view, if (direction == .forward) .to_target else .from_source, seeds.items);
-            return .{ .estimator = self.current.estimator(), .straight = &self.straight, .bounds = &self.bounds, .direction = direction };
+            // The ends are priced for this request, so they take the scale of
+            // the metric first.
+            if (weights.share != 1) {
+                for (seeds.items) |*seed| seed.ticks = @intFromFloat(@min(@as(f64, @floatFromInt(seed.ticks)) / weights.share, metric.greatest));
+            }
+            self.current = try .init(self.arena, weights.topology, weights.view, if (direction == .forward) .to_target else .from_source, seeds.items);
+            return .{ .estimator = self.current.estimator(weights.share), .straight = &self.straight, .bounds = &self.bounds, .direction = direction };
         }
     };
 }
