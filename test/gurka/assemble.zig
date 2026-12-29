@@ -8863,8 +8863,13 @@ test "newer data takes over while requests go on, and goes away again" {
             var client = routing.cli.diff.Client.init(.{ .address = .loopback(self.port), .host = "localhost" }, 60_000) catch return;
             defer client.deinit(testing.allocator);
             while (!self.done.load(.acquire)) {
-                const good = if (client.exchange(testing.allocator, .{ .path = "/route", .body = self.body, .number = 0 })) |response| response.status == 200 else |_| false;
-                _ = (if (good) &self.good else &self.bad).fetchAdd(1, .monotonic);
+                const response = client.exchange(testing.allocator, .{ .path = "/route", .body = self.body, .number = 0 }) catch |err| {
+                    std.debug.print("a request failed with {t}\n", .{err});
+                    _ = self.bad.fetchAdd(1, .monotonic);
+                    continue;
+                };
+                if (response.status != 200) std.debug.print("{d} {s}\n", .{ response.status, response.body });
+                _ = (if (response.status == 200) &self.good else &self.bad).fetchAdd(1, .monotonic);
             }
         }
     };
