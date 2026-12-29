@@ -326,9 +326,26 @@ fn firstSchemaDiff(arena: Allocator, a: Value, b: Value, path: *std.ArrayList(u8
 fn scoreSchema(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     const a = ex.a.json orelse return if (ex.b.json == null) .skip else fail(arena, 1, "A is not JSON", .{});
     const b = ex.b.json orelse return fail(arena, 1, "B is not JSON", .{});
+    // An error and an answer have nothing in common, which is for the status.
+    if (ex.a.status != ex.b.status) return .skip;
     var path: std.ArrayList(u8) = .empty;
-    if (try firstSchemaDiff(arena, a, b, &path, "")) |d| return .{ .fail = .{ .severity = 1, .detail = d } };
-    return .pass;
+    const other = try withoutSecondPass(arena, a, b);
+    if (try firstSchemaDiff(arena, a, other orelse b, &path, "")) |d| return .{ .fail = .{ .severity = 1, .detail = d } };
+    return if (other != null) .{ .classified = "B had to search twice" } else .pass;
+}
+
+/// Valhalla leaves streets out at first and warns with 401 if it then finds no
+/// route. An exact search has nothing to warn about, so if that is all B has
+/// to say, return its answer without it.
+fn withoutSecondPass(arena: Allocator, a: Value, b: Value) !?Value {
+    const warnings = json.array(b, "/trip/warnings") orelse return null;
+    if (json.pointer(a, "/trip/warnings") != null) return null;
+    for (warnings) |warning| if (json.get(i64, warning, "/code", 0) != 401) return null;
+    var root = try b.object.clone(arena);
+    var trip = try root.get("trip").?.object.clone(arena);
+    _ = trip.orderedRemove("warnings");
+    try root.put(arena, "trip", .{ .object = trip });
+    return .{ .object = root };
 }
 
 fn scoreErrors(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
@@ -644,22 +661,25 @@ const Snapped = struct {
 };
 
 /// Price the route that B answered as A would. Legs that A has as well need no
-/// price. The others are driven on A, both its own and those of B, and the
-/// difference is what B would save or lose. Null if there is no route, or if
-/// it depends on the time of day, which a shape does not tell for every leg.
+/// price. The others are driven on A, and the difference to its own is what B
+/// would save or lose. Null if there is no route, or if it depends on the time
+/// of day, which a shape does not tell for every leg.
 fn walk(gpa: Allocator, arena: Allocator, a: *Client, line: Line, answers: [2]Response) !?Walked {
     if (!std.mem.eql(u8, line.path, "/route") or answers[0].status != 200 or answers[1].status != 200) return null;
     const request = json.parse(arena, line.body) catch return null;
     if (request != .object or json.pointer(request, "/date_time") != null) return null;
     var shapes: [2][]const []const PointLL = undefined;
     var total: ?f64 = null;
+    var own: []const Value = &.{};
     for (answers, &shapes) |answer, *out| {
         const response = json.parse(arena, answer.body) catch return null;
         out.* = legShapes(arena, response, request) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => return null,
         } orelse return null;
-        if (total == null) total = summaryCost(response) orelse return null;
+        if (total != null) continue;
+        total = summaryCost(response) orelse return null;
+        own = json.array(response, "/trip/legs") orelse return null;
     }
     const locations = json.array(request, "/locations") orelse return null;
     if (shapes[0].len != shapes[1].len) return .{};
@@ -669,8 +689,13 @@ fn walk(gpa: Allocator, arena: Allocator, a: *Client, line: Line, answers: [2]Re
         walked.same = false;
         // Without these it is not known which location an end belongs to.
         if (locations.len != shapes[0].len + 1) return .{};
-        for ([_][]const PointLL{ ours, theirs }, [_]f64{ -1, 1 }) |shape, sign| {
-            const cost = try drive(gpa, arena, a, line, request, shape) orelse return .{};
+        // The walk may end on the first inch of the next street and charge
+        // for the turn into it, so A's own price is the one it answered.
+        const costs = [2]f64{
+            numberOf(json.pointer(own[i], "/summary/cost") orelse return null) orelse return null,
+            try drive(gpa, arena, a, line, request, theirs) orelse return .{},
+        };
+        for ([_][]const PointLL{ ours, theirs }, costs, [_]f64{ -1, 1 }) |shape, cost, sign| {
             walked.cost.? += sign * cost;
             for ([_]Snapped{ .at(locations[i], shape[0]), .at(locations[i + 1], shape[shape.len - 1]) }) |end| {
                 walked.cost.? += sign * end.cost;
@@ -1150,6 +1175,21 @@ test "a dropped key and a changed enum fail the schema gate" {
     var r3 = try scoreBodies("/route", "{}", 200, "{\"x\":[1,\"s\"]}", 200, "{\"x\":[2,3]}");
     defer r3.deinit(testing.allocator);
     try testing.expectEqualStrings("/x/1: string vs number", tally(&r3, "json-schema").worst.items[0].detail);
+}
+
+test "a search that B had to repeat is no difference in the schema" {
+    const warned = "{\"trip\":{\"warnings\":[{\"code\":401,\"text\":\"again\"}],\"status\":0}}";
+    var again = try scoreBodies("/route", "{}", 200, "{\"trip\":{\"status\":0}}", 200, warned);
+    defer again.deinit(testing.allocator);
+    try testing.expectEqual(0, tally(&again, "json-schema").failed);
+    try testing.expectEqual(1, tally(&again, "json-schema").classified.get("B had to search twice"));
+    // Whatever else differs still counts, and so does another warning.
+    var more = try scoreBodies("/route", "{}", 200, "{\"trip\":{}}", 200, warned);
+    defer more.deinit(testing.allocator);
+    try testing.expectEqualStrings("/trip/status: only in B", tally(&more, "json-schema").worst.items[0].detail);
+    var other = try scoreBodies("/route", "{}", 200, "{\"trip\":{\"status\":0}}", 200, "{\"trip\":{\"warnings\":[{\"code\":401},{\"code\":208}],\"status\":0}}");
+    defer other.deinit(testing.allocator);
+    try testing.expectEqualStrings("/trip/warnings: only in B", tally(&other, "json-schema").worst.items[0].detail);
 }
 
 test "error responses compare codes and statuses" {
