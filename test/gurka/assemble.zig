@@ -8108,7 +8108,6 @@ fn withLongRestrictions(a: std.mem.Allocator, rng: std.Random, town: gurka.Datas
     return out;
 }
 
-
 test "Gurka route endpoint returns alternates between two places only" {
     const http = routing.server.http;
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
