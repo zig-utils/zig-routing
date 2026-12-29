@@ -31,6 +31,7 @@ pub const Traffic = struct {
 pub fn Motor(comptime model: type) type {
     return struct {
         const Self = @This();
+        pub const Model = model;
         pub const UntimedEdge = struct {
             cost: Cost,
             flags: packed struct(u32) {
@@ -184,6 +185,7 @@ pub fn Motor(comptime model: type) type {
             return .{
                 .cost = model.Kernel.edgeCost(self.profile, self.tables, class, hot, speed, .{}),
                 .measured_speed = @as(u8, @bitCast(speed.sources)) != 0,
+                .sources = speed.sources,
             };
         }
 
@@ -258,6 +260,7 @@ pub fn Motor(comptime model: type) type {
 pub fn Active(comptime model: type) type {
     return struct {
         const Self = @This();
+        pub const Model = model;
         profile: *const model.Profile,
         tables: *const costing.compiled.Compiled,
         bikeshare: bool = false,
@@ -300,6 +303,12 @@ pub fn Active(comptime model: type) type {
                 model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*), .{})
             else
                 model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, .{});
+        }
+
+        /// A path that costs no more than this keeps to every limit on the
+        /// length of a path, whatever its edges.
+        pub fn certainCost(self: Self) f32 {
+            return if (model == costing.pedestrian) @as(f32, @floatFromInt(self.profile.max_distance)) / 2 else std.math.inf(f32);
         }
 
         /// The least price of a metre on any road or ferry.

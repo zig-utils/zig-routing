@@ -63,6 +63,8 @@ const App = struct {
     }
 };
 
+pub const std_options: std.Options = .{ .logFn = routing.server.log.write };
+
 pub fn main(init: std.process.Init) !u8 {
     const a = init.arena.allocator();
     var args: std.ArrayList([]const u8) = .empty;
@@ -172,11 +174,18 @@ fn createCommands(a: Allocator) !*Command {
     }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Newline-delimited trace requests") });
     const metrics_cmd = try command(root, "metrics", "Manage the cached metrics of a graph bundle", null, &.{}, &.{});
     const metric_dir = option("dir", "Directory with the metric files (default: the bundle)", .string);
+    _ = try command(metrics_cmd, "build", "Build the metrics and tables of costing options ahead of a server", buildMetrics, &.{
+        metric_dir,
+        option("threads", "Threads that build one (default: all CPUs)", .int),
+    }, &.{
+        arg("BUNDLE", "Graph bundle directory"),
+        arg("OPTIONS", "Request JSON without locations (default: metric_preload of the configuration)").withRequired(false).withVariadic(true),
+    });
     _ = try command(metrics_cmd, "list", "List metric files and whether this graph can use them", listMetrics, &.{metric_dir}, &.{arg("BUNDLE", "Graph bundle directory")});
     _ = try command(metrics_cmd, "verify", "Check every metric file, and fail if one cannot be used", verifyMetrics, &.{metric_dir}, &.{arg("BUNDLE", "Graph bundle directory")});
     _ = try command(metrics_cmd, "delete", "Delete metric files", deleteMetrics, &.{
         metric_dir,
-        option("key", "Delete one metric", .string),
+        option("key", "Delete the file with this key", .string),
         option("unusable", "Delete those that this graph cannot use", .bool),
         option("all", "Delete all of them", .bool),
     }, &.{arg("BUNDLE", "Graph bundle directory")});
@@ -280,6 +289,7 @@ fn command(parent: *Command, name: []const u8, description: []const u8, comptime
             if (ctx.getOption("log-level")) |level| {
                 App.from(ctx).log_level = if (std.mem.eql(u8, level, "error")) .err else std.meta.stringToEnum(std.log.Level, level) orelse
                     return badOption(ctx, "--log-level expects error, warn, info or debug");
+                routing.server.log.threshold = App.from(ctx).log_level;
             }
             return execute(ctx);
         }
@@ -329,13 +339,12 @@ fn checkConfig(ctx: *Context) !u8 {
 
 const Runtime = struct {
     svc: service.Service,
-    bundle: ?routing.graph.reader.Bundle = null,
+    datasets: ?routing.api.dataset.Current = null,
     warmup: ?std.Thread = null,
     stopping: std.atomic.Value(bool) = .init(false),
     tiles: ?routing.elevation.hgt.Tiles = null,
     pack: ?routing.elevation.@"packed".Pack = null,
     source: routing.elevation.Source = undefined,
-    metrics: ?*routing.accel.cache.Cache = null,
 
     fn open(self: *Runtime, path: ?[]const u8) !void {
         self.svc.register(.status, routing.api.status_action.handle);
@@ -354,18 +363,25 @@ const Runtime = struct {
     fn close(self: *Runtime) void {
         self.stopping.store(true, .release);
         if (self.warmup) |worker| worker.join();
-        if (self.metrics) |cache| {
-            cache.deinit();
-            std.heap.c_allocator.destroy(cache);
-        }
-        if (self.svc.transit_coverage) |coverage| std.heap.c_allocator.destroy(@constCast(coverage));
-        if (self.bundle) |*bundle| bundle.close();
+        if (self.datasets) |*datasets| datasets.deinit();
         if (self.pack) |*pack| pack.close();
         if (self.tiles) |*tiles| tiles.deinit();
     }
 
-    fn openGraph(self: *Runtime, ctx: *Context, path: ?[]const u8) !void {
-        self.bundle = routing.graph.reader.Bundle.open(path orelse return) catch |err| {
+    /// `workers` is how many requests can be under way at once.
+    fn openGraph(self: *Runtime, ctx: *Context, settings: config.Config.ZigRouting, workers: usize, with_metrics: bool) !void {
+        const defaults: routing.accel.cache.Settings = .{};
+        const cpus = std.Thread.getCpuCount() catch 2;
+        self.datasets = routing.api.dataset.Current.init(std.heap.c_allocator, .{
+            .path = settings.bundle_path orelse return,
+            .metric_bytes = if (with_metrics) settings.metric_cache_bytes orelse defaults.max_bytes else 0,
+            .response_bytes = if (with_metrics) settings.response_cache_bytes else 0,
+            .metric_file_bytes = settings.metric_disk_bytes orelse defaults.max_file_bytes,
+            .metric_dir = settings.metric_dir,
+            .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, cpus / 2),
+            .metric_preload = settings.metric_preload,
+            .lock_hot = settings.mlock_hot,
+        }, workers, &io.termination_requested, null) catch |err| {
             switch (err) {
                 error.LiveTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-live.bin dataset UUID does not match the configured graph bundle"),
                 error.PredictedTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-pred.bin dataset UUID does not match the configured graph bundle"),
@@ -373,9 +389,7 @@ const Runtime = struct {
             }
             return err;
         };
-        self.svc.graph = &self.bundle.?.view;
-        self.svc.tileset_last_modified = io.lastModifiedSeconds(path.?);
-        self.svc.transit_coverage = try routing.graph.transit_coverage.Index.init(std.heap.c_allocator, self.bundle.?.view.transit_index, .none);
+        self.svc.datasets = &self.datasets.?;
         self.svc.register(.locate, routing.api.locate_action.handle);
         self.svc.register(.tile, routing.api.tile_action.handle);
         self.svc.register(.transit_available, routing.api.transit_available_action.handle);
@@ -383,42 +397,48 @@ const Runtime = struct {
         self.svc.register(.trace_route, routing.api.trace_route_action.handle);
         self.svc.register(.route, routing.api.street_route.handle);
         self.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        self.svc.register(.optimized_route, routing.api.optimized_route_action.handle);
         self.svc.register(.isochrone, routing.api.isochrone_action.handle);
+        self.svc.register(.expansion, routing.api.expansion_action.handle);
+        self.svc.register(.centroid, routing.api.centroid_action.handle);
     }
 
-    fn openMetrics(self: *Runtime, settings: config.Config.ZigRouting) !void {
-        const bundle = if (self.bundle) |*bundle| bundle else return;
-        const topology = if (bundle.view.contraction) |*topology| topology else return;
-        if (settings.metric_cache_bytes == 0) return;
-        const defaults: routing.accel.cache.Settings = .{};
-        const cpus = std.Thread.getCpuCount() catch 2;
-        const cache = try std.heap.c_allocator.create(routing.accel.cache.Cache);
-        errdefer std.heap.c_allocator.destroy(cache);
-        cache.* = .{
-            .gpa = std.heap.c_allocator,
-            .topology = topology,
-            .settings = .{
-                .max_bytes = settings.metric_cache_bytes orelse defaults.max_bytes,
-                .threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, cpus / 2),
-            },
-            .directory = try io.Directory.open(settings.metric_dir orelse settings.bundle_path.?),
-        };
-        errdefer cache.directory.?.close();
-        try cache.start();
-        self.metrics = cache;
-        self.svc.metrics = cache;
+    /// Ask for the configured metrics. They are built while the server runs.
+    fn preload(self: *Runtime, bodies: []const []const u8) !void {
+        const datasets = if (self.datasets) |*datasets| datasets else return;
+        var svc = self.svc;
+        datasets.active.raw.apply(&svc);
+        for (bodies) |body| try routing.api.street_route.prepare(&svc, std.heap.c_allocator, body);
     }
 
-    fn startWarmup(self: *Runtime, lock_hot: bool) void {
-        if (self.bundle == null) return;
-        self.warmup = std.Thread.spawn(.{}, warmBundle, .{ self, lock_hot }) catch |err| {
+    fn startWarmup(self: *Runtime, worker: usize, lock_hot: bool) void {
+        if (self.datasets == null) return;
+        self.warmup = std.Thread.spawn(.{}, warmBundle, .{ self, worker, lock_hot }) catch |err| {
             std.log.warn("could not start graph warm-up ({t})", .{err});
             return;
         };
     }
 
-    fn warmBundle(self: *Runtime, lock_hot: bool) void {
-        self.bundle.?.warm(lock_hot, &self.stopping);
+    fn warmBundle(self: *Runtime, worker: usize, lock_hot: bool) void {
+        const pinned = self.datasets.?.pin(worker);
+        defer pinned.release();
+        pinned.dataset.bundle.warm(lock_hot, &self.stopping);
+    }
+
+    /// Act on SIGHUP. A request that comes during a reload is kept.
+    fn reload(self: *Runtime) void {
+        const datasets = if (self.datasets) |*datasets| datasets else return;
+        if (!io.reload_requested.swap(false, .acq_rel)) return;
+        var report: routing.api.dataset.Report = .{};
+        if (datasets.reload(&self.svc, &report)) |_| {
+            std.log.info("the graph was reloaded", .{});
+        } else |err| switch (err) {
+            error.ReloadInProgress => io.reload_requested.store(true, .release),
+            error.Cancelled => {},
+            else => std.log.err("the graph was not reloaded, the old one is still served ({t}{s}{s})", .{
+                err, if (report.section == null) "" else " in ", report.section orelse "",
+            }),
+        }
     }
 };
 
@@ -437,26 +457,59 @@ fn serve(ctx: *Context) !u8 {
     defer runtime.close();
     const elevation = ctx.getOption("elevation") orelse loaded.config.additional_data.elevation;
     try runtime.open(elevation);
-    try runtime.openGraph(ctx, loaded.config.zig_routing.bundle_path);
-    try runtime.openMetrics(loaded.config.zig_routing);
-    for (loaded.config.zig_routing.metric_preload) |body| try routing.api.street_route.prepare(&runtime.svc, std.heap.c_allocator, body);
+    if (settings.threads == 0) settings.threads = std.Thread.getCpuCount() catch 1;
+    const workers = settings.threads + settings.heavy_threads;
+    // Two more than the workers: one for the warm-up, one for the operator.
+    try runtime.openGraph(ctx, loaded.config.zig_routing, workers + 2, true);
+    try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
+    if (runtime.datasets != null) io.installReloadHandler();
+    var counters = try routing.server.metrics.Counters.init(std.heap.c_allocator, workers, &service.action_names);
+    defer counters.deinit(std.heap.c_allocator);
+    var log: routing.server.log.Log = try .init(std.heap.c_allocator, workers, .{
+        .destination = loaded.config.zig_routing.log_destination,
+        .level = app.log_level,
+        .requests = loaded.config.zig_routing.log_requests,
+    });
+    defer log.deinit();
+    try log.start();
+    routing.server.log.active.store(&log, .release);
+    defer routing.server.log.active.store(null, .release);
     var server = http.Server.init(std.heap.c_allocator, settings, runtime.svc.handler());
+    server.observer = .{ .counters = &counters, .log = &log };
     try server.start();
     defer server.stop();
+    if (server.heavy) |*heavy| counters.load = &heavy.load;
     const ip = settings.address.ip;
     if (ctx.wantsJson()) {
-        try ctx.writeJson(.{ .host = ip, .port = server.port, .workers = server.threads.items.len });
+        try ctx.writeJson(.{ .host = ip, .port = server.port, .workers = server.threads.items.len, .heavy_workers = server.heavy_threads.items.len });
         try ctx.out.?.flush();
     } else if (@backingInt(app.log_level) >= @backingInt(std.log.Level.info)) {
         if (runtime.pack) |pack| std.debug.print("elevation: {d} tiles in {s}\n", .{ pack.header.tile_count, elevation.? });
         if (runtime.tiles) |tiles| std.debug.print("elevation: {d} tiles under {s}\n", .{ tiles.count, elevation.? });
-        std.debug.print("zr {s} listening on {d}.{d}.{d}.{d}:{d} with {d} workers\n", .{
-            routing.version, ip[0], ip[1], ip[2], ip[3], server.port, server.threads.items.len,
+        std.debug.print("zr {s} listening on {d}.{d}.{d}.{d}:{d} with {d} workers and {d} for heavy requests\n", .{
+            routing.version, ip[0], ip[1], ip[2], ip[3], server.port, server.threads.items.len, server.heavy_threads.items.len,
         });
     }
-    runtime.startWarmup(loaded.config.zig_routing.mlock_hot);
-    while (!io.termination_requested.load(.acquire)) io.sleepMs(200);
+    runtime.startWarmup(workers, loaded.config.zig_routing.mlock_hot);
+    var admin: routing.api.admin.Admin = undefined;
+    var operator: ?http.Server = null;
+    defer if (operator) |*listener| listener.stop();
+    if (try loaded.config.adminConfig()) |admin_settings| {
+        admin = .{
+            .datasets = if (runtime.datasets) |*datasets| datasets else null,
+            .svc = &runtime.svc,
+            .worker = workers + 1,
+            .counters = &counters,
+            .log = &log,
+        };
+        operator = http.Server.init(std.heap.c_allocator, admin_settings, admin.handler());
+        try operator.?.start();
+    }
+    while (!io.termination_requested.load(.acquire)) {
+        runtime.reload();
+        io.sleepMs(200);
+    }
     if (@backingInt(app.log_level) >= @backingInt(std.log.Level.info)) {
         std.debug.print("shutting down: draining in-flight requests\n", .{});
     }
@@ -481,11 +534,11 @@ fn route(ctx: *Context) !u8 {
     defer runtime.close();
     try runtime.open(loaded.config.additional_data.elevation);
     const open_graph = switch (action) {
-        .locate, .route, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
+        .locate, .route, .optimized_route, .centroid, .expansion, .sources_to_targets, .isochrone, .tile, .transit_available, .trace_attributes, .trace_route => true,
         .status => runtime.svc.allow_status_verbose,
         else => false,
     };
-    if (open_graph) try runtime.openGraph(ctx, loaded.config.zig_routing.bundle_path);
+    if (open_graph) try runtime.openGraph(ctx, loaded.config.zig_routing, 1, false);
 
     var arena = routing.infra.arena.Arena.init(std.heap.c_allocator, .{ .cap_bytes = settings.arena_cap_bytes });
     defer arena.deinit();
@@ -753,30 +806,61 @@ fn inspectGraph(ctx: *Context) !u8 {
     return 0;
 }
 
-const metric_file = routing.accel.metric_file;
+const files = routing.accel.files;
 
-fn findMetrics(ctx: *Context, payload: bool) ![]metric_file.Entry {
+fn findMetrics(ctx: *Context, payload: bool) ![]files.Entry {
     const path = ctx.getArgument(0).?;
     var diagnostic: routing.graph.reader.Diagnostic = .{};
     var bundle = routing.graph.reader.Bundle.openDescribed(path, &diagnostic) catch |err| return graphDiagnostic(ctx, "open", diagnostic, err);
     defer bundle.close();
-    const topology = bundle.view.contraction orelse {
-        ctx.setDiagnostic("the bundle has no contraction topology, so it has no metrics");
-        return error.MissingContraction;
-    };
-    return metric_file.list(ctx.allocator, ctx.getOption("dir") orelse path, topology.header.topology_hash, payload, .none);
+    if (bundle.view.contraction == null) return missingContraction(ctx);
+    const directory = try io.Directory.open(ctx.getOption("dir") orelse path);
+    defer directory.close();
+    return files.list(ctx.allocator, directory, bundle.view.contentHash(), payload, .none);
 }
 
-fn writeMetrics(ctx: *Context, entries: []const metric_file.Entry) !void {
-    const Row = struct { key: []const u8, bytes: u64, state: metric_file.State };
+fn missingContraction(ctx: *Context) error{MissingContraction} {
+    ctx.setDiagnostic("the bundle has no contraction topology, so it has no metrics");
+    return error.MissingContraction;
+}
+
+fn buildMetrics(ctx: *Context) !u8 {
+    const path = ctx.getArgument(0).?;
+    const given = try ctx.allocator.alloc([]const u8, ctx.getArgumentCount() - 1);
+    for (given, 1..) |*body, i| body.* = ctx.getArgument(i).?;
+    const bodies = if (given.len != 0) given else (try App.from(ctx).load(ctx, ctx.getOption("config"))).config.zig_routing.metric_preload;
+    if (bodies.len == 0) return badOption(ctx, "name the costing options to build for, like '{\"costing\":\"auto\"}', or set metric_preload");
+    const threads = if (ctx.getOption("threads")) |text| std.fmt.parseInt(usize, text, 10) catch 0 else (std.Thread.getCpuCount() catch 2);
+    if (threads == 0) return badOption(ctx, "--threads expects a positive number");
+    var diagnostic: routing.graph.reader.Diagnostic = .{};
+    const dataset = routing.api.dataset.Dataset.open(std.heap.c_allocator, .{
+        .path = path,
+        .metric_dir = ctx.getOption("dir"),
+        // Whoever runs this decides what there is room for.
+        .metric_bytes = std.math.maxInt(u64),
+        .metric_file_bytes = std.math.maxInt(u64),
+        .metric_threads = threads,
+    }, &diagnostic) catch |err| return graphDiagnostic(ctx, "open", diagnostic, err);
+    defer dataset.close();
+    const metrics = dataset.metrics orelse return missingContraction(ctx);
+    const svc: routing.api.service.Service = .{};
+    try dataset.prepare(&svc, bodies, &io.termination_requested);
+    if (metrics.counters.failed.load(.monotonic) != 0) return 1;
+    try writeMetrics(ctx, try findMetrics(ctx, false));
+    return 0;
+}
+
+fn writeMetrics(ctx: *Context, entries: []const files.Entry) !void {
+    const Row = struct { kind: files.Kind, key: []const u8, bytes: u64, state: files.State };
     const rows = try ctx.allocator.alloc(Row, entries.len);
     for (entries, rows) |entry, *row| row.* = .{
-        .key = try std.fmt.allocPrint(ctx.allocator, "{x}", .{&entry.key}),
+        .kind = entry.id.kind,
+        .key = try std.fmt.allocPrint(ctx.allocator, "{x}", .{&entry.id.key}),
         .bytes = entry.bytes,
         .state = entry.state,
     };
     if (ctx.wantsJson()) return ctx.writeJson(rows);
-    for (rows) |row| try ctx.out.?.print("{s}  {d:>14}  {t}\n", .{ row.key, row.bytes, row.state });
+    for (rows) |row| try ctx.out.?.print("{t:<7}  {s}  {d:>14}  {t}\n", .{ row.kind, row.key, row.bytes, row.state });
 }
 
 fn listMetrics(ctx: *Context) !u8 {
@@ -795,9 +879,9 @@ fn verifyMetrics(ctx: *Context) !u8 {
 fn deleteMetrics(ctx: *Context) !u8 {
     const all = std.mem.eql(u8, ctx.getOption("all") orelse "false", "true");
     const unusable = std.mem.eql(u8, ctx.getOption("unusable") orelse "false", "true");
-    var key: ?metric_file.Key = null;
+    var key: ?routing.accel.metric_file.Key = null;
     if (ctx.getOption("key")) |text| {
-        var bytes: metric_file.Key = undefined;
+        var bytes: routing.accel.metric_file.Key = undefined;
         if (text.len != bytes.len * 2) return badOption(ctx, "--key expects the 32 hex digits that zr metrics list prints");
         _ = std.fmt.hexToBytes(&bytes, text) catch return badOption(ctx, "--key expects the 32 hex digits that zr metrics list prints");
         key = bytes;
@@ -809,8 +893,8 @@ fn deleteMetrics(ctx: *Context) !u8 {
     defer directory.close();
     var kept: usize = 0;
     for (entries) |entry| {
-        if (!all and (if (key) |wanted| !std.mem.eql(u8, &wanted, &entry.key) else entry.state == .usable)) continue;
-        directory.deleteFile(&metric_file.filename(entry.key)) catch |err| if (err != error.FileNotFound) return err;
+        if (!all and (if (key) |wanted| !std.mem.eql(u8, &wanted, &entry.id.key) else entry.state == .usable)) continue;
+        directory.deleteFile(&files.filename(entry.id.kind, entry.id.key)) catch |err| if (err != error.FileNotFound) return err;
         entries[kept] = entry;
         kept += 1;
     }

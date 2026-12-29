@@ -76,6 +76,7 @@ pub const Bundle = struct {
             files.set(kind, mapping.bytes);
         }
         result.view = try View.parseWithDeadline(files, diagnostic, deadline);
+        note(diagnostic, null);
         if (try live.Reader.open(dir, result.view.dataset_uuid, result.view.edges.len, deadline)) |overlay| {
             result.live_overlay = overlay;
             result.view.live_traffic = overlay.view;
@@ -523,6 +524,18 @@ pub const View = struct {
 
     pub fn header(self: *const View, kind: Kind) ?Header {
         return self.headers.get(kind);
+    }
+
+    /// Names the contents of all sections by the hashes in their headers. The
+    /// dataset UUID only names what a build started from.
+    pub fn contentHash(self: *const View) u64 {
+        var state = std.hash.XxHash3.init(0);
+        state.update(&self.dataset_uuid);
+        for (kinds) |kind| {
+            const present = self.headers.get(kind) orelse continue;
+            for ([_]u64{ present.kind, present.count, present.payload_hash }) |value| state.update(std.mem.asBytes(&value));
+        }
+        return state.final();
     }
 
     pub fn liveTrafficGraph(self: *const View) !live.Graph {

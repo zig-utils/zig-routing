@@ -1,6 +1,7 @@
 // Ported from src/sif/autocost.cc, src/sif/truckcost.cc and valhalla/sif/osrm_car_duration.h (Valhalla 3.9.3).
 const std = @import("std");
 const base = @import("base.zig");
+const Least = @import("share.zig").Least;
 const Cost = @import("compiled.zig").Cost;
 const graph = @import("../graph/root.zig");
 const Deadline = @import("../infra/io.zig").Deadline;
@@ -244,4 +245,32 @@ pub fn turnCost(shared: *const base.Shared, node: *const NodeHot, from: *const E
     if (!shared.shortest) result.cost += turnPenalty(node, from, to, turn);
     result.cost *= shared.time_weight;
     return result;
+}
+
+/// Whether the bounds of two profiles read the same speed of an edge.
+pub fn sameSpeeds(asked: anytype, known: @TypeOf(asked)) bool {
+    return asked.fixed_speed == known.fixed_speed and std.meta.eql(asked.permission.flow, known.permission.flow);
+}
+
+/// The price of a metre at a pace, before the factors of its road.
+pub fn metrePrice(shared: *const base.Shared, seconds: f64) f64 {
+    return seconds * shared.time_weight + shared.distance_weight;
+}
+
+/// The least ratio between the prices of a metre at any speed.
+pub fn paceShare(asked: *const base.Shared, known: *const base.Shared, paces: [2]*const [256]f32) f64 {
+    var least: Least = .{};
+    least.note(metrePrice(asked, speed_factors[0]), metrePrice(known, speed_factors[0]));
+    for (paces[0][1..], paces[1][1..]) |first, second| least.note(metrePrice(asked, first), metrePrice(known, second));
+    return least.value;
+}
+
+/// The least ratio between the prices of a turn.
+pub fn turnShare(asked: *const base.Shared, known: *const base.Shared) Least {
+    var least: Least = .{};
+    if (known.shortest) return least;
+    // The turn itself takes as long with any options.
+    least.note(asked.time_weight, known.time_weight);
+    for (asked.charges(), known.charges()) |first, second| least.note(first * asked.time_weight, second * known.time_weight);
+    return least;
 }
