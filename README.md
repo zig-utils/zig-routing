@@ -160,6 +160,12 @@ In a build configuration, `zig_routing.build` accepts `inputs`, `dem_dir`,
 
 ## Profiling
 
+`zr bench URL --corpus FILE --budgets BUDGETS` exits with status 1 when the server takes longer than
+the budget file allows. The file sets the median and the 99th percentile in microseconds for an action
+and for each phase of it: `wait`, `parse`, `locate`, `search` and `answer`. The server has to run with
+`zig_routing.server_timing`, so the times are its own and leave the network out.
+[bench/budgets/refused.json](bench/budgets/refused.json) is the budget for requests that are refused.
+
 `zr bench --counters` records cycles, instructions, cache misses and branch misses for the Linux
 load-generator threads after warm-up. Its JSON includes totals and counts per completed request.
 On PMUs that expose the L1 data load miss event, `l1_data_load_misses` reports it separately.
