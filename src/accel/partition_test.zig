@@ -447,8 +447,9 @@ test "a road goes on at consecutive ranks from one range into the next" {
         try std.testing.expectEqual(@as(u32, 1), @max(x, y) - @min(x, y));
         joined += 1;
     }
-    // Every separator follows a piece that it borders.
-    try std.testing.expect(joined >= 20);
+    // Every separator after a piece that is not divided borders it, and a
+    // binary tree has at least half as many of those as it has pieces, less one.
+    try std.testing.expect(4 * joined >= order.ranges.len - 1);
 }
 
 test "CSR input gives the same order as the bundle view and rejects broken arcs" {

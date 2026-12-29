@@ -494,19 +494,30 @@ const Work = struct {
         if (begin != end) try ranges.append(self.a, .{ .begin = @intCast(begin), .end = @intCast(end) });
     }
 
-    /// Order a leaf of the tree by dissecting it further.
+    fn isPiece(self: Work, graph: Graph) bool {
+        return graph.arcs.len <= self.options.fine_edges or graph.ids.len < 2;
+    }
+
+    /// Order a leaf of the tree by dissecting it further. A side that is not
+    /// divided again comes right before the separator, so that a path can run
+    /// on from the one into the other. A divided side ends in its own
+    /// separator, which seldom has a road there.
     fn refine(self: Work, input: Graph, order: []NodeId, begin: u32, ranges: *std.ArrayList(Range)) anyerror!void {
         var graph = input;
         defer graph.deinit(self.a);
         try check(self.options.deadline, 0);
-        if (graph.arcs.len <= self.options.fine_edges or graph.ids.len < 2) {
+        if (self.isPiece(graph)) {
             for (order, graph.ids, 0..) |*node, id, i| {
                 try check(self.options.deadline, i);
                 node.* = id;
             }
             return self.append(ranges, begin, begin + order.len);
         }
-        const parts = try self.divide(&graph, order);
+        var parts = try self.divide(&graph, order);
+        if (self.isPiece(parts.graphs[0]) and !self.isPiece(parts.graphs[1])) {
+            std.mem.swap(Graph, &parts.graphs[0], &parts.graphs[1]);
+            parts.middle = parts.child_end - parts.middle;
+        }
         self.refine(parts.graphs[0], order[0..parts.middle], begin, ranges) catch |err| {
             parts.graphs[1].deinit(self.a);
             return err;
