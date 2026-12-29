@@ -17,6 +17,9 @@ pub const Limits = struct {
     /// How long the server may stay silent.
     idle_ms: u64 = 60_000,
     max_bytes: u64 = std.math.maxInt(u64),
+    /// How often to try, and the pause after the first time. Each one after is twice as long.
+    attempts: u32 = 5,
+    pause_ms: u64 = 2_000,
 };
 
 pub const Digest = union(enum) {
@@ -85,13 +88,50 @@ pub fn fetchText(a: Allocator, url: []const u8, limits: Limits) ![]const u8 {
         }
     };
     const memory: Memory = .{ .a = a, .body = &body };
-    try get(a, url, limits, &memory);
-    return body.toOwnedSlice(a);
+    var attempt: u32 = 1;
+    while (true) : (attempt += 1) {
+        get(a, url, limits, &memory) catch |err| {
+            try pauseAfter(err, attempt, limits);
+            body.clearRetainingCapacity();
+            continue;
+        };
+        return body.toOwnedSlice(a);
+    }
+}
+
+/// Waits, if it makes sense to try again. Otherwise returns the error.
+fn pauseAfter(err: anyerror, attempt: u32, limits: Limits) !void {
+    const passing = switch (err) {
+        error.SourceBusy,
+        error.DownloadTruncated,
+        error.NetworkUnreachable,
+        error.ConnectionRefused,
+        error.ConnectionReset,
+        error.BrokenPipe,
+        error.EndOfStream,
+        error.HttpConnectionClosing,
+        error.HttpRequestTruncated,
+        error.DeadlineExceeded,
+        => true,
+        else => false,
+    };
+    if (!passing or attempt >= limits.attempts or limits.deadline.expired()) return err;
+    io.sleepMs(limits.pause_ms << @intCast(@min(attempt - 1, 10)));
 }
 
 /// Put a file under `name` in a directory. It gets that name only when it is
 /// complete and has the expected checksum. Returns its size.
 pub fn fetchFile(gpa: Allocator, url: []const u8, dir: io.Directory, name: [:0]const u8, expected: Digest, limits: Limits) !u64 {
+    var attempt: u32 = 1;
+    while (true) : (attempt += 1) {
+        return fetchOnce(gpa, url, dir, name, expected, limits) catch |err| {
+            try pauseAfter(err, attempt, limits);
+            continue;
+        };
+    }
+}
+
+fn fetchOnce(gpa: Allocator, url: []const u8, dir: io.Directory, name: [:0]const u8, expected: Digest, limits: Limits) !u64 {
     const staged = try dir.temporaryFile();
     errdefer dir.deleteFile(&staged.name) catch {};
     defer staged.file.close();
@@ -166,7 +206,8 @@ pub fn Answer(comptime Sink: type) type {
                     self.location = try self.a.dupe(u8, head.location orelse return error.InvalidRedirect);
                     return;
                 },
-                .not_found => return error.SourceNotFound,
+                .not_found, .gone => return error.SourceNotFound,
+                .request_timeout, .too_many_requests, .internal_server_error, .bad_gateway, .service_unavailable, .gateway_timeout => return error.SourceBusy,
                 else => return error.SourceRefused,
             }
             if (head.content_encoding != .identity) return error.UnexpectedEncoding;
@@ -250,7 +291,7 @@ test "a download keeps its name for complete files" {
     defer parent.deleteTree(&scratch.name) catch {};
     defer scratch.dir.close();
     const abc = try Digest.parse("900150983cd24fb0d6963f7d28e17f72");
-    const Case = struct { answers: []const []const u8, result: anyerror!u64 };
+    const Case = struct { answers: []const []const u8, result: anyerror!u64, attempts: u32 = 1 };
     const cases = [_]Case{
         .{ .answers = &.{"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc"}, .result = 3 },
         .{ .answers = &.{"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n2\r\nbc\r\n0\r\n\r\n"}, .result = 3 },
@@ -259,7 +300,9 @@ test "a download keeps its name for complete files" {
         .{ .answers = &.{"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabc"}, .result = error.DownloadTruncated },
         .{ .answers = &.{"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\nabc"}, .result = error.DownloadTooLarge },
         .{ .answers = &.{"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"}, .result = error.SourceNotFound },
-        .{ .answers = &.{"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"}, .result = error.SourceRefused },
+        .{ .answers = &.{"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n"}, .result = error.SourceBusy },
+        .{ .answers = &.{ "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nab", "", "HTTP/1.1 200 OK\r\n\r\nabc" }, .attempts = 4, .result = 3 },
+        .{ .answers = &.{"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"}, .attempts = 4, .result = error.SourceRefused },
         .{ .answers = &@as([max_redirects + 1][]const u8, @splat("HTTP/1.1 302 Found\r\nLocation: /again\r\n\r\n")), .result = error.TooManyRedirects },
     };
     for (cases, 0..) |case, i| {
@@ -271,7 +314,7 @@ test "a download keeps its name for complete files" {
         defer thread.join();
         var url: [64]u8 = undefined;
         const address = try std.fmt.bufPrint(&url, "http://127.0.0.1:{d}/latest?x=1", .{try listener.port()});
-        const got = fetchFile(testing.allocator, address, scratch.dir, "it", abc, .{ .idle_ms = 10_000, .max_bytes = 8 });
+        const got = fetchFile(testing.allocator, address, scratch.dir, "it", abc, .{ .idle_ms = 10_000, .max_bytes = 16, .attempts = case.attempts, .pause_ms = 1 });
         try testing.expectEqual(case.result, got);
         var left: usize = 0;
         try scratch.dir.eachEntry(&left, struct {
