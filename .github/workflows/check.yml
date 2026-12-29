@@ -19,7 +19,7 @@ jobs:
           cache-key: parity-arm
       - run: |
           zig build -Doptimize=ReleaseFast; cp zig-out/bin/zr /tmp/after
-          git checkout -q ${{ github.sha }}^2~1; zig build -Doptimize=ReleaseFast; cp zig-out/bin/zr /tmp/before
+          git checkout -q e77aeae2a02f93a5b55835888851384c4ac56e8e; zig build -Doptimize=ReleaseFast; cp zig-out/bin/zr /tmp/before
           git checkout -q ${{ github.sha }}
           bash oracle/fetch.sh utrecht
           /tmp/after build oracle/data/utrecht/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
