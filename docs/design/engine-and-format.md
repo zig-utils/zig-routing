@@ -319,6 +319,10 @@ bound allows a Q15 basis for ordinary profiles. Its projection error stays
 under 0.253 kph relative to the floating-point basis before final rounding.
 Profiles above the bound use the floating-point projection.
 
+`zr import-valhalla` reads the profiles of Valhalla's tiles into the same
+file. The coefficients are copied as they are, so both engines expand the same
+curve.
+
 ```sh
 zig build bench-predicted-speed -Doptimize=ReleaseFast
 ```
