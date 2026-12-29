@@ -344,13 +344,7 @@ fn scoreSchema(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     if (ex.a.status != ex.b.status) return .skip;
     var path: std.ArrayList(u8) = .empty;
     const other = try withoutSecondPass(arena, a, b);
-    if (try firstSchemaDiff(arena, a, other orelse b, &path, "")) |d| {
-        const plain = try withoutEitherSide(arena, a, other orelse b);
-        path.clearRetainingCapacity();
-        if (plain) |sides| if (try firstSchemaDiff(arena, sides[0], sides[1], &path, "") == null)
-            return .{ .classified = "a route of no length goes either way" };
-        return .{ .fail = .{ .severity = 1, .detail = d } };
-    }
+    if (try firstSchemaDiff(arena, a, other orelse b, &path, "")) |d| return .{ .fail = .{ .severity = 1, .detail = d } };
     return if (other != null) .{ .classified = "B had to search twice" } else .pass;
 }
 
@@ -366,42 +360,6 @@ fn withoutSecondPass(arena: Allocator, a: Value, b: Value) !?Value {
     _ = trip.orderedRemove("warnings");
     try root.put(arena, "trip", .{ .object = trip });
     return .{ .object = root };
-}
-
-/// Both answers without the side of the street of places that a leg of no
-/// length begins or ends at. Such a leg may lie on either direction of the
-/// street, at the same cost. Null if there is none.
-fn withoutEitherSide(arena: Allocator, a: Value, b: Value) !?[2]Value {
-    var out: [2]Value = undefined;
-    var found = false;
-    for ([_]Value{ a, b }, &out) |answer, *plain| {
-        const locations = json.array(answer, "/trip/locations") orelse return null;
-        const copies = try std.json.Array.initCapacity(arena, locations.len);
-        plain.* = .{ .array = copies };
-        for (locations, 0..) |location, i| {
-            var copy = location;
-            for ([_]usize{ i -| 1, i }) |leg| {
-                if (location != .object or !hasNoLength(a, leg) or !hasNoLength(b, leg)) continue;
-                var object = try location.object.clone(arena);
-                _ = object.orderedRemove("side_of_street");
-                copy = .{ .object = object };
-                found = true;
-                break;
-            }
-            plain.array.appendAssumeCapacity(copy);
-        }
-        var root = try answer.object.clone(arena);
-        var trip = try root.get("trip").?.object.clone(arena);
-        try trip.put(arena, "locations", plain.*);
-        try root.put(arena, "trip", .{ .object = trip });
-        plain.* = .{ .object = root };
-    }
-    return if (found) out else null;
-}
-
-fn hasNoLength(answer: Value, leg: usize) bool {
-    const legs = json.array(answer, "/trip/legs") orelse return false;
-    return leg < legs.len and json.get(f64, legs[leg], "/summary/length", 1) == 0;
 }
 
 fn scoreErrors(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
@@ -1345,25 +1303,6 @@ test "route gates: tolerances, leg counts and shape overlap" {
     const half = try shapeOverlap(arena_state.allocator(), &straight, straight[0..2], overlap_tolerance_m);
     try testing.expect(half > 0.49 and half < 0.51);
     try testing.expectEqual(@as(f64, 1), try shapeOverlap(arena_state.allocator(), &straight, &resampled, overlap_tolerance_m));
-}
-
-test "the side of the street means nothing at the end of a leg without length" {
-    const answer = "{{\"trip\":{{\"locations\":[{{\"type\":\"break\"}},{{\"type\":\"break\"}},{{\"type\":\"break\",\"side_of_street\":\"{s}\"}}],\"legs\":[{{\"summary\":{{\"length\":1.5}}}},{{\"summary\":{{\"length\":{s}}}}}]}}}}";
-    inline for (.{ .{ "0.0", 0 }, .{ "0.4", 1 } }) |case| {
-        var report = try Report.init(testing.allocator, &default_scorers);
-        defer report.deinit(testing.allocator);
-        var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
-        defer arena_state.deinit();
-        try scorePair(testing.allocator, arena_state.allocator(), &report, 1, .{ .path = "/route", .body = "{}", .number = 1 }, .{
-            .status = 200,
-            .body = std.fmt.comptimePrint(answer, .{ "left", case[0] }),
-        }, .{
-            .status = 200,
-            .body = std.fmt.comptimePrint(answer, .{ "right", case[0] }),
-        }, null);
-        try testing.expectEqual(case[1], tally(&report, "json-schema").failed);
-        try testing.expectEqual(1 - case[1], tally(&report, "json-schema").classified.get("a route of no length goes either way") orelse 0);
-    }
 }
 
 test "a route that only the other server misses is no failure once it charges the same" {

@@ -36,17 +36,6 @@ pub fn EdgeStatus(comptime T: type) type {
             return page[id & (per_page - 1)];
         }
 
-        /// Null if nothing was written near this ID.
-        pub inline fn slot(self: *const Self, id: u32) ?*T {
-            const page = self.slots[id >> page_shift] orelse return null;
-            return &page[id & (per_page - 1)];
-        }
-
-        /// Whether the slots of these IDs and of all between them are in a row.
-        pub inline fn samePage(first: u32, last: u32) bool {
-            return first >> page_shift == last >> page_shift;
-        }
-
         /// Inline so the search loop pays one directory load and a branch.
         /// Only the first write to a page leaves it.
         pub inline fn at(self: *Self, pool: *Pool, id: u32) !*T {
