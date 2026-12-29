@@ -1,0 +1,30 @@
+name: Flake
+on:
+  push:
+    branches: ['check/flake']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  flake:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { kind: [asis, patient] }
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: check
+      - run: |
+          python3 probe/patch.py ${{ matrix.kind }}
+          zig build flaky
+          find zig-out -name flaky
+          for load in 0 4 12; do
+            for i in $(seq $load); do (while true; do :; done) & done
+            bad=0; for i in $(seq 25); do timeout 120 $(find zig-out -name flaky | head -1) > one.log 2>&1 || { bad=$((bad+1)); grep -h BAD one.log | sort | uniq -c | sort -rn | head -4; }; done
+            echo "RESULT ${{ matrix.kind }} load $load: $bad of 25 failed"
+            for j in $(jobs -p); do kill $j; done
+          done; tail -5 one.log
