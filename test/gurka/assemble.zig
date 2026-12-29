@@ -7714,14 +7714,24 @@ const Endpoint = struct {
 
     /// Post a request. The answer stays valid until the next one.
     pub fn send(self: *Endpoint, path: []const u8, headers: []const routing.server.http.Header, body: []const u8, status: u16) !routing.server.http.Response {
+        const res = try self.ask(path, headers, body);
+        errdefer std.debug.print("{s} {s}\n{d} {s}\n", .{ path, body, res.status, res.body.items });
+        try testing.expectEqual(status, res.status);
+        return res;
+    }
+
+    fn ask(self: *Endpoint, path: []const u8, headers: []const routing.server.http.Header, body: []const u8) !routing.server.http.Response {
         self.arena.reset();
         self.scratch.reset();
         var ctx: routing.server.http.Ctx = .{ .worker_id = 0, .arena = &self.arena, .scratch = &self.scratch, .deadline = .none };
         const req: routing.server.http.Request = .{ .method = .POST, .target = path, .path = path, .query = &.{}, .headers = headers, .body = body, .keep_alive = false };
         var res: routing.server.http.Response = .{ .gpa = self.arena.allocator() };
         self.svc.handle(&ctx, &req, &res);
-        errdefer std.debug.print("{s} {s}\n{d} {s}\n", .{ path, body, res.status, res.body.items });
-        try testing.expectEqual(status, res.status);
+        if (res.held) |held| {
+            defer held.release(held.context);
+            try res.body.appendSlice(res.gpa, held.body);
+            res.held = null;
+        }
         return res;
     }
 };
@@ -7731,6 +7741,70 @@ fn placesJson(a: std.mem.Allocator, points: []const routing.geo.PointLL) ![]cons
     for (points, 0..) |point, i| try out.print(a, "{s}{{\"lat\":{d},\"lon\":{d}}}", .{ if (i == 0) "[" else ",", point.lat, point.lng });
     try out.append(a, ']');
     return out.items;
+}
+
+test "an answer that was kept has the bytes of a new one" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(173);
+    const rng = random.random();
+    const dataset = try townDataset(a, rng, 8, 8);
+    var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2 });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var kept: routing.api.responses.Cache = .{ .gpa = testing.allocator, .max_bytes = 64 << 20, .least_ns = 0 };
+    defer kept.deinit();
+    var services: [2]routing.api.service.Service = @splat(.{ .graph = view, .matrix_threads = 2 });
+    services[1].responses = &kept;
+    var endpoints: [2]Endpoint = undefined;
+    for (&services, &endpoints) |*svc, *endpoint| {
+        svc.register(.route, routing.api.street_route.handle);
+        svc.register(.isochrone, routing.api.isochrone_action.handle);
+        svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        svc.register(.trace_route, routing.api.trace_route_action.handle);
+        svc.register(.locate, routing.api.locate_action.handle);
+        endpoint.* = .init(svc);
+    }
+    defer for (&endpoints) |*endpoint| endpoint.deinit();
+
+    const Asked = struct { path: []const u8, body: []const u8, kept: bool = true };
+    var asked: std.ArrayList(Asked) = .empty;
+    for (0..12) |i| {
+        var places: [4]routing.geo.PointLL = undefined;
+        for (&places) |*place| place.* = (try view.coordinate(@fromBackingInt(rng.uintLessThan(u32, @intCast(view.nodes.len))))).toPoint();
+        const two = try placesJson(a, places[0..2]);
+        const all = try placesJson(a, &places);
+        const written = ([_][]const u8{ "json", "osrm", "pbf", "gpx" })[i % 4];
+        try asked.append(a, .{ .path = "/route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},\"format\":\"{s}\",\"id\":\"{d}\"}}", .{ two, written, i }) });
+        try asked.append(a, .{ .path = "/route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},\"date_time\":{{\"type\":1,\"value\":\"2026-12-28T08:{d:0>2}\"}}}}", .{ two, i }) });
+        try asked.append(a, .{ .path = "/sources_to_targets", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"sources\":{s},\"targets\":{s}}}", .{ two, all }) });
+        try asked.append(a, .{ .path = "/isochrone", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"bicycle\",\"locations\":{s},\"contours\":[{{\"time\":{d}}}]}}", .{ try placesJson(a, places[0..1]), i + 1 }) });
+        // A refusal.
+        try asked.append(a, .{ .path = "/route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{try placesJson(a, places[0..1])}) });
+        // The time of day changes these, and the last one is not worth it.
+        try asked.append(a, .{ .kept = false, .path = "/route", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s},\"date_time\":{{\"type\":0}}}}", .{two}) });
+        try asked.append(a, .{ .kept = false, .path = "/locate", .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{two}) });
+    }
+    const seen = try a.alloc(bool, asked.items.len);
+    @memset(seen, false);
+    for (0..500) |_| {
+        const i = rng.uintLessThan(usize, asked.items.len);
+        const one = asked.items[i];
+        const hits = kept.counters.hits.load(.monotonic);
+        const fresh = try endpoints[0].ask(one.path, &.{}, one.body);
+        const again = try endpoints[1].send(one.path, &.{}, one.body, fresh.status);
+        try testing.expect(fresh.status == 200 or fresh.status == 400);
+        const found = kept.counters.hits.load(.monotonic) != hits;
+        try testing.expectEqual(one.kept and seen[i], found);
+        seen[i] = true;
+        // The same minute may have passed between the two.
+        if (!one.kept) continue;
+        try testing.expectEqualStrings(fresh.body.items, again.body.items);
+        try testing.expectEqualStrings(fresh.content_type, again.content_type);
+        try testing.expectEqual(fresh.extra_headers.items.len, again.extra_headers.items.len);
+        for (fresh.extra_headers.items, again.extra_headers.items) |x, y| try testing.expectEqualStrings(x, y);
+    }
 }
 
 test "every matrix cell is the route between its pair" {

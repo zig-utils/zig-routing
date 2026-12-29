@@ -12,6 +12,7 @@ const transit_coverage = @import("../graph/transit_coverage.zig");
 const cache = @import("../accel/cache.zig");
 const service = @import("service.zig");
 const street_route = @import("street_route.zig");
+const responses = @import("responses.zig");
 const Allocator = std.mem.Allocator;
 const Flag = std.atomic.Value(bool);
 
@@ -26,6 +27,8 @@ pub const Settings = struct {
     /// Costing options to have metrics for before the dataset is served.
     metric_preload: []const []const u8 = &.{},
     lock_hot: bool = false,
+    /// Memory for answers to requests that come again. Zero keeps none.
+    response_bytes: usize = 0,
 };
 
 /// A graph with everything that is derived from it. It does not move,
@@ -35,6 +38,7 @@ pub const Dataset = struct {
     bundle: reader.Bundle,
     coverage: ?*transit_coverage.Index = null,
     metrics: ?*cache.Cache = null,
+    responses: ?*responses.Cache = null,
     blocks: *Blocks,
     last_modified: u32,
 
@@ -55,6 +59,12 @@ pub const Dataset = struct {
         if (diagnostic) |d| d.section = null;
         self.coverage = try transit_coverage.Index.init(gpa, self.bundle.view.transit_index, .none);
         errdefer if (self.coverage) |coverage| gpa.destroy(coverage);
+        if (settings.response_bytes != 0) {
+            const kept = try gpa.create(responses.Cache);
+            kept.* = .{ .gpa = gpa, .max_bytes = settings.response_bytes };
+            self.responses = kept;
+        }
+        errdefer if (self.responses) |kept| gpa.destroy(kept);
         try self.openMetrics(settings);
         return self;
     }
@@ -81,6 +91,10 @@ pub const Dataset = struct {
             metrics.deinit();
             self.gpa.destroy(metrics);
         }
+        if (self.responses) |kept| {
+            kept.deinit();
+            self.gpa.destroy(kept);
+        }
         if (self.coverage) |coverage| self.gpa.destroy(coverage);
         self.blocks.deinit();
         self.gpa.destroy(self.blocks);
@@ -91,6 +105,7 @@ pub const Dataset = struct {
     pub fn apply(self: *const Dataset, svc: *service.Service) void {
         svc.graph = &self.bundle.view;
         svc.metrics = self.metrics;
+        svc.responses = self.responses;
         svc.blocks = self.blocks;
         svc.transit_coverage = self.coverage;
         svc.tileset_last_modified = self.last_modified;

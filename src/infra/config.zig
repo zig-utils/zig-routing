@@ -113,6 +113,8 @@ pub const Config = struct {
         /// Costing options to have metrics for from the start, each the JSON
         /// of a request without locations, like {"costing":"auto"}.
         metric_preload: []const []const u8 = &.{},
+        /// Memory for answers to requests that come again. Zero keeps none.
+        response_cache_bytes: usize = 0,
         /// Threads that one matrix may use. Zero takes half of the CPUs.
         matrix_threads: usize = 0,
         /// Threads for heavy requests, all of their helpers included. Null

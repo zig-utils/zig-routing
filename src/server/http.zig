@@ -45,13 +45,27 @@ pub const Request = struct {
     }
 };
 
+/// A body that belongs to somebody else, who hears once it was sent.
+pub const Held = struct {
+    body: []const u8,
+    context: *anyopaque,
+    release: *const fn (*anyopaque) void,
+};
+
 pub const Response = struct {
     status: u16 = 200,
     content_type: []const u8 = "application/json;charset=utf-8",
     /// Extra header lines, each "Name: value" without CRLF.
     extra_headers: std.ArrayList([]const u8) = .empty,
     body: std.ArrayList(u8) = .empty,
+    /// Sent instead of `body`, without a copy.
+    held: ?Held = null,
     gpa: Allocator,
+
+    /// What the client gets as the body.
+    pub fn content(self: *const Response) []const u8 {
+        return if (self.held) |held| held.body else self.body.items;
+    }
 
     pub fn writeBody(self: *Response, bytes: []const u8) Allocator.Error!void {
         try self.body.appendSlice(self.gpa, bytes);
@@ -266,7 +280,7 @@ pub fn reason(status: u16) []const u8 {
 fn writeHead(arena: Allocator, res: *const Response, keep_alive: bool) Allocator.Error![]const u8 {
     var head: std.ArrayList(u8) = .empty;
     try head.print(arena, "HTTP/1.1 {d} {s}\r\nContent-Type: {s}\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {d}\r\nConnection: {s}\r\n", .{
-        res.status, reason(res.status), res.content_type, res.body.items.len, if (keep_alive) "keep-alive" else "close",
+        res.status, reason(res.status), res.content_type, res.content().len, if (keep_alive) "keep-alive" else "close",
     });
     for (res.extra_headers.items) |h| {
         try head.appendSlice(arena, h);
@@ -287,6 +301,7 @@ const Pending = struct {
     arena: ?arena_mod.Arena = null,
     /// The arena comes from a thread for heavy requests.
     foreign: bool = false,
+    held: ?Held = null,
 
     fn append(self: *Pending, buffers: []const []const u8) void {
         for (buffers) |bytes| {
@@ -585,6 +600,8 @@ const Desk = struct {
         if (conn.errand != null) ctx.record.mark(.wait);
         self.server.handler.handle(self.server.handler.context, &ctx, &req, &res);
         if (ctx.deferred) return true;
+        // From here on it is released with the connection's other memory.
+        conn.pending.held = res.held;
         if (self.arena.cap_exceeded) {
             // The refusal needs memory as well, so give back what the request
             // filled. Nothing below reads it.
@@ -594,7 +611,7 @@ const Desk = struct {
         }
         const keep = head.keep_alive and !self.server.stopping.load(.acquire);
         const head_bytes = try writeHead(a, &res, keep);
-        const body = if (req.method == .HEAD) "" else res.body.items;
+        const body = if (req.method == .HEAD) "" else res.content();
         // Before the answer is out, so that whoever has it finds it counted.
         self.note(&ctx.record, res.status, head_bytes.len + body.len, io.monotonicNs() - began);
         try self.queue(conn, &.{ head_bytes, body }, true);
@@ -641,6 +658,10 @@ const Desk = struct {
     }
 
     fn recyclePending(self: *Desk, conn: *Conn) void {
+        if (conn.pending.held) |held| {
+            conn.pending.held = null;
+            held.release(held.context);
+        }
         if (conn.pending.arena) |owned| {
             conn.pending.arena = null;
             var arena = owned;
@@ -1448,4 +1469,51 @@ test "a request that would wait past its deadline is refused" {
     try testing.expect(heavy.admit(.fromNowMs(9000)));
     heavy.running = 1;
     try testing.expect(heavy.admit(.fromNowMs(1)));
+}
+
+test "a body that belongs to others is sent whole and released once" {
+    const Lender = struct {
+        body: []const u8,
+        released: std.atomic.Value(usize) = .init(0),
+
+        fn handle(context: *anyopaque, _: *Ctx, req: *const Request, res: *Response) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            const small = std.mem.eql(u8, req.path, "/small");
+            res.held = .{ .body = if (small) self.body[0..10] else self.body, .context = self, .release = release };
+        }
+
+        fn release(context: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(context));
+            _ = self.released.fetchAdd(1, .monotonic);
+        }
+    };
+    const body = try testing.allocator.alloc(u8, 32 << 20);
+    defer testing.allocator.free(body);
+    for (body, 0..) |*byte, i| byte.* = @intCast('a' + i % 23);
+    var lender: Lender = .{ .body = body };
+    var server: Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = 1 }, .{ .context = &lender, .handle = Lender.handle });
+    try server.start();
+    defer server.stop();
+    const address = io.Address.loopback(server.port);
+    const buf = try testing.allocator.alloc(u8, 33 << 20);
+    defer testing.allocator.free(buf);
+    {
+        const client = try io.Stream.connect(address);
+        defer client.close();
+        try client.writeAll("GET /large HTTP/1.1\r\n\r\n");
+        // More than the socket takes at once, so it is still on its way.
+        io.sleepMs(50);
+        try testing.expectEqual(0, lender.released.load(.monotonic));
+        const answer = try readResponse(client, buf);
+        try testing.expect(std.mem.endsWith(u8, answer, body));
+        try client.writeAll("GET /small HTTP/1.1\r\n\r\n");
+        try testing.expect(std.mem.endsWith(u8, try readResponse(client, buf), "\r\n\r\nabcdefghij"));
+        try Gated.until(&lender.released, 2);
+    }
+    // A client that leaves early.
+    const client = try io.Stream.connect(address);
+    try client.writeAll("GET /large HTTP/1.1\r\n\r\n");
+    io.sleepMs(50);
+    client.close();
+    try Gated.until(&lender.released, 3);
 }
