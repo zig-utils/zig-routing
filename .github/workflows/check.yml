@@ -17,6 +17,24 @@ jobs:
           cache-key: join-test
       - run: zig build test --summary all
       - run: zig build test -Dtest-order=nested_dissection --summary all
+  alternates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: join-alternates
+      - run: |
+          cp src/accel/partition.zig after.zig
+          sed -i '/^test "alternates keep to the limits/,/^}/{s/for (0\.\.60)/for (0..1500)/;s/found > requests \/ 2/found > 9 * requests/}' test/gurka/assemble.zig
+          git diff --stat
+          for v in before after; do
+            if [ $v = before ]; then cp probe/partition_before.zig src/accel/partition.zig; else cp after.zig src/accel/partition.zig; fi
+            zig build test -Dtest-filter='alternates keep to the limits' > log.txt 2>&1 || true
+            grep -E "alternates for|error:" log.txt | sed "s/^/RESULT $v /" | head -5
+          done
   build:
     name: ${{ matrix.region }}
     runs-on: ubuntu-latest
@@ -33,7 +51,7 @@ jobs:
           cache-key: join
       - run: |
           set -euo pipefail
-          mkdir -p d; curl -sfL --retry 8 --retry-all-errors --retry-delay 20 -o d/r.osm.pbf https://download.geofabrik.de/${{ matrix.region }}-260101.osm.pbf
+          mkdir -p d; curl -sfL --retry 12 --retry-all-errors --retry-delay 45 --retry-connrefused -o d/r.osm.pbf https://download.geofabrik.de/${{ matrix.region }}-260101.osm.pbf
           lscpu | grep 'Model name'
           cp src/accel/partition.zig after.zig
           for v in before after; do
