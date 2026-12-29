@@ -207,7 +207,7 @@ fn overNodes(engine: anytype, arena: *Arena, kernel: anytype, chosen: []Priced, 
     const starts = ranked[0].candidates(filtered);
     const goals = ranked[1].candidates(filtered);
     // The bounds leave out most turns, which weigh less the longer a route.
-    const between = try guide.between(arena, starts, goals, maxStretch(total), control) orelse return null;
+    var between = try guide.between(arena, starts, goals, maxStretch(total), control) orelse return null;
     const taken = try a.alloc(Position, query.count + 1);
     taken[0] = try positions(a, chosen[0].segments);
     // A way over a node of an earlier way that is no dearer is that way.
