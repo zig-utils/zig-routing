@@ -37,7 +37,7 @@ else:
             a, b = loc(), loc()
             if 10 <= far(a, b) <= 40: requests.append((mode, {'costing': mode, 'directions_type': 'none', 'locations': [a, b]})); n += 1
 print('REQUESTS', dict(collections.Counter(r[0] for r in requests)))
-preload = [{'costing': m} for m in ('auto', 'bicycle', 'pedestrian')]
+preload = [json.dumps({'costing': m}) for m in ('auto', 'bicycle', 'pedestrian')]
 flat = Server('flat', 'flat', 9001, metric_cache_bytes=0)
 straight = Server('straight', 'guided', 9002, metric_cache_bytes=0)
 metric = Server('metric', 'guided', 9003, metric_preload=preload)
