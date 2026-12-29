@@ -870,6 +870,8 @@ pub fn Search(comptime K: type, comptime Q: type) type {
             return self.runLoop(direction, false, arena, kernel, query, potential, control, permission, false, .{});
         }
 
+        const most_by_minute = 200_000;
+
         /// The cheapest label of each state goes on, as if nothing could be won
         /// by arriving later. Only opening hours can make that wrong, so if they
         /// closed a road or a turn, look again with a label for each minute.
@@ -883,8 +885,11 @@ pub fn Search(comptime K: type, comptime Q: type) type {
             if (!notes.refused or self.watch != null) return first orelse error.NoPath;
             self.status.clear();
             const settled = if (first) |found| found.settled else notes.settled;
-            const later = self.runLoop(direction, true, arena, kernel, query, potential, control, permission, check_access, .{ .keep_time = true, .most = @min(10_000 +| 2 *| settled, 1_000_000) }) catch |err|
-                if (err == error.NoPath) return first orelse err else return err;
+            const most = @min(10_000 + 2 * settled, most_by_minute);
+            // It settles at least as many as the first.
+            if (settled >= most) return first orelse error.NoPath;
+            const later = self.runLoop(direction, true, arena, kernel, query, potential, control, permission, check_access, .{ .keep_time = true, .most = most }) catch |err|
+                if (err == error.NoPath or err == error.OutOfMemory) return first orelse err else return err;
             const found = first orelse return later;
             return if (later.best().cost < found.best().cost) later else found;
         }
