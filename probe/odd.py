@@ -36,7 +36,24 @@ for s in json.load(open(report))['scorers']:
         q = json.loads(body); a, b = post(ours, path, body), post(theirs, path, body)
         print('ODD', s['name'], n, body[:420])
         print('  COST ours', cost(a), 'theirs', cost(b))
-        if 'trip' not in a or 'trip' not in b: continue
+        if 'trip' not in a or 'trip' not in b:
+            for name, d in (('ours', a), ('theirs', b)):
+                if 'trip' not in d: continue
+                print('  PLACES', name, json.dumps([d['trip'].get('warnings'), d['trip']['locations']])[:600])
+                for leg in d['trip']['legs']:
+                    print(f'  WALK {name} here', walk(ours, leg['shape'], q), 'there', walk(theirs, leg['shape'], q), 'km', leg['summary']['length'])
+                    w = ways(theirs, leg['shape'], q)
+                    print('  WAYS there', str(w[:6] + ['...'] + w[-6:] if isinstance(w, list) else w)[:700])
+            for extra in ({'type': 'bidirectional'},):
+                for keep in (True, False):
+                    q2 = json.loads(body); o = q2.setdefault('costing_options', {}).setdefault(q2['costing'], {})
+                    if not keep: o.pop('disable_hierarchy_pruning', None)
+                    pairs = list(zip(q2['locations'], q2['locations'][1:]))
+                    print('  LEGS pruned' if not keep else '  LEGS unpruned', [cost(post(theirs, '/route', json.dumps({**q2, 'locations': list(p)}))) for p in pairs])
+            back = {**json.loads(body), 'locations': json.loads(body)['locations'][::-1]}
+            print('  BACK theirs', cost(post(theirs, '/route', json.dumps(back))))
+            print('  TIMED theirs', cost(post(theirs, '/route', json.dumps({**json.loads(body), 'date_time': {'type': 1, 'value': '2026-12-29T12:00'}}))))
+            continue
         for name, d in (('ours', a), ('theirs', b)):
             for leg in d['trip']['legs']:
                 print(f'  WALK {name} here', walk(ours, leg['shape'], q), 'there', walk(theirs, leg['shape'], q), 'km', leg['summary']['length'], 'cost', leg['summary'].get('time'))
