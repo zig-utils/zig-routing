@@ -7766,6 +7766,7 @@ test "zr diff prices the routes of the other server" {
     defer built.deinit();
     var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
     svc.register(.route, routing.api.street_route.handle);
+    svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
     svc.register(.trace_route, routing.api.trace_route_action.handle);
     // Answers with the shortest route instead of the best one.
     const Short = struct {
@@ -7804,6 +7805,21 @@ test "zr diff prices the routes of the other server" {
             optimality.passed, optimality.applied, ratio.passed, ratio.applied, if (optimality.worst.items.len == 0) "" else optimality.worst.items[0].detail,
         });
         try testing.expectEqual(0, report.transport_errors);
+        for (optimality.worst.items) |o| {
+            var endpoint: Endpoint = .init(&svc);
+            defer endpoint.deinit();
+            for ([_][]const u8{ o.a_body, o.b_body }) |body| {
+                const answered = try std.json.parseFromSliceLeaky(std.json.Value, a, body, .{});
+                for (answered.object.get("trip").?.object.get("legs").?.array.items) |leg| {
+                    const shape = try std.json.Stringify.valueAlloc(a, leg.object.get("shape").?, .{});
+                    const asked = try std.json.parseFromSliceLeaky(std.json.Value, a, lines[o.line - 1].body, .{});
+                    const values = try std.json.Stringify.valueAlloc(a, asked.object.get("costing_options").?, .{});
+                    const text = try std.fmt.allocPrint(a, "{{\"encoded_polyline\":{s},\"shape_match\":\"edge_walk\",\"costing\":\"{s}\",\"costing_options\":{s},\"filters\":{{\"action\":\"include\",\"attributes\":[\"edge.id\",\"edge.way_id\",\"edge.length\",\"edge.use\",\"edge.road_class\",\"edge.source_percent_along\",\"edge.target_percent_along\",\"node.elapsed_cost\",\"node.elapsed_time\",\"node.transition_time\",\"node.type\"]}}}}", .{ shape, asked.object.get("costing").?.string, values });
+                    const answer = try endpoint.ask("/trace_attributes", &.{}, text);
+                    std.debug.print("EDGES {s}\n", .{answer.body.items});
+                }
+            }
+        }
         for (optimality.worst.items) |o| std.debug.print("BAD line {d}: {s}\n{s}\nA {s}\nB {s}\n", .{ o.line, o.detail, lines[o.line - 1].body, o.a_body, o.b_body });
         try testing.expect(optimality.passed + optimality.failed > 50);
         try testing.expectEqual(0, optimality.failed);
