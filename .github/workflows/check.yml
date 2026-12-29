@@ -1,0 +1,19 @@
+name: Join tests
+on:
+  push:
+    branches: ['check/jointest']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: join-test
+      - run: zig build test --summary all
+      - run: zig build test -Dtest-order=nested_dissection --summary all
