@@ -1446,7 +1446,9 @@ test "a handler that would go on for ever ends at the deadline" {
         const began = io.monotonicNs();
         try stream.writeAll("GET /forever HTTP/1.1\r\n\r\n");
         try testing.expect(std.mem.startsWith(u8, try readResponse(stream, &buf), "HTTP/1.1 504"));
-        try testing.expect(io.monotonicNs() - began >= 100 * std.time.ns_per_ms);
+        // The time counts from when the worker last looked for requests, which
+        // may be shortly before this one was sent.
+        try testing.expect(io.monotonicNs() - began >= 50 * std.time.ns_per_ms);
         // The only worker is there for the next request.
         try stream.writeAll("GET /echo HTTP/1.1\r\n\r\n");
         try testing.expect(std.mem.endsWith(u8, try readResponse(stream, &buf), "GET /echo q=0"));
