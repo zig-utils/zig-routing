@@ -27,8 +27,8 @@ jobs:
           set -euo pipefail
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sed -i '/addExecutable(.{ .name = "bench-potentials"/,/addRunArtifact(bench_potentials)/s/const run_bench_potentials/b.installArtifact(bench_potentials);\n    const run_bench_potentials/' build.zig
-          one() { zig build install -Doptimize=ReleaseFast 2>&1 | grep -A8 "error:" | head -60 || true; cp zig-out/bin/bench-potentials $1; }
-          one before; cp probe/potential.zig src/accel/potential.zig; one after
+          one() { rm -f zig-out/bin/bench-potentials; zig build install -Doptimize=ReleaseFast 2>&1 | grep -A8 "error:" | head -60 || true; cp zig-out/bin/bench-potentials $1; }
+          one before; cp probe/potential.zig src/accel/; cp probe/paged.zig src/search/; one after; ! cmp before after
           for i in 1 2 3 4 5; do gh run download 52310024849 -n germany -D dl && break; rm -rf dl; sleep 20; done
           mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; ls -l d/graph; free -m; nproc; lscpu | grep "Model name"
           for which in before after; do echo "| $which |"; /usr/bin/time -v timeout 3000 ./$which d/graph 300 4 ${{ matrix.part }} 2>&1 | grep --line-buffered -E "^\||Maximum|rror|Elapsed" || true; done
