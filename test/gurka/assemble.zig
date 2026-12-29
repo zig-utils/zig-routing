@@ -10000,7 +10000,7 @@ fn OptionSet(comptime model: type) type {
 
 /// A price that lies below the bound it was promised to keep.
 const BrokenBound = struct {
-    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, exit_bound, shared_bound, scaled_bound },
+    rule: enum { price, bound, timed_bound, metre_bound, turn_price, turn_bound, exit_bound, recent_bound, shared_bound, scaled_bound },
     edge: u32,
     /// The edge before, where a turn is part of the price.
     from: ?u32 = null,
@@ -10067,10 +10067,14 @@ fn BoundCheck(comptime model: type, comptime Kernel: type) type {
             };
             const bounds: guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel };
             const metre: f64 = kernel.metreLowerBound();
+            var recent: guide.Recent = .{};
             for (view.edges, 0..) |*edge, index| {
                 const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
                 const slot: u32 = @intCast(index);
                 self.cases += 1;
+                const alone = bounds.lowerBound(slot);
+                const together = bounds.lowerBoundNear(&recent, slot);
+                if (alone != together) return .{ .rule = .recent_bound, .edge = slot, .bound = compiled.costUnits(together), .price = compiled.costUnits(alone) };
                 const price: f64 = (try kernel.edgeCost(view, id, edge, .forward)).cost;
                 // Written so that a NaN fails too.
                 if (!(price >= 0)) return .{ .rule = .price, .edge = slot, .bound = 0, .price = price };
