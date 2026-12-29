@@ -1313,7 +1313,7 @@ test "Valhalla importer keeps the weekly speeds of an edge" {
     const stored: codec.StoredProfile = .init(coefficients);
     const decoder: codec.Codec = try .init(.none);
     const tiles = [2][1316]u8{ valhalla_fixture.trafficTile(false, &coefficients), valhalla_fixture.trafficTile(true, &coefficients) };
-    const names = [2][]const u8{ "first.gph", "second.gph" };
+    const names = [2][:0]const u8{ "first.gph", "second.gph" };
     defer for (names) |name| root.dir.deleteFile(name) catch {};
     var buffers: [3][128]u8 = undefined;
     var inputs: [2][]const u8 = undefined;
