@@ -84,6 +84,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
         .metrics = svc.metrics,
         .control = control,
+        .record = &ctx.record,
         .reach = .{ .intervals = intervals, .threads = svc.matrix_threads },
     }, &clamped)) {
         .reach => |found| found,
@@ -91,6 +92,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .routes, .matrix, .prepared => unreachable,
     };
 
+    ctx.record.mark(.search);
     // Contours come back by metric and then by value, the largest first.
     const contours = try reach.grid.generateContours(a, intervals, .{
         .rings_only = options.polygons,
@@ -149,6 +151,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
         .timing = timing,
         .excluded = try snap.exclusions.resolve(view, a, options, &.{}, defaults, kernel, control.deadline),
     };
+    call.mark(.locate);
     // On one thread the tables save nothing, and short trips take longer.
     if (query.threads > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
         if (street_route.holdTables(call, kernel)) |held| {

@@ -133,6 +133,7 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
         .multimodal => return .{ .failure = .{ .code = 140, .extra = @tagName(options.action) } },
         .none => unreachable,
     };
+    ctx.record.mark(.search);
     try warnings.appendSlice(a, matching.warnings);
     const standard_warnings = options.warnings.items.len + warnings.items.len;
     const failed_lines = resolved.failed.len != 0;

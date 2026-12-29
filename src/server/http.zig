@@ -12,6 +12,8 @@
 const std = @import("std");
 const io = @import("../infra/io.zig");
 const arena_mod = @import("../infra/arena.zig");
+const metrics = @import("metrics.zig");
+const Log = @import("log.zig").Log;
 const Allocator = std.mem.Allocator;
 
 pub const Method = enum { GET, POST, PUT, DELETE, HEAD, OPTIONS, PATCH, other };
@@ -63,6 +65,8 @@ pub const Ctx = struct {
     scratch: ?*arena_mod.Arena = null,
     stream: ?io.Stream = null,
     deadline: io.Deadline,
+    /// What the handler says about the request, for the log and `/metrics`.
+    record: metrics.Record = .{},
 
     /// True when the client disconnected or the deadline passed. Long loops
     /// call this every few thousand iterations.
@@ -74,6 +78,13 @@ pub const Ctx = struct {
 pub const Handler = struct {
     context: *anyopaque,
     handle: *const fn (context: *anyopaque, ctx: *Ctx, req: *const Request, res: *Response) void,
+};
+
+/// Told of every answer by the worker that gave it.
+pub const Observer = struct {
+    /// A shard for each worker of the server.
+    counters: *metrics.Counters,
+    log: ?*Log = null,
 };
 
 pub const Config = struct {
@@ -287,6 +298,7 @@ pub const Server = struct {
     gpa: Allocator,
     config: Config,
     handler: Handler,
+    observer: ?Observer = null,
     stopping: std.atomic.Value(bool) = .init(false),
     threads: std.ArrayList(std.Thread) = .empty,
     /// The bound port (useful when listening on port 0).
@@ -349,6 +361,8 @@ const Worker = struct {
     conns: std.ArrayList(?*Conn) = .empty,
     free_slots: std.ArrayList(usize) = .empty,
     live: usize = 0,
+    /// Requests that this worker answered.
+    answered: u64 = 0,
 
     fn init(server: *Server, id: usize, listener: io.Listener) !Worker {
         const poller = try io.Poller.init();
@@ -446,6 +460,7 @@ const Worker = struct {
             };
             self.conns.items[slot] = conn;
             self.live += 1;
+            self.noteOpen();
             self.poller.arm(stream.fd, slot, .read) catch self.drop(slot, conn);
         }
         self.poller.arm(l.fd, listener_token, .read) catch {};
@@ -456,6 +471,20 @@ const Worker = struct {
         self.conns.items[slot] = null;
         self.free_slots.append(self.server.gpa, slot) catch {};
         self.live -= 1;
+        self.noteOpen();
+    }
+
+    fn noteOpen(self: *Worker) void {
+        if (self.server.observer) |observer| observer.counters.shards[self.id].setOpen(self.live);
+    }
+
+    noinline fn note(self: *Worker, record: *const metrics.Record, status: u16, bytes: usize, took_ns: u64) void {
+        const observer = self.server.observer orelse return;
+        const shard = &observer.counters.shards[self.id];
+        shard.count(record, status, bytes, took_ns);
+        shard.holds(self.arena.reserved + self.scratch.reserved);
+        if (observer.log) |log| log.request(self.id, self.answered, observer.counters.actions[record.action], record, status, bytes, took_ns);
+        self.answered += 1;
     }
 
     fn closeConn(self: *Worker, conn: *Conn) void {
@@ -597,6 +626,7 @@ const Worker = struct {
     fn handleOne(self: *Worker, conn: *Conn, head: Head) !void {
         defer self.arena.reset();
         defer self.scratch.reset();
+        const began = io.monotonicNs();
         const a = self.arena.allocator();
         const buf = conn.in.items;
         const q = std.mem.indexOfScalar(u8, head.target, '?');
@@ -616,6 +646,7 @@ const Worker = struct {
             .scratch = &self.scratch,
             .stream = conn.stream,
             .deadline = if (self.server.config.request_timeout_ms) |ms| io.Deadline.fromNowMs(ms) else .none,
+            .record = .{ .last_ns = began },
         };
         self.server.handler.handle(self.server.handler.context, &ctx, &req, &res);
         if (self.arena.cap_exceeded) {
@@ -627,7 +658,10 @@ const Worker = struct {
         }
         const keep = head.keep_alive and !self.server.stopping.load(.acquire);
         const head_bytes = try writeHead(a, &res, keep);
-        try self.queue(conn, &.{ head_bytes, if (req.method == .HEAD) "" else res.body.items }, true);
+        const body = if (req.method == .HEAD) "" else res.body.items;
+        // Before the answer is out, so that whoever has it finds it counted.
+        self.note(&ctx.record, res.status, head_bytes.len + body.len, io.monotonicNs() - began);
+        try self.queue(conn, &.{ head_bytes, body }, true);
         if (!keep) conn.close_after_flush = true;
     }
 
@@ -636,7 +670,9 @@ const Worker = struct {
         const a = self.arena.allocator();
         var res: Response = .{ .gpa = a, .status = status, .content_type = "text/plain" };
         try res.writeBody(reason(status));
-        try self.queue(conn, &.{ try writeHead(a, &res, false), res.body.items }, true);
+        const head_bytes = try writeHead(a, &res, false);
+        self.note(&.{}, status, head_bytes.len + res.body.items.len, 0);
+        try self.queue(conn, &.{ head_bytes, res.body.items }, true);
     }
 
     /// Keep the response slices themselves until the socket takes them.
@@ -979,7 +1015,15 @@ test "worker serves warmed keep-alive requests with zero backing allocations" {
     };
     var count = arena_mod.CountingAllocator.init(testing.allocator);
     var check: Check = .{ .counter = &count };
+    var counters: metrics.Counters = try .init(testing.allocator, 1, &.{"none"});
+    defer counters.deinit(testing.allocator);
+    const pipe = try io.Pipe.open();
+    defer pipe.read.close();
+    var log: Log = try .over(testing.allocator, 1, .{ .requests = 1 }, pipe.write, true);
+    defer log.deinit();
+    try log.start();
     var server = Server.init(count.allocator(), .{ .threads = 1, .address = .loopback_any_port }, .{ .context = &check, .handle = Check.handle });
+    server.observer = .{ .counters = &counters, .log = &log };
     try server.start();
     {
         defer server.stop();
@@ -995,6 +1039,15 @@ test "worker serves warmed keep-alive requests with zero backing allocations" {
     try testing.expectEqual(20, check.requests);
     try testing.expect(check.stable);
     try testing.expect(check.locale_lookup_alloc_free);
+    var text: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer text.deinit();
+    try counters.write(&text.writer);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const samples = try metrics.parseText(storage.allocator(), text.written());
+    try testing.expectEqual(20, samples.get("zr_http_requests_total{action=\"none\",status=\"200\"}").?);
+    try testing.expectEqual(0, samples.get("zr_http_open_connections").?);
+    try testing.expect(samples.get("zr_request_memory_peak_bytes").? > 0);
 }
 
 fn rep(comptime ch: u8, comptime n: usize) *const [n]u8 {

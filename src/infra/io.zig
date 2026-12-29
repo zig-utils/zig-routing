@@ -156,10 +156,30 @@ pub const Deadline = struct {
 
 // Keep kernel calls out of callers so checkpoint and bundle code share the
 // same syscall, retry, and error translation paths.
-pub const OpenMode = enum { read_only, read_write, create_truncate };
+/// `append` adds to the end of a file, which it makes if need be, and never reads.
+pub const OpenMode = enum { read_only, read_write, create_truncate, append };
 
 pub const File = struct {
     fd: c.fd_t,
+
+    pub const stdout: File = .{ .fd = 1 };
+    pub const stderr: File = .{ .fd = 2 };
+
+    /// Whether a write would not wait, or would fail at once. A pipe then
+    /// takes PIPE_BUF bytes, and a file always takes all.
+    pub fn writable(self: File, timeout_ms: u31) bool {
+        var one = [_]c.pollfd{.{ .fd = self.fd, .events = c.POLL.OUT, .revents = 0 }};
+        return c.poll(&one, 1, timeout_ms) > 0;
+    }
+
+    /// Reads what a pipe has. Returns 0 once its other end is closed.
+    pub fn read(self: File, buf: []u8) Error!usize {
+        while (true) {
+            const rc = c.read(self.fd, buf.ptr, buf.len);
+            if (rc < 0 and c.errno(rc) == .INTR) continue;
+            return checkSize(rc);
+        }
+    }
 
     /// A disk-backed scratch file scoped to this handle. Closing it releases
     /// its storage even if the process exits during a build.
@@ -191,6 +211,11 @@ pub const File = struct {
                 flags.ACCMODE = .RDWR;
                 flags.CREAT = true;
                 flags.TRUNC = true;
+            },
+            .append => {
+                flags.ACCMODE = .WRONLY;
+                flags.CREAT = true;
+                flags.APPEND = true;
             },
         }
         const fd = try checkInt(c.open(z, flags, @as(c.mode_t, 0o644)));
@@ -277,6 +302,17 @@ noinline fn syncFd(fd: c.fd_t) Error!void {
         return;
     }
 }
+
+pub const Pipe = struct {
+    read: File,
+    write: File,
+
+    pub fn open() Error!Pipe {
+        var fds: [2]c.fd_t = undefined;
+        _ = try checkInt(c.pipe(&fds));
+        return .{ .read = .{ .fd = fds[0] }, .write = .{ .fd = fds[1] } };
+    }
+};
 
 /// Directory descriptor used for creating, verifying and publishing a bundle
 /// under the same parent even if its path is renamed elsewhere.

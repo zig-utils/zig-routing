@@ -92,8 +92,12 @@ pub const Config = struct {
         build: Build = .{},
         bundle_path: ?[]const u8 = null,
         /// Where an operator can ask for a reload, in the form of
-        /// `httpd.service.listen`. Off by default.
+        /// `httpd.service.listen`, and read `/metrics`. Off by default.
         admin_listen: ?[]const u8 = null,
+        /// "stdout", "stderr" or a file that lines are added to.
+        log_destination: []const u8 = "stderr",
+        /// The share of requests that get a line in the log. Zero writes none.
+        log_requests: f32 = 0,
         mlock_hot: bool = false,
         threads: usize = 0,
         request_memory_bytes: usize = (http.Config{}).arena_cap_bytes,
@@ -202,6 +206,7 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
         .ignored_keys = &ignored,
     });
     _ = try config.httpConfig();
+    if (!(config.zig_routing.log_requests >= 0 and config.zig_routing.log_requests <= 1)) return error.InvalidLogShare;
     if (config.loki.actions.len == 0 or std.mem.indexOfScalar(service.Action, config.loki.actions, .no_action) != null)
         return error.InvalidLokiActions;
     if (!std.math.isFinite(config.service_limits.skadi.min_resample) or config.service_limits.skadi.min_resample <= 0)
@@ -309,6 +314,10 @@ test "environment overrides file, which overrides typed defaults" {
     try testing.expectError(error.ConfigSchemaViolation, decode(state.allocator(), "{}", "valhalla.json", &env, &diagnostic));
     try testing.expectEqualStrings("service_limits.skadi.max_shape", diagnostic.key());
     try testing.expectEqualStrings("ZR_SERVICE_LIMITS_SKADI_MAX_SHAPE", diagnostic.origin());
+    for ([_][]const u8{ "-0.1", "1.5" }) |share| {
+        const text = try std.fmt.allocPrint(state.allocator(), "{{\"zig_routing\":{{\"log_requests\":{s}}}}}", .{share});
+        try testing.expectError(error.InvalidLogShare, decode(state.allocator(), text, "", null, null));
+    }
     try testing.expectError(error.InvalidSkadiMinResample, decode(state.allocator(),
         \\{"service_limits":{"skadi":{"min_resample":0}}}
     , "", null, null));

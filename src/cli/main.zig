@@ -63,6 +63,8 @@ const App = struct {
     }
 };
 
+pub const std_options: std.Options = .{ .logFn = routing.server.log.write };
+
 pub fn main(init: std.process.Init) !u8 {
     const a = init.arena.allocator();
     var args: std.ArrayList([]const u8) = .empty;
@@ -280,6 +282,7 @@ fn command(parent: *Command, name: []const u8, description: []const u8, comptime
             if (ctx.getOption("log-level")) |level| {
                 App.from(ctx).log_level = if (std.mem.eql(u8, level, "error")) .err else std.meta.stringToEnum(std.log.Level, level) orelse
                     return badOption(ctx, "--log-level expects error, warn, info or debug");
+                routing.server.log.threshold = App.from(ctx).log_level;
             }
             return execute(ctx);
         }
@@ -448,7 +451,19 @@ fn serve(ctx: *Context) !u8 {
     try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
     if (runtime.datasets != null) io.installReloadHandler();
+    var counters = try routing.server.metrics.Counters.init(std.heap.c_allocator, settings.threads, &service.action_names);
+    defer counters.deinit(std.heap.c_allocator);
+    var log: routing.server.log.Log = try .init(std.heap.c_allocator, settings.threads, .{
+        .destination = loaded.config.zig_routing.log_destination,
+        .level = app.log_level,
+        .requests = loaded.config.zig_routing.log_requests,
+    });
+    defer log.deinit();
+    try log.start();
+    routing.server.log.active.store(&log, .release);
+    defer routing.server.log.active.store(null, .release);
     var server = http.Server.init(std.heap.c_allocator, settings, runtime.svc.handler());
+    server.observer = .{ .counters = &counters, .log = &log };
     try server.start();
     defer server.stop();
     const ip = settings.address.ip;
@@ -466,11 +481,17 @@ fn serve(ctx: *Context) !u8 {
     var admin: routing.api.admin.Admin = undefined;
     var operator: ?http.Server = null;
     defer if (operator) |*listener| listener.stop();
-    if (try loaded.config.adminConfig()) |admin_settings| if (runtime.datasets) |*datasets| {
-        admin = .{ .datasets = datasets, .svc = &runtime.svc, .worker = settings.threads + 1 };
+    if (try loaded.config.adminConfig()) |admin_settings| {
+        admin = .{
+            .datasets = if (runtime.datasets) |*datasets| datasets else null,
+            .svc = &runtime.svc,
+            .worker = settings.threads + 1,
+            .counters = &counters,
+            .log = &log,
+        };
         operator = http.Server.init(std.heap.c_allocator, admin_settings, admin.handler());
         try operator.?.start();
-    } else std.log.warn("admin_listen is ignored without a bundle_path", .{});
+    }
     while (!io.termination_requested.load(.acquire)) {
         runtime.reload();
         io.sleepMs(200);

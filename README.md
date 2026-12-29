@@ -122,8 +122,8 @@ serving and the reason is logged and returned. Put the new bundle in a directory
 `bundle_path` a symbolic link that you replace: files that are being served must never be written
 to. During a change both bundles are open, and each has its own `metric_cache_bytes`.
 
-`zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
-their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
+`GET /metrics` on that listener has the server's counters for Prometheus, and
+`zig_routing.log_requests` turns on a log of requests. [Monitoring](docs/runbooks/monitoring.md)
 
 `zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
 their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
