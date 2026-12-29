@@ -619,7 +619,7 @@ pub const Tally = struct {
         if (self.worst.items.len > keep) freeOffender(gpa, self.worst.pop().?);
     }
 
-    fn deinit(self: *Tally, gpa: Allocator) void {
+    pub fn deinit(self: *Tally, gpa: Allocator) void {
         for (self.worst.items) |o| freeOffender(gpa, o);
         self.worst.deinit(gpa);
         for (self.classified.keys()) |k| gpa.free(k);

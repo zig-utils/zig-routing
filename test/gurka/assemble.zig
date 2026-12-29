@@ -8291,6 +8291,203 @@ test "a new graph takes over without an error, and a broken one is refused" {
     try testing.expectError(error.Cancelled, current.reload(&svc, &report));
 }
 
+/// Serves the map data that `zr refresh` downloads.
+const Publisher = struct {
+    data: []const u8 = "",
+    checksum: []const u8 = "",
+    downloads: std.atomic.Value(u32) = .init(0),
+
+    fn put(self: *Publisher, a: std.mem.Allocator, data: []const u8) !void {
+        var digest: [16]u8 = undefined;
+        std.crypto.hash.Md5.hash(data, &digest, .{});
+        self.data = data;
+        self.checksum = try std.fmt.allocPrint(a, "{s}  town-latest.osm.pbf\n", .{std.fmt.bytesToHex(digest, .lower)});
+    }
+
+    fn handle(context: *anyopaque, _: *routing.server.http.Ctx, req: *const routing.server.http.Request, res: *routing.server.http.Response) void {
+        const self: *Publisher = @ptrCast(@alignCast(context));
+        self.answer(req, res) catch {
+            res.status = 500;
+        };
+    }
+
+    fn answer(self: *Publisher, req: *const routing.server.http.Request, res: *routing.server.http.Response) !void {
+        if (std.mem.eql(u8, req.path, "/town-latest.osm.pbf.md5")) return res.body.appendSlice(res.gpa, self.checksum);
+        if (std.mem.eql(u8, req.path, "/town-latest.osm.pbf")) {
+            res.status = 302;
+            return res.addHeader("Location: /town-261228.osm.pbf");
+        }
+        if (!std.mem.eql(u8, req.path, "/town-261228.osm.pbf")) {
+            res.status = 404;
+            return;
+        }
+        _ = self.downloads.fetchAdd(1, .monotonic);
+        try res.body.appendSlice(res.gpa, self.data);
+    }
+};
+
+test "newer data takes over while requests go on, and goes away again" {
+    const http = routing.server.http;
+    const refresh = routing.cli.refresh;
+    const Current = routing.api.dataset.Current;
+    const worker_count = 3;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const scratch = try parent.temporaryChild();
+    defer parent.deleteTree(&scratch.name) catch {};
+    defer scratch.dir.close();
+
+    var random = std.Random.DefaultPrng.init(237);
+    var towns: [3][]const u8 = undefined;
+    var places: [2]routing.geo.PointLL = undefined;
+    // The second town ends halfway, so the way to the other place is shorter there.
+    for (&towns, [_]usize{ 10, 5, 10 }, 0..) |*bytes, height, i| {
+        const town = try townDataset(a, random.random(), 10, height);
+        if (height == 10) places = .{ town.nodes[11].location, town.nodes[88].location };
+        const name = try std.fmt.allocPrint(a, "{s}/town-{d}.osm.pbf", .{ scratch.name, i });
+        try town.writePbf(a, name);
+        bytes.* = try io.readFileAlloc(a, name, 1 << 26);
+    }
+    // On foot every street of a town is open, so all of them have an answer.
+    const body = try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"locations\":{s}}}", .{try placesJson(a, &places)});
+    const corpus = try std.fmt.allocPrint(a, "{s}/corpus.jsonl", .{scratch.name});
+    try io.writeFile(corpus, body);
+
+    var publisher: Publisher = .{};
+    try publisher.put(a, towns[0]);
+    var origin = http.Server.init(testing.allocator, .{ .address = .loopback(0), .threads = 1 }, .{ .context = &publisher, .handle = Publisher.handle });
+    try origin.start();
+    defer origin.stop();
+    const source = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}/town-latest.osm.pbf", .{origin.port});
+
+    var svc: routing.api.service.Service = .{};
+    svc.register(.route, routing.api.street_route.handle);
+    const graph_settings: routing.api.dataset.Settings = .{
+        .path = "",
+        .metric_bytes = 1 << 30,
+        .metric_threads = 2,
+        .metric_preload = &.{"{\"costing\":\"auto\"}"},
+    };
+    var settings: refresh.Settings = .{
+        .directory = &scratch.name,
+        .sources = &.{source},
+        .build = .{ .work_dir = "", .workers = 2, .order = .nested_dissection },
+        .graph = graph_settings,
+        .corpus = corpus,
+        .corpus_share = 1,
+    };
+    var found: refresh.Diagnostic = .{};
+    // The first graph is checked by itself, and there is no server to tell.
+    try testing.expectEqual(refresh.Outcome.published, try refresh.run(a, testing.allocator, settings, &svc, null, &found));
+    try testing.expectEqual(1, found.share.?);
+    try testing.expectEqual(refresh.Outcome.unchanged, try refresh.run(a, testing.allocator, settings, &svc, null, &found));
+    try testing.expectEqual(1, publisher.downloads.load(.monotonic));
+    try testing.expectError(error.NoPreviousGraph, refresh.rollback(a, testing.allocator, settings, null, &found));
+
+    var stopping: std.atomic.Value(bool) = .init(false);
+    var served = graph_settings;
+    served.path = try std.fmt.allocPrint(a, "{s}/current", .{scratch.name});
+    var current = try Current.init(testing.allocator, served, worker_count + 1, &stopping, null);
+    defer current.deinit();
+    var public_svc = svc;
+    public_svc.datasets = &current;
+    var server = http.Server.init(testing.allocator, .{ .address = .loopback(0), .threads = worker_count }, public_svc.handler());
+    try server.start();
+    defer server.stop();
+    var admin: routing.api.admin.Admin = .{ .datasets = &current, .svc = &public_svc, .worker = worker_count };
+    var operator = http.Server.init(testing.allocator, .{ .address = .loopback(0), .threads = 1 }, admin.handler());
+    try operator.start();
+    defer operator.stop();
+    settings.reload = .{ .address = .loopback(operator.port), .host = "localhost" };
+    const first = current.active.raw.bundle.view.dataset_uuid;
+
+    const Load = struct {
+        port: u16,
+        body: []const u8,
+        done: std.atomic.Value(bool) = .init(false),
+        good: std.atomic.Value(u64) = .init(0),
+        bad: std.atomic.Value(u64) = .init(0),
+
+        fn run(self: *@This()) void {
+            var client = routing.cli.diff.Client.init(.{ .address = .loopback(self.port), .host = "localhost" }, 60_000) catch return;
+            defer client.deinit(testing.allocator);
+            while (!self.done.load(.acquire)) {
+                const good = if (client.exchange(testing.allocator, .{ .path = "/route", .body = self.body, .number = 0 })) |response| response.status == 200 else |_| false;
+                _ = (if (good) &self.good else &self.bad).fetchAdd(1, .monotonic);
+            }
+        }
+    };
+    var load: Load = .{ .port = server.port, .body = body };
+    var threads: [2]std.Thread = undefined;
+    for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, Load.run, .{&load});
+    {
+        defer {
+            load.done.store(true, .release);
+            for (threads) |thread| thread.join();
+        }
+        // The data arrives damaged.
+        try publisher.put(a, towns[1]);
+        const damaged = try a.dupe(u8, towns[1]);
+        damaged[damaged.len / 2] ^= 1;
+        publisher.data = damaged;
+        try testing.expectError(error.ChecksumMismatch, refresh.run(a, testing.allocator, settings, &svc, null, &found));
+        try testing.expectEqual(refresh.Step.download, found.step);
+        // It arrives whole, but the ways are no longer as long as they were.
+        publisher.data = towns[1];
+        try testing.expectError(error.AnswersChanged, refresh.run(a, testing.allocator, settings, &svc, null, &found));
+        try testing.expectEqual(refresh.Step.compare, found.step);
+        try testing.expect(found.share.? < 1);
+        const listening = settings.reload;
+        settings.corpus_share = 0;
+        // The operator's listener is not there.
+        settings.reload = .{ .address = .loopback(1), .host = "localhost" };
+        try testing.expect(std.meta.isError(refresh.run(a, testing.allocator, settings, &svc, null, &found)));
+        try testing.expectEqual(refresh.Step.reload, found.step);
+        settings.reload = listening;
+        try testing.expectEqual(0, current.reloads.load(.monotonic));
+        try testing.expectEqualSlices(u8, &first, &current.active.raw.bundle.view.dataset_uuid);
+
+        // Built and checked before, so that it only has to be swapped in.
+        const fetched = publisher.downloads.load(.monotonic);
+        try testing.expectEqual(refresh.Outcome.published, try refresh.run(a, testing.allocator, settings, &svc, null, &found));
+        try testing.expectEqual(fetched, publisher.downloads.load(.monotonic));
+        try testing.expectEqual(1, current.reloads.load(.monotonic));
+        const second = current.active.raw.bundle.view.dataset_uuid;
+        try testing.expect(!std.mem.eql(u8, &first, &second));
+
+        try testing.expectEqual(refresh.Outcome.rolled_back, try refresh.rollback(a, testing.allocator, settings, null, &found));
+        try testing.expectEqualSlices(u8, &first, &current.active.raw.bundle.view.dataset_uuid);
+        try testing.expectEqual(refresh.Outcome.rejected, try refresh.run(a, testing.allocator, settings, &svc, null, &found));
+
+        try publisher.put(a, towns[2]);
+        try testing.expectEqual(refresh.Outcome.published, try refresh.run(a, testing.allocator, settings, &svc, null, &found));
+        try testing.expectEqual(3, current.reloads.load(.monotonic));
+        const seen = load.good.load(.monotonic);
+        const patience: io.Deadline = .fromNowMs(60_000);
+        while (load.good.load(.monotonic) < seen + 10 and !patience.expired()) io.sleepMs(1);
+    }
+    try testing.expectEqual(0, load.bad.load(.monotonic));
+    try testing.expect(load.good.load(.monotonic) > 10);
+
+    // The graph in use and the one before it are kept, and nothing else.
+    const Count = struct {
+        fn entries(total: *usize, _: []const u8) !void {
+            total.* += 1;
+        }
+    };
+    for ([_][:0]const u8{ "bundles", "downloads" }, [_]usize{ 2, 0 }) |name, expected| {
+        const dir = try scratch.dir.child(name);
+        defer dir.close();
+        var total: usize = 0;
+        try dir.eachEntry(&total, Count.entries);
+        try testing.expectEqual(expected, total);
+    }
+    try testing.expectError(error.FileNotFound, scratch.dir.child("work"));
+}
+
 test "a matrix answers for the pairs that streets connect" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();

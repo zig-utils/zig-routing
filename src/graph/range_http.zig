@@ -21,11 +21,19 @@ pub const Origin = struct {
     /// during startup, before serving requests.
     pub fn open(a: Allocator, url: []const u8) !Origin {
         const uri = try std.Uri.parse(url);
+        if (uri.query != null) return error.InvalidBundleOrigin;
+        var self = try openUri(a, uri);
+        self.path = std.mem.trimEnd(u8, self.path, "/");
+        return self;
+    }
+
+    /// As `open`, for any path. The caller sends the query, if there is one.
+    pub fn openUri(a: Allocator, uri: std.Uri) !Origin {
         const encrypted = std.ascii.eqlIgnoreCase(uri.scheme, "https");
         if (!encrypted and !std.ascii.eqlIgnoreCase(uri.scheme, "http")) return error.InvalidBundleOrigin;
-        if (uri.user != null or uri.password != null or uri.query != null or uri.fragment != null) return error.InvalidBundleOrigin;
+        if (uri.user != null or uri.password != null or uri.fragment != null) return error.InvalidBundleOrigin;
         const host = component(uri.host orelse return error.InvalidBundleOrigin);
-        const path = std.mem.trimEnd(u8, component(uri.path), "/");
+        const path = component(uri.path);
         if (host.len == 0 or path.len >= 4096 or (path.len != 0 and path[0] != '/')) return error.InvalidBundleOrigin;
         for (host) |byte| {
             if (!std.ascii.isAlphanumeric(byte) and std.mem.indexOfScalar(u8, ".-:[]", byte) == null) return error.InvalidBundleOrigin;
@@ -57,9 +65,22 @@ pub const Origin = struct {
         if (out.len == 0 or start >= size or out.len > size - start) return error.InvalidExtentRange;
         const socket = try self.connect(deadline);
         defer socket.close();
+        const Range = struct {
+            start: usize,
+            size: usize,
+            out: []u8,
 
+            pub fn receive(range: @This(), connection: anytype) !void {
+                return consume(connection, range.start, range.size, range.out);
+            }
+        };
         var request_buf: [4608]u8 = undefined;
         const request = try std.fmt.bufPrint(&request_buf, "GET {s}/{s} HTTP/1.1\r\nHost: {s}:{d}\r\nRange: bytes={d}-{d}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n", .{ self.path, kind.filename(), self.host, self.port, start, start + out.len - 1 });
+        try self.exchange(socket, request, Range{ .start = start, .size = size, .out = out });
+    }
+
+    /// Send a request and give the connection to `answer.receive`.
+    pub fn exchange(self: *const Origin, socket: io.DeadlineStream, request: []const u8, answer: anytype) !void {
         if (self.roots) |roots| {
             var encrypted_input: [tls.input_buffer_len]u8 = undefined;
             var encrypted_output: [tls.output_buffer_len]u8 = undefined;
@@ -70,15 +91,15 @@ pub const Origin = struct {
                 .root_ca = roots,
             }) catch |err| return input.failure orelse (output.failure orelse err);
             connection.writeAll(request) catch |err| return output.failure orelse err;
-            consume(&connection, start, size, out) catch |err| return input.failure orelse (output.failure orelse err);
+            answer.receive(&connection) catch |err| return input.failure orelse (output.failure orelse err);
         } else {
             var output = io.SocketWriter.init(socket, &.{});
             output.interface.writeAll(request) catch |err| return output.failure orelse err;
-            try consume(socket, start, size, out);
+            try answer.receive(socket);
         }
     }
 
-    fn connect(self: *const Origin, deadline: io.Deadline) !io.DeadlineStream {
+    pub fn connect(self: *const Origin, deadline: io.Deadline) !io.DeadlineStream {
         var failure: anyerror = error.ConnectionRefused;
         for (self.peers, 0..) |*peer, i| {
             if (deadline.expired()) return error.DeadlineExceeded;
@@ -94,7 +115,7 @@ pub const Origin = struct {
     }
 };
 
-fn component(value: std.Uri.Component) []const u8 {
+pub fn component(value: std.Uri.Component) []const u8 {
     return switch (value) {
         .percent_encoded, .raw => |bytes| bytes,
     };
