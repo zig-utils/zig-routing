@@ -1,0 +1,20 @@
+name: Branch check
+on:
+  push:
+    branches: ['check/**']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: "sed -i 's/const own = if (self.metric) |weights| weights.share == 1 else true;/const own = true;/' src/accel/guide.zig && ! git diff --quiet"
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: check
+      - run: zig build
+      - run: zig build test --summary all
+      - run: zig build bench-dataset-pin
