@@ -224,7 +224,6 @@ const Task = struct {
         defer if (old_graph) |graph| graph.close();
         const share = if (old_graph) |graph| try self.compare(svc, graph, new_graph, lines) else try self.answered(svc, new_graph, lines);
         self.diagnostic.share = share;
-        self.say("{d:.1}% of {d} requests are answered {s}\n", .{ 100 * share, lines.len, if (old_graph == null) "" else "as before" });
         if (share < self.settings.corpus_share) return error.AnswersChanged;
     }
 
@@ -235,15 +234,23 @@ const Task = struct {
         return dataset.Dataset.open(self.gpa, settings, null);
     }
 
-    const scorers = blk: {
-        var kept: [3]diff.Scorer = undefined;
-        for (&kept, [_][]const u8{ "status", "route-length", "route-time" }) |*scorer, wanted| {
-            scorer.* = for (diff.default_scorers) |candidate| {
-                if (std.mem.eql(u8, candidate.name, wanted)) break candidate;
-            } else unreachable;
-        }
-        break :blk kept;
+    /// Speed limits and streets change from one day to the next, so a way may
+    /// differ by more than between two programs that read the same map.
+    const summary_tolerance = 0.05;
+
+    const scorers = [_]diff.Scorer{
+        .{ .name = "status", .gate = "", .min_rate = 0, .score = diff.scoreStatus },
+        .{ .name = "length", .gate = "", .min_rate = 0, .score = sameLength },
+        .{ .name = "time", .gate = "", .min_rate = 0, .score = sameTime },
     };
+
+    fn sameLength(a: Allocator, ex: *const diff.Exchange) Allocator.Error!diff.Verdict {
+        return diff.scoreSummary(a, ex, "/trip/summary/length", summary_tolerance);
+    }
+
+    fn sameTime(a: Allocator, ex: *const diff.Exchange) Allocator.Error!diff.Verdict {
+        return diff.scoreSummary(a, ex, "/trip/summary/time", summary_tolerance);
+    }
 
     /// The least share over what is compared: the status, the length and the time.
     fn compare(self: *const Task, svc: *const Service, old: *const dataset.Dataset, new: *const dataset.Dataset, lines: []const diff.Line) !f64 {
@@ -261,7 +268,10 @@ const Task = struct {
             try diff.scorePair(self.gpa, scratch.allocator(), &report, 0, line, before.ask(line), after.ask(line));
         }
         var least: f64 = 1;
-        for (&tallies) |*tally| least = @min(least, tally.rate());
+        for (scorers, &tallies) |scorer, *tally| {
+            least = @min(least, tally.rate());
+            self.say("the {s} is as before in {d:.1}% of {d} answers\n", .{ scorer.name, 100 * tally.rate(), tally.passed + tally.failed });
+        }
         return least;
     }
 
@@ -270,7 +280,9 @@ const Task = struct {
         defer asker.deinit();
         var good: usize = 0;
         for (lines) |line| good += @intFromBool(asker.ask(line).status == 200);
-        return @as(f64, @floatFromInt(good)) / @as(f64, @floatFromInt(lines.len));
+        const share = @as(f64, @floatFromInt(good)) / @as(f64, @floatFromInt(lines.len));
+        self.say("{d:.1}% of {d} requests have an answer\n", .{ 100 * share, lines.len });
+        return share;
     }
 
     /// Lead `current` to another graph and have the server open it. If it
