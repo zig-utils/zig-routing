@@ -28,7 +28,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           sed -i '/addExecutable(.{ .name = "bench-potentials"/,/addRunArtifact(bench_potentials)/s/const run_bench_potentials/b.installArtifact(bench_potentials);\n    const run_bench_potentials/' build.zig
           sed -i "s/    const minute = 60;/    const minute = ${{ matrix.seconds }};/" src/search/search.zig; grep -n "const minute" src/search/search.zig
-          zig build install -Doptimize=ReleaseFast 2>&1 | grep -A8 "error:" | head -60 || true; cp zig-out/bin/bench-potentials bench
+          zig build install -Doptimize=ReleaseFast 2>&1 | grep -A8 "error:" | head -60 || true; cp zig-out/bin/bench-potentials ./minutes-bench
           for i in 1 2 3 4 5; do gh run download 52310024849 -n germany -D dl && break; rm -rf dl; sleep 20; done
           mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; ls -l d/graph; free -m; nproc; lscpu | grep "Model name"
-          echo "| slot ${{ matrix.seconds }} |"; /usr/bin/time -v timeout 5000 ./bench d/graph 100 4 traffic 2>&1 | grep --line-buffered -E "^\||Maximum|rror|Elapsed" || true
+          echo "| slot ${{ matrix.seconds }} |"; /usr/bin/time -v timeout 5000 ./minutes-bench d/graph 100 4 traffic 2>&1 | grep --line-buffered -E "^\||Maximum|rror|Elapsed" || true
