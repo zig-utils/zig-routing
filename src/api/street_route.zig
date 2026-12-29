@@ -14,6 +14,7 @@ const http = @import("../server/http.zig");
 const io = @import("../infra/io.zig");
 const Arena = @import("../infra/arena.zig").Arena;
 const guide = @import("../accel/guide.zig");
+const kept = @import("../accel/kept.zig");
 const metric_file = @import("../accel/metric_file.zig");
 const Cache = @import("../accel/cache.zig").Cache;
 const traffic_live = @import("../traffic/live.zig");
@@ -62,6 +63,7 @@ pub fn failed(path: []const u8, err: anyerror, res: *http.Response) Allocator.Er
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoPath, error.NoCandidates => .{ .code = 442 },
         else => blk: {
             std.log.err("{s} failed ({t})", .{ path, err });
@@ -77,6 +79,7 @@ pub const Call = struct {
     options: *request.Options,
     features: ?*const linear.Table = null,
     metrics: ?*Cache,
+    guides: ?*kept.Cache = null,
     blocks: ?*graph.blocks.Blocks = null,
     control: search.Control = .{},
     record: ?*Record = null,
@@ -163,6 +166,7 @@ pub fn answer(svc: *const service.Service, view: *const View, ctx: *http.Ctx, op
         .options = options,
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
         .metrics = svc.metrics,
+        .guides = svc.guides,
         .blocks = svc.blocks,
         .control = control,
         .record = &ctx.record,
@@ -381,6 +385,11 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights(), .share = held.share } else null,
         .{ .view = view, .kernel = kernel, .settings = settings },
     );
+    defer aim.deinit();
+    // Prices of single edges are this request's own.
+    if (lease) |held| if (call.features == null) if (call.guides) |cache| {
+        aim.source = .{ .cache = cache, .options = .{ metric_file.tablesKeyOf(kernel), held.slot.key } };
+    };
     const path_options: multi.Options = .{
         .search = .{ .costing = options.costing, .excluded = excluded },
         .defaults = defaults,

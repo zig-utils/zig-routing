@@ -468,6 +468,16 @@ pub fn build(b: *std.Build) void {
     run_bench_contraction.addPassthruArgs();
     b.step("bench-contraction", "Contract the graph of a bundle again and price it").dependOn(&run_bench_contraction.step);
 
+    const bench_potentials = b.addExecutable(.{ .name = "bench-potentials", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/bench_potentials.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "routing", .module = lib_mod }},
+    }) });
+    const run_bench_potentials = b.addRunArtifact(bench_potentials);
+    run_bench_potentials.addPassthruArgs();
+    b.step("bench-potentials", "Count the labels of guided searches by the bounds that guide them").dependOn(&run_bench_potentials.step);
+
     const bench_isochrone_cells = b.addExecutable(.{ .name = "bench-isochrone-cells", .root_module = b.createModule(.{
         .root_source_file = b.path("test/bench_isochrone_cells.zig"),
         .target = target,
@@ -593,7 +603,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{.{ .name = "routing", .module = lib_mod }},
     }));
-    b.step("bench-cpu", "Time snap projection and polyline encoding").dependOn(&b.addRunArtifact(bench_cpu).step);
+    b.step("bench-cpu", "Time the kernels that a CPU profile may speed up").dependOn(&b.addRunArtifact(bench_cpu).step);
 
     const motor_costing_parity = b.addExecutable(.{
         .name = "motor-costing-parity",

@@ -169,7 +169,7 @@ pub fn apply(a: Allocator, dir: io.Directory, uuid: format.DatasetUuid, edge_cou
         if (data.present()) try changes.append(a, .{ .edge = edge, .data = data });
     }
 
-    return publish(a, dir, uuid, edge_count, previous, &incoming, changes.items, report, deadline);
+    return merge(a, dir, uuid, edge_count, previous, &incoming, changes.items, report, deadline);
 }
 
 pub const GeneratedProfile = struct {
@@ -180,26 +180,47 @@ pub const GeneratedProfile = struct {
 /// Install learned profiles without changing static speeds or other edges.
 pub fn applyGenerated(a: Allocator, dir: io.Directory, uuid: format.DatasetUuid, edge_count: u32, input: []const GeneratedProfile, deadline: io.Deadline) !Report {
     if (input.len == 0) return .{};
-    try dir.lockExclusive();
-    const saved = try predicted.Reader.open(dir, uuid, edge_count, deadline);
-    defer if (saved) |reader| reader.close();
-    const previous = if (saved) |reader| reader.view else null;
-    var incoming: Intern = .{};
-    defer incoming.deinit(a);
-    const changes = try a.alloc(Update, input.len);
-    defer a.free(changes);
-    for (input, changes, 0..) |*profile, *change, index| {
+    var collected: Collector = .{};
+    defer collected.deinit(a);
+    for (input, 0..) |*profile, index| {
         if (index % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
-        if (@backingInt(profile.edge) >= edge_count) return error.InvalidPredictedTrafficRecord;
-        change.* = .{
-            .edge = profile.edge,
-            .data = .{ .profile = try incoming.add(a, &profile.coefficients) },
-        };
+        try collected.add(a, profile.edge, &profile.coefficients);
     }
-    return publish(a, dir, uuid, edge_count, previous, &incoming, changes, .{ .rows = input.len, .applied_rows = input.len }, deadline);
+    return collected.publish(a, dir, uuid, edge_count, deadline);
 }
 
-fn publish(a: Allocator, dir: io.Directory, uuid: format.DatasetUuid, edge_count: u32, previous: ?predicted.View, incoming: *const Intern, changes: []Update, stats: Report, deadline: io.Deadline) !Report {
+/// Weekly profiles from one edge after another. Equal ones are kept once.
+pub const Collector = struct {
+    incoming: Intern = .{},
+    changes: std.ArrayList(Update) = .empty,
+
+    pub fn deinit(self: *Collector, a: Allocator) void {
+        self.incoming.deinit(a);
+        self.changes.deinit(a);
+    }
+
+    pub fn count(self: *const Collector) usize {
+        return self.changes.items.len;
+    }
+
+    pub fn add(self: *Collector, a: Allocator, edge: EdgeId, coefficients: *const codec.Profile) !void {
+        try self.changes.append(a, .{ .edge = edge, .data = .{ .profile = try self.incoming.add(a, coefficients) } });
+    }
+
+    /// Install them without changing static speeds or other edges.
+    pub fn publish(self: *Collector, a: Allocator, dir: io.Directory, uuid: format.DatasetUuid, edge_count: u32, deadline: io.Deadline) !Report {
+        for (self.changes.items, 0..) |change, i| {
+            if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            if (@backingInt(change.edge) >= edge_count) return error.InvalidPredictedTrafficRecord;
+        }
+        try dir.lockExclusive();
+        const saved = try predicted.Reader.open(dir, uuid, edge_count, deadline);
+        defer if (saved) |reader| reader.close();
+        return merge(a, dir, uuid, edge_count, if (saved) |reader| reader.view else null, &self.incoming, self.changes.items, .{ .rows = self.count(), .applied_rows = self.count() }, deadline);
+    }
+};
+
+fn merge(a: Allocator, dir: io.Directory, uuid: format.DatasetUuid, edge_count: u32, previous: ?predicted.View, incoming: *const Intern, changes: []Update, stats: Report, deadline: io.Deadline) !Report {
     var report = stats;
     const scratch = try a.alloc(Update, changes.len);
     defer a.free(scratch);

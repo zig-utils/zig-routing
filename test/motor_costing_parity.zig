@@ -51,11 +51,6 @@ fn Probe(comptime model: type) type {
             return self.profile.permission;
         }
 
-        pub fn timeDependentCosts(self: Self, available: graph.speed.Flow) bool {
-            const selected = self.profile.permission.flow;
-            return self.profile.fixed_speed == 0 and ((available.freeflow and selected.freeflow) or (available.constrained and selected.constrained));
-        }
-
         pub fn allowedTurn(self: Self, view: *const View, movement: search.Transition, _: search.Label, direction: search.Direction) !bool {
             if (!self.profile.allowedNode(try view.node(movement.node))) return false;
             const from = try view.class(movement.incoming_edge.cls.class_id);

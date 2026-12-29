@@ -1926,25 +1926,15 @@ test "Gurka legacy turn windows support hours, weekdays and wrapping dates" {
 }
 
 test "time-dependent search keeps distinct arrival times in both directions" {
-    const TimedCost = struct {
+    const Detour = struct {
         shortcut: format.EdgeId,
-        start: u32,
-        forward_gate: format.EdgeId,
-        reverse_gate: format.EdgeId,
+        around: [2]u64,
 
         pub fn edgeCost(self: @This(), view: *const graph.reader.View, id: format.EdgeId, edge: *const format.EdgeHot, _: search.Direction) !Cost {
             if (!(try view.class(edge.cls.class_id)).forwardAccess().auto) return .forbidden;
-            return if (id == self.shortcut) .{ .cost = 1, .secs = 10 } else .{ .cost = 2, .secs = 40 };
-        }
-
-        pub fn edgeCostAt(self: @This(), view: *const graph.reader.View, id: format.EdgeId, edge: *const format.EdgeHot, direction: search.Direction, time: graph.time_info.TimeInfo) !search.Traversal {
-            var cost = try self.edgeCost(view, id, edge, direction);
-            const costly = switch (direction) {
-                .forward => id == self.forward_gate and time.second_of_week < self.start + 160,
-                .reverse => id == self.reverse_gate and time.second_of_week > self.start - 160,
-            };
-            if (cost.cost != std.math.inf(f32) and costly) cost.cost += 50;
-            return .{ .cost = cost };
+            if (id == self.shortcut) return .{ .cost = 1, .secs = 10 };
+            const way = try view.wayId(id);
+            return .{ .cost = 2, .secs = if (way == self.around[0] or way == self.around[1]) 80 else 20 };
         }
 
         pub fn turnCost(_: @This(), _: *const graph.reader.View, _: search.Transition, _: search.Label, _: search.Direction) !Cost {
@@ -1960,44 +1950,45 @@ test "time-dependent search keeps distinct arrival times in both directions" {
         \\      |    /
         \\      B----
     , 10);
+    const early: gurka.Tags = &.{ road[0], road[1], .{ .key = "motor_vehicle:conditional", .value = "no @ (Tu 11:57-11:59)" } };
+    const late: gurka.Tags = &.{ road[0], road[1], .{ .key = "motor_vehicle:conditional", .value = "no @ (Mo 12:00-12:02)" } };
     const fixture = try gurka.Map.init(a, layout, &.{
-        .{ .label = "AV", .tags = road },
+        .{ .label = "AV", .tags = early },
         .{ .label = "VW", .tags = road },
         .{ .label = "WX", .tags = road },
         .{ .label = "WB", .tags = road },
         .{ .label = "BX", .tags = road },
         .{ .label = "XY", .tags = road },
-        .{ .label = "YZ", .tags = road },
+        .{ .label = "YZ", .tags = late },
     }, &.{}, &.{});
     var built = try Built.assemble(fixture.osm, 1);
     defer built.deinit();
     const view = &built.bundle.view;
     const from = try at(view, fixture.findNode("A").?.location.toFixed());
     const to = try at(view, fixture.findNode("Z").?.location.toFixed());
-    const timing = try restrictionTiming("2026-11-02T12:00", false);
-    const kernel: TimedCost = .{
+    const kernel: Detour = .{
         .shortcut = try directedBetween(view, &fixture, "W", "X"),
-        .start = timing.start.second_of_week,
-        .forward_gate = try directedBetween(view, &fixture, "Y", "Z"),
-        .reverse_gate = try directedBetween(view, &fixture, "A", "V"),
+        .around = .{ @intCast(fixture.findWay("WB").?.id), @intCast(fixture.findWay("BX").?.id) },
     };
     var arena = routing.infra.arena.Arena.init(testing.allocator, .{});
     defer arena.deinit();
-    var engine = try search.Search(TimedCost, routing.search.queue.Heap).init(testing.allocator, view);
+    var engine = try search.Search(Detour, routing.search.queue.Heap).init(testing.allocator, view);
     defer engine.deinit();
     for ([_]search.Direction{ .forward, .reverse }) |direction| {
         var request: search.Request = .{ .origin = from, .destination = to, .direction = direction };
         const untimed = try engine.run(&arena, kernel, request, search.Zero{}, .{});
         try expectWayPath(view, &fixture, untimed, direction, &.{ "AV", "VW", "WX", "XY", "YZ" });
         arena.reset();
-        request.timing = timing;
+        // The short way comes to the last gate 70 seconds after noon, or to
+        // the first one as long before it. The long way takes 220 seconds.
+        request.timing = try restrictionTiming(if (direction == .forward) "2026-11-02T12:00" else "2026-11-03T12:00", false);
         const timed = try engine.run(&arena, kernel, request, search.Zero{}, .{});
         try expectWayPath(view, &fixture, timed, direction, &.{ "AV", "VW", "WB", "BX", "XY", "YZ" });
         try testing.expectEqual(@as(f32, 12), timed.best().cost);
         arena.reset();
         request.timing.invariant = true;
-        const invariant = try engine.run(&arena, kernel, request, search.Zero{}, .{});
-        try expectWayPath(view, &fixture, invariant, direction, &.{ "AV", "VW", "WX", "XY", "YZ" });
+        const invariant = engine.run(&arena, kernel, request, search.Zero{}, .{});
+        if (direction == .forward) try testing.expectError(error.NoPath, invariant) else try expectWayPath(view, &fixture, try invariant, direction, &.{ "AV", "VW", "WX", "XY", "YZ" });
         arena.reset();
     }
 }
@@ -2716,11 +2707,6 @@ fn MotorTestCost(comptime model: type) type {
             return self.traversal(view, edge, speed);
         }
 
-        pub fn timeDependentCosts(self: Self, available: graph.speed.Flow) bool {
-            const selected = self.profile.permission.flow;
-            return self.profile.fixed_speed == 0 and ((available.freeflow and selected.freeflow) or (available.constrained and selected.constrained));
-        }
-
         fn traversal(self: Self, view: *const graph.reader.View, edge: *const format.EdgeHot, speed: model.Speed) !search.Traversal {
             const class = try view.class(edge.cls.class_id);
             const cost = model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, speed, .{});
@@ -2858,6 +2844,59 @@ test "Gurka probable turn restrictions respect thresholds and timed precedence" 
                 arena.reset();
             }
         }
+    }
+}
+
+test "a timed search does not follow every way to spend a minute" {
+    // Every rung doubles the number of paths, and no two take equally long.
+    const Uneven = struct {
+        pub fn edgeCost(_: @This(), view: *const graph.reader.View, id: format.EdgeId, edge: *const format.EdgeHot, _: search.Direction) !Cost {
+            if (!(try view.class(edge.cls.class_id)).forwardAccess().auto) return .forbidden;
+            const secs = @as(f32, @floatFromInt(edge.geom.len_m)) * 0.1 + @as(f32, @floatFromInt(@backingInt(id))) * 0.001;
+            return .{ .cost = secs, .secs = secs };
+        }
+
+        pub fn turnCost(_: @This(), _: *const graph.reader.View, _: search.Transition, _: search.Label, _: search.Direction) !Cost {
+            return .{};
+        }
+    };
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const top = "ABCDEFGHIJKLMNOPQRST";
+    const bottom = "abcdefghijklmnopqrst";
+    var rows: [2][top.len * 6]u8 = @splat(@splat('-'));
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    var ways: [top.len + 2]gurka.Way = undefined;
+    ways[0] = .{ .label = top, .tags = road };
+    ways[1] = .{ .label = bottom, .tags = road };
+    for (top, bottom, ways[2..], 0..) |over, under, *way, i| {
+        rows[0][i * 6] = over;
+        rows[1][i * 6] = under;
+        way.* = .{ .label = try a.dupe(u8, &.{ over, under }), .tags = road };
+    }
+    // A closed gate on the way makes the search tell minutes apart.
+    ways[ways.len / 2].tags = &.{ road[0], .{ .key = "motor_vehicle:conditional", .value = "no @ (Mo 08:00-18:00)" } };
+    const layout = try gurka.mapToCoordinates(try std.fmt.allocPrint(a, "{s}\n{s}", .{ rows[0], rows[1] }), 10);
+    const fixture = try gurka.Map.init(a, layout, &ways, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const from = try at(view, fixture.findNode("A").?.location.toFixed());
+    const to = try at(view, fixture.findNode("t").?.location.toFixed());
+    var arena = routing.infra.arena.Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var engine = try search.Search(Uneven, routing.search.queue.Heap).init(testing.allocator, view);
+    defer engine.deinit();
+    for ([_]search.Direction{ .forward, .reverse }) |direction| {
+        var request: search.Request = .{ .origin = from, .destination = to, .direction = direction };
+        request.timing = try restrictionTiming("2026-11-03T12:00", false);
+        const open = (try engine.run(&arena, Uneven{}, request, search.Zero{}, .{})).best().cost;
+        arena.reset();
+        request.timing = try restrictionTiming("2026-11-02T12:00", false);
+        const timed = try engine.run(&arena, Uneven{}, request, search.Zero{}, .{ .deadline = .fromNowMs(60_000) });
+        try testing.expectApproxEqRel(open, timed.best().cost, 1e-6);
+        arena.reset();
     }
 }
 
@@ -4912,7 +4951,7 @@ test "timed routes price each leg at its clock, apply break waiting and report l
             try testing.expectEqual(ab, leg.segments[0].edge);
         }
         seen = .{ false, false };
-        const leg_clocks: [2]i64 = .{ departure, if (mode == .invariant) departure else departure + 180 };
+        const leg_clocks: [2]i64 = if (mode == .arrive_by) expected else .{ departure, if (mode == .invariant) departure else departure + 180 };
         const trip = try routing.search.legs.build(arena.allocator(), view, FixedCost{ .expected_times = leg_clocks, .seen = &seen }, route, &correlations, .{});
         try testing.expectEqual([2]bool{ true, true }, seen);
         try testing.expectEqual(@as(f64, route.total.secs), trip.summary.time);
@@ -4978,6 +5017,67 @@ test "timed routes price each leg at its clock, apply break waiting and report l
         try testing.expectEqualStrings("America/Los_Angeles", route.waypoints[1].time_zone_name);
         arena.reset();
     }
+}
+
+test "a leg that was searched from its arrival takes as long as its departure says" {
+    const multi = routing.search.multi;
+    const RushHour = struct {
+        begins: i64,
+
+        pub fn edgeCost(_: @This(), _: *const graph.reader.View, _: format.EdgeId, _: *const format.EdgeHot, _: search.Direction) !Cost {
+            return .{ .cost = 100, .secs = 100 };
+        }
+
+        pub fn edgeCostAt(self: @This(), _: *const graph.reader.View, _: format.EdgeId, _: *const format.EdgeHot, _: search.Direction, time: graph.time_info.TimeInfo) !search.Traversal {
+            const secs: f32 = if (time.unix_time < self.begins) 100 else 200;
+            return .{ .cost = .{ .cost = secs, .secs = secs } };
+        }
+
+        pub fn turnCost(_: @This(), _: *const graph.reader.View, _: search.Transition, _: search.Label, _: search.Direction) !Cost {
+            return .{ .cost = 12, .secs = 10 };
+        }
+    };
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A---B---C", 20), &.{
+        .{ .label = "AB", .tags = road },
+        .{ .label = "BC", .tags = road },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const ab = try directedBetween(view, &fixture, "A", "B");
+    const bc = try directedBetween(view, &fixture, "B", "C");
+    const correlations = [_]routing.snap.candidates.PathLocation{
+        snapLocation(&.{snapEdge(ab, 0, 0)}, &.{}),
+        snapLocation(&.{snapEdge(bc, 1, 0)}, &.{}),
+    };
+    const arrival = "2026-11-02T12:00";
+    const arrives = (try restrictionTiming(arrival, false)).start.unix_time;
+    var arena = routing.infra.arena.Arena.init(testing.allocator, .{});
+    defer arena.deinit();
+    var engine = try search.Search(RushHour, routing.search.queue.Heap).init(testing.allocator, view);
+    defer engine.deinit();
+    // It begins on the way through BC, which is left at the arrival.
+    const kernel: RushHour = .{ .begins = arrives - 50 };
+    const route = try multi.route(&engine, &arena, kernel, &.{ .{ .lat = 0, .lng = 0 }, .{ .lat = 0, .lng = 0, .date_time = arrival } }, &correlations, .{
+        .search = .{ .costing = .auto },
+        .date_time_type = .arrive_by,
+        .now = arrives,
+    }, .{});
+    try testing.expectEqual(@as(f32, 310), route.total.secs);
+    try testing.expectEqual(arrives - 310, route.waypoints[0].clock.unix_time);
+    const trip = try routing.search.legs.build(arena.allocator(), view, kernel, route, &correlations, .{});
+    try testing.expectEqual(@as(f64, 310), trip.summary.time);
+    try testing.expectEqual(@as(f64, 312), trip.summary.cost);
+    const edges = trip.legs[0].edges;
+    try testing.expectEqual(2, edges.len);
+    try testing.expectEqual(Cost{ .cost = 100, .secs = 100 }, edges[0].elapsed);
+    try testing.expectEqual(Cost{}, edges[0].transition);
+    try testing.expectEqual(Cost{ .cost = 312, .secs = 310 }, edges[1].elapsed);
+    try testing.expectEqual(Cost{ .cost = 12, .secs = 10 }, edges[1].transition);
 }
 
 test "multi-location route types split legs and preserve through direction" {
@@ -8240,6 +8340,71 @@ fn placesJson(a: std.mem.Allocator, points: []const routing.geo.PointLL) ![]cons
     return out.items;
 }
 
+test "a guide that earlier routes filled in changes no answer" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(112);
+    const rng = random.random();
+    const dataset = try townDataset(a, rng, 12, 12);
+    var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    // Options without a metric never get one, so both ask with the same one.
+    var metrics: routing.accel.cache.Cache = .{ .gpa = testing.allocator, .topology = &view.contraction.?, .settings = .{ .threads = 2, .window_ns = 0 }, .directory = null };
+    try metrics.start();
+    defer metrics.deinit();
+    var services: [2]routing.api.service.Service = @splat(.{ .graph = view, .metrics = &metrics });
+    var endpoints: [2]Endpoint = undefined;
+    for (&services, &endpoints) |*svc, *endpoint| {
+        svc.register(.route, routing.api.street_route.handle);
+        endpoint.* = .init(svc);
+    }
+    defer for (&endpoints) |*endpoint| endpoint.deinit();
+    const modes = [_][]const u8{ "auto", "truck", "bicycle", "pedestrian" };
+    for (modes) |mode| try routing.api.street_route.prepare(&services[0], testing.allocator, try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\"}}", .{mode}));
+    metrics.settle();
+
+    var goals: [6]routing.geo.PointLL = undefined;
+    for (&goals) |*goal| goal.* = dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)].location;
+    const extras = [_][]const u8{
+        "",
+        "\"alternates\":2,",
+        "\"costing_options\":{\"auto\":{\"maneuver_penalty\":9},\"pedestrian\":{\"walkway_factor\":0.7}},",
+        "\"date_time\":{\"type\":1,\"value\":\"2026-12-29T08:00\"},",
+        "\"date_time\":{\"type\":2,\"value\":\"2026-12-29T08:00\"},",
+    };
+    // With room for all guides, and for a few of them.
+    for ([_]usize{ 64 << 20, 1 << 20 }) |bytes| {
+        const guides = try testing.allocator.create(routing.accel.kept.Cache);
+        defer testing.allocator.destroy(guides);
+        guides.* = .init(testing.allocator, bytes, .{});
+        defer guides.deinit();
+        services[1].guides = guides;
+        defer services[1].guides = null;
+        var found: usize = 0;
+        for (0..500) |_| {
+            const start = dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)].location;
+            const goal = goals[rng.uintLessThan(usize, goals.len)];
+            const stops = [3]routing.geo.PointLL{ start, goals[0], goal };
+            const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",{s}\"locations\":{s}}}", .{
+                modes[rng.uintLessThan(usize, modes.len)],
+                extras[rng.uintLessThan(usize, extras.len)],
+                try placesJson(a, if (rng.uintLessThan(u8, 4) == 0) &stops else &.{ start, goal }),
+            });
+            const fresh = try endpoints[0].ask("/route", &.{}, body);
+            const guided = try endpoints[1].send("/route", &.{}, body, fresh.status);
+            errdefer std.debug.print("{s}\n", .{body});
+            try testing.expectEqualStrings(fresh.body.items, guided.body.items);
+            found += @intFromBool(fresh.status == 200);
+        }
+        try testing.expect(found > 300);
+        try testing.expect(guides.counters.hits.load(.monotonic) > 100);
+        try testing.expectEqual(bytes == 1 << 20, guides.counters.evicted.load(.monotonic) != 0);
+        try testing.expect(guides.used() <= bytes);
+    }
+}
+
 test "an answer that was kept has the bytes of a new one" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();
@@ -8763,8 +8928,13 @@ test "newer data takes over while requests go on, and goes away again" {
             var client = routing.cli.diff.Client.init(.{ .address = .loopback(self.port), .host = "localhost" }, 60_000) catch return;
             defer client.deinit(testing.allocator);
             while (!self.done.load(.acquire)) {
-                const good = if (client.exchange(testing.allocator, .{ .path = "/route", .body = self.body, .number = 0 })) |response| response.status == 200 else |_| false;
-                _ = (if (good) &self.good else &self.bad).fetchAdd(1, .monotonic);
+                const response = client.exchange(testing.allocator, .{ .path = "/route", .body = self.body, .number = 0 }) catch |err| {
+                    std.debug.print("a request failed with {t}\n", .{err});
+                    _ = self.bad.fetchAdd(1, .monotonic);
+                    continue;
+                };
+                if (response.status != 200) std.debug.print("{d} {s}\n", .{ response.status, response.body });
+                _ = (if (response.status == 200) &self.good else &self.bad).fetchAdd(1, .monotonic);
             }
         }
     };
@@ -11536,6 +11706,54 @@ test "the heights along a route are those that /height gives for its line" {
     const step = number(heights[1]) - number(heights[0]);
     // The last step is a shorter one.
     for (heights[0 .. heights.len - 2], heights[1 .. heights.len - 1]) |from, to| try testing.expectApproxEqAbs(step, number(to) - number(from), 0.21);
+}
+
+test "options that make a road cost less than nothing are refused" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: []const gurka.Tag = &.{.{ .key = "highway", .value = "residential" }};
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C", 40), &.{
+        .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const api = routing.api;
+    var svc: api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.route, api.street_route.handle);
+    svc.register(.optimized_route, api.optimized_route_action.handle);
+    svc.register(.sources_to_targets, api.matrix_action.handle);
+    svc.register(.isochrone, api.isochrone_action.handle);
+    svc.register(.expansion, api.expansion_action.handle);
+    svc.register(.centroid, api.centroid_action.handle);
+    svc.register(.trace_route, api.trace_route_action.handle);
+    svc.register(.trace_attributes, api.trace_attributes_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    var points: [3]routing.geo.PointLL = undefined;
+    for ([_][]const u8{ "A", "B", "C" }, &points) |label, *point| point.* = fixture.findNode(label).?.location;
+    const all = try placesJson(a, &points);
+    const one = try placesJson(a, points[0..1]);
+    const requests = [_]struct { []const u8, []const u8 }{
+        .{ "/route", try std.fmt.allocPrint(a, "\"locations\":{s}", .{all}) },
+        .{ "/optimized_route", try std.fmt.allocPrint(a, "\"locations\":{s}", .{all}) },
+        .{ "/sources_to_targets", try std.fmt.allocPrint(a, "\"sources\":{s},\"targets\":{s}", .{ one, all }) },
+        .{ "/isochrone", try std.fmt.allocPrint(a, "\"locations\":{s},\"contours\":[{{\"time\":5}}]", .{one}) },
+        .{ "/expansion", try std.fmt.allocPrint(a, "\"action\":\"route\",\"locations\":{s}", .{all}) },
+        .{ "/centroid", try std.fmt.allocPrint(a, "\"locations\":{s}", .{all}) },
+        .{ "/trace_route", try std.fmt.allocPrint(a, "\"shape_match\":\"edge_walk\",\"shape\":{s}", .{all}) },
+        .{ "/trace_attributes", try std.fmt.allocPrint(a, "\"shape_match\":\"map_snap\",\"shape\":{s}", .{all}) },
+    };
+    for (requests) |request| {
+        const path, const places = request;
+        errdefer std.debug.print("{s}\n", .{path});
+        for ([_]struct { f32, u16 }{ .{ 0.5, 200 }, .{ 0.1, 400 } }) |case| {
+            const factor, const status = case;
+            const body = try std.fmt.allocPrint(a, "{{\"costing\":\"truck\",\"costing_options\":{{\"truck\":{{\"low_class_factor\":{d},\"use_tolls\":1}}}},{s}}}", .{ factor, places });
+            const root = try endpoint.post(a, path, body, status);
+            if (status == 400) try testing.expectEqual(197, root.get("error_code").?.integer);
+        }
+    }
 }
 
 test "a trace with recorded times takes as long as it did" {

@@ -435,6 +435,10 @@ pub const PathAccess = struct {
     timing: Timing,
     control: Control,
     check_access: bool,
+    /// Learns whether the clock forbade anything.
+    notes: ?*Notes = null,
+
+    pub const Notes = struct { refused: bool = false, settled: usize = 0 };
 
     pub const Position = enum { start, middle, end };
 
@@ -475,7 +479,12 @@ pub const PathAccess = struct {
         }
         var permission = self.permission;
         permission.allow_destination_only = permission.allow_destination_only or position == .end;
-        return permission.evaluateRestrictions(record.access_limits, !record.reverse, local, prior, limits, self.control.deadline);
+        const evaluation = try permission.evaluateRestrictions(record.access_limits, !record.reverse, local, prior, limits, self.control.deadline);
+        // It has the index of the last rule with opening hours.
+        if (!evaluation.allowed and local != null and evaluation.restriction_index != null) if (self.notes) |notes| {
+            notes.refused = true;
+        };
+        return evaluation;
     }
 };
 
@@ -529,7 +538,12 @@ pub const Restrictions = struct {
     states: []const automaton.State,
     modes: u16,
     has_exclusions: bool,
+    /// More than one label per state, told apart by when they arrive.
     keep_time: bool,
+    /// A bound on the seconds has to know each of them.
+    exact_time: bool = false,
+    /// Give up after so many labels.
+    most: usize = std.math.maxInt(usize),
     pareto: bool = false,
     linear_costs: ?*const linear.Table = null,
     arrivals: std.ArrayList(u32) = .empty,
@@ -607,7 +621,10 @@ pub const Restrictions = struct {
         if (attributes.timed and !allowed) {
             if (try self.access.timing.local(self.access.view, node, previous.secs, self.access.direction)) |local| {
                 try self.access.control.check();
-                if (try automaton.blocksTimed(self.states, conditions, next, self.modes, threshold, local, self.access.control.deadline)) return .forbidden;
+                if (try automaton.blocksTimed(self.states, conditions, next, self.modes, threshold, local, self.access.control.deadline)) {
+                    if (self.access.notes) |notes| notes.refused = true;
+                    return .forbidden;
+                }
             }
         }
         return if (next < automaton.first_context) .{} else .{ .value = next };
@@ -622,9 +639,14 @@ pub const Restrictions = struct {
         return .{ .edge = edge, .value = context.value, .previous_edge = context.alias, .access_flags = closure };
     }
 
-    fn timedKey(label: Label, context: TurnContext) AliasKey {
+    /// Opening hours are given to the minute. Of the labels that reach the same
+    /// state within one, only the cheapest goes on. Without that every path to
+    /// a street has its own moment, and their number has no limit.
+    const minute = 60;
+
+    fn timedKey(self: *const Restrictions, label: Label, context: TurnContext) AliasKey {
         var key = aliasKey(label.edge, context, label.flags & Label.closure_mask);
-        key.elapsed = @bitCast(label.secs);
+        key.elapsed = if (self.exact_time) @bitCast(label.secs) else std.math.lossyCast(u32, label.secs / minute);
         const access = Label.destination_only | (0x7f << Label.exception_shift) | Label.closure_mask |
             Label.excluded_start | Label.forbid_uturn | Label.measured_speed;
         key.access_flags = label.flags & access;
@@ -665,11 +687,6 @@ pub const Restrictions = struct {
         self.arrivals.items[index] = head.*;
         head.* = index + 1;
     }
-};
-
-const TemporalInputs = struct {
-    speeds: base.Flow = .{},
-    access_modes: u16 = 0,
 };
 
 const ClosureEdge = enum { none, closed, connector };
@@ -719,11 +736,9 @@ fn permissionOf(kernel: anytype) base.Permission {
 /// Timed kernels can supply edgeCostAt and endpointCostAt returning a
 /// Traversal, and turnCostAt with TimeInfo after the usual parameters.
 /// edgeTraversal supplies source information in the untimed search too.
-/// A graph-only timed kernel can use timeDependentCosts(Flow) to detect
-/// whether the graph's populated speed layers can change its prices.
 /// All weighted costs must be nonnegative. A state is the last directed edge
-/// and the matched restriction prefix, with elapsed time when costs or
-/// restrictions can change along the route.
+/// and the matched restriction prefix, with the minute of arrival when
+/// opening hours closed a road or a turn (see runByClock).
 /// The cost and admissibility of future steps must be independent of the
 /// path to that state. Queue entries use nonnegative f32 ordering.
 pub fn Search(comptime K: type, comptime Q: type) type {
@@ -737,7 +752,6 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         view: *const View,
         allocator: std.mem.Allocator,
         status: paged.EdgeStatus(Status),
-        temporal_inputs: ?TemporalInputs = null,
         watch: ?Watch = null,
 
         pub fn init(allocator: std.mem.Allocator, view: *const View) !Self {
@@ -847,53 +861,46 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 std.math.isFinite(query.expansion.bounds.seconds)
             else
                 false;
-            const keep_time = keep_elapsed or (query.timing.start.valid and !query.timing.invariant and
-                try self.keepTime(kernel, permission, check_access, control));
-            if (keep_elapsed or model_access or check_access or (timed_costs and query.timing.start.valid) or (modes != 0 and (simple or self.view.restriction_automaton != null)))
-                return self.runLoop(direction, true, arena, kernel, query, potential, control, permission, check_access, keep_time);
-            return self.runLoop(direction, false, arena, kernel, query, potential, control, permission, false, false);
-        }
-
-        fn keepTime(self: *Self, kernel: K, permission: base.Permission, check_access: bool, control: Control) !bool {
-            const graph_costs = timed_costs and @hasDecl(K, "timeDependentCosts");
-            if (timed_costs and !graph_costs) return true;
-            const modes = permission.restrictionModes();
-            if (modes != 0) {
-                for (self.view.restriction_conditions orelse &.{}, 0..) |condition, i| {
-                    if (i % 1024 == 0) try control.check();
-                    if (condition.domain == 0 or condition.attr.modes & modes == 0) continue;
-                    if (automaton.appliesProbability(condition.attr.probability, permission.restriction_probability)) return true;
-                }
+            if (keep_elapsed or model_access or check_access or (timed_costs and query.timing.start.valid) or (modes != 0 and (simple or self.view.restriction_automaton != null))) {
+                const clock = query.timing.start.valid and !query.timing.invariant;
+                if (clock and !keep_elapsed and !@hasField(@TypeOf(query), "expansion"))
+                    return self.runByClock(direction, arena, kernel, query, potential, control, permission, check_access);
+                return self.runLoop(direction, true, arena, kernel, query, potential, control, permission, check_access, .{ .keep_time = keep_elapsed });
             }
-            const timed_access = check_access and !permission.flags.contains(.ignore_non_vehicular_restrictions) and self.view.cold_data != null;
-            if (!graph_costs and !timed_access) return false;
-            const inputs = self.temporal_inputs orelse try self.scanTemporalInputs(control);
-            if (timed_access and inputs.access_modes & @as(u16, @bitCast(permission.access_mask)) != 0) return true;
-            if (graph_costs) return kernel.timeDependentCosts(inputs.speeds);
-            return false;
+            return self.runLoop(direction, false, arena, kernel, query, potential, control, permission, false, .{});
         }
 
-        noinline fn scanTemporalInputs(self: *Self, control: Control) !TemporalInputs {
-            var inputs: TemporalInputs = .{};
-            for (self.view.edges, 0..) |*edge, i| {
-                if (i % 1024 == 0) try control.check();
-                inputs.speeds.freeflow = inputs.speeds.freeflow or edge.speed[1] != 0;
-                inputs.speeds.constrained = inputs.speeds.constrained or edge.speed[2] != 0;
-                if (edge.cls.cold_checks == 0 or self.view.cold_data == null or self.view.classes == null) continue;
-                const class = try self.view.class(edge.cls.class_id);
-                if (class.detail.access_restriction & ~inputs.access_modes == 0) continue;
-                const record = try self.view.coldRecordWithDeadline(@fromBackingInt(@as(u32, @intCast(i))), control.deadline);
-                var limits = record.restrictions();
-                while (limits.next()) |limit| {
-                    try control.check();
-                    if (limit.attr.kind.timed()) inputs.access_modes |= limit.modes();
-                }
-            }
-            self.temporal_inputs = inputs;
-            return inputs;
+        const most_by_minute = 200_000;
+
+        /// The cheapest label of each state goes on, as if nothing could be won
+        /// by arriving later. Only opening hours can make that wrong, so if they
+        /// closed a road or a turn, look again with a label for each minute.
+        /// That can take very many labels, and the first answer stands if it
+        /// takes too many.
+        fn runByClock(self: *Self, comptime direction: Direction, arena: *memory.Arena, kernel: K, query: anytype, potential: anytype, control: Control, permission: base.Permission, check_access: bool) !Result {
+            var notes: PathAccess.Notes = .{};
+            const first: ?Result = self.runLoop(direction, true, arena, kernel, query, potential, control, permission, check_access, .{ .notes = &notes }) catch |err|
+                if (err == error.NoPath) null else return err;
+            // Who watches wants to see one search.
+            if (!notes.refused or self.watch != null) return first orelse error.NoPath;
+            self.status.clear();
+            const settled = if (first) |found| found.settled else notes.settled;
+            const most = @min(10_000 + 2 * settled, most_by_minute);
+            // It settles at least as many as the first.
+            if (settled >= most) return first orelse error.NoPath;
+            const later = self.runLoop(direction, true, arena, kernel, query, potential, control, permission, check_access, .{ .keep_time = true, .most = most }) catch |err|
+                if (err == error.NoPath or err == error.OutOfMemory) return first orelse err else return err;
+            const found = first orelse return later;
+            return if (later.best().cost < found.best().cost) later else found;
         }
 
-        fn runLoop(self: *Self, comptime direction: Direction, comptime with_restrictions: bool, arena: *memory.Arena, kernel: K, query: anytype, potential: anytype, control: Control, permission: base.Permission, check_access: bool, keep_time: bool) !Result {
+        const Arrivals = struct {
+            keep_time: bool = false,
+            most: usize = std.math.maxInt(usize),
+            notes: ?*PathAccess.Notes = null,
+        };
+
+        fn runLoop(self: *Self, comptime direction: Direction, comptime with_restrictions: bool, arena: *memory.Arena, kernel: K, query: anytype, potential: anytype, control: Control, permission: base.Permission, check_access: bool, arrivals: Arrivals) !Result {
             const limits = if (comptime @hasDecl(K, "restrictionDimensions")) kernel.restrictionDimensions() else null;
             const partial = @TypeOf(query) == PartialRequest;
             const expanding = @hasField(@TypeOf(query), "expansion");
@@ -933,13 +940,16 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     .timing = query.timing,
                     .control = control,
                     .check_access = check_access,
+                    .notes = arrivals.notes,
                 },
                 .states = self.view.restriction_automaton orelse &.{},
                 .modes = permission.restrictionModes(),
                 .has_exclusions = has_exclusions,
                 .linear_costs = features,
-                .keep_time = keep_time,
-                .pareto = distance_only and keep_time and !query.timing.start.valid,
+                .keep_time = arrivals.keep_time,
+                .exact_time = distance_only,
+                .most = arrivals.most,
+                .pareto = distance_only and arrivals.keep_time and !query.timing.start.valid,
             } else {};
             const tracker = if (with_restrictions) &restrictions else null;
             var fractions: ?*ExclusionFractions = null;
@@ -1002,7 +1012,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     const active: Status = if (check_activity or pareto)
                         .{ .label_plus_one = top.label + 1 }
                     else if (with_restrictions and tracker.keep_time)
-                        tracker.aliases.get(Restrictions.timedKey(last, context)) orelse Status{}
+                        tracker.aliases.get(tracker.timedKey(last, context)) orelse Status{}
                     else if (partial_starts and last.flags & Label.excluded_start != 0)
                         fractions.?.get(last.edge).?.seed
                     else
@@ -1011,6 +1021,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 }
                 if (profiled) observer.expansionStage(.successors);
                 settled += 1;
+                if (with_restrictions and settled > tracker.most) return error.NoPath;
                 if (self.watch) |watch| try watch.settle(labels.items, cuts.items, top.label);
                 if (!expanding and (last.flags & Label.target != 0 or settled == limit)) {
                     try control.check();
@@ -1263,6 +1274,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
             }
             try control.check();
             if (!partial and target == null) return .{ .labels = labels.items, .index = no_index, .popped = popped, .settled = settled, .cuts = cuts.items };
+            if (arrivals.notes) |notes| notes.settled = settled;
             return error.NoPath;
         }
 
@@ -1567,7 +1579,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         inline fn offer(self: *Self, pool: *Pool, labels: *std.ArrayList(Label), pending: *Q, potential: anytype, target: ?NodeId, head: NodeId, status: Status, tracker: anytype, context: TurnContext, label: Label, seed_slot: anytype, comptime distance_only: bool, floor: f32, observer: anytype) !void {
             const use_time = @TypeOf(tracker) != @TypeOf(null) and tracker.keep_time;
             const pareto = if (distance_only and @TypeOf(tracker) != @TypeOf(null)) tracker.pareto else false;
-            var key: Restrictions.AliasKey = if (use_time) Restrictions.timedKey(label, context) else undefined;
+            var key: Restrictions.AliasKey = if (use_time) tracker.timedKey(label, context) else undefined;
             if (pareto) key.elapsed = 0;
             // Ordinary untimed Pareto states need only a directed edge or
             // restriction ID. Access and alias contexts retain their full key.
