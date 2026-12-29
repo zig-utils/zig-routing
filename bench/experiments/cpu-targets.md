@@ -31,4 +31,12 @@ The benchmark runs the production closest-segment projection and precision-6 pol
 
 On the paired AMD EPYC run, v3 took 16.47% less time per projection segment and 45.65% less time per encoded point. The paired Intel run measured decreases of 10.18% and 73.26%. Output digests matched for each pair. These timings compare the release builds. Dispatch costs need their own measurement. [Linux x86-64 run](https://github.com/zig-utils/zig-routing/actions/runs/44630457768/job/135935371445), [macOS x86-64 run](https://github.com/zig-utils/zig-routing/actions/runs/44630457768/job/135935371711)
 
-The CCH weight and triangle passes and predicted-speed DCT are tracked in [#93](https://github.com/zig-utils/zig-routing/issues/93) and [#199](https://github.com/zig-utils/zig-routing/issues/199).
+The same benchmark times what a new set of options and traffic cost: pricing the edges of a contraction hierarchy (`metric_weights`), closing its triangles (`metric_triangles`), and reading one five-minute bucket of a weekly speed profile (`predicted_speed`). The hierarchy is that of a grid with 128 by 128 nodes, 131,072 weights and 16,237,571 triangles. Medians of nine batches, on one thread:
+
+| Target | Host processor | Weights (ns/weight) | Triangles (ns/triangle) | Predicted speed (ns/bucket) |
+| --- | --- | ---: | ---: | ---: |
+| Linux x86-64 baseline | Intel Xeon Platinum 8370C | 3.112 | 3.126 | 19.857 |
+| Linux x86-64-v3 | Intel Xeon Platinum 8370C | 3.151 | 3.044 | 15.280 |
+| Linux AArch64 baseline | Neoverse-N2 | 2.985 | 3.088 | 18.946 |
+
+On this Xeon v3 reads predicted speeds in 23% less time. It gains 2.6% on the triangles and nothing on the weights, which wait for memory and for the weight before. Projection and encoding take 15% and 52% less time there. [Run](https://github.com/zig-utils/zig-routing/actions/runs/52532776815)
