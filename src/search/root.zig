@@ -13,6 +13,7 @@ pub const matrix = @import("matrix.zig");
 pub const multi = @import("multi.zig");
 pub const multimodal = @import("multimodal.zig");
 pub const queue = @import("queue.zig");
+pub const record = @import("record.zig");
 pub const search = @import("search.zig");
 pub const steps = @import("steps.zig");
 pub const spread = @import("spread.zig");

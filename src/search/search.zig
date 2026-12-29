@@ -50,6 +50,8 @@ pub const Label = extern struct {
     const terminal_closure: u32 = 1 << 16;
     const dominated_arrival: u32 = 1 << 17;
     const replaced: u32 = 1 << 18;
+    /// The four bits of `graph.speed.Flow`.
+    const sources_shift = 19;
     const closure_mask = origin_closure | terminal_closure;
 
     pub fn edgeId(self: Label) EdgeId {
@@ -67,6 +69,11 @@ pub const Label = extern struct {
 
     pub fn measuredSpeed(self: Label) bool {
         return self.flags & measured_speed != 0;
+    }
+
+    /// Where the speed on the edge came from, if anything measured it.
+    pub fn speedSources(self: Label) graph.speed.Flow {
+        return @bitCast(@as(u8, @as(u4, @truncate(self.flags >> sources_shift))));
     }
 
     pub fn setTraversal(self: *Label, access: base.AccessState, traversal: Traversal) void {
@@ -273,9 +280,11 @@ pub const Transition = struct {
 pub const Traversal = struct {
     cost: costing.Cost,
     measured_speed: bool = false,
+    sources: graph.speed.Flow = .{},
 
     fn flags(self: Traversal) u32 {
-        return if (self.measured_speed) Label.measured_speed else 0;
+        const measured = if (self.measured_speed) Label.measured_speed else 0;
+        return measured | @as(u32, @as(u8, @bitCast(self.sources))) << Label.sources_shift;
     }
 };
 
@@ -927,6 +936,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
             const profiled = @TypeOf(observer) != void;
             var popped: usize = 0;
             var settled: usize = 0;
+            if (self.watch) |watch| watch.begin(direction);
             while (true) {
                 if (profiled) observer.expansionSample(popped);
                 if (comptime direction == .forward and @hasDecl(Q, "peek")) self.prefetchTop(&pending, labels.items);

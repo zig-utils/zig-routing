@@ -14,6 +14,7 @@ const http = @import("../server/http.zig");
 const io = @import("../infra/io.zig");
 const Arena = @import("../infra/arena.zig").Arena;
 const search = @import("../search/search.zig");
+const Recorder = @import("../search/record.zig").Recorder;
 const matrix = @import("../search/matrix.zig");
 const sweep = @import("../search/sweep.zig");
 const service = @import("service.zig");
@@ -37,7 +38,7 @@ pub const Query = struct {
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, res: *http.Response) Allocator.Error!?errors.Failure {
     const view = svc.graph orelse return .{ .code = 171 };
-    return run(svc, view, ctx, options, res) catch |err| switch (err) {
+    return run(svc, view, ctx, options, res, null) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Cancelled, error.DeadlineExceeded => blk: {
             res.body.clearRetainingCapacity();
@@ -52,7 +53,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
     };
 }
 
-fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
     const a = ctx.arena.allocator();
     const control: search.Control = .{ .deadline = ctx.deadline };
     if (try validate(a, options, svc.limits, control)) |failure| return failure;
@@ -62,7 +63,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         else => return .{ .code = 107, .extra = @tagName(options.format) },
     }
 
-    var found = switch (try compute(svc, view, ctx, options, control)) {
+    var found = switch (try compute(svc, view, ctx, options, recorder, control)) {
         .ok => |found| found,
         .failure => |failure| return failure,
     };
@@ -100,7 +101,7 @@ pub const Computed = struct {
 };
 
 /// Fill the matrix of a request that keeps to its limits.
-pub fn compute(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, control: search.Control) !union(enum) { ok: Computed, failure: errors.Failure } {
+pub fn compute(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, recorder: ?*Recorder, control: search.Control) !union(enum) { ok: Computed, failure: errors.Failure } {
     const a = ctx.arena.allocator();
     var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
     defer local_scratch.deinit();
@@ -122,6 +123,7 @@ pub fn compute(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
         .metrics = svc.metrics,
         .control = control,
         .record = &ctx.record,
+        .recorder = recorder,
         .matrix = .{ .threads = svc.matrix_threads, .correlated = &correlated },
     }, &clamped)) {
         .matrix => |found| found,
@@ -169,7 +171,8 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             .metric = metric,
             .prices = prices,
             .apart = apart,
-            .threads = query.threads,
+            .threads = if (call.recorder == null) query.threads else 1,
+            .recorder = call.recorder,
             .shapes = options.shape_format != .no_shape,
         }, call.control),
     };

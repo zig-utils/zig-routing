@@ -28,7 +28,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
 
 fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
     if (try validate(ctx.arena.allocator(), options, svc.limits.centroid, .{ .deadline = ctx.deadline })) |failure| return failure;
-    return street_route.answer(svc, view, ctx, options, res);
+    return street_route.answer(svc, view, ctx, options, res, null);
 }
 
 fn validate(a: Allocator, options: *request.Options, limits: service.CentroidLimits, control: search.Control) !?errors.Failure {

@@ -12,6 +12,7 @@ const guide = @import("../accel/guide.zig");
 const memory = @import("../infra/arena.zig");
 const snap = @import("../snap/search.zig");
 const core = @import("search.zig");
+const Recorder = @import("record.zig").Recorder;
 const endpoints = @import("endpoints.zig");
 const queue = @import("queue.zig");
 const multi = @import("multi.zig");
@@ -52,6 +53,8 @@ pub const Query = struct {
     prices: ?sweep.Prices = null,
     threads: usize = 1,
     shapes: bool = false,
+    /// Only for a single thread without `prices`.
+    recorder: ?*Recorder = null,
 };
 
 /// Whether tables can fill the cells of a request.
@@ -212,6 +215,7 @@ fn Job(comptime K: type) type {
             if (@hasField(K, "control")) kernel.control = control;
             var engine = try core.Search(K, queue.Heap).init(scratch.allocator(), self.view);
             defer engine.deinit();
+            if (query.recorder) |recorder| engine.watch = .{ .recording = recorder };
             var aim: guide.Guide(K) = .init(&scratch, query.metric, .{ .view = self.view, .kernel = kernel, .settings = query.guidance });
             const backwards = self.reverse();
             const starts = if (backwards) query.targets.len else query.sources.len;
@@ -228,6 +232,7 @@ fn Job(comptime K: type) type {
                     const source = if (backwards) goal else start;
                     const target = if (backwards) start else goal;
                     if (self.known) |known| if (known[source * query.targets.len + target]) continue;
+                    if (query.recorder) |recorder| recorder.tree = @intCast(start);
                     self.cells[source * query.targets.len + target] = try self.cell(&engine, &arena, results, kernel, source, target, shared, control);
                 }
             }

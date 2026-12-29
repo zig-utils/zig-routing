@@ -18,6 +18,7 @@ const metric_file = @import("../accel/metric_file.zig");
 const Cache = @import("../accel/cache.zig").Cache;
 const traffic_live = @import("../traffic/live.zig");
 const search = @import("../search/search.zig");
+const Recorder = @import("../search/record.zig").Recorder;
 const queue = @import("../search/queue.zig");
 const multi = @import("../search/multi.zig");
 const alternates = @import("../search/alternates.zig");
@@ -49,7 +50,7 @@ const View = graph.reader.View;
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, res: *http.Response) Allocator.Error!?errors.Failure {
     const view = svc.graph orelse return .{ .code = 171 };
-    return run(svc, view, ctx, options, res) catch |err| failed("/route", err, res);
+    return run(svc, view, ctx, options, res, null) catch |err| failed("/route", err, res);
 }
 
 /// What a request answers with when `path` could not find its route.
@@ -89,6 +90,8 @@ pub const Call = struct {
     matrix: ?matrix_action.Query = null,
     /// Find what is within reach in place of a route.
     reach: ?isochrone_action.Query = null,
+    /// Told of the edges that the searches look at.
+    recorder: ?*Recorder = null,
 
     pub fn mark(self: Call, phase: Phase) void {
         if (self.record) |record| record.mark(phase);
@@ -130,14 +133,14 @@ pub fn served(mode: request.Costing) bool {
     };
 }
 
-fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
     if (try validate(ctx.arena.allocator(), options, svc.limits.route, .{ .deadline = ctx.deadline })) |failure| return failure;
     if (!served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
-    return answer(svc, view, ctx, options, res);
+    return answer(svc, view, ctx, options, res, recorder);
 }
 
 /// Find the route of a request that keeps to its limits, and write it.
-pub fn answer(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+pub fn answer(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
     const a = ctx.arena.allocator();
     const control: search.Control = .{ .deadline = ctx.deadline };
     var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
@@ -164,6 +167,7 @@ pub fn answer(svc: *const service.Service, view: *const View, ctx: *http.Ctx, op
         .control = control,
         .record = &ctx.record,
         .max_alternates = svc.limits.max_alternates,
+        .recorder = recorder,
     };
     var clamped: std.ArrayList(costing.base.Warning) = .empty;
     const routes = switch (try dispatch(call, &clamped)) {
@@ -354,7 +358,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     if (call.matrix) |query| {
         const lease = hold(call, kernel, settings, key);
         defer if (lease) |held| held.release();
-        const tables = if (options.date_time_type == .no_time and options.shape_format == .no_shape and call.features == null) holdTables(call, kernel) else null;
+        const tables = if (call.recorder == null and options.date_time_type == .no_time and options.shape_format == .no_shape and call.features == null) holdTables(call, kernel) else null;
         defer if (tables) |held| held.release();
         const prices: ?sweep.Prices = if (tables) |held| .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() } else null;
         return matrix_action.fill(call, kernel, query, settings, prices, if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights(), .share = held.share } else null);
@@ -368,6 +372,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     call.mark(.locate);
     var engine = try search.Search(@TypeOf(kernel), queue.Heap).init(call.scratch.allocator(), view);
     defer engine.deinit();
+    if (call.recorder) |recorder| engine.watch = .{ .recording = recorder };
     const lease = hold(call, kernel, settings, key);
     defer if (lease) |held| held.release();
     var aim: guide.Guide(K) = .init(
