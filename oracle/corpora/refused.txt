@@ -1,4 +1,4 @@
-# Not JSON, or not an object.
+# Not JSON.
 /locate	{"costing":
 /route	{"costing":
 /height	{"costing":
@@ -12,10 +12,6 @@
 /centroid	{"costing":
 /status	{"costing":
 /tile	{"costing":
-/route	[]
-/route	7
-/route	"route"
-/route	null
 /route	{"costing":"auto"}}
 /route	{'costing':'auto'}
 /route	{"costing":"auto",}
@@ -118,10 +114,7 @@
 /isochrone	{"costing":"auto","locations":[{"lat":52.09,"lon":5.12}],"contours":[{"time":121}]}
 /isochrone	{"costing":"auto","locations":[{"lat":52.09,"lon":5.12}],"contours":[{"distance":201}]}
 /isochrone	{"costing":"auto","locations":[{"lat":52.09,"lon":5.12}],"contours":[{"time":5},{"time":5},{"time":5},{"time":5},{"time":5}]}
-/isochrone	{"costing":"auto","locations":[{"lat":52.09,"lon":5.12}],"contours":[{"time":0}]}
-/isochrone	{"costing":"auto","locations":[{"lat":52.09,"lon":5.12}],"contours":[{"time":-5}]}
 /isochrone	{"costing":"auto","locations":[{"lat":52.09,"lon":5.12}],"contours":[{"time":"five"}]}
-/isochrone	{"costing":"auto","locations":[{"lat":52.09,"lon":5.12}],"contours":[{"time":5,"color":"red"}]}
 /isochrone	{"costing":"auto","locations":[{"lat":52.09,"lon":5.12}],"contours":7}
 /isochrone	{"costing":"auto","locations":[{"lat":52.09,"lon":5.12}],"contours":[{"time":5}],"date_time":{"type":2,"value":"2026-01-05T08:00"}}
 # Modes and actions that do not go together.

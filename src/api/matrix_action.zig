@@ -180,13 +180,12 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
 }
 
 fn validate(a: Allocator, options: *request.Options, limits: service.Limits, control: search.Control) !?errors.Failure {
-    if (options.sources.len == 0) return .{ .code = 121 };
-    if (options.targets.len == 0) return .{ .code = 122 };
+    if (options.sources.len == 0 or options.targets.len == 0) return .{ .code = 112 };
     if (options.costing == .none) return .{ .code = 124 };
     if (options.costing == .multimodal) return .{ .code = 140, .extra = @tagName(options.action) };
     const limit = limits.route.of(options.costing);
     if (try std.math.mul(usize, options.sources.len, options.targets.len) > limit.max_matrix_location_pairs)
-        return .{ .code = 150, .extra = try std.fmt.allocPrint(a, "{d}", .{limit.max_matrix_location_pairs}) };
+        return .{ .code = 150, .extra = try std.fmt.allocPrint(a, "{d}.000000", .{limit.max_matrix_location_pairs}) };
     var furthest: f64 = 0;
     for (options.sources) |source| {
         try control.check();
