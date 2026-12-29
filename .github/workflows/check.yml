@@ -1,0 +1,37 @@
+name: Alternates
+on:
+  push:
+    branches: ['check/alts']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  alts:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: [utrecht, luxembourg]
+    env:
+      D: ${{ matrix.dataset }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: parity-arm
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          mkdir -p corpora /tmp/bin
+          if [ $D = utrecht ]; then
+            bash oracle/fetch.sh utrecht; pbf=oracle/data/utrecht/extract.osm.pbf
+            bun tools/corpus/generate.ts --only utrecht --out corpora
+          else
+            curl -fsSL --retry 5 -o l.osm.pbf https://download.geofabrik.de/europe/luxembourg-latest.osm.pbf; pbf=l.osm.pbf
+          fi
+          echo "PBF $pbf" ; ln -s "$PWD/$pbf" in.osm.pbf
+          python3 -I probe/patch_alts.py
+          zig build -Doptimize=ReleaseFast
+          zig-out/bin/zr build in.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
+          python3 -u -I probe/ask.py $D
