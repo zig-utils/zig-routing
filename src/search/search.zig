@@ -530,6 +530,8 @@ pub const Restrictions = struct {
     modes: u16,
     has_exclusions: bool,
     keep_time: bool,
+    /// A bound on the seconds has to know each of them.
+    exact_time: bool = false,
     pareto: bool = false,
     linear_costs: ?*const linear.Table = null,
     arrivals: std.ArrayList(u32) = .empty,
@@ -622,9 +624,14 @@ pub const Restrictions = struct {
         return .{ .edge = edge, .value = context.value, .previous_edge = context.alias, .access_flags = closure };
     }
 
-    fn timedKey(label: Label, context: TurnContext) AliasKey {
+    /// Opening hours are given to the minute. Of the labels that reach the same
+    /// state within one, only the cheapest goes on. Without that every path to
+    /// a street has its own moment, and their number has no limit.
+    const minute = 60;
+
+    fn timedKey(self: *const Restrictions, label: Label, context: TurnContext) AliasKey {
         var key = aliasKey(label.edge, context, label.flags & Label.closure_mask);
-        key.elapsed = @bitCast(label.secs);
+        key.elapsed = if (self.exact_time) @bitCast(label.secs) else std.math.lossyCast(u32, label.secs / minute);
         const access = Label.destination_only | (0x7f << Label.exception_shift) | Label.closure_mask |
             Label.excluded_start | Label.forbid_uturn | Label.measured_speed;
         key.access_flags = label.flags & access;
@@ -939,6 +946,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 .has_exclusions = has_exclusions,
                 .linear_costs = features,
                 .keep_time = keep_time,
+                .exact_time = distance_only,
                 .pareto = distance_only and keep_time and !query.timing.start.valid,
             } else {};
             const tracker = if (with_restrictions) &restrictions else null;
@@ -1002,7 +1010,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     const active: Status = if (check_activity or pareto)
                         .{ .label_plus_one = top.label + 1 }
                     else if (with_restrictions and tracker.keep_time)
-                        tracker.aliases.get(Restrictions.timedKey(last, context)) orelse Status{}
+                        tracker.aliases.get(tracker.timedKey(last, context)) orelse Status{}
                     else if (partial_starts and last.flags & Label.excluded_start != 0)
                         fractions.?.get(last.edge).?.seed
                     else
@@ -1567,7 +1575,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         inline fn offer(self: *Self, pool: *Pool, labels: *std.ArrayList(Label), pending: *Q, potential: anytype, target: ?NodeId, head: NodeId, status: Status, tracker: anytype, context: TurnContext, label: Label, seed_slot: anytype, comptime distance_only: bool, floor: f32, observer: anytype) !void {
             const use_time = @TypeOf(tracker) != @TypeOf(null) and tracker.keep_time;
             const pareto = if (distance_only and @TypeOf(tracker) != @TypeOf(null)) tracker.pareto else false;
-            var key: Restrictions.AliasKey = if (use_time) Restrictions.timedKey(label, context) else undefined;
+            var key: Restrictions.AliasKey = if (use_time) tracker.timedKey(label, context) else undefined;
             if (pareto) key.elapsed = 0;
             // Ordinary untimed Pareto states need only a directed edge or
             // restriction ID. Access and alias contexts retain their full key.
