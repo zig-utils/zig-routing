@@ -1,7 +1,7 @@
 name: Potentials
 on:
   push:
-    branches: ['check/potentials']
+    branches: ['check/potentials', 'check/sweeps']
 concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
