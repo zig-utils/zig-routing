@@ -21,6 +21,7 @@ jobs:
       D: utrecht
     steps:
       - uses: actions/checkout@v6
+      - run: sudo apt-get update -qq && sudo apt-get install -qq -y gdb > /dev/null && gdb --version | head -1
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0-dev.1857+3c46da14d
@@ -29,7 +30,6 @@ jobs:
       - run: |
           zig build -Doptimize=${{ matrix.mode }}
           bash oracle/fetch.sh $D
-          sudo apt-get install -qq -y gdb > /dev/null
           echo '/tmp/cores/%e.%p' | sudo tee /proc/sys/kernel/core_pattern; mkdir -p /tmp/cores
       - run: |
           set -uo pipefail
