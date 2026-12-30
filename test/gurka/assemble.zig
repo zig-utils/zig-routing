@@ -11074,30 +11074,6 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
         for (plain.data, single.data, cells.data, 0..) |old, one, other, i| {
             if (@min(one[0], other[0], old[0]) > minutes) continue;
             errdefer std.debug.print("{t} {d} minutes, grid cell {d}: search {any}, one cell {any}, cells {any}\n", .{ mode, minutes, i, old, one, other });
-            if (@abs(one[0] - other[0]) > 0.001 and @hasField(@TypeOf(kernel), "arena")) {
-                const Seen = struct {
-                    list: *std.ArrayList([3]f64),
-                    gpa: std.mem.Allocator,
-                    pub fn observe(self: @This(), event: anytype) !void {
-                        const before = event.previous orelse search.Label{};
-                        try self.list.append(self.gpa, .{ @floatFromInt(event.label.edge), event.label.cost, before.secs });
-                        std.debug.print("SETTLED {d} edge {d} cost {d} secs {d} metres {d}, before {d} secs, origin {}\n", .{ self.list.items.len, event.label.edge, event.label.cost, event.label.secs, event.label.dist_m, before.secs, event.previous == null });
-                    }
-                };
-                var list: std.ArrayList([3]f64) = .empty;
-                _ = try engine.runTraversal(&arena, kernel, query, Seen{ .list = &list, .gpa = a }, .{});
-                std.debug.print("CELL {d} of {d} columns, limit {d}: one {any}, cells {any}\n", .{ i, plain.tiles.ncolumns, minutes, one, other });
-                for (0..view.edges.len) |e| {
-                    var alone = plain;
-                    alone.data = try a.dupe(iso.Grid.Value, plain.data);
-                    @memset(alone.data, plain.max_value);
-                    var painter: iso.Rasterizer = .plain(view, a, &alone, .{ .seconds = 1e9, .metres = 1e9 }, .{});
-                    const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(e)));
-                    const behind = try view.oppEdge(id);
-                    _ = try painter.paint(.{ .node = @fromBackingInt(view.edges[e].head), .index = 0, .label = .{ .secs = 10, .dist_m = view.edges[e].geom.len_m, .edge = @intCast(e) }, .previous = .{}, .cut = .{}, .time = .{} }, id, behind, {}, {});
-                    if (hasBeside(alone, i, 0, 100)) std.debug.print("PAINTS edge {d} against {d}, itself {}, length {d}\n", .{ e, @backingInt(behind), alone.data[i][0] < 100, view.edges[e].geom.len_m });
-                }
-            }
             if (@abs(one[0] - other[0]) > 0.001) {
                 // Rounding decides from which end a street is painted if both
                 // are reached at the same price. That moves its rim.
