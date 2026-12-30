@@ -346,6 +346,7 @@ fn checkConfig(ctx: *Context) !u8 {
 const Runtime = struct {
     svc: service.Service,
     datasets: ?routing.api.dataset.Current = null,
+    geocoder: ?routing.geocode.Geocoder = null,
     warmup: ?std.Thread = null,
     stopping: std.atomic.Value(bool) = .init(false),
     tiles: ?routing.elevation.hgt.Tiles = null,
@@ -370,8 +371,14 @@ const Runtime = struct {
         self.stopping.store(true, .release);
         if (self.warmup) |worker| worker.join();
         if (self.datasets) |*datasets| datasets.deinit();
+        if (self.geocoder) |*geocoder| geocoder.close();
         if (self.pack) |*pack| pack.close();
         if (self.tiles) |*tiles| tiles.deinit();
+    }
+
+    fn openGeocoder(self: *Runtime, path: ?[]const u8) !void {
+        self.geocoder = try .open(std.heap.c_allocator, path orelse return, .none);
+        self.svc.geocoder = &self.geocoder.?;
     }
 
     /// `workers` is how many requests can be under way at once.
@@ -484,6 +491,7 @@ fn serve(ctx: *Context) !u8 {
     const workers = settings.threads + settings.heavy_threads;
     // Two more than the workers: one for the warm-up, one for the operator.
     try runtime.openGraph(ctx, loaded.config.zig_routing, workers + 2, true);
+    try runtime.openGeocoder(loaded.config.zig_routing.geocode_path);
     try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
     if (runtime.datasets != null) io.installReloadHandler();

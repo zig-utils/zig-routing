@@ -113,6 +113,9 @@ pub const Config = struct {
         build: Build = .{},
         refresh: Refresh = .{},
         bundle_path: ?[]const u8 = null,
+        /// A folder of `zr geocode build` and `zr geocode index`, to search
+        /// places in.
+        geocode_path: ?[]const u8 = null,
         /// Where an operator can ask for a reload, in the form of
         /// `httpd.service.listen`, and read `/metrics`. Off by default.
         admin_listen: ?[]const u8 = null,

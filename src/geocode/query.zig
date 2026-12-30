@@ -14,6 +14,7 @@ const Allocator = std.mem.Allocator;
 
 pub const Bounds = rank.Bounds;
 pub const Filters = rank.Filters;
+pub const Pull = rank.Pull;
 pub const Layer = format.Kind;
 pub const Result = rank.Result;
 pub const Text = parse.Text;
@@ -147,6 +148,14 @@ pub const Engine = struct {
         return rank.assembleAll(arena, self.bundle.data, top, request.filters.language, deadline);
     }
 
+    /// The most important records that the filters let through.
+    pub fn list(self: *const Engine, arena: Allocator, filters: Filters, limit: usize, deadline: io.Deadline) ![]Result {
+        try validate(filters, limit, deadline);
+        var top: rank.Top = .{ .entries = try arena.alloc(rank.Ranked, limit) };
+        try self.collectAll(.{}, filters, &top, deadline);
+        return rank.assembleAll(arena, self.bundle.data, top, filters.language, deadline);
+    }
+
     pub fn defaultIso(self: *const Engine) []const u8 {
         return if (self.regions.len == 1) self.regions[0].iso else "";
     }
@@ -234,16 +243,7 @@ pub const Engine = struct {
         const data = self.bundle.data;
         const counts = self.index.view.header.records;
         if (clauses.len == 0) {
-            if (scope.country == .unknown) return;
-            for (0..counts.total()) |i| {
-                if (i % 1024 == 0 and deadline.expired()) return error.DeadlineExceeded;
-                const id: format.RecordId = @intCast(i);
-                const document = counts.document(id).?;
-                const source = retrieve.record(data, document);
-                const hit: retrieve.Hit = .{ .id = id, .importance = source.attr.importance };
-                if (try rank.evaluate(data, counts, hit, scope.country_score, scope.country, filters, deadline)) |candidate|
-                    top.add(candidate);
-            }
+            if (scope.country != .unknown) try self.collectAll(scope, filters, top, deadline);
             return;
         }
         var upper: u32 = scope.country_score + rank.maxBonus(filters);
@@ -259,6 +259,19 @@ pub const Engine = struct {
                 top.add(candidate);
         }
     }
+
+    fn collectAll(self: *const Engine, scope: Scope, filters: Filters, top: *rank.Top, deadline: io.Deadline) !void {
+        const data = self.bundle.data;
+        const counts = self.index.view.header.records;
+        for (0..counts.total()) |i| {
+            if (i % 1024 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            const id: format.RecordId = @intCast(i);
+            const source = retrieve.record(data, counts.document(id).?);
+            const hit: retrieve.Hit = .{ .id = id, .importance = source.attr.importance };
+            if (try rank.evaluate(data, counts, hit, scope.country_score, scope.country, filters, deadline)) |candidate|
+                top.add(candidate);
+        }
+    }
 };
 
 pub fn validate(filters: Filters, limit: usize, deadline: io.Deadline) !void {
@@ -266,6 +279,9 @@ pub fn validate(filters: Filters, limit: usize, deadline: io.Deadline) !void {
     if (limit == 0 or limit > max_results) return error.InvalidGeocodeResultLimit;
     if (filters.language.len > 63) return error.InvalidGeocodeLanguage;
     if (filters.near) |point| if (!point.inRange()) return error.InvalidGeocodeBiasPoint;
+    const pull = filters.pull;
+    if (!(pull.near >= 0 and pull.near <= (rank.Pull{}).near and pull.importance >= 0 and pull.importance <= 1 and pull.scale_m > 0))
+        return error.InvalidGeocodeBias;
     if (filters.bounds) |bounds| if (!bounds.valid()) return error.InvalidGeocodeBounds;
 }
 

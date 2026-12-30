@@ -8,6 +8,7 @@ const math = @import("../geo/libm.zig");
 const admin = @import("admin_geometry.zig");
 const bundle = @import("bundle.zig");
 const model = @import("model.zig");
+const place = @import("place.zig");
 const format = @import("index_model.zig");
 const rank = @import("query_rank.zig");
 const retrieve = @import("query_retrieve.zig");
@@ -25,6 +26,7 @@ pub const Request = struct {
     limit: usize = 1,
     layer: Layer = .nearest,
     language: []const u8 = "",
+    rules: ?*const place.Rules = null,
 };
 
 pub const Region = struct { osm_id: i64, level: u8, name: []const u8 };
@@ -50,6 +52,13 @@ pub const Result = struct {
     distance_m: f64,
     approximate: bool = false,
     hierarchy: Hierarchy,
+    /// The record. Null for a house between two others and for a region.
+    document: ?format.Document = null,
+    /// Of a region.
+    division: ?model.Division = null,
+    /// Of a house between two others.
+    street: []const u8 = "",
+    number: []const u8 = "",
 };
 
 pub const Response = struct {
@@ -115,15 +124,25 @@ pub const Engine = struct {
     pub fn open(a: Allocator, path: []const u8, deadline: io.Deadline) !Engine {
         var source = try bundle.Bundle.open(path, deadline);
         errdefer source.close();
+        return over(a, source, deadline);
+    }
+
+    /// For a bundle that somebody else closes, after `release`.
+    pub fn over(a: Allocator, source: bundle.Bundle, deadline: io.Deadline) !Engine {
         var points = try spatial.Index.init(a, source.data, deadline);
         errdefer points.close();
         return .{ .bundle = source, .spatial = points, .polygons = try admin.View.open(a, source.data, deadline) };
     }
 
     pub fn close(self: *Engine) void {
+        var source = self.bundle;
+        self.release();
+        source.close();
+    }
+
+    pub fn release(self: *Engine) void {
         if (self.polygons) |*polygons| polygons.close();
         self.spatial.close();
-        self.bundle.close();
         self.* = undefined;
     }
 
@@ -162,7 +181,7 @@ pub const Engine = struct {
             }
         }
         if (top.len == 0 and request.layer == .nearest) {
-            const choice = mostSpecific(at_point);
+            const choice = try mostSpecific(data, at_point, request.rules);
             response.results = try adminResult(a, data, request, choice, response.hierarchy, deadline);
             return response;
         }
@@ -224,6 +243,7 @@ pub const Engine = struct {
             const address_data = data.address_data.?;
             const row = item.interpolation;
             const interpolation = address_data.interpolations[row];
+            if (request.rules) |rules| if (!try rules.allowAddress(data, interpolation.hierarchy)) return;
             const shape = try interpolation.shape.get(address_data.address_coordinates);
             const hit = try geometry.nearestRange(interpolation.range(), shape, request.point, scale, deadline) orelse return;
             top.add(.{ .target = target, .row = row, .point = hit.coordinate, .distance = hit.distance, .number = hit.number });
@@ -234,6 +254,7 @@ pub const Engine = struct {
             .street_piece => |piece| piece.street,
             .interpolation => unreachable,
         };
+        if (request.rules) |rules| if (!try rules.allow(data, document(target, row))) return;
         const point = switch (item) {
             .street_piece => |piece| project: {
                 if ((try visited.getOrPut(a, id)).found_existing) return;
@@ -254,7 +275,7 @@ pub const Engine = struct {
             const interpolation = data.address_data.?.interpolations[hit.row];
             const hierarchy = try describeHierarchy(data, interpolation.hierarchy, language, deadline);
             var rendered_number: [16]u8 = undefined;
-            const number = try hit.number.?.text(&rendered_number);
+            const number = try a.dupe(u8, try hit.number.?.text(&rendered_number));
             const street_name = if (self.spatial.range_streets[hit.row]) |street|
                 (try rank.describe(a, data, .{ .kind = .street, .row = street }, language, deadline)).name
             else
@@ -276,6 +297,8 @@ pub const Engine = struct {
                 .distance_m = hit.distance,
                 .approximate = true,
                 .hierarchy = hierarchy,
+                .street = street_name,
+                .number = number,
             };
         }
         const doc = document(hit.target, hit.row);
@@ -291,6 +314,7 @@ pub const Engine = struct {
             .coordinate = hit.point,
             .distance_m = hit.distance,
             .hierarchy = try describeHierarchy(data, feature.hierarchy, language, deadline),
+            .document = doc,
         };
     }
 };
@@ -336,11 +360,12 @@ fn describeHierarchy(data: bundle.Data, subject: model.Hierarchy, language: []co
     return result;
 }
 
-fn mostSpecific(subject: model.Hierarchy) model.AdminId {
-    for ([_]model.AdminId{ subject.district, subject.city, subject.county, subject.state }) |id| {
-        if (id != .unknown) return id;
+fn mostSpecific(data: bundle.Data, subject: model.Hierarchy, rules: ?*const place.Rules) !model.AdminId {
+    for ([_]model.AdminId{ subject.district, subject.city, subject.county, subject.state, subject.country }) |id| {
+        const region = try data.admin(id) orelse continue;
+        if (rules == null or try rules.?.allowRegion(data, region.attr.division, subject)) return id;
     }
-    return subject.country;
+    return .unknown;
 }
 
 fn regionName(region: ?Region) []const u8 {
@@ -361,6 +386,7 @@ fn adminResult(a: Allocator, data: bundle.Data, request: Request, id: model.Admi
         .coordinate = request.point,
         .distance_m = 0,
         .hierarchy = hierarchy,
+        .division = row.attr.division,
     };
     return answer[0..1];
 }
