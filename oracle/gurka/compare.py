@@ -177,6 +177,7 @@ def settings(m, base, folder, port, admins):
     build = config["mjolnir"]
     build.update(tile_dir=f"{folder}/tiles", tile_extract="", admin=f"{folder}/admin.sqlite", timezone="", concurrency=1, traffic_extract="")
     build.setdefault("data_processing", {})["use_admin_db"] = admins
+    config.setdefault("additional_data", {}).pop("elevation", None)
     for key, value in m["options"].items():
         *path, last = key.split(".")
         inner = config
@@ -322,7 +323,7 @@ def main():
             results.append(result)
     shutil.rmtree(root, ignore_errors=True)
     json.dump(results, open(args.out, "w"))
-    kinds, suites = collections.Counter(), collections.defaultdict(collections.Counter)
+    kinds, shown, suites = collections.Counter(), collections.Counter(), collections.defaultdict(collections.Counter)
     for r in results:
         suite = r["map"].split("/")[0]
         suites[suite]["maps"] += 1
@@ -331,6 +332,11 @@ def main():
         if "failed" in r:
             suites[suite]["not built"] += 1
             print("FAILED", r["map"], *r["failed"])
+        for label, action, costing, found, _ in r["different"]:
+            for kind, ours, theirs in found[:2]:
+                shown[kind, suite] += 1
+                if shown[kind, suite] <= 2:
+                    print("DIFFERENT", kind, r["map"], label, action, costing, "| ours", str(ours)[:170], "| Valhalla", str(theirs)[:170])
         for *_, found, _ in r["different"]:
             kinds[found[0][0]] += 1
             suites[suite][found[0][0]] += 1
