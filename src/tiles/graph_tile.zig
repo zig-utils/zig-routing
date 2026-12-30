@@ -75,7 +75,7 @@ pub fn render(
     deadline: Deadline,
 ) !void {
     if (deadline.expired()) return error.DeadlineExceeded;
-    if (tile.z < zoom[0] or (tile.exclude_nodes and tile.exclude_edges and tile.exclude_incidents)) return;
+    if (tile.z < zoom[0] or (tile.exclude_nodes and tile.exclude_edges and tile.exclude_restrictions and tile.exclude_incidents)) return;
     const index = view.spatial_index orelse return;
     const projection: Projection = .init(tile);
     const tolerance = tolerances[@min(tile.z, tolerances.len - 1)] * @exp2(-@as(f64, @floatFromInt(tile.z -| (tolerances.len - 1))));
@@ -84,6 +84,8 @@ pub fn render(
     defer edges.deinit();
     var nodes: mvt.Layer = .init(a, "nodes");
     defer nodes.deinit();
+    var restrictions: mvt.Layer = .init(a, "access_restrictions");
+    defer restrictions.deinit();
     var incidents: Incidents = .{ .layer = .init(a, "incidents"), .texts = .init(a) };
     defer incidents.deinit(a);
     var seen_edges: std.AutoHashMapUnmanaged(EdgeId, void) = .empty;
@@ -114,36 +116,31 @@ pub fn render(
                 }
             };
             var has_line = false;
-            if (!tile.exclude_edges) {
-                const values = try props.edgeProperties(view, filters, id, edge, class, twin_id, twin, record, speeds);
-                // A shared shape can have separate directional edge info.
-                // Valhalla bins one feature per distinct name record.
-                const reverse_values = if (record.reverse_references != null)
-                    try props.edgeProperties(view, filters, twin_id, twin, try view.class(twin.cls.class_id), id, edge, record, speeds)
-                else
-                    null;
-                for (geometry.parts.items) |part| {
-                    if (deadline.expired()) return error.DeadlineExceeded;
-                    const points = try geometry.quantize(a, part, deadline);
-                    if (points.len < 2) continue;
-                    has_line = true;
-                    try edges.addLine(@backingInt(id), points, values.slice(), deadline);
-                    if (reverse_values) |values_for_twin| {
-                        for (0..points.len / 2) |i| {
-                            if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
-                            std.mem.swap(mvt.Point, &points[i], &points[points.len - 1 - i]);
-                        }
-                        try edges.addLine(@backingInt(twin_id), points, values_for_twin.slice(), deadline);
-                    }
+            const limited = !tile.exclude_restrictions and record.access_limits.len != 0;
+            const drawn = limited or !tile.exclude_edges;
+            const edge_values = if (tile.exclude_edges) null else try props.edgeProperties(view, filters, id, edge, class, twin_id, twin, record, speeds);
+            // A shared shape can have separate directional edge info.
+            // Valhalla bins one feature per distinct name record.
+            const separate = record.reverse_references != null;
+            const reverse_values = if (tile.exclude_edges or !separate)
+                null
+            else
+                try props.edgeProperties(view, filters, twin_id, twin, try view.class(twin.cls.class_id), id, edge, record, speeds);
+            for (geometry.parts.items) |part| {
+                if (deadline.expired()) return error.DeadlineExceeded;
+                const points = try geometry.quantize(a, part, deadline);
+                if (points.len < 2) continue;
+                has_line = true;
+                if (!drawn) break;
+                if (edge_values) |known| try edges.addLine(@backingInt(id), points, known.slice(), deadline);
+                if (limited) try addRestrictions(&restrictions, points, record, .{ id, twin_id }, record.reverse, deadline);
+                if (!separate) continue;
+                for (0..points.len / 2) |i| {
+                    if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+                    std.mem.swap(mvt.Point, &points[i], &points[points.len - 1 - i]);
                 }
-            } else {
-                for (geometry.parts.items) |part| {
-                    if (deadline.expired()) return error.DeadlineExceeded;
-                    if ((try geometry.quantize(a, part, deadline)).len > 1) {
-                        has_line = true;
-                        break;
-                    }
-                }
+                if (reverse_values) |known| try edges.addLine(@backingInt(twin_id), points, known.slice(), deadline);
+                if (limited) try addRestrictions(&restrictions, points, record, .{ twin_id, id }, !record.reverse, deadline);
             }
             if (!tile.exclude_nodes and has_line) {
                 for ([_]u32{ edge.head, twin.head }) |raw_node| {
@@ -160,7 +157,32 @@ pub fn render(
     }
     try edges.write(out, deadline);
     try nodes.write(out, deadline);
+    try restrictions.write(out, deadline);
     try incidents.layer.write(out, deadline);
+}
+
+/// One feature for each restriction of a street, first those of `ids[0]`,
+/// which runs along `points`, then those of the opposite direction.
+fn addRestrictions(layer: *mvt.Layer, points: []const mvt.Point, record: graph.cold.Record, ids: [2]EdgeId, reverse: bool, deadline: Deadline) !void {
+    for (ids, [_]bool{ !reverse, reverse }) |id, forward| {
+        var limits: graph.cold.Record.Limits = .{ .remaining = record.access_limits, .forward = forward };
+        var index: u64 = 0;
+        while (limits.next()) |limit| : (index += 1) {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            const values = [_]mvt.Property{
+                .{ .key = "edge_id", .value = .{ .unsigned = @backingInt(id) } },
+                .{ .key = "type", .value = .{ .unsigned = @backingInt(limit.attr.kind) } },
+                .{ .key = "modes", .value = .{ .unsigned = limit.modes() } },
+                .{ .key = "except_destination", .value = .{ .boolean = limit.attr.except_destination } },
+                .{ .key = "value", .value = switch (limit.attr.kind) {
+                    .hazmat, .destination_allowed => .{ .boolean = limit.value != 0 },
+                    .maxheight, .maxwidth, .maxlength, .maxweight, .maxaxleload => .{ .float = @as(f32, @floatFromInt(limit.value)) * 0.01 },
+                    else => .{ .unsigned = limit.value },
+                } },
+            };
+            try layer.addLine(@as(u64, @backingInt(id)) << 16 | index, points, &values, deadline);
+        }
+    }
 }
 
 const Incidents = struct {

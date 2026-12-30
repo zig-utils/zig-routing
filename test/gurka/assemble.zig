@@ -1399,6 +1399,77 @@ test "Gurka tile emits graph features and applies zoom and layer filters" {
     }
 }
 
+// Ported from test/gurka/test_vector_tiles.cc for the access restrictions layer.
+test "Gurka tile shows what restricts access to a street" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const layout = try gurka.mapToCoordinatesAt("A----B----C----D", 50, .init(0.0002, -0.0002));
+    const fixture = try gurka.Map.init(a, layout, &.{
+        .{ .label = "AB", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "maxheight:forward", .value = "3.5" } } },
+        .{ .label = "BC", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "motor_vehicle:conditional", .value = "no @ (Mo-Fr 07:00-09:00)" } } },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var svc: routing.api.service.Service = .{ .graph = view };
+    svc.register(.tile, routing.api.tile_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+
+    const Case = struct { z: u5 = 14, excluded: []const u8 = "", features: usize, layers: usize };
+    for ([_]Case{
+        .{ .features = 3, .layers = 3 },
+        // The layer does not need the streets themselves.
+        .{ .excluded = "\"edges\"", .features = 3, .layers = 2 },
+        .{ .excluded = "\"edges\",\"nodes\"", .features = 3, .layers = 1 },
+        .{ .excluded = "\"access_restrictions\"", .features = 0, .layers = 2 },
+        // Residential streets come later than primary ones.
+        .{ .z = 11, .features = 1, .layers = 3 },
+    }) |case| {
+        const middle = @as(u32, 1) << (case.z - 1);
+        const ask = try std.fmt.allocPrint(a, "{{\"tile\":{{\"x\":{d},\"y\":{d},\"z\":{d}}},\"tile_options\":{{\"exclude_layers\":[{s}]}}}}", .{ middle, middle, case.z, case.excluded });
+        const bytes = (try endpoint.send("/tile", &.{}, ask, 200)).body.items;
+        var tile = try routing.tiles.mvt_decode.parse(testing.allocator, bytes, .none);
+        defer tile.deinit();
+        try testing.expectEqual(case.layers, tile.layers.len);
+        const layer = for (tile.layers) |layer| {
+            if (std.mem.eql(u8, layer.name, "access_restrictions")) break layer;
+        } else {
+            try testing.expectEqual(0, case.features);
+            continue;
+        };
+        try testing.expectEqual(case.features, layer.features.len);
+        try testing.expectEqual(5, layer.keys.len);
+        var heights: usize = 0;
+        for (layer.features) |feature| {
+            try testing.expectEqual(.linestring, feature.kind.?);
+            var values: [5]routing.tiles.mvt.Value = undefined;
+            for ([_][]const u8{ "edge_id", "type", "modes", "except_destination", "value" }, &values, 0..) |name, *value, i| {
+                try testing.expectEqualStrings(name, layer.keys[feature.tags[2 * i]]);
+                value.* = layer.values[feature.tags[2 * i + 1]];
+            }
+            const id: routing.graph.format.EdgeId = @fromBackingInt(@as(u32, @intCast(values[0].unsigned)));
+            try testing.expectEqual(values[0].unsigned, feature.id.? >> 16);
+            const record = try view.coldRecord(id);
+            var limits = record.restrictions();
+            const stored = limits.next().?;
+            try testing.expectEqual(stored.modes(), values[2].unsigned);
+            try testing.expect(!values[3].boolean);
+            if (values[1].unsigned == 1) {
+                heights += 1;
+                try testing.expectEqual(try directedBetween(view, &fixture, "A", "B"), id);
+                try testing.expectEqual(3.5, values[4].float);
+            } else {
+                try testing.expectEqual(7, values[1].unsigned);
+                try testing.expectEqual(stored.value, values[4].unsigned);
+            }
+        }
+        try testing.expectEqual(1, heights);
+    }
+}
+
 // Ported from the Dijkstra cases in test/gurka/test_expansion.cc.
 test "Gurka Dijkstra expansion settles the one-way branch only forward" {
     const expansion = routing.search.expand;
@@ -3568,6 +3639,9 @@ test "a route tells of opening hours, calls a sidewalk a walkway and passes over
         .{ .label = "EF", .tags = &.{road} },
     }, &.{}, &.{});
     defer town.deinit();
+    var blocks: graph.blocks.Blocks = .{ .gpa = testing.allocator };
+    defer blocks.deinit();
+    town.svc.blocks = &blocks;
     const Case = struct { from: []const u8, to: []const u8, costing: []const u8, minimum: u32 = 50, timed: bool = false, instruction: []const u8 = "", status: u16 = 200 };
     for ([_]Case{
         .{ .from = "A", .to = "C", .costing = "auto", .timed = true },
@@ -10741,10 +10815,15 @@ fn restrictPaths(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
     return out;
 }
 
-/// Make some of the streets short links between the halves of a road.
-fn withLinks(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, one_in: u8) !graph.reader.View {
+/// Make some of the streets short links between the halves of a road. Unless
+/// links may follow each other, the ends of each move together, so that no
+/// street is shorter than the straight line.
+fn withLinks(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, one_in: u8, chains: bool) !graph.reader.View {
     var out = view.*;
     const edges = try a.dupe(format.EdgeHot, view.edges);
+    const coordinates = try a.dupe(format.Coordinate, view.coordinates.?);
+    const linked = try a.alloc(bool, view.nodes.len);
+    @memset(linked, false);
     const classes = try a.alloc(graph.class_table.EdgeClass, edges.len);
     for (edges, classes, 0..) |*edge, *class, i| {
         class.* = (try view.class(edge.cls.class_id)).*;
@@ -10753,11 +10832,25 @@ fn withLinks(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Rand
     for (0..edges.len) |i| {
         const other = @backingInt(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))));
         if (other < i or rng.uintLessThan(u8, one_in) != 0) continue;
+        if (!chains) {
+            const from = edges[other].head;
+            const to = edges[i].head;
+            if (from == to or linked[from] or linked[to]) continue;
+            linked[from] = true;
+            linked[to] = true;
+            coordinates[to] = coordinates[from];
+        }
         for ([_]usize{ i, other }) |edge| {
             edges[edge].geom.len_m = 6;
             classes[edge].flags.internal = true;
         }
     }
+    if (!chains) for (0..edges.len) |i| {
+        const other = @backingInt(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))));
+        const metres = coordinates[edges[other].head].toPoint().distance(coordinates[edges[i].head].toPoint());
+        edges[i].geom.len_m = @max(edges[i].geom.len_m, @as(u24, @intFromFloat(metres)) + 1);
+    };
+    out.coordinates = coordinates;
     out.edges = edges;
     out.classes = classes;
     return out;
@@ -11000,7 +11093,7 @@ test "a matrix from tables between cells has the same cells as a search per pair
         defer built.deinit();
         for ([_]usize{ 0, 150 }, [_][]const u32{ &.{ 8, 40 }, &.{ 5, 15, 45 } }) |closed, sizes| {
             const restricted = try restrictPaths(a, &built.bundle.view, rng, closed);
-            const view = try withLinks(a, &restricted, rng, 12);
+            const view = try withLinks(a, &restricted, rng, 6, false);
             for ([_]Swept{
                 try compareSwept(costing.auto, kernels.Motor(costing.auto), a, &view, rng, try costing.auto.parse(a, .auto, .null, &warnings, .none), .auto, sizes),
                 try compareSwept(costing.truck, kernels.Motor(costing.truck), a, &view, rng, try costing.truck.parse(a, .null, &warnings, .none), .truck, sizes),
@@ -11308,7 +11401,7 @@ test "no way that keeps to the zones is cheaper than the route, also over short 
         const a = storage.allocator();
         var built = try Built.assemble((try withLimits(a, rng, try townDataset(a, rng, 4, 3), false)), 1);
         defer built.deinit();
-        const linked = try withLinks(a, &built.bundle.view, rng, 4);
+        const linked = try withLinks(a, &built.bundle.view, rng, 4, true);
         const view = &linked;
         const classes = view.classes.?;
         var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;

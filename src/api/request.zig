@@ -144,6 +144,7 @@ pub const Tile = struct {
     z: u5,
     exclude_edges: bool = false,
     exclude_nodes: bool = false,
+    exclude_restrictions: bool = false,
     exclude_incidents: bool = false,
 };
 
@@ -735,6 +736,7 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
                 if (layer != .string) continue;
                 tile.exclude_edges = tile.exclude_edges or std.mem.eql(u8, layer.string, "edges");
                 tile.exclude_nodes = tile.exclude_nodes or std.mem.eql(u8, layer.string, "nodes");
+                tile.exclude_restrictions = tile.exclude_restrictions or std.mem.eql(u8, layer.string, "access_restrictions");
                 tile.exclude_incidents = tile.exclude_incidents or std.mem.eql(u8, layer.string, "incidents");
             }
         }
