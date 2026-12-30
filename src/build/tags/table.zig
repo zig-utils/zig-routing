@@ -115,6 +115,8 @@ pub const Key = enum(u8) {
     pedestrian_area,
     maxspeed,
     @"maxspeed:hgv",
+    @"maxspeed:hgv:forward",
+    @"maxspeed:hgv:backward",
     @"maxspeed:advisory",
     @"maxspeed:practical",
     @"maxspeed:forward",

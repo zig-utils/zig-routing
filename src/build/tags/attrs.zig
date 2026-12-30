@@ -61,7 +61,8 @@ pub const WayAttrs = struct {
     speed_limit: u8 = 0,
     forward_speed: u8 = 0,
     backward_speed: u8 = 0,
-    truck_speed: u8 = 0,
+    /// By direction of travel, as `forward_speed` and `backward_speed`.
+    truck_speed: [2]u8 = @splat(0),
     ferry_duration_s: u32 = 0,
     ferry_speed: ?u8 = null,
     /// The implicit limit label, such as DE:urban. It borrows the input.
