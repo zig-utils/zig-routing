@@ -3564,7 +3564,7 @@ test "a route tells of opening hours, calls a sidewalk a walkway and passes over
     , 100), &.{
         .{ .label = "GHAB", .tags = &.{road} },
         .{ .label = "BC", .tags = &.{ road, .{ .key = "hgv:conditional", .value = "yes @ (09:00-12:00)" }, .{ .key = "access:conditional", .value = "no @ (13:00-14:00)" } } },
-        .{ .label = "CD", .tags = &.{ footway, .{ .key = "footway", .value = "sidewalk" } } },
+        .{ .label = "CD", .tags = &.{ footway, .{ .key = "footway", .value = "sidewalk" }, .{ .key = "name", .value = "" } } },
         .{ .label = "EF", .tags = &.{road} },
     }, &.{}, &.{});
     defer town.deinit();
