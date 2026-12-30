@@ -1,0 +1,36 @@
+name: Photon client
+on:
+  push:
+    branches: ['check/client']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: stacksjs/ts-maps
+          path: ts-maps
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: photon-client
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast
+          oracle/fetch.sh liechtenstein
+          zr=$PWD/zig-out/bin/zr
+          $zr geocode build oracle/data/liechtenstein/extract.osm.pbf places | tail -3
+          $zr geocode index places | tail -2
+          echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"zig_routing":{"geocode_path":"places"}}' > c.json
+          $zr --config c.json serve > serve.log 2>&1 &
+          for i in $(seq 60); do curl -sf localhost:8002/photon/status > /dev/null && break; sleep 1; done
+          python3 -I probe/ask.py
+          cp probe/photon.test.ts ts-maps/packages/ts-maps/test/testing/zz-photon.test.ts
+          cd ts-maps/packages/ts-maps; bun test test/testing/zz-photon.test.ts 2>&1 | tail -40
+          cat ../../../serve.log | tail -5
