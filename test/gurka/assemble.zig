@@ -11080,6 +11080,8 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
                 // Rounding decides from which end a street is painted if both
                 // are reached at the same price. That moves its rim.
                 stats.beside += 1;
+                // Only bicycles and people keep one speed, so that prices tie.
+                try testing.expect(!@hasField(@TypeOf(kernel), "arena"));
                 try testing.expect(hasBeside(if (one[0] < other[0]) cells else single, i, @min(one[0], other[0]), 1.5));
             }
             // Only a turn at the end of a path sets the ordinary search apart.
@@ -11126,7 +11128,7 @@ test "a matrix from tables between cells has the same cells as a search per pair
                 try testing.expect(stats.painted > 50);
                 try testing.expect(stats.apart * 50 < stats.painted);
                 // One tie moves a cell or two, which is much of a small area.
-                try testing.expect(if (ties) stats.beside <= 3 + stats.painted / 500 else stats.beside == 0);
+                try testing.expect(stats.beside <= 3 + stats.painted / 500);
             }
         }
     }
@@ -13288,8 +13290,8 @@ test "a bike share station is connected to a street for walking and one for cycl
         const stats = try build.driver.run(testing.allocator, options, null, &diagnostic);
         stats.deinit(testing.allocator);
     }
-    // The steps before were made with other options.
-    try testing.expectError(error.MissingCheckpoint, build.driver.run(testing.allocator, .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "other"), .workers = 1, .from = .order }, null, &diagnostic));
+    // The steps before were made with stations.
+    try testing.expectError(error.CheckpointInputMismatch, build.driver.run(testing.allocator, .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "other"), .workers = 1, .content = .{ .import_bike_share_stations = false }, .from = .order }, null, &diagnostic));
     var plain = try graph.reader.Bundle.openVerified(try child(a, &scratch.name, "plain"), .none, null);
     defer plain.close();
     try testing.expectError(error.TestStationNotFound, stationNode(&plain.view));
@@ -13513,7 +13515,8 @@ test "walk to a station, ride to another one and walk on" {
     // Protobuf tells what is known about the stations.
     {
         const none: io.Deadline = .none;
-        const res = try town.endpoint.send("/route", &.{}, try place(&town, a, &.{ "A", "E" }, ",\"format\":\"pbf\",\"pbf_field_selector\":{\"trip\":true,\"directions\":true}"), 200);
+        const ends = [_]routing.geo.PointLL{ town.fixture.findNode("A").?.location, town.fixture.findNode("E").?.location };
+        const res = try town.endpoint.send("/route", protobuf_header, try wireRequest(a, &ends, .{ .costing_type = .bikeshare, .format = .pbf, .pbf_field_selector = .{ .trip = true, .directions = true } }, "locations"), 200);
         const api = try routing.api.proto.Api.decode(res.body.items, none);
         const wanted = [_]struct { kind: []const u8, name: []const u8, ref: []const u8, capacity: u32 }{
             .{ .kind = "kRentBikeAtBikeShare", .name = "Central", .ref = "7", .capacity = 12 },
@@ -13622,10 +13625,10 @@ fn withStations(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, coun
     return out;
 }
 
-/// Close every fourth street or so to bicycles.
-fn withFootways(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+/// Close about one in so many streets to bicycles.
+fn withFootways(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, one_in: u8) !gurka.Dataset {
     const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
-    for (ways) |*way| if (rng.uintLessThan(u8, 4) == 0) {
+    for (ways) |*way| if (rng.uintLessThan(u8, one_in) == 0) {
         way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "bicycle", .value = "no" }} });
     };
     var out = town;
@@ -13674,12 +13677,13 @@ test "no other stations make the trip cheaper" {
     var none: usize = 0;
     var rows: usize = 0;
     for (0..4) |round| {
-        // Cheap stations are changed at more than once.
+        // With free bicycles and half of the streets closed to them, it is
+        // worth it to change more than once.
         const options = if (round % 2 == 0) "{\"bss_rent_cost\":0,\"bss_return_cost\":0}" else "{\"bss_rent_cost\":60,\"bss_return_cost\":30}";
         const asked = try std.json.parseFromSliceLeaky(std.json.Value, a, options, .{});
         const foot_profile = try costing.pedestrian.Model.canonicalize(try costing.pedestrian.parse(a, asked, &warnings, .none));
         const bicycle_profile = try costing.bicycle.Model.canonicalize(try costing.bicycle.parse(a, asked, &warnings, .none));
-        var built = try Built.assembleWithOptions(try withStations(a, rng, try withFootways(a, rng, try townDataset(a, rng, 12, 12)), 14), .{ .scratch_dir = "", .workers = 2, .content = .{ .import_bike_share_stations = true } });
+        var built = try Built.assembleWithOptions(try withStations(a, rng, try withFootways(a, rng, try townDataset(a, rng, 12, 12), if (round % 2 == 0) 2 else 4), if (round % 2 == 0) 30 else 14), .{ .scratch_dir = "", .workers = 2, .content = .{ .import_bike_share_stations = true } });
         defer built.deinit();
         const view = &built.bundle.view;
         const classes = view.classes.?;
