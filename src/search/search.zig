@@ -1237,7 +1237,10 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         const there = zones.get(@backingInt(next_id));
                         const leaves = here & ~there != 0;
                         if (last.flags & Label.last_zone != 0) {
-                            if (leaves) continue;
+                            if (leaves) {
+                                self.kept_out = true;
+                                continue;
+                            }
                             arriving = Label.last_zone;
                         } else if (there & ~here != 0 and !leaves) {
                             arriving = Label.last_zone;
