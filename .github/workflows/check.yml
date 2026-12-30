@@ -32,7 +32,7 @@ jobs:
           bash oracle/fetch.sh $D
           echo '/tmp/cores/%e.%p' | sudo tee /proc/sys/kernel/core_pattern; mkdir -p /tmp/cores
       - run: |
-          set -uo pipefail
+          set +e; set -uo pipefail
           ulimit -c unlimited
           bun tools/corpus/generate.ts --out corpora --only .utrecht. || bun tools/corpus/generate.ts --out corpora --only utrecht
           zig-out/bin/zr build oracle/data/$D/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -1
@@ -42,7 +42,8 @@ jobs:
           sed -i 's/60_000/2_000/g; s/kind < 0.05/kind < ${{ matrix.changed }}/' bench/soak.ts
           for round in 1 2; do
             timeout 2700 bun bench/soak.ts --zr zig-out/bin/zr --bundle graph "${args[@]}" --elevation $PWD/elev --hours 20 --settle 1 --reload-minutes 1 --connections 4 --seed $round --out soak/r$round 2>&1 | sed 's/^/STRESS ${{ matrix.name }} /'
-            grep -v 'was reloaded\|priced in' soak/r$round.log | tail -60 | cut -c1-400 | sed 's/^/LOG /'
+            grep -v 'was reloaded\|priced in' soak/r$round.log | tail -90 | cut -c1-400 | sed 's/^/LOG /'
             echo "RELOADS $(grep -c 'was reloaded' soak/r$round.log)"
+            ls /tmp/cores/* > /dev/null 2>&1 && break
           done
           for core in /tmp/cores/*; do [ -f "$core" ] || continue; echo "CORE $core"; gdb -batch -ex 'info threads' -ex 'thread apply all bt 14' zig-out/bin/zr "$core" 2>&1 | cut -c1-260 | sed 's/^/GDB /' | head -230; done
