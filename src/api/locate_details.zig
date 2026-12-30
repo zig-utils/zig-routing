@@ -213,6 +213,16 @@ fn writeEdgeInfo(w: *Writer, view: *const View, record: graph.cold.Record, class
         }
         try w.endArray();
     }
+    if (record.speed_limits.len != 0) {
+        try w.beginObjectField("conditional_speed_limits");
+        for (record.speed_limits) |timed| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            var text: [graph.time_domain.TimeDomain.max_text]u8 = undefined;
+            try w.key(timed.condition().text(&text));
+            try w.int(timed.kph);
+        }
+        try w.endObject();
+    }
     try w.endObject();
 }
 

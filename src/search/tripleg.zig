@@ -578,13 +578,15 @@ fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node:
     if (attrs.has(.@"edge.travel_mode")) result.travel_mode = mode;
 
     if (attrs.has(.@"edge.way_id") or attrs.has(.@"edge.forward") or attrs.has(.@"edge.traversability") or
-        attrs.has(.@"edge.speed_limit") or attrs.has(.@"edge.mean_elevation") or attrs.has(.@"edge.names") or
+        attrs.has(.@"edge.speed_limit") or attrs.has(.@"edge.conditional_speed_limits") or attrs.has(.@"edge.mean_elevation") or attrs.has(.@"edge.names") or
         attrs.has(.@"edge.tagged_values") or attrs.has(.@"edge.levels"))
     {
         const record = try view.coldRecordWithDeadline(edge.id, control.deadline);
         if (attrs.has(.@"edge.way_id")) result.way_id = record.wayId();
         if (attrs.has(.@"edge.forward")) result.forward = !record.reverse;
         if (attrs.has(.@"edge.speed_limit")) result.speed_limit = record.speedLimit();
+        if (attrs.has(.@"edge.conditional_speed_limits") and record.speed_limits.len != 0)
+            result.conditional_speed_limits = try conditionalSpeeds(a, record.speed_limits, control);
         if (attrs.has(.@"edge.mean_elevation")) result.mean_elevation = record.meanElevation();
         if (attrs.has(.@"edge.traversability")) {
             const forward = class.forwardAccess();
@@ -634,6 +636,29 @@ fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node:
         result.lane_connectivity = out;
     }
     return result;
+}
+
+fn conditionalSpeeds(a: std.mem.Allocator, limits: []align(1) const graph.cold.SpeedLimit, control: Control) ![]const model.ConditionalSpeedLimit {
+    const out = try a.alloc(model.ConditionalSpeedLimit, limits.len);
+    for (limits, out, 0..) |limit, *speed, i| {
+        if (i % 64 == 0) try control.check();
+        const when = limit.condition();
+        speed.* = .{ .speed_limit = limit.kph, .condition = .{
+            .day_dow_type = if (when.nth_weekday) .kNthDayOfWeek else .kDayOfMonth,
+            .dow_mask = when.dow,
+            .begin_hrs = when.begin_hour,
+            .begin_mins = when.begin_minute,
+            .begin_month = when.begin_month,
+            .begin_day_dow = when.begin_day,
+            .begin_week = when.begin_week,
+            .end_hrs = when.end_hour,
+            .end_mins = when.end_minute,
+            .end_month = when.end_month,
+            .end_day_dow = when.end_day,
+            .end_week = when.end_week,
+        } };
+    }
+    return out;
 }
 
 fn traversal(along: bool, against: bool) model.Traversability {

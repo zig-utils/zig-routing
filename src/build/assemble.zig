@@ -709,6 +709,11 @@ const NodeEntry = extern struct {
 };
 
 const access_restriction = graph.cold.access_restriction;
+const SpeedEntry = extern struct {
+    way_id: i64,
+    limit: graph.cold.SpeedLimit,
+};
+
 const LimitEntry = extern struct {
     way_id: i64,
     limit: access_restriction.Entry,
@@ -742,6 +747,7 @@ pub const Metadata = struct {
     transit_names: std.ArrayList(tags.names.Id) = .empty,
     access_limits: std.AutoHashMapUnmanaged(i64, std.ArrayList(access_restriction.Entry)) = .empty,
     access_scratch: std.ArrayList(access_restriction.Entry) = .empty,
+    speed_limits: std.AutoHashMapUnmanaged(i64, std.ArrayList(graph.cold.SpeedLimit)) = .empty,
     conditional: conditional_access.Parser,
     infer_turn_channels: bool,
     infer_internal_intersections: bool,
@@ -853,6 +859,16 @@ pub const Metadata = struct {
         try tx.writeArray(self.name_ids.items, .name_refs);
         try tx.writeArray(self.levels.items, .levels);
         if (self.access_limits.count() != 0) try self.saveAccessLimits(tx);
+        if (self.speed_limits.count() != 0) {
+            var limits: std.ArrayList(SpeedEntry) = .empty;
+            defer limits.deinit(self.gpa);
+            var timed = self.speed_limits.iterator();
+            while (timed.next()) |entry| for (entry.value_ptr.items, 0..) |limit, i| {
+                try checkDeadline(self.deadline, i);
+                try limits.append(self.gpa, .{ .way_id = entry.key_ptr.*, .limit = limit });
+            };
+            try tx.writeArray(limits.items, .way_speed_limits);
+        }
     }
 
     fn saveAccessLimits(self: *const Metadata, tx: *checkpoint.Transaction) !void {
@@ -920,6 +936,16 @@ pub const Metadata = struct {
                 try set.value_ptr.append(self.gpa, entry.limit);
             }
         }
+        if (saved.manifest.files.get(.way_speed_limits) != null) {
+            const limits = try saved.map(.way_speed_limits, self.deadline);
+            defer limits.unmap();
+            for (try checkpoint.array(SpeedEntry, limits), 0..) |entry, i| {
+                try checkDeadline(self.deadline, i);
+                if (!entry.limit.valid() or !self.ways.contains(entry.way_id)) return error.InvalidCheckpoint;
+                const set = try self.speed_limits.getOrPutValue(self.gpa, entry.way_id, .empty);
+                try set.value_ptr.append(self.gpa, entry.limit);
+            }
+        }
         var iter = self.ways.iterator();
         var i: usize = 0;
         while (iter.next()) |entry| : (i += 1) {
@@ -942,6 +968,9 @@ pub const Metadata = struct {
         var sets = self.access_limits.valueIterator();
         while (sets.next()) |set| set.deinit(self.gpa);
         self.access_limits.deinit(self.gpa);
+        var timed = self.speed_limits.valueIterator();
+        while (timed.next()) |set| set.deinit(self.gpa);
+        self.speed_limits.deinit(self.gpa);
         self.access_scratch.deinit(self.gpa);
         self.conditional.deinit();
         self.signs.deinit(self.gpa);
@@ -1067,6 +1096,10 @@ pub const Metadata = struct {
         if (entry.found_existing) return error.DuplicateWay;
         const access_masks = try self.wayAccess(id, &attrs.motor_limits, raw_tags);
         for (&pair, access_masks) |*class, modes| class.detail.access_restriction = modes;
+        var timed: std.ArrayList(graph.cold.SpeedLimit) = .empty;
+        errdefer timed.deinit(self.gpa);
+        try self.conditional.speeds(raw_tags, &timed);
+        if (timed.items.len != 0) try self.speed_limits.put(self.gpa, id, timed);
         const indexed = try self.strings.indexWay(attrs, raw_tags, self.name_options, self.deadline);
         try self.signs.addWay(self.gpa, id, indexed);
         try self.lanes.addWay(id, indexed.turn_lanes_forward, indexed.turn_lanes_backward);
@@ -3034,6 +3067,7 @@ noinline fn buildCold(gpa: Allocator, shared: *const Shared, metadata: *Metadata
                     topo.output.data[if (reverse) opposite else slot].cls.cold_checks != 0,
                     topo.output.data[if (reverse) slot else opposite].cls.cold_checks != 0,
                 }, shared.deadline) else &.{};
+                const speed_limits = if (metadata.speed_limits.get(seg.way_id)) |set| set.items else &.{};
                 const raw_names = metadata.name_tags.tags(way.name_tags);
                 if (raw_names.len != 0 or indoor.layer != 0 or (shared.admin_index != null and active.len != 0)) {
                     const ref_first = way.attr.importance <= @backingInt(graph.constants.RoadClass.trunk);
@@ -3055,11 +3089,13 @@ noinline fn buildCold(gpa: Allocator, shared: *const Shared, metadata: *Metadata
                         .reverse_name_details = if (fore.detailsEqual(aft)) null else aft.details(),
                         .indoor = indoor,
                         .access_limits = access_limits,
+                        .speed_limits = speed_limits,
                     });
                 }
                 break :blk try builder.appendFull(way_id, way.speeds.limit, mean, shape, active, .{
                     .indoor = indoor,
                     .access_limits = access_limits,
+                    .speed_limits = speed_limits,
                 });
             } else try builder.append(0, 0, graph.cold.no_elevation, &.{ topo.coordinates[node], topo.coordinates[edge.head] }, &.{}, .{});
             index.data[slot] = graph.cold.directedIndex(record, reverse);
