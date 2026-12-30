@@ -7,7 +7,7 @@ for p in (8003,8002):
     r=ask(p,'/locate',{'locations':[O],'costing':'auto','verbose':True})
     for e in (r[0].get('edges') or []) if isinstance(r,list) else [r]:
         if 'error' in e: print('START',p,e); continue
-        x=e['edge']; print('START',p,'locate',e['edge_id']['value'],'pct',e['percent_along'],'dist',e['distance'],'reach',e['outbound_reach'],e['inbound_reach'],'side',e['side_of_street'],x['use'],x['classification']['classification'],x['forward'],e['edge_info']['way_id'],e['edge_info'].get('names'),x.get('geo_attributes',{}).get('length') or x.get('length'))
+        print('START',p,'locate',json.dumps({k:v for k,v in e.items() if k!='edge_info'})[:900],json.dumps(e.get('edge_info',{}))[:200])
 E={}
 for p in (8003,8002):
     r=ask(p,'/expansion',{'action':'isochrone','locations':[O],'costing':'auto','contours':[{'time':5}],'expansion_properties':['duration','distance','cost','edge_id','pred_edge_id','edge_status']})
