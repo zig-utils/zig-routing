@@ -84,6 +84,13 @@ published bundle, and an existing different bundle is preserved.
 check every payload checksum, `--edge ID` or `--node ID` to print a record, and `--json` for
 machine-readable output.
 
+### Use it without a server
+
+`zig build lib -Doptimize=ReleaseFast` makes a shared and a static library with a
+C interface, for programs that ask for routes themselves. See
+[docs/api/c.md](docs/api/c.md). [packages/bun](packages/bun/README.md) wraps it for
+Bun.
+
 ## Configuration
 
 `zr serve --config valhalla.json` reads Valhalla JSON settings. Use
