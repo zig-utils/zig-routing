@@ -3074,6 +3074,58 @@ test "barriers permit the forced return without admitting through traffic" {
     }
 }
 
+// Ported from test/gurka/test_barrier_uturns.cc and test_deadend.cc (Valhalla 3.9.3).
+test "a request turns round at a closed gate and nobody drives through it" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "primary" }};
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A----B----C
+        \\     1    |
+        \\     D    /
+        \\     |   /
+        \\     E--F
+    , 25), &.{
+        .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road }, .{ .label = "BD", .tags = road },
+        .{ .label = "DE", .tags = road }, .{ .label = "EF", .tags = road }, .{ .label = "CF", .tags = road },
+    }, &.{.{ .label = "D", .tags = &.{ .{ .key = "barrier", .value = "fence" }, .{ .key = "access", .value = "no" } } }}, &.{});
+    defer town.deinit();
+    const place = struct {
+        fn of(from: *OsrmTown, label: []const u8) routing.geo.PointLL {
+            return if (from.fixture.findNode(label)) |node| node.location else from.fixture.layout.get(label).?;
+        }
+    }.of;
+    const from = place(&town, "A");
+    const stop = place(&town, "1");
+    const to = place(&town, "F");
+    const gate = place(&town, "D");
+    // The street past the stop, there and back.
+    const detour = 2 * stop.distance(gate);
+    for ([_][]const u8{ "auto", "truck", "motorcycle", "bicycle", "pedestrian" }) |costing| {
+        var metres: [2]f64 = undefined;
+        for (&metres, [_][]const u8{ "break", "break_through" }) |*length, kind| {
+            const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"directions_type\":\"none\",\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d},\"type\":\"{s}\"}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ costing, from.lat, from.lng, stop.lat, stop.lng, kind, to.lat, to.lng });
+            const root = try town.endpoint.post(a, "/route", body, 200);
+            const trip = root.get("trip").?;
+            try testing.expectEqual(2, (try dig(trip, .{"legs"})).array.items.len);
+            length.* = number(try dig(trip, .{ "summary", "length" })) * 1000;
+        }
+        try testing.expectApproxEqAbs(metres[0] + detour, metres[1], 3);
+    }
+    // Who starts towards the gate has to come back, whether or not the clock
+    // counts, and nobody comes through.
+    for ([_][]const u8{ "", ",\"date_time\":{\"type\":1,\"value\":\"2020-10-30T09:00\"}", ",\"date_time\":{\"type\":2,\"value\":\"2020-10-30T09:00\"}" }) |clock| {
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"directions_type\":\"none\",\"locations\":[{{\"lat\":{d},\"lon\":{d},\"heading\":180,\"heading_tolerance\":45}},{{\"lat\":{d},\"lon\":{d}}}]{s}}}", .{ stop.lat, stop.lng, to.lat, to.lng, clock });
+        const root = try town.endpoint.post(a, "/route", body, 200);
+        const corner = place(&town, "C");
+        const start = place(&town, "B");
+        const expected = detour + stop.distance(start) + start.distance(corner) + corner.distance(to);
+        try testing.expectApproxEqAbs(expected, number(try dig(root.get("trip").?, .{ "summary", "length" })) * 1000, 4);
+    }
+}
+
 // Ported from test_closure_penalty.cc and test_search_filter.cc using a pinned
 // live closure observation on each directed edge (Valhalla 3.9.3).
 test "live closure penalties find the earliest exit from a closed stretch" {
