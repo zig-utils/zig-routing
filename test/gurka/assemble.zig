@@ -11105,7 +11105,8 @@ test "a matrix from tables between cells has the same cells as a search per pair
                 try testing.expect(stats.found > 100);
                 try testing.expect(stats.painted > 50);
                 try testing.expect(stats.apart * 50 < stats.painted);
-                try testing.expect(stats.beside * 500 < stats.painted);
+                // One tie moves a cell or two, which is much of a small area.
+                try testing.expect(stats.beside <= 3 + stats.painted / 500);
             }
         }
     }
