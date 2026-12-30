@@ -1,0 +1,72 @@
+name: Height gate
+on:
+  push:
+    branches: ['check/heights']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  parity:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: [liechtenstein]
+        os: [ubuntu-24.04-arm, ubuntu-24.04]
+    env:
+      D: ${{ matrix.dataset }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: parity-${{ matrix.os }}
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+          bash oracle/fetch.sh $D; ls -l oracle/data/$D
+          bun tools/corpus/generate.ts --only height.us-dach --out corpora || bun tools/corpus/generate.ts --out corpora || true
+          wc -l corpora/*.tsv
+      - uses: pantry-pm/pantry/packages/action@main
+        with:
+          install: 'false'
+          packages: protobuf.dev@34.1.0 abseil.io@20250127.2.pantry1 zlib.net lz4.org curl.se sqlite.org gaia-gis.it/libspatialite libgeos.org luajit.org github.com/kevinkreiser/prime_server zeromq.org zeromq.org/czmq python.org gaia-gis.it/spatialite-tools info-zip.org/unzip
+      - run: |
+          set -euo pipefail
+          A=linux-$(uname -m | sed "s/x86_64/x86-64/;s/aarch64/arm64/")
+          M=https://registry.pantry.dev/binaries/github.com/valhalla/valhalla
+          read V T H < <(curl -fsSL $M/metadata.json | python3 -I -c "
+          import json,sys
+          d=json.load(sys.stdin)['versions']; v=max(d,key=lambda s:[int(x) for x in s.split('.')]); p=d[v]['platforms']['$A']
+          print(v, p.get('tarball') or f'binaries/github.com/valhalla/valhalla/{v}/$A/github.com-valhalla-valhalla-{v}.tar.gz', p['sha256'])")
+          echo "Valhalla $V"; mkdir -p $HOME/valhalla
+          curl -fsSL --retry 3 -o v.tgz https://registry.pantry.dev/${T#https://registry.pantry.dev/}; echo "$H  v.tgz" | sha256sum -c
+          tar xzf v.tgz -C $HOME/valhalla
+          L=$( (find -L $GITHUB_WORKSPACE/pantry -maxdepth 6 -type d -name lib 2>/dev/null || true) | sort -u | paste -sd: -)
+          export PATH="$HOME/valhalla/bin:$PATH"; P="$HOME/valhalla/lib:$L"; pbf=$PWD/oracle/data/$D/extract.osm.pbf
+          (cd corpora && sha256sum height.us-dach.tsv); grep -A12 '"height.us-dach.tsv"' bench/corpora/manifest.json | grep sha || true
+          mkdir -p d/raw; df -h . | tail -1
+          python3 -I probe/tiles.py corpora/height.us-dach.tsv oracle/elevation/us-dach.sha256 d/raw; du -sh d/raw; df -h . | tail -1; cd d
+          LD_LIBRARY_PATH=$P valhalla_build_config --mjolnir-tile-dir $PWD/tiles --mjolnir-tile-extract $PWD/tiles.tar --additional-data-elevation $PWD/raw > v.json
+          LD_LIBRARY_PATH=$P valhalla_build_tiles -c v.json -e elevation $pbf >> v.log 2>&1 || { tail -30 v.log; exit 1; }
+          LD_LIBRARY_PATH=$P valhalla_build_extract -c v.json --overwrite >> v.log 2>&1
+          time zr dem pack raw all.zdem; ls -l all.zdem; zr dem verify all.zdem raw | tail -2
+          (while true; do LD_LIBRARY_PATH=$P valhalla_service v.json 4 >> vs.log 2>&1 || true; echo RESTARTED >> vs.log; sleep 0.5; done) &
+          for g in raw pack; do
+            [ $g = raw ] && { p=8003; e=$PWD/raw; } || { p=8004; e=$PWD/all.zdem; }
+            echo "{\"httpd\":{\"service\":{\"listen\":\"tcp://127.0.0.1:$p\"}},\"zig_routing\":{\"threads\":4}}" > $g.json
+            nohup zr --config $g.json serve --elevation $e > $g.log 2>&1 &
+          done
+          for p in 8002 8003 8004; do for i in $(seq 60); do curl -s localhost:$p/height -d '{"shape":[{"lat":47.2,"lon":9.5}]}' | grep -q height && break; sleep 1; done; curl -s localhost:$p/height -d '{"shape":[{"lat":47.2,"lon":9.5}]}'; echo; done
+          cd ..; lscpu | grep -i "model name\|^CPU(s)"
+          for p in 8003 8004; do zr diff http://127.0.0.1:$p http://127.0.0.1:8002 --corpus corpora/height.us-dach.tsv | sed "s/^/DIFF $p /" || true; done
+          B() { zr bench http://127.0.0.1:$1 --corpus corpora/height.us-dach.tsv --connections $2 --duration $3 --warmup 3s 2>&1 | tr '\n' ' '; }
+          for p in 8002 8003 8004; do B $p 4 5s > /dev/null; done
+          for round in 1 2 3; do for c in 1 4 8; do for p in 8002 8003 8004; do
+            echo "HEIGHT round=$round connections=$c port=$p $(B $p $c 10s)"
+          done; done; done
+          pid=$(pgrep -f "config pack.json serve" | head -1); rss() { awk '/VmRSS|RssAnon/ {printf "%s %d ", $1, $2}' /proc/$pid/status; }
+          B 8004 4 60s > /dev/null; echo "SOAK start $(rss)"
+          for m in $(seq 12); do r=$(B 8004 4 300s); echo "SOAK $((m*5))min $(rss) $(echo $r | cut -c1-90)"; done
+          grep -c RESTARTED d/vs.log; tail -3 d/pack.log; exit 0
