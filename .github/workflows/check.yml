@@ -1,19 +1,48 @@
-name: Branch check
+name: Incidents
 on:
   push:
-    branches: ['check/**']
+    branches: ['check/incidents']
 concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  check:
-    runs-on: ubuntu-latest
+  parity:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: [all]
+    env:
+      D: ${{ matrix.dataset }}
     steps:
       - uses: actions/checkout@v6
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0-dev.1857+3c46da14d
-          cache-key: check
-      - run: zig build
-      - run: zig build test --summary all
-      - run: zig build bench-dataset-pin
+          cache-key: parity-arm
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+      - uses: pantry-pm/pantry/packages/action@main
+        with:
+          install: 'false'
+          packages: protobuf.dev@34.1.0 abseil.io@20250127.2.pantry1 zlib.net lz4.org curl.se sqlite.org gaia-gis.it/libspatialite libgeos.org luajit.org github.com/kevinkreiser/prime_server zeromq.org zeromq.org/czmq python.org gaia-gis.it/spatialite-tools info-zip.org/unzip
+      - run: |
+          set -euo pipefail
+          M=https://registry.pantry.dev/binaries/github.com/valhalla/valhalla
+          read V T H < <(curl -fsSL $M/metadata.json | python3 -I -c "
+          import json,sys
+          d=json.load(sys.stdin)['versions']; v=max(d,key=lambda s:[int(x) for x in s.split('.')]); p=d[v]['platforms']['linux-arm64']
+          print(v, p.get('tarball') or f'binaries/github.com/valhalla/valhalla/{v}/linux-arm64/github.com-valhalla-valhalla-{v}.tar.gz', p['sha256'])")
+          echo "Valhalla $V"; mkdir -p $HOME/valhalla
+          curl -fsSL --retry 3 -o v.tgz https://registry.pantry.dev/${T#https://registry.pantry.dev/}; echo "$H  v.tgz" | sha256sum -c
+          tar xzf v.tgz -C $HOME/valhalla
+          L=$( (find -L $GITHUB_WORKSPACE/pantry -maxdepth 6 -type d -name lib 2>/dev/null || true) | sort -u | paste -sd: -)
+          export PATH="$HOME/valhalla/bin:$PATH"; P="$HOME/valhalla/lib:$L"
+          LD_LIBRARY_PATH=$P valhalla_build_config --mjolnir-tile-dir /tmp/none --mjolnir-tile-extract "" > base.json
+          git clone -q --depth 1 --branch 3.9.3 --filter=blob:none --sparse https://github.com/valhalla/valhalla.git up 2>&1 | tail -1; git -C up sparse-checkout set test/gurka proto/descriptors
+          python3 -I probe/extract.py up/test/gurka maps.json
+          mkdir bin; for t in valhalla_build_tiles valhalla_build_admins valhalla_build_timezones valhalla_service; do printf '#!/bin/sh\nLD_LIBRARY_PATH=%s exec %s "$@"\n' "$P" "$HOME/valhalla/bin/$t" > bin/$t; done; s=$( (find -L $GITHUB_WORKSPACE/pantry -maxdepth 6 -type f -name spatialite 2>/dev/null || true) | head -1); [ -n "$s" ]; printf '#!/bin/sh\nLD_LIBRARY_PATH=%s exec %s "$@"\n' "$P" "$s" > bin/spatialite; chmod +x bin/*; export PATH=$PWD/bin:$PATH
+          pc=$( (find -L $GITHUB_WORKSPACE/pantry -maxdepth 6 -name protoc 2>/dev/null || true) | head -1); [ -n "$pc" ]; printf '#!/bin/sh\nLD_LIBRARY_PATH=%s exec %s "$@"\n' "$P" "$pc" > bin/protoc; chmod +x bin/protoc
+          cd probe; python3 incidents.py ../maps.json ../base.json ../up/proto/descriptors | sed 's/^/INC /'
