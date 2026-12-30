@@ -38,7 +38,8 @@ pub const Place = extern struct {
     fn before(_: void, a: Place, b: Place) bool {
         if (a.edge != b.edge) return a.edge < b.edge;
         if (a.begin != b.begin) return a.begin < b.begin;
-        return a.incident < b.incident;
+        if (a.incident != b.incident) return a.incident < b.incident;
+        return a.end < b.end;
     }
 };
 
@@ -222,7 +223,7 @@ pub fn encode(gpa: Allocator, input: []const u8, lookup: anytype, uuid: format.D
         std.json.Stringify.value(metadata(row), .{ .emit_null_optional_fields = false }, &text.writer) catch return error.OutOfMemory;
     }
     try offsets.append(gpa, text.written().len);
-    std.mem.sort(Place, places.items, {}, Place.before);
+    std.mem.sortUnstable(Place, places.items, {}, Place.before);
     report.incidents = offsets.items.len - 1;
     report.places = places.items.len;
 
