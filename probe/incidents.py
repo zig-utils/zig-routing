@@ -146,6 +146,12 @@ for _ in range(60):
         a, b = sorted((rng.choice([0, 1, .5, rng.random()]), rng.choice([0, 1, .5, rng.random()])))
         places.append([rng.choice(names), a, b, rng.randint(1, 8)])
     cases.append((stops, places))
+def near(value):
+    # /locate of Valhalla has three decimals
+    if isinstance(value, float): return round(value, 3)
+    if isinstance(value, list): return [near(v) for v in value]
+    return {k: near(v) for k, v in value.items()} if isinstance(value, dict) else value
+
 same = dict.fromkeys(("osrm", "pbf", "locate"), 0); held = dict.fromkeys(same, 0); wrong = 0
 for nth, (stops, places) in enumerate(cases):
     rows = {}
@@ -164,9 +170,9 @@ for nth, (stops, places) in enumerate(cases):
     body = protoc("--encode=valhalla.Api", data=text.encode())
     parsed = [blocks(protoc("--decode=valhalla.Api", data=raw(s, body)).decode()) for s in servers]
     spots = [{"lon": (m["places"][s[0]][0] + m["places"][s[1]][0]) / 2, "lat": (m["places"][s[0]][1] + m["places"][s[1]][1]) / 2} for s in names[::2]]
-    located = [sorted(json.dumps([e.get("heading"), e.get("incidents")], sort_keys=True) for one in (s.ask("locate", {"locations": spots, "costing": "auto", "verbose": True})[1] or []) for e in one["edges"]) for s in servers]
+    located = [sorted(json.dumps([e.get("heading"), near(e.get("incidents") or [])], sort_keys=True) for one in (s.ask("locate", {"locations": spots, "costing": "auto", "verbose": True})[1] or []) for e in one["edges"]) for s in servers]
     for kind, (x, y) in (("osrm", lists), ("pbf", parsed), ("locate", located)):
-        held[kind] += len([i for leg in y for i in leg]) if kind != "locate" else sum('null' not in e for e in y)
+        held[kind] += len([i for leg in y for i in leg]) if kind != "locate" else sum('"id"' in e for e in y)
         if x == y: same[kind] += 1
         else:
             wrong += 1
