@@ -38,6 +38,9 @@ or bollard that it may not pass. Valhalla also turns round at the entrance of
 streets that lead nowhere else, because its search leaves those out. Here the
 vehicle drives in and turns at the end.
 
+Cars and lorries pay for a U-turn over the short link of a dual carriageway, of
+up to 8 metres, as Valhalla charges. Motorcycles and scooters do not.
+
 ## Walking
 
 `max_distance` of a pedestrian applies to the whole trip. Valhalla applies it to
