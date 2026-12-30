@@ -14,6 +14,7 @@ const Allocator = std.mem.Allocator;
 
 const max_expansions = 256;
 const grid_level = 14;
+pub const max_density = 15;
 const density_cell_deg: f32 = @as(f32, 1 << grid_level) / 1e7;
 const radius_lat: f32 = @floatCast(2000 / geo_constants.meters_per_degree_lat);
 const tile_width = 2_500_000;
@@ -558,7 +559,7 @@ pub const Density = struct {
             neighbors += @intCast(2 * max_dy + 1);
         }
         const density = (meters * 0.0005) / (frame.cell_area * @as(f32, @floatFromInt(neighbors)));
-        return @intFromFloat(@min(15, @round(density * 0.7)));
+        return @intFromFloat(@min(max_density, @round(density * 0.7)));
     }
 };
 

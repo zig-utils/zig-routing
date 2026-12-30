@@ -323,6 +323,8 @@ pub const RowTurn = struct {
     from: u5,
     to: u5,
     row: graph.format.TurnEntry,
+    next_destination_only: bool = false,
+    previous_destination_only: bool = false,
     /// Sides already known to the caller, such as a compact movement's.
     sides: ?graph.turn_sides.Sides = null,
 
@@ -459,7 +461,11 @@ pub const Kernel = struct {
     /// turnCost for a turn read from the node's row. The crossing sides and
     /// elevator levels are read only when the cost depends on them.
     pub fn turnCostRow(profile: *const Profile, node: *const NodeHot, incoming: *const EdgeClass, outgoing: *const EdgeClass, turn: RowTurn) !Cost {
-        return turnCostFrom(profile, node, incoming, outgoing, .{ .row = turn.row }, turn);
+        return turnCostFrom(profile, node, incoming, outgoing, .{
+            .row = turn.row,
+            .next_destination_only = turn.next_destination_only,
+            .previous_destination_only = turn.previous_destination_only,
+        }, turn);
     }
 
     /// `source` supplies levelCount() and crossingSides() on demand.

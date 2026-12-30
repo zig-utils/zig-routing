@@ -87,6 +87,7 @@ pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, optio
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
         .metrics = svc.metrics,
         .control = control,
+        .defaults = svc.limits.places,
         .record = &ctx.record,
         .recorder = recorder,
         .reach = .{ .intervals = intervals, .share = svc.share(ctx) },
@@ -117,7 +118,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     const view = call.view;
     const options = call.options;
     const control = call.control;
-    const defaults: candidates.Defaults = .{};
+    const defaults = call.defaults;
     const correlated = switch (try snap.location.each(view, a, options.locations, defaults, kernel, control.deadline)) {
         .ok => |found| found,
         .failure => |failure| return .{ .failure = failure },
@@ -128,20 +129,11 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     var timing: search.Timing = .{};
     for (options.locations, correlated, origins) |location, found, *origin| {
         try control.check();
-        const usable = if (found.edges.len != 0) found.edges else found.filtered_edges;
-        const seeds = try a.alloc(endpoints.Candidate, usable.len);
-        for (usable, seeds) |edge, *seed| seed.* = .{
-            .edge = edge.id,
-            .fraction = edge.percent_along,
-            .score = @floatCast(edge.distance),
-            .begin_node = edge.node == .begin,
-            .end_node = edge.node == .end,
-            .reach = edge.reach,
-            .exclude_closures = found.exclude_closures,
-        };
+        const ranked = try endpoints.rank(a, found, options.costing, control);
+        const seeds = ranked.candidates(false);
         origin.* = .{ .location = .init(location.lng, location.lat), .seed = .{ .edges = seeds } };
         if (!timing.start.valid and location.date_time != null)
-            timing = try multi.startTiming(view, usable[0].id, options.date_time_type, location.date_time, io.wallSeconds(), control);
+            timing = try multi.startTiming(view, seeds[0].edge, options.date_time_type, location.date_time, io.wallSeconds(), control);
     }
     const wanted: isochrone.Request = .{
         .origins = origins,
@@ -157,7 +149,10 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     };
     call.mark(.locate);
     // On one thread the tables save nothing, and short trips take longer.
-    if (call.recorder == null and query.share.most > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
+    // They also do not lead a large vehicle into the zones that it may only
+    // drive to, which belong to the area all the same.
+    const large = @hasDecl(@TypeOf(kernel), "large") and kernel.large();
+    if (call.recorder == null and query.share.most > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null and !large) {
         if (street_route.holdTables(call, kernel)) |held| {
             defer held.release();
             const prices: sweep.Prices = .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() };

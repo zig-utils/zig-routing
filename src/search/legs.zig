@@ -22,6 +22,9 @@ pub const Edge = struct {
     elapsed: Cost,
     transition: Cost,
     full_travel_secs: f32 = 0,
+    /// The kind of the last rule with opening hours on this street that
+    /// counts for the traveller.
+    timed: ?graph.cold.access_restriction.Kind = null,
     shape_begin: usize,
     shape_end: usize,
 };
@@ -35,7 +38,6 @@ pub const Summary = struct {
     has_toll: bool = false,
     has_highway: bool = false,
     has_ferry: bool = false,
-    // Populated when timed access restrictions participate in search (P5.15).
     has_time_restrictions: bool = false,
 };
 
@@ -88,11 +90,13 @@ pub fn buildTrace(a: std.mem.Allocator, view: *const View, path: []const Segment
             .elapsed = step.elapsed,
             .transition = step.transition,
             .full_travel_secs = step.full_travel_secs,
+            .timed = step.timed,
             .shape_begin = shape_begin,
             .shape_end = shape.items.len - 1,
         };
         summary.length_m += step.length_m;
         summary.has_toll = summary.has_toll or class.flags.toll;
+        summary.has_time_restrictions = summary.has_time_restrictions or step.timed != null;
         summary.has_highway = summary.has_highway or class.category.road_class == @backingInt(graph.constants.RoadClass.motorway);
         summary.has_ferry = summary.has_ferry or class.category.use == @backingInt(graph.constants.Use.ferry);
     }
@@ -123,6 +127,8 @@ pub const Recost = struct {
         full_travel_secs: f32 = 0,
         /// The edge alone, without the turn.
         traversal: Cost = .{},
+        /// See `Edge.timed`.
+        timed: ?graph.cold.access_restriction.Kind = null,
     };
 
     pub const Options = struct {
@@ -179,6 +185,7 @@ pub const Recost = struct {
                 if (segment.begin <= avoid and avoid <= segment.end) return error.InvalidRouteAccess;
             };
         }
+        var timed: ?graph.cold.access_restriction.Kind = null;
         var access: base.AccessState = if (allowed) self.previous.accessState() else .{};
         if (@hasDecl(@TypeOf(kernel), "restrictionPermission") and !allowed) {
             const permission = kernel.restrictionPermission();
@@ -194,9 +201,11 @@ pub const Recost = struct {
             const class = try view.class(edge.cls.class_id);
             if (!options.ignore_access and (!evaluation.allowed or !permission.allowedClass(class))) return error.InvalidRouteAccess;
             access = evaluation.state;
+            timed = evaluation.timed;
         }
 
         var transition: Cost = .{};
+        var half: ?u5 = null;
         if (previous) |preceding| {
             const incoming = if (direction == .forward) preceding else edge;
             const outgoing = if (direction == .forward) edge else preceding;
@@ -221,6 +230,10 @@ pub const Recost = struct {
             }
             transition = try search.priceTurn(view, kernel, movement, self.previous, direction, time);
             if (transition.cost == std.math.inf(f32)) return error.InvalidRouteCost;
+            if (comptime @hasDecl(@TypeOf(kernel), "halfUTurn")) {
+                if (kernel.halfUTurn(try view.node(node), edge, try view.class(edge.cls.class_id), movement.row))
+                    half = if (direction == .forward) 0 else outgoing.cls.local;
+            }
         }
 
         const fraction = segment.end - segment.begin;
@@ -239,7 +252,8 @@ pub const Recost = struct {
             .tcost = transition.cost,
         };
         self.previous.setTraversal(access, traversal);
-        return .{ .length_m = length, .transition = transition, .elapsed = self.elapsed, .full_travel_secs = full.secs, .traversal = alone };
+        if (half) |exit| self.previous.setHalfUTurn(exit);
+        return .{ .length_m = length, .transition = transition, .elapsed = self.elapsed, .full_travel_secs = full.secs, .traversal = alone, .timed = timed };
     }
 };
 
@@ -317,10 +331,12 @@ fn buildLeg(a: std.mem.Allocator, view: *const View, kernel: anytype, leg: multi
             .elapsed = step.elapsed,
             .transition = step.transition,
             .full_travel_secs = step.full_travel_secs,
+            .timed = step.timed,
             .shape_begin = shape_begin,
             .shape_end = shape.items.len - 1,
         };
         summary.has_toll = summary.has_toll or class.flags.toll;
+        summary.has_time_restrictions = summary.has_time_restrictions or step.timed != null;
         summary.has_highway = summary.has_highway or class.category.road_class == @backingInt(graph.constants.RoadClass.motorway);
         summary.has_ferry = summary.has_ferry or class.category.use == @backingInt(graph.constants.Use.ferry);
     }

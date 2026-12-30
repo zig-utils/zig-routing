@@ -28,6 +28,10 @@
 //! has looked at them before, so a cheaper route of B is counted apart too if it
 //! begins or ends where B matches none of its places when asked for each alone.
 //!
+//! Routes with maneuvers are also compared street by street and sentence by
+//! sentence where both servers take the same way. Generated corpora ask for no
+//! directions, so change `directions_type` for that.
+//!
 //! Scorers are plain entries in `default_scorers`; later phases append
 //! isochrone IoU (gate F) and trace edges (G).
 //! The worst failures of each scorer are written as one-line corpora with both
@@ -269,6 +273,8 @@ pub const default_scorers = [_]Scorer{
     .{ .name = "route-length", .gate = "D", .min_rate = 0.95, .score = scoreRouteLength },
     .{ .name = "route-time", .gate = "D", .min_rate = 0.95, .score = scoreRouteTime },
     .{ .name = "route-shape", .gate = "D", .min_rate = 0.95, .score = scoreRouteShape },
+    .{ .name = "maneuvers", .gate = "D", .min_rate = 0.95, .score = scoreManeuvers },
+    .{ .name = "instructions", .gate = "D", .min_rate = 0.95, .score = scoreInstructions },
     .{ .name = "matrix-times", .gate = "E", .min_rate = 0.99, .score = scoreMatrix },
 };
 
@@ -886,6 +892,48 @@ fn scoreRouteShape(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdic
     const overlap = try shapeOverlap(arena, a, b, overlap_tolerance_m);
     if (overlap >= route_min_overlap) return .pass;
     return fail(arena, 1 - overlap, "shape overlap {d:.4}", .{overlap});
+}
+
+const another_way = "the routes take different ways";
+
+/// The type and the street names of every maneuver, where both servers take
+/// the same way.
+fn scoreManeuvers(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
+    return scoreGuidance(arena, ex, &.{ "/type", "/street_names", "/begin_street_names" });
+}
+
+/// The same for the sentence that a driver reads.
+fn scoreInstructions(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
+    return scoreGuidance(arena, ex, &.{"/instruction"});
+}
+
+fn scoreGuidance(arena: Allocator, ex: *const Exchange, fields: []const []const u8) Allocator.Error!Verdict {
+    if (!isRoute(ex)) return .skip;
+    const a_legs = json.array(ex.a.json.?, "/trip/legs") orelse return .skip;
+    const b_legs = json.array(ex.b.json.?, "/trip/legs") orelse return .skip;
+    // Another gate counts the legs.
+    if (a_legs.len != b_legs.len) return .skip;
+    var some = false;
+    for (a_legs, b_legs) |a, b| some = some or json.pointer(a, "/maneuvers") != null or json.pointer(b, "/maneuvers") != null;
+    if (!some) return .skip;
+    switch (try scoreRouteShape(arena, ex)) {
+        .pass => {},
+        .fail => return .{ .classified = another_way },
+        else => return .skip,
+    }
+    for (a_legs, b_legs, 0..) |a_leg, b_leg, leg| {
+        const a = json.array(a_leg, "/maneuvers") orelse &.{};
+        const b = json.array(b_leg, "/maneuvers") orelse &.{};
+        for (0..@min(a.len, b.len)) |i| for (fields) |field| {
+            const x = json.pointer(a[i], field);
+            const y = json.pointer(b[i], field);
+            if (x == null and y == null) continue;
+            if (x != null and y != null and valuesEqual(x.?, y.?)) continue;
+            return fail(arena, 1, "leg {d}, maneuver {d}{s}: {s} vs {s}", .{ leg, i, field, try short(arena, x), try short(arena, y) });
+        };
+        if (a.len != b.len) return fail(arena, 1, "leg {d}: {d} maneuvers vs {d}", .{ leg, a.len, b.len });
+    }
+    return .pass;
 }
 
 fn summaryCost(response: ?Value) ?f64 {
@@ -1723,6 +1771,33 @@ test "route gates: tolerances, leg counts and shape overlap" {
     const half = try shapeOverlap(arena_state.allocator(), &straight, straight[0..2], overlap_tolerance_m);
     try testing.expect(half > 0.49 and half < 0.51);
     try testing.expectEqual(@as(f64, 1), try shapeOverlap(arena_state.allocator(), &straight, &resampled, overlap_tolerance_m));
+}
+
+test "maneuvers and instructions count where the way is the same" {
+    var arena_state: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const line = try geo.polyline.encodeAlloc(a, .polyline, 6, &.{ .init(9.5, 47.1), .init(9.51, 47.1) });
+    const other = try geo.polyline.encodeAlloc(a, .polyline, 6, &.{ .init(9.5, 47.1), .init(9.51, 47.2) });
+    const Case = struct { shape: []const u8, maneuvers: []const u8, types: [3]u64, text: [3]u64 };
+    const start = "{\"type\":1,\"street_names\":[\"High Street\"],\"instruction\":\"Drive east.\"}";
+    const asked = try std.fmt.allocPrint(a, "{{\"trip\":{{\"legs\":[{{\"shape\":{f},\"maneuvers\":[{s},{{\"type\":4,\"instruction\":\"Arrived.\"}}]}}]}}}}", .{ std.json.fmt(line, .{}), start });
+    // Passed, failed and explained.
+    for ([_]Case{
+        .{ .shape = line, .maneuvers = start ++ ",{\"type\":4,\"instruction\":\"Arrived.\"}", .types = .{ 1, 0, 0 }, .text = .{ 1, 0, 0 } },
+        .{ .shape = line, .maneuvers = start ++ ",{\"type\":4,\"instruction\":\"You are there.\"}", .types = .{ 1, 0, 0 }, .text = .{ 0, 1, 0 } },
+        .{ .shape = line, .maneuvers = start ++ ",{\"type\":5,\"instruction\":\"Arrived.\"}", .types = .{ 0, 1, 0 }, .text = .{ 1, 0, 0 } },
+        .{ .shape = line, .maneuvers = start, .types = .{ 0, 1, 0 }, .text = .{ 0, 1, 0 } },
+        .{ .shape = other, .maneuvers = start, .types = .{ 0, 0, 1 }, .text = .{ 0, 0, 1 } },
+    }) |case| {
+        const found = try std.fmt.allocPrint(a, "{{\"trip\":{{\"legs\":[{{\"shape\":{f},\"maneuvers\":[{s}]}}]}}}}", .{ std.json.fmt(case.shape, .{}), case.maneuvers });
+        var r = try scoreBodies("/route", "{}", 200, found, 200, asked);
+        defer r.deinit(testing.allocator);
+        for ([_][]const u8{ "maneuvers", "instructions" }, [_][3]u64{ case.types, case.text }) |name, wanted| {
+            const t = tally(&r, name);
+            try testing.expectEqual(wanted, .{ t.passed, t.failed, t.classified.get(another_way) orelse 0 });
+        }
+    }
 }
 
 test "the side of the street means nothing at the end of a leg without length" {

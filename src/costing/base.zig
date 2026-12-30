@@ -502,6 +502,8 @@ pub const transition_density_factor = [16]f32{ 1, 1, 1, 1, 1, 1.1, 1.2, 1.3, 1.4
 
 pub const Turn = struct {
     row: graph.format.TurnEntry,
+    /// Only for destinations at the time of the trip. The classes have the
+    /// streets that always are.
     next_destination_only: bool = false,
     previous_destination_only: bool = false,
     hgv: bool = false,
@@ -524,7 +526,10 @@ pub const Turn = struct {
 
     fn entersDestinationOnly(self: Turn, previous: *const EdgeClass, next: *const EdgeClass) bool {
         const destonly = self.next_destination_only or if (self.hgv) next.flags.destination_only_hgv else next.flags.destination_only;
-        return destonly and !(self.previous_destination_only or previous.flags.destination_only);
+        // Valhalla's label of an edge counts either flag for lorries.
+        const inside = self.previous_destination_only or previous.flags.destination_only or
+            (self.hgv and previous.flags.destination_only_hgv);
+        return destonly and !inside;
     }
 
     pub fn turnSeconds(self: Turn, seconds: *const [8]f32) f32 {
@@ -685,14 +690,12 @@ pub const Permission = struct {
         var result: AccessEvaluation = .{};
         var time_allowed = false;
         var time_in_range = false;
-        var index: usize = 0;
         for (limits, 0..) |limit, i| {
             if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
             if (!limit.applies(forward) or limit.modes() & modes == 0) continue;
-            defer index += 1;
             const kind = limit.attr.kind;
             if (kind.timed() and !time_in_range and check_time) {
-                result.restriction_index = @truncate(index);
+                result.timed = kind;
                 if (local) |now| {
                     time_allowed = time_allowed or kind == .timed_allowed;
                     const domain: graph.time_domain.TimeDomain = @bitCast(limit.value);
@@ -744,8 +747,12 @@ pub const AccessState = struct {
 
 pub const AccessEvaluation = struct {
     allowed: bool = true,
+    /// Refused as the street belongs to a zone that the vehicle may only
+    /// drive to.
+    outside: bool = false,
     state: AccessState = .{},
-    restriction_index: ?u8 = null,
+    /// The last rule with opening hours that was looked at.
+    timed: ?graph.cold.access_restriction.Kind = null,
 
     fn deny(self: AccessEvaluation) AccessEvaluation {
         var denied = self;

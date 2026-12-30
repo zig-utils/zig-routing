@@ -370,6 +370,30 @@ fn fuzzTrafficFeed(_: void, s: *Smith) !void {
         expiry.Ages.validate(input[8..], traffic_uuid, 2) catch return;
         return;
     }
+    if (input[1] == 1) {
+        const incidents = routing.traffic.incidents;
+        if (incidents.View.parse(input[8..], traffic_uuid, 2)) |view| {
+            var storage: std.heap.ArenaAllocator = .init(std.testing.allocator);
+            defer storage.deinit();
+            for (0..3) |edge| for (view.on(@fromBackingInt(@as(u32, @intCast(edge))))) |place| {
+                _ = view.read(storage.allocator(), place.incident) catch continue;
+            };
+        } else |_| {}
+        var report: incidents.Report = .{};
+        defer report.deinit(std.testing.allocator);
+        const bytes = try incidents.encode(std.testing.allocator, input[8..], struct {
+            pub fn edge(_: @This(), key: routing.graph.edge_keys.Key) !?graph.format.EdgeId {
+                return if (key.way_id == 12) @fromBackingInt(@as(u32, 1)) else null;
+            }
+
+            pub fn drivable(_: @This(), _: graph.format.EdgeId) bool {
+                return true;
+            }
+        }{}, traffic_uuid, 2, 100, &report, .none);
+        defer std.testing.allocator.free(bytes);
+        try std.testing.expect(report.incidents <= report.rows);
+        return;
+    }
     var records = feed.Input.init(std.testing.allocator, input[8..], if (input[0] % 3 == 0) .csv else .jsonl);
     defer records.deinit();
     var seen: usize = 0;
@@ -397,6 +421,7 @@ test "fuzz traffic-feed" {
         "\x00\x00\x00\x00\x00\x00\x00\x00edge_key,speed\r\n\"12,42,43,forward\",98",
         "\x01\x00\x00\x00\x00\x00\x00\x00{\"edge_key\":\"12,43,42,reverse\",\"speed\":0}",
         std.mem.asBytes(&age_seed),
+        "\x01\x01\x00\x00\x00\x00\x00\x00{\"id\":7,\"type\":\"weather\",\"locations\":[{\"edge_key\":\"12,42,43,forward\",\"begin\":0.5}]}",
     });
     try std.testing.fuzz({}, fuzzTrafficFeed, .{ .corpus = corpus });
 }

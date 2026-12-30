@@ -22,7 +22,7 @@ pub const ScheduledRoute = struct {
     pedestrian_type: costing.pedestrian.Type,
 
     pub fn trip(self: ScheduledRoute, a: std.mem.Allocator, view: *const graph.reader.View, options: *const request.Options, control: search.search.Control) ![]TripLeg {
-        const attributes = try options.tripAttributes(true, control.deadline);
+        const attributes = try options.tripAttributes(false, control.deadline);
         const legs = try search.legs.buildScheduled(a, view, self.paths, options.locations, self.correlations, control);
         const output = try a.alloc(TripLeg, legs.len);
         for (legs, output, 0..) |*leg, *out, i| {

@@ -11,6 +11,7 @@ const std = @import("std");
 const io = @import("../infra/io.zig");
 const graph = @import("../graph/root.zig");
 const compiled = @import("../costing/compiled.zig");
+const link_length = @import("../costing/motor.zig").link_length;
 const automaton = @import("../graph/restriction_automaton.zig");
 const core = @import("../search/search.zig");
 const steps = @import("../search/steps.zig");
@@ -65,16 +66,17 @@ pub const Topology = struct {
     }
 };
 
-/// Which edges must stay inside a cell: a restriction on a connector can
-/// belong to the edge before it.
+/// Which edges must stay inside a cell. A restriction on a connector can
+/// belong to the edge before it, and what a turn from a short link costs
+/// depends on the turn before.
 const Connectors = struct {
     view: *const View,
 
     pub fn connects(self: Connectors, edge: usize) bool {
         const hot = &self.view.edges[edge];
-        if (hot.geom.len_m != 0) return false;
+        if (hot.geom.len_m > link_length) return false;
         const class = self.view.class(hot.cls.class_id) catch return false;
-        return class.flags.node_connector;
+        return class.flags.internal or (hot.geom.len_m == 0 and class.flags.node_connector);
     }
 };
 
