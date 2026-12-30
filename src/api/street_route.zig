@@ -511,13 +511,14 @@ fn shared(call: Call, values: json.Value, clamped: *std.ArrayList(costing.base.W
     const lease = hold(call, bicycle, settings, if (call.metrics != null) metric_file.keyOf(bicycle, settings) else undefined);
     defer if (lease) |held| held.release();
     // Neither knows what the other way to travel costs, so all of the trip
-    // together is guided by the straight line.
-    var to_door: guide.Guide(@TypeOf(foot)) = .init(call.scratch, null, .{ .view = view, .kernel = foot, .settings = settings });
+    // together is guided by the straight line. A guide takes back all of its
+    // memory when it aims again, and here they take turns.
+    const rooms = try a.alloc(Arena, 2);
+    for (rooms) |*room| room.* = Arena.init(call.scratch.allocator(), .{});
+    var to_door: guide.Guide(@TypeOf(foot)) = .init(&rooms[0], null, .{ .view = view, .kernel = foot, .settings = settings });
     defer to_door.deinit();
-    const rooms = try a.create(Arena);
-    rooms.* = Arena.init(call.scratch.allocator(), .{});
     var to_station: guide.Guide(@TypeOf(bicycle)) = .init(
-        rooms,
+        &rooms[1],
         if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights(), .share = held.share } else null,
         .{ .view = view, .kernel = bicycle, .settings = settings },
     );

@@ -13275,6 +13275,8 @@ test "a bike share station is connected to a street for walking and one for cycl
     const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
         \\A----B----C
         \\     |
+        \\     |
+        \\     |
         \\     |  S
         \\     |
         \\D----E----F
@@ -13327,7 +13329,7 @@ test "a bike share station is connected to a street for walking and one for cycl
     try testing.expectEqual(4, exits.count());
     const Leg = struct { to: []const u8, metres: u24, walk: bool, way: []const u8 };
     for ([_]Leg{
-        .{ .to = "B", .metres = 100, .walk = true, .way = "BE" },
+        .{ .to = "B", .metres = 140, .walk = true, .way = "BE" },
         .{ .to = "E", .metres = 100, .walk = true, .way = "BE" },
         .{ .to = "E", .metres = 100, .walk = false, .way = "EF" },
         .{ .to = "F", .metres = 80, .walk = false, .way = "EF" },
