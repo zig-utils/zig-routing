@@ -9,10 +9,13 @@ const io = @import("../infra/io.zig");
 const reader = @import("../graph/reader.zig");
 const Blocks = @import("../graph/blocks.zig").Blocks;
 const transit_coverage = @import("../graph/transit_coverage.zig");
+const coverage = @import("../graph/coverage.zig");
 const cache = @import("../accel/cache.zig");
+const kept_guides = @import("../accel/kept.zig");
 const service = @import("service.zig");
 const street_route = @import("street_route.zig");
 const responses = @import("responses.zig");
+const ArenaOptions = @import("../infra/arena.zig").ArenaOptions;
 const Allocator = std.mem.Allocator;
 const Flag = std.atomic.Value(bool);
 
@@ -32,6 +35,10 @@ pub const Settings = struct {
     lock_hot: bool = false,
     /// Memory for answers to requests that come again. Zero keeps none.
     response_bytes: usize = 0,
+    /// Memory for guides to places that many routes go to. Zero keeps none.
+    guide_bytes: usize = 0,
+    /// The most that the search of one route may use.
+    search_bytes: usize = (ArenaOptions{}).cap_bytes,
 };
 
 /// A graph with everything that is derived from it. It does not move,
@@ -39,11 +46,14 @@ pub const Settings = struct {
 pub const Dataset = struct {
     gpa: Allocator,
     bundle: reader.Bundle,
-    coverage: ?*transit_coverage.Index = null,
+    transit: ?*transit_coverage.Index = null,
     metrics: ?*cache.Cache = null,
     responses: ?*responses.Cache = null,
+    guides: ?*kept_guides.Cache = null,
     blocks: *Blocks,
     last_modified: u32,
+    /// Where it has streets, unless it has none.
+    bounds: ?coverage.Bounds = null,
 
     pub fn open(gpa: Allocator, settings: Settings, diagnostic: ?*reader.Diagnostic) !*Dataset {
         const self = try gpa.create(Dataset);
@@ -60,16 +70,31 @@ pub const Dataset = struct {
         errdefer self.bundle.close();
         // The sections are fine. Later errors are not about one of them.
         if (diagnostic) |d| d.section = null;
-        self.coverage = try transit_coverage.Index.init(gpa, self.bundle.view.transit_index, .none);
-        errdefer if (self.coverage) |coverage| gpa.destroy(coverage);
+        self.bounds = if (self.bundle.view.coverage) |records| records[0] else try boundsOf(&self.bundle.view);
+        self.transit = try transit_coverage.Index.init(gpa, self.bundle.view.transit_index, .none);
+        errdefer if (self.transit) |transit| gpa.destroy(transit);
         if (settings.response_bytes != 0) {
             const kept = try gpa.create(responses.Cache);
             kept.* = .{ .gpa = gpa, .max_bytes = settings.response_bytes };
             self.responses = kept;
         }
         errdefer if (self.responses) |kept| gpa.destroy(kept);
+        // They need the metrics.
+        if (settings.guide_bytes != 0 and settings.metric_bytes != 0 and self.bundle.view.contraction != null) {
+            const guides = try gpa.create(kept_guides.Cache);
+            guides.* = .init(gpa, settings.guide_bytes, .{ .cap_bytes = settings.search_bytes });
+            self.guides = guides;
+        }
+        errdefer if (self.guides) |guides| gpa.destroy(guides);
         try self.openMetrics(settings);
         return self;
+    }
+
+    /// For a graph from before its bounds were stored.
+    pub fn boundsOf(view: *const reader.View) !?coverage.Bounds {
+        var builder: coverage.Builder = .{};
+        try builder.add(view.coordinates orelse return null, .none);
+        return builder.finish();
     }
 
     fn openMetrics(self: *Dataset, settings: Settings) !void {
@@ -99,7 +124,11 @@ pub const Dataset = struct {
             kept.deinit();
             self.gpa.destroy(kept);
         }
-        if (self.coverage) |coverage| self.gpa.destroy(coverage);
+        if (self.guides) |guides| {
+            guides.deinit();
+            self.gpa.destroy(guides);
+        }
+        if (self.transit) |transit| self.gpa.destroy(transit);
         self.blocks.deinit();
         self.gpa.destroy(self.blocks);
         self.bundle.close();
@@ -110,8 +139,9 @@ pub const Dataset = struct {
         svc.graph = &self.bundle.view;
         svc.metrics = self.metrics;
         svc.responses = self.responses;
+        svc.guides = self.guides;
         svc.blocks = self.blocks;
-        svc.transit_coverage = self.coverage;
+        svc.transit_coverage = self.transit;
         svc.tileset_last_modified = self.last_modified;
     }
 

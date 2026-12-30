@@ -862,6 +862,7 @@ fn checkValhallaTile(tile: valhalla_import.tile_format.Tile) !void {
     for (tile.local_signs) |sign| {
         if (!sign.data.tagged) _ = tile.signText(sign.text_offset) catch continue;
     }
+    for (0..tile.edges.len) |index| _ = tile.profile(@intCast(index)) catch continue;
     for (0..tile.header.bins.len) |bin| {
         const range = try tile.binRange(bin);
         _ = tile.bins[range.start..range.end];
@@ -1057,7 +1058,8 @@ test "fuzz valhalla-tile" {
     const restricted = valhalla_fixture.restrictedTile();
     const tar = valhalla_fixture.archive();
     const scheduled = valhalla_fixture.transitTile();
-    try std.testing.fuzz({}, fuzzValhallaTile, .{ .corpus = try seeds(state.allocator(), &.{ &.{}, &raw, &restricted, &tar, &scheduled, raw[0 .. raw.len - 1] }) });
+    const with_speeds = valhalla_fixture.trafficTile(false, &@splat(7));
+    try std.testing.fuzz({}, fuzzValhallaTile, .{ .corpus = try seeds(state.allocator(), &.{ &.{}, &raw, &restricted, &tar, &scheduled, &with_speeds, raw[0 .. raw.len - 1] }) });
 }
 
 test "Valhalla transit tile decodes departure times and rejects invalid sections" {
@@ -1293,6 +1295,71 @@ test "Valhalla importer preserves cross-tile edge pairs and cold data" {
     try std.testing.expectEqual(graph.turn_sides.Sides{ .right = true }, try b.view.turnSides(@fromBackingInt(0), 0, 0));
     try std.testing.expectEqual(@as(usize, 0), std.mem.indexOfScalar(u32, b.view.components.?, 0).?);
     try std.testing.expectEqual(@as(u32, 0), try b.view.component(@fromBackingInt(1)));
+}
+
+test "Valhalla importer keeps the weekly speeds of an edge" {
+    const io = routing.infra.io;
+    const codec = routing.traffic.predicted_codec;
+    const source = valhalla_import.tile_format;
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const root = try parent.temporaryChild();
+    defer parent.deleteDir(&root.name) catch {};
+    defer root.dir.close();
+    const day: u64 = 24 * 60 * 60;
+    var coefficients: codec.Profile = @splat(0);
+    coefficients[0] = 3143;
+    coefficients[1] = 400;
+    const stored: codec.StoredProfile = .init(coefficients);
+    const decoder: codec.Codec = try .init(.none);
+    const tiles = [2][1316]u8{ valhalla_fixture.trafficTile(false, &coefficients), valhalla_fixture.trafficTile(true, &coefficients) };
+    const names = [2][:0]const u8{ "first.gph", "second.gph" };
+    defer for (names) |name| root.dir.deleteFile(name) catch {};
+    var buffers: [3][128]u8 = undefined;
+    var inputs: [2][]const u8 = undefined;
+    for (names, &tiles, &inputs, buffers[0..2]) |name, *bytes, *path, *buffer| {
+        try root.dir.writeAtomic(name, bytes);
+        path.* = try std.fmt.bufPrint(buffer, "{s}/{s}", .{ root.name, name });
+    }
+    const output = try std.fmt.bufPrint(&buffers[2], "{s}/native", .{root.name});
+    const stats = try valhalla_import.run(std.testing.allocator, &inputs, output, .none);
+    defer {
+        if (root.dir.child("native")) |dir| {
+            for (graph_kinds) |kind| dir.deleteFile(kind.filename()) catch {};
+            dir.deleteFile(routing.traffic.predicted.filename) catch {};
+            dir.close();
+            root.dir.deleteDir("native") catch {};
+        } else |_| {}
+    }
+    try std.testing.expectEqual(2, stats.predicted_edges);
+    try std.testing.expectEqual(1, stats.predicted_profiles);
+    var bundle = try graph.reader.Bundle.open(output);
+    defer bundle.close();
+    const speeds = bundle.view.predicted_traffic.?;
+    for (0..2) |i| {
+        const id: graph.format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+        const edge = try bundle.view.edgeWithPredictedTraffic(id);
+        try std.testing.expectEqual([4]u8{ 27, 61, 34, 0 }, edge.speed);
+        try std.testing.expectEqual(1, edge.cls.pred_speed);
+        for ([_]u64{ 0, 2 * day, 6 * day }) |time|
+            try std.testing.expectEqual(decoder.speed(&stored, time), speeds.speed(id, time).?);
+    }
+    try std.testing.expect(speeds.speed(@fromBackingInt(0), 0).? > speeds.speed(@fromBackingInt(0), 6 * day).? + 1);
+
+    // A profile that starts behind the last one, and an edge that is marked
+    // in a tile without any.
+    var bad = tiles[0];
+    std.mem.writeInt(u32, bad[512..][0..4], codec.coefficient_count + 1, .little);
+    const parsed: source.Tile = try .parse(&bad);
+    try std.testing.expectError(error.InvalidValhallaPredictedSpeeds, parsed.profile(0));
+    var header = std.mem.bytesToValue(source.Header, bad[0..@sizeOf(source.Header)]);
+    header.counts.predicted_speeds = 3;
+    @memcpy(bad[0..@sizeOf(source.Header)], std.mem.asBytes(&header));
+    try std.testing.expectError(error.InvalidValhallaPredictedSpeeds, source.Tile.parse(&bad));
+    header.counts.predicted_speeds = 0;
+    header.bounding_circles_offset = 0;
+    @memcpy(bad[0..@sizeOf(source.Header)], std.mem.asBytes(&header));
+    try std.testing.expectError(error.InvalidValhallaPredictedSpeeds, (try source.Tile.parse(&bad)).profile(0));
 }
 
 const costing_reference = routing.cli.parity_costing.Reference;
@@ -2435,6 +2502,52 @@ fn fuzzRangeResponse(_: void, s: *Smith) !void {
     const head = graph.range_http.parseHead(raw, 0, 65_568, 65_536) catch return;
     try std.testing.expectEqual(std.http.Status.partial_content, head.status);
     try std.testing.expectEqual(std.http.ContentEncoding.identity, head.content_encoding);
+}
+
+fn fuzzDownload(_: void, s: *Smith) !void {
+    const download = routing.build.download;
+    const Wire = struct {
+        left: []const u8,
+
+        pub fn read(self: *@This(), out: []u8) !usize {
+            const count = @min(self.left.len, out.len, 700);
+            @memcpy(out[0..count], self.left[0..count]);
+            self.left = self.left[count..];
+            return count;
+        }
+    };
+    const Sink = struct {
+        size: u64 = 0,
+
+        pub fn write(self: *@This(), bytes: []const u8) !void {
+            self.size += bytes.len;
+        }
+    };
+    var buf: [max_input]u8 = undefined;
+    const raw = draw(s, &buf, 0x646f_776e);
+    if (download.Digest.parse(raw)) |digest| {
+        try std.testing.expect(digest.slice().len == 16 or digest.slice().len == 32);
+    } else |_| {}
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var wire: Wire = .{ .left = raw };
+    var sink: Sink = .{};
+    var answer: download.Answer(*Sink) = .{ .a = arena.allocator(), .max_bytes = 4096, .sink = &sink };
+    answer.receive(&wire) catch {};
+    try std.testing.expect(sink.size <= 4096);
+}
+
+test "fuzz download" {
+    var running: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer running.deinit();
+    const corpus = try seeds(running.allocator(), &.{
+        "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+        "HTTP/1.1 302 Found\r\nLocation: /dated\r\n\r\n",
+        "900150983cd24fb0d6963f7d28e17f72  town.osm.pbf\n",
+        "",
+    });
+    try std.testing.fuzz({}, fuzzDownload, .{ .corpus = corpus });
 }
 
 test "fuzz http-range" {

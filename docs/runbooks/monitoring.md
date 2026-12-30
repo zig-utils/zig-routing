@@ -11,7 +11,7 @@ Reload with SIGHUP if every reading matters.
 |---|---|
 | `zr_http_requests_total` | Answers by `action` and `status`. Requests that name no action have `none` |
 | `zr_http_request_seconds` | A histogram of the time from the whole request to its answer, by `action` |
-| `zr_http_request_phase_seconds_total` | The same time by `phase`: `wait`, `parse`, `locate`, `search` and `answer`. Only heavy requests have `wait`, the time until a thread took them |
+| `zr_http_request_phase_seconds` | A histogram of the same time by `phase`: `wait`, `parse`, `locate`, `search` and `answer`. Only heavy requests have `wait`, the time until a thread took them |
 | `zr_searches_total` | Requests by what guided their search: `metric`, `scaled` (the metric of similar options) or `tables` |
 | `zr_http_response_bytes_total` | Bytes of all answers, with their headers |
 | `zr_http_open_connections` | Connections open now |
@@ -23,10 +23,25 @@ Reload with SIGHUP if every reading matters.
 | `zr_dataset_reloads_total` | Changes to a newer graph |
 | `zr_metric_cache_*_total` | Hits, misses and builds of the metrics that guide searches. They start again at zero with every graph |
 | `zr_metric_cache_file_bytes`, `zr_metric_cache_bytes` | Metrics and tables that are mapped from files, and those that no file could be written for |
+| `zr_guide_cache_*` | Searches that used the guide of an earlier one to the same place, places that have one, evictions, and bytes of the guides that are not in use. They start again at zero with every graph |
 | `zr_response_cache_*` | Hits, misses, evictions and bytes of the kept answers, if `response_cache_bytes` is set. They start again at zero with every graph |
+
+A server with several `bundles` has the last four rows of the table and
+`zr_dataset_reloads_total` for each of them, with its name in the label `bundle`.
 
 The time to read a request from the network and to send the answer is not
 counted. The trace actions count finding the streets as `search`.
+
+With `zig_routing.server_timing` every answer has the same times in a
+`Server-Timing` header, in milliseconds. Browsers show them beside the request,
+and `zr bench --budgets` reads them. It is off by default, because it tells
+everybody how much work a request was. Reading the clock at the end of a phase
+takes 29 ns on an ARM runner of GitHub Actions, so all five take less than a
+fifth of a microsecond, with or without the header.
+
+```
+Server-Timing: parse;dur=0.061250, locate;dur=1.902000, search;dur=12.377000, answer;dur=3.861000
+```
 
 Some statuses tell of the load:
 

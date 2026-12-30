@@ -73,6 +73,11 @@ Tables between cells take their place where a request allows it. On Denmark a
 1000x1000 car matrix takes 0.29 s on four cores, against a target of 5 s, and
 every compared cell is the same. [Design and numbers](design/matrix-cells.md)
 
+Gate E passes: against Valhalla 3.9.3 no cell out of 269,600 is unexplained on
+the same streets, and 0.08% are on our own graph. A 50x50 car matrix of Utrecht
+takes 18 ms at the median on four cores, and Valhalla's 1,262 ms.
+[Comparison](experiments/matrix-parity.md)
+
 ## Startup, resident memory and build
 
 | Dataset | Startup through first `/status` | Process RSS after soak |
@@ -119,6 +124,14 @@ raw report also gives the number of settlement events before deduplication.
 The pinned protobuf and JSON traces agreed for the first three successful
 routes in each distance cohort. Expansion ran separately from the timed
 replays, with the oracle's default two workers. [Expansion API](https://github.com/valhalla/valhalla/blob/3.9.3/docs/docs/api/expansion.md)
+
+## Congested long routes
+
+zig-routing only, by car through Germany with live speeds: 30% of the drivable edges, picked at
+random, at half their speed. p95 is 279 ms over 10 km, 1,751 ms over 100 km and more than 5 s over
+350 km. Without traffic it is 2.5, 11.6 and 36.7 ms. The limit is 250 ms, which
+[P10.06](https://github.com/zig-utils/zig-routing/issues/201) has to reach. There is no Valhalla
+baseline for it. [E7](../bench/experiments/E7.md)
 
 ## Reproduction
 

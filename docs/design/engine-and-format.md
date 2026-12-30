@@ -49,14 +49,18 @@ Per-request customisation is infeasible above metro scale. Top-level CCH arcs de
 
 - **I1.** `edgeLB(class, len, lb_speed) <= EdgeCost(e, t, traffic)` for every time and traffic state. `lb_speed` is a build-time per-edge maximum over speed limit, free-flow, constrained and every predicted bucket.
 - **I2.** `0 <= turnLB(e_out) <= TransitionCost(pred, e_out)` for every legal predecessor.
-- **I3.** Costs are non-negative and either finite or infinite. Infinite means forbidden.
+- **I3.** Costs are non-negative and either finite or infinite. Infinite means forbidden. Truck options can take a class factor below zero (`low_class_factor` 0.1 gives 0.85 - 0.9 on a residential road). With a negative cost, driving to and fro makes every route cheaper, so there is no cheapest one: such options are refused with error 197.
 - **I4.** Request features declare themselves monotone (they only remove edges or add cost) or else supply a scalar floor `rho <= 1`. Avoid polygons, excludes, closures, conditional access and restrictions are monotone. Per-edge user cost factors (`EdgeFactor`) and live speeds above `lb_speed` need the floor; traffic ingest maintains the global live-to-bound ratio, normally 1.
 - **I5.** Lower-bound weights are floor-rounded to integer ticks and potentials are multiplied by `(1 - 2^-20)` to absorb f32 rounding.
 - **Enforcement.** A comptime-enabled relax-time assertion `h(u) <= c(u,v) + h(v)`, plus a property fuzzer over the full legal option ranges.
 
-**Turn costs and restrictions.** Upstream's transition costs are large in cities, so fold the minimum incoming turn cost and entry penalties (steps, gates, toll booths) into the lower-bound edge weight. Simple restrictions live in the turn table. Complex multi-via restrictions become a restriction-automaton state in the label, materialised as virtual edge ids for via edges (under 0.1% of edges, est.). This is exact, unlike walking the predecessor chain under label dominance. Restrictions only increase cost, so potentials are unaffected.
+**Turn costs and restrictions.** Upstream's transition costs are large in cities, so fold the minimum incoming turn cost and entry penalties (steps, gates, toll booths) into the lower-bound edge weight, and what the cheapest turn off the edge costs beyond that. Simple restrictions live in the turn table. Complex multi-via restrictions become a restriction-automaton state in the label, materialised as virtual edge ids for via edges (under 0.1% of edges, est.). This is exact, unlike walking the predecessor chain under label dominance. Restrictions only increase cost, so potentials are unaffected.
 
 **Time dependence and traffic.** Phase 1 uses the free-flow bound. Expect the published 10-16x-over-Dijkstra regime in the worst case: 127-210 ms Germany-wide, 90 ms on TDEur17. Berlin to Prague should take about 100-150k labels (est.) against upstream's 3M. Phase 3 adds time-dependent potentials after Werner and Zeitz, who report up to an order of magnitude over static potentials with live updates in a fraction of a minute.
+
+A timed search first keeps the cheapest label per state, as an untimed one does. Arriving later can still pay where a gate or a turn has opening hours, so if they closed anything on the way, a second search keeps the cheapest label of each minute. It may settle twice as many labels as the first one and 10,000 more, up to 200,000. If that is not enough, the first answer stands. Speeds change with the time too, but entering a road later to be priced at the next five minutes' speed is no real gain.
+
+A search from an arrival time runs backwards and prices each street at the moment one leaves it. The response reports those prices, so that the departure plus the duration is the arrival that was asked for.
 
 **Expected p2p cost, exact key cached, one thread (est.).**
 
@@ -85,7 +89,7 @@ Potential setup is about 0.2 ms: an elimination-tree climb of roughly 1,000-1,30
 
 - **Ids.** Node and directed-edge ids are u32 behind opaque `enum(u32)` types, so widening is a recompile plus a format bump.
 - **Updates.** Full rebuild per bundle. The server loads several bundles and dispatches by location, so DACH can be rebuilt without touching the US.
-- **Regional coverage.** The optional `coverage.bin` section stores one E7 bounding box over the saved nodes and road shapes. West greater than east denotes an antimeridian crossing. Registry setup can derive bounds from node coordinates for older bundles. In overlapping coverage, registry order decides between bundles that can snap all locations to one connected component. If each location snaps and the snaps span different bundles, the request returns Valhalla error 170. Routing across regions requires a merged bundle.
+- **Regional coverage.** The optional `coverage.bin` section stores one E7 bounding box over the saved nodes and road shapes. West greater than east denotes an antimeridian crossing. Older bundles get theirs from the node coordinates when they are opened. A server with several `bundles` takes the first graph that all places of a request belong to. Where boxes overlap, a place belongs to the graphs whose closest street of any kind is within 10 metres of the closest one of all, because borders cut across boxes and no costing should decide about it. Traces look at nine of their points there. A request with places of different graphs gets error 170, and one with a place outside all boxes 171. Vector tiles have the streets of all graphs.
 - **File header (64 B).** Magic, format version, 16-byte dataset UUID, section kind, record size, count and xxh3 of the payload. Startup checks headers, UUIDs and sizes. The `verify` command checks payload hashes offline. The header begins at file offset 0 and the payload begins at 64 KiB, with zero bytes between. The checksum is seedless XXH3-64 over the payload. Bundle creation stages `nodes.bin`, `edges.bin`, `first_edge.bin` and `turns.bin` in a sibling directory and publishes all four in one exclusive rename.
 
 ```zig
@@ -318,6 +322,10 @@ The codec evaluates the Valhalla DCT with SIMD. A checked per-profile lane
 bound allows a Q15 basis for ordinary profiles. Its projection error stays
 under 0.253 kph relative to the floating-point basis before final rounding.
 Profiles above the bound use the floating-point projection.
+
+`zr import-valhalla` reads the profiles of Valhalla's tiles into the same
+file. The coefficients are copied as they are, so both engines expand the same
+curve.
 
 ```sh
 zig build bench-predicted-speed -Doptimize=ReleaseFast

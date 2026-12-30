@@ -1,51 +1,29 @@
-name: Region measurement
+name: Several graphs
 on:
   push:
     branches: ['check/regions']
 concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
-permissions:
-  actions: read
-  contents: read
 jobs:
-  measure:
-    runs-on: ubuntu-latest
-    timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        region: ["europe/germany"]
-    env:
-      REGION: ${{ matrix.region }}
-      GH_TOKEN: ${{ github.token }}
+  regions:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0-dev.1857+3c46da14d
-          cache-key: regions
+          cache-key: parity-arm
+      - uses: oven-sh/setup-bun@v2
       - run: |
           set -euo pipefail
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr; zr version
-          df -h / | tail -1; nproc; free -g | head -2; lscpu | grep 'Model name'
-          mkdir -p d; cd d; N=${REGION##*/}
-          s=$SECONDS; gh run download 52310024849 -n germany -D ../dl; tar xf <(zstd -dc ../dl/graph.tar.zst); rm -rf ../dl graph/metric-*; du -sb graph
-          rm -rf work r.osm.pbf; sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
-          cat > c.json <<J
-          {"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"service_limits":{"auto":{"max_matrix_location_pairs":50000}},"zig_routing":{"bundle_path":"$PWD/graph","metric_preload":["{\"costing\":\"auto\"}","{\"costing\":\"bicycle\"}","{\"costing\":\"pedestrian\"}"]}}
-          J
-          zr config check c.json | tail -5
-          s=$SECONDS; sudo systemd-run --quiet --wait --pipe --unit build -p MemoryMax=8G -p MemorySwapMax=0 -p CPUQuota=200% -p User=$USER -p WorkingDirectory=$PWD /usr/bin/time -v /usr/local/bin/zr --config c.json metrics build graph --threads 2 2>&1 | grep -E "metric|tables|border|Maximum|Exit|error|warn" ; echo "| $N | files built in | $((SECONDS-s)) s |"
-          for G in 8 3; do
-            sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
-            sudo systemd-run --unit zr -p MemoryMax=${G}G -p MemorySwapMax=0 -p CPUQuota=200% -p User=$USER -p WorkingDirectory=$PWD /usr/local/bin/zr --config c.json serve --threads 2
-            s=$SECONDS; for i in $(seq 60); do curl -sf localhost:8002/status >/dev/null && break; sleep 1; done; echo "| $N | $G GB: up after | $((SECONDS-s)) s |"
-            sleep 60
-            python3 -I ../probe/measure.py $N || true
-            journalctl -u zr --no-pager --since "-20min" | grep -vE '"level":"info"' | tail -8
-            grep -E "^(anon|file|pgmajfault|workingset_refault_file) " /sys/fs/cgroup/system.slice/zr.service/memory.stat || true
-            sudo systemctl stop zr; sudo systemctl reset-failed zr 2>/dev/null || true
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+          for d in liechtenstein utrecht; do
+            bash oracle/fetch.sh $d
+            bun tools/corpus/generate.ts --only $d --out corpora || true
+            mkdir -p bundles; zr build oracle/data/$d/extract.osm.pbf --output bundles/$d --work-dir work-$d --threads 4 --order nested_dissection | tail -1
+            zr metrics build bundles/$d '{"costing":"auto"}' '{"costing":"pedestrian"}' '{"costing":"bicycle"}'
           done
-          zr metrics list graph
+          wc -l corpora/*.tsv
+          python3 -I probe/regions.py

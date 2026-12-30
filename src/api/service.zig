@@ -14,6 +14,7 @@ const errors = @import("errors.zig");
 const json_writer = @import("json_writer.zig");
 const mvt = @import("../tiles/mvt.zig");
 const pbf = @import("pbf.zig");
+const regions = @import("regions.zig");
 const responses_mod = @import("responses.zig");
 const traffic_live = @import("../traffic/live.zig");
 const Allocator = std.mem.Allocator;
@@ -183,12 +184,16 @@ pub const Service = struct {
     graph: ?*const @import("../graph/reader.zig").View = null,
     /// Metrics that guide searches, for graphs with a hierarchy.
     metrics: ?*@import("../accel/cache.zig").Cache = null,
+    /// Guides to places that many routes go to.
+    guides: ?*@import("../accel/kept.zig").Cache = null,
     blocks: ?*@import("../graph/blocks.zig").Blocks = null,
     transit_coverage: ?*const @import("../graph/transit_coverage.zig").Index = null,
     tileset_last_modified: u32 = 0,
-    /// Set for a graph that can be replaced. The four fields above are then
-    /// filled in for each request.
-    datasets: ?*@import("dataset.zig").Current = null,
+    /// The graphs that can be replaced. The fields above are then filled in
+    /// for each request, once it is known which of them it is about.
+    graphs: []const regions.Region = &.{},
+    /// The one that this request uses.
+    held: ?@import("dataset.zig").Current.Pinned = null,
     allow_status_verbose: bool = false,
     trace: TraceSettings = .{},
     /// Threads that one matrix request may use.
@@ -266,43 +271,68 @@ pub const Service = struct {
 
     /// Dispatch the same request and error handling for HTTP and the one-shot CLI.
     pub fn handle(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) void {
-        const datasets = self.datasets orelse return self.answer(ctx, req, res);
-        const pinned = datasets.pin(ctx.worker_id);
-        defer pinned.release();
+        if (self.graphs.len == 0) return self.answer(ctx, req, res);
         var bound = self.*;
-        pinned.dataset.apply(&bound);
+        defer if (bound.held) |pinned| pinned.release();
+        if (self.graphs.len == 1) bound.use(self.graphs[0].datasets.pin(ctx.worker_id));
         bound.answer(ctx, req, res);
     }
 
+    fn use(self: *Service, pinned: @import("dataset.zig").Current.Pinned) void {
+        self.held = pinned;
+        pinned.dataset.apply(self);
+    }
+
+    /// What decides whether an answer may be kept.
+    const Seen = struct {
+        repeatable: bool = false,
+        /// The state of the traffic before the search.
+        traffic: ?u64 = null,
+    };
+
     fn answer(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) void {
-        const cache = self.responses orelse return self.compute(ctx, req, res, null);
-        const key = self.keyOf(req) orelse return self.compute(ctx, req, res, null);
-        if (cache.answer(key, res) catch false) {
+        if (self.responses == null and self.graphs.len < 2) return self.compute(ctx, req, res, null);
+        if (self.wasAnswered(ctx, req, res)) {
             ctx.record.action = @backingInt(Action.fromPath(req.path).?);
             ctx.record.cached = true;
             return ctx.record.mark(.answer);
         }
         const began = io.monotonicNs();
-        var repeatable = false;
-        self.compute(ctx, req, res, &repeatable);
-        if (ctx.deferred or !repeatable) return;
+        var seen: Seen = .{};
+        self.compute(ctx, req, res, &seen);
+        const cache = self.responses orelse return;
+        if (ctx.deferred or !seen.repeatable) return;
+        const key = self.keyOf(req) orelse return;
         _ = cache.counters.misses.fetchAdd(1, .monotonic);
         // Other statuses are about the server or the time that was left.
         if ((res.status != 200 and res.status != 400) or ctx.arena.cap_exceeded) return;
         if (io.monotonicNs() - began < cache.least_ns) return;
         // The search may have seen both the old and the new speeds.
-        if (self.trafficState() == key.traffic) cache.keep(key, res);
+        if (seen.traffic == key.traffic) cache.keep(key, res);
     }
 
-    fn compute(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response, repeatable: ?*bool) void {
-        self.dispatch(ctx, req, res, repeatable) catch {
+    /// Send an answer that was kept, from whichever graph it is.
+    fn wasAnswered(self: *const Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) bool {
+        if (self.responses) |cache| return cache.answer(self.keyOf(req) orelse return false, res) catch false;
+        for (self.graphs) |region| {
+            const pinned = region.datasets.pin(ctx.worker_id);
+            defer pinned.release();
+            var bound = self.*;
+            pinned.dataset.apply(&bound);
+            if (bound.responses != null and bound.wasAnswered(ctx, req, res)) return true;
+        }
+        return false;
+    }
+
+    fn compute(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response, seen: ?*Seen) void {
+        self.dispatch(ctx, req, res, seen) catch {
             // Out of request memory: a plain 413 (the arena cap was hit).
             res.status = 413;
             res.body.clearRetainingCapacity();
         };
     }
 
-    fn dispatch(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response, repeatable: ?*bool) Allocator.Error!void {
+    fn dispatch(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response, seen: ?*Seen) Allocator.Error!void {
         const a = res.gpa;
         defer ctx.record.mark(.answer);
         ctx.record.action = @backingInt(request.Action.fromPath(req.path) orelse .no_action);
@@ -316,6 +346,8 @@ pub const Service = struct {
             request.parseProtobuf(a, req.path, req.body, ctx.deadline)
         else
             request.parseHttpWithin(a, req.path, query.items, req.body, native_height, ctx.deadline);
+        // A request that is refused spent its time here too.
+        ctx.record.mark(.parse);
         const parsed = attempt catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             error.DeadlineExceeded => {
@@ -332,8 +364,6 @@ pub const Service = struct {
             .ok => |o| o,
         };
         ctx.record.action = @backingInt(options.action);
-        ctx.record.mark(.parse);
-        if (repeatable) |answer_stays| answer_stays.* = self.isRepeatable(&options);
         if (std.mem.indexOfScalar(Action, self.actions, options.action) == null)
             return writeError(a, res, .{ .code = 106, .extra = try supportedList(a, self.actions) }, options.format);
         if ((options.exclude_polygons.len != 0 or options.exclude_locations.len != 0) and usesGraphCosting(options.action)) {
@@ -358,6 +388,21 @@ pub const Service = struct {
                 return res.addHeader("Retry-After: 1");
             },
         }
+        if (self.graphs.len > 1 and isOnOneGraph(options.action)) {
+            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, ctx.deadline) catch |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                error.DeadlineExceeded => {
+                    res.status = 504;
+                    return;
+                },
+                else => return writeFailure(a, res, .{ .code = 199 }, &options),
+            };
+            switch (choice) {
+                .graph => |pinned| self.use(pinned),
+                .failure => |failure| return writeFailure(a, res, failure, &options),
+            }
+        }
+        if (seen) |before| before.* = .{ .repeatable = self.isRepeatable(&options), .traffic = self.trafficState() };
         if (try f(self, ctx, &options, res)) |failure| {
             res.body.clearRetainingCapacity();
             res.extra_headers.clearRetainingCapacity();
@@ -381,6 +426,14 @@ pub const Service = struct {
         }
     }
 };
+
+/// The others need no graph, or look at all of them.
+fn isOnOneGraph(action: Action) bool {
+    return switch (action) {
+        .status, .height, .tile, .transit_available => false,
+        else => true,
+    };
+}
 
 fn isEncoded(req: *const http.Request) bool {
     return std.mem.eql(u8, req.header("Content-Type") orelse return false, pbf.mime_type);
@@ -472,6 +525,8 @@ fn writePbfError(a: Allocator, res: *http.Response, failure: errors.Failure, act
 
 const testing = std.testing;
 const io = @import("../infra/io.zig");
+const memory = @import("../infra/arena.zig");
+const metrics = @import("../server/metrics.zig");
 
 fn get(port: u16, raw: []const u8, buf: []u8) ![]const u8 {
     const s = try io.Stream.connect(io.Address.loopback(port));
@@ -532,6 +587,35 @@ test "every action path is reachable by GET and POST; errors match upstream" {
 
     const costing = try get(server.port, "GET /route?json=%7B%22costing%22%3A%22rocket%22%7D HTTP/1.1\r\nConnection: close\r\n\r\n", &buf);
     try testing.expectEqualStrings("{\"error_code\":125,\"error\":\"No costing method found: 'rocket'\",\"status_code\":400,\"status\":\"Bad Request\"}", body(costing));
+}
+
+test "a refused request tells where its time went" {
+    var arena: memory.Arena = .init(testing.allocator, .{});
+    defer arena.deinit();
+    var scratch: memory.Arena = .init(testing.allocator, .{});
+    defer scratch.deinit();
+    var svc: Service = .{};
+    var spaces: [64 * 1024]u8 = @splat(' ');
+    spaces[spaces.len - 1] = '{';
+    const Refusal = struct { body: []const u8, status: u16 };
+    for ([_]Refusal{
+        .{ .body = &spaces, .status = 400 },
+        .{ .body = "{\"costing\":\"rocket\"}", .status = 400 },
+        .{ .body = "{}", .status = 501 },
+    }) |refusal| {
+        arena.reset();
+        var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = &scratch, .deadline = .none, .record = .{ .last_ns = io.monotonicNs() } };
+        const req: http.Request = .{ .method = .POST, .target = "/route", .path = "/route", .query = &.{}, .headers = &.{}, .body = refusal.body, .keep_alive = false };
+        var res: http.Response = .{ .gpa = arena.allocator() };
+        const began = ctx.record.last_ns;
+        svc.handle(&ctx, &req, &res);
+        try testing.expectEqual(refusal.status, res.status);
+        const parse = ctx.record.phase_ns[@backingInt(metrics.Phase.parse)];
+        const answer = ctx.record.phase_ns[@backingInt(metrics.Phase.answer)];
+        try testing.expect(parse > 0);
+        // Together they are all of the time.
+        try testing.expectEqual(ctx.record.last_ns - began, parse + answer);
+    }
 }
 
 test "osrm format errors use the OSRM body" {

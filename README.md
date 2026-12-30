@@ -101,7 +101,8 @@ URI form. `timeout_seconds` sets the processing deadline (`-1` disables it), and
 
 `zig_routing.threads` defaults to one worker per CPU when set to zero.
 `request_memory_bytes`, `max_header_bytes` and `max_body_bytes` set the corresponding
-server limits. `bundle_path` names the graph.
+server limits. `spare_memory_bytes` (128 MiB) is how much unused memory the server keeps for the threads
+of later matrices and isochrones. `bundle_path` names the graph.
 
 A bundle built with `--order nested_dissection` has a hierarchy that guides the search. A set of
 costing options needs a metric for it, which is built in the background once the options repeat
@@ -124,8 +125,8 @@ are among them. Matrices of more than `heavy.matrix_pairs` pairs (100) and trace
 `heavy.trace_points` points (1000) are heavy, as are all isochrones, centroids and expansions. Up to
 `heavy_queue` of them (64) wait for a thread. Others, and those that would wait past their deadline,
 get status 503 with error 198 and `Retry-After`. Light requests are refused the same way once their
-worker has been busy for a second without a break and they waited half as long as the slowest
-hundredth of the requests takes. That ends once all requests of a second, refused ones included,
+worker has been busy for a second without a break, and they waited for at least three others and
+half as long as the slowest hundredth of the requests takes. That ends once all requests of a second, refused ones included,
 would have fitted in it. `max_wait_ms` sets a fixed limit instead, and zero lets them wait.
 Work for a client that closed its connection is given up. With `heavy_threads` at zero every worker runs what
 it gets.
@@ -135,6 +136,11 @@ answer is kept with its request and is sent again only if the path, the query, t
 traffic are the same, so it has the very bytes that were computed for it. Requests for the current
 time are never answered that way.
 
+A destination that is asked for again gets a guide that later routes to it share, whichever worker
+they come to. The search then starts with what the others learned about the way there.
+`guide_cache_bytes` is the memory for these guides (256 MB by default, zero keeps none). Routes and
+costs stay the same.
+
 A running server changes to a newer bundle on SIGHUP, or on `POST /reload` to the listener that
 `zig_routing.admin_listen` names (off by default, in the form of `httpd.service.listen`; keep it
 away from the public). `GET /status` there tells which dataset is served. The new bundle is checked
@@ -142,8 +148,26 @@ and its `metric_preload` metrics are built beside the old one, then new requests
 the old one is closed after its last request. If the new bundle is refused, the old one goes on
 serving and the reason is logged and returned. Put the new bundle in a directory of its own and make
 `bundle_path` a symbolic link that you replace: files that are being served must never be written
-to. During a change both bundles are open, and each has its own `metric_cache_bytes`
-and `response_cache_bytes`.
+to. During a change both bundles are open, and each has its own `metric_cache_bytes`,
+`response_cache_bytes` and `guide_cache_bytes`.
+
+One server can have the graphs of several regions, listed in `bundles` instead of `bundle_path`:
+
+```json
+{"zig_routing": {"bundles": [{"name": "us", "path": "/var/lib/zr/us/current"}, {"name": "dach", "path": "/var/lib/zr/dach/current"}]}}
+```
+
+A request goes to the first graph that has all of its places. Where the regions overlap, a place
+belongs to the graph with the closest street. No route leads from one graph to another: such a
+request gets error 170, so build one bundle of both regions where that matters. Each has metrics,
+kept answers and guides of its own, and the limits for their memory apply to each. With a
+`metric_dir`, each has a directory of its name in it. SIGHUP and `POST /reload` open all of them
+again, one after the other, and `POST /reload?bundle=us` only that one. Requests on the others go on
+as before.
+
+`zr refresh` does all of that with newer map data: it downloads the extracts, builds and checks the
+bundle, replaces the link and has the server reload. `zr refresh --rollback` goes back.
+[Keeping the map data fresh](docs/runbooks/data-refresh.md)
 
 `GET /metrics` on that listener has the server's counters for Prometheus, and
 `zig_routing.log_requests` turns on a log of requests. [Monitoring](docs/runbooks/monitoring.md)
@@ -152,9 +176,15 @@ and `response_cache_bytes`.
 their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
 
 In a build configuration, `zig_routing.build` accepts `inputs`, `dem_dir`,
-`work_dir`, `bundle_path` and `threads`. Command-line values override configuration.
+`work_dir`, `bundle_path`, `order` and `threads`. Command-line values override configuration.
 
 ## Profiling
+
+`zr bench URL --corpus FILE --budgets BUDGETS` exits with status 1 when the server takes longer than
+the budget file allows. The file sets the median and the 99th percentile in microseconds for an action
+and for each phase of it: `wait`, `parse`, `locate`, `search` and `answer`. The server has to run with
+`zig_routing.server_timing`, so the times are its own and leave the network out.
+[bench/budgets/refused.json](bench/budgets/refused.json) is the budget for requests that are refused.
 
 `zr bench --counters` records cycles, instructions, cache misses and branch misses for the Linux
 load-generator threads after warm-up. Its JSON includes totals and counts per completed request.

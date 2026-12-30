@@ -458,6 +458,26 @@ pub fn build(b: *std.Build) void {
     run_bench_matrix.addPassthruArgs();
     b.step("bench-matrix", "Compare matrices from tables between cells with a search per pair").dependOn(&run_bench_matrix.step);
 
+    const bench_contraction = b.addExecutable(.{ .name = "bench-contraction", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/bench_contraction.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "routing", .module = lib_mod }},
+    }) });
+    const run_bench_contraction = b.addRunArtifact(bench_contraction);
+    run_bench_contraction.addPassthruArgs();
+    b.step("bench-contraction", "Contract the graph of a bundle again and price it").dependOn(&run_bench_contraction.step);
+
+    const bench_potentials = b.addExecutable(.{ .name = "bench-potentials", .root_module = b.createModule(.{
+        .root_source_file = b.path("test/bench_potentials.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{.{ .name = "routing", .module = lib_mod }},
+    }) });
+    const run_bench_potentials = b.addRunArtifact(bench_potentials);
+    run_bench_potentials.addPassthruArgs();
+    b.step("bench-potentials", "Count the labels of guided searches by the bounds that guide them").dependOn(&run_bench_potentials.step);
+
     const bench_isochrone_cells = b.addExecutable(.{ .name = "bench-isochrone-cells", .root_module = b.createModule(.{
         .root_source_file = b.path("test/bench_isochrone_cells.zig"),
         .target = target,
@@ -583,7 +603,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .imports = &.{.{ .name = "routing", .module = lib_mod }},
     }));
-    b.step("bench-cpu", "Time snap projection and polyline encoding").dependOn(&b.addRunArtifact(bench_cpu).step);
+    b.step("bench-cpu", "Time the kernels that a CPU profile may speed up").dependOn(&b.addRunArtifact(bench_cpu).step);
 
     const motor_costing_parity = b.addExecutable(.{
         .name = "motor-costing-parity",
@@ -633,7 +653,7 @@ pub fn build(b: *std.Build) void {
 
     // Fuzz targets (test/fuzz.zig). `zig build test` replays their seeds; `zig build fuzz
     // --fuzz` fuzzes, ReleaseSafe by default so bounds and overflow checks stay on.
-    const fuzz_filter = b.option([]const u8, "fuzz-target", "Fuzz one target: request, api-message, http, polyline, lz4, dem, protobuf, config, osm-pbf, osm-primitives, osm-dense, node-store, graph-bundle, live-traffic, traffic-feed, predicted-speed, mvt, geocode-bundle, geocode-address, geocode-analysis, geocode-index, geocode-query, build-checkpoint, valhalla-tile, costing-reference, motor-costing, range-manifest, http-range, usage-directory, speed-config, motor-tags, admin-index, timezone-geojson, timezone-rules, datetime, dissection-cells, metric-files");
+    const fuzz_filter = b.option([]const u8, "fuzz-target", "Fuzz one target: request, api-message, http, polyline, lz4, dem, protobuf, config, osm-pbf, osm-primitives, osm-dense, node-store, graph-bundle, live-traffic, traffic-feed, predicted-speed, mvt, geocode-bundle, geocode-address, geocode-analysis, geocode-index, geocode-query, build-checkpoint, valhalla-tile, costing-reference, motor-costing, range-manifest, http-range, download, usage-directory, speed-config, motor-tags, admin-index, timezone-geojson, timezone-rules, datetime, dissection-cells, metric-files");
     const fuzz_opt: @TypeOf(optimize) = .ReleaseSafe;
     const seed_tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("test/fuzz.zig"),

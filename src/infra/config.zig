@@ -5,6 +5,8 @@ const zig_config = @import("zig_config");
 const io = @import("io.zig");
 const http = @import("../server/http.zig");
 const service = @import("../api/service.zig");
+const regions = @import("../api/regions.zig");
+const OrderingKind = @import("../graph/format.zig").OrderingKind;
 
 pub const Diagnostic = zig_config.Diagnostic;
 pub const env_prefix = "ZR";
@@ -87,11 +89,39 @@ pub const Config = struct {
         bundle_path: ?[]const u8 = null,
         threads: ?usize = null,
         pbf_buffer_bytes: ?usize = null,
+        order: ?OrderingKind = null,
     };
+
+    /// Where `zr refresh` gets newer data, and what it asks of it.
+    pub const Refresh = struct {
+        /// Holds the bundles, and the link `current` to the one in use.
+        directory: ?[]const u8 = null,
+        /// OSM PBF files to download. Each has its checksum beside it, under
+        /// the same address with `.md5` or `.sha256` behind it.
+        sources: []const []const u8 = &.{},
+        checksum: Checksum = .md5,
+        /// Requests to put to the old and the new graph, as `zr diff` reads them.
+        corpus: ?[]const u8 = null,
+        /// The share of them that must be answered alike.
+        corpus_share: f32 = 0.9,
+        /// Which of the server's `bundles` this one is.
+        bundle: ?[]const u8 = null,
+        /// How long the servers with the sources may stay silent.
+        idle_seconds: u32 = 60,
+    };
+
+    pub const Checksum = enum { md5, sha256 };
+
+    /// One of several graphs that a server has.
+    pub const Bundle = struct { name: []const u8, path: []const u8 };
 
     pub const ZigRouting = struct {
         build: Build = .{},
+        refresh: Refresh = .{},
         bundle_path: ?[]const u8 = null,
+        /// Instead of `bundle_path`, graphs of several regions. A request goes
+        /// to the first that has all of its places.
+        bundles: []const Bundle = &.{},
         /// Where an operator can ask for a reload, in the form of
         /// `httpd.service.listen`, and read `/metrics`. Off by default.
         admin_listen: ?[]const u8 = null,
@@ -99,9 +129,15 @@ pub const Config = struct {
         log_destination: []const u8 = "stderr",
         /// The share of requests that get a line in the log. Zero writes none.
         log_requests: f32 = 0,
+        /// Tell every client in a `Server-Timing` header where the time of
+        /// its request went.
+        server_timing: bool = false,
         mlock_hot: bool = false,
         threads: usize = 0,
         request_memory_bytes: usize = (http.Config{}).arena_cap_bytes,
+        /// Unused memory that is kept for later requests, which saves
+        /// getting it from the system for every matrix.
+        spare_memory_bytes: usize = (http.Config{}).spare_memory_bytes,
         max_header_bytes: usize = (http.Config{}).max_header_bytes,
         max_body_bytes: usize = (http.Config{}).max_body_bytes,
         /// Memory for building metrics, and for those that cannot be put in
@@ -118,6 +154,9 @@ pub const Config = struct {
         metric_preload: []const []const u8 = &.{},
         /// Memory for answers to requests that come again. Zero keeps none.
         response_cache_bytes: usize = 0,
+        /// Memory for guides to places that many routes go to. Zero keeps
+        /// none.
+        guide_cache_bytes: usize = 256 << 20,
         /// Threads that one matrix may use. Zero takes half of the CPUs.
         matrix_threads: usize = 0,
         /// Threads for heavy requests, all of their helpers included. Null
@@ -144,11 +183,13 @@ pub const Config = struct {
             .request_timeout_ms = timeout_ms,
             .drain_timeout_ms = @as(u64, httpd.drain_seconds) * std.time.ms_per_s,
             .arena_cap_bytes = self.zig_routing.request_memory_bytes,
+            .spare_memory_bytes = self.zig_routing.spare_memory_bytes,
             .max_header_bytes = self.zig_routing.max_header_bytes,
             .max_body_bytes = self.zig_routing.max_body_bytes,
             .heavy_threads = self.zig_routing.heavy_threads orelse heavyThreads(std.Thread.getCpuCount() catch 2),
             .heavy_queue = self.zig_routing.heavy_queue,
             .max_wait_ms = self.zig_routing.max_wait_ms,
+            .server_timing = self.zig_routing.server_timing,
         };
     }
 
@@ -235,6 +276,14 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
     });
     _ = try config.httpConfig();
     if (!(config.zig_routing.log_requests >= 0 and config.zig_routing.log_requests <= 1)) return error.InvalidLogShare;
+    if (!(config.zig_routing.refresh.corpus_share >= 0 and config.zig_routing.refresh.corpus_share <= 1)) return error.InvalidCorpusShare;
+    const bundles = config.zig_routing.bundles;
+    if (bundles.len > regions.most or (bundles.len != 0 and config.zig_routing.bundle_path != null)) return error.InvalidBundles;
+    for (bundles, 0..) |bundle, i| {
+        if (!regions.isName(bundle.name)) return error.InvalidBundleName;
+        for (bundles[0..i]) |other| if (std.mem.eql(u8, bundle.name, other.name)) return error.InvalidBundleName;
+    }
+    if (config.zig_routing.refresh.bundle) |name| if (!regions.isName(name)) return error.InvalidBundleName;
     if (config.loki.actions.len == 0 or std.mem.indexOfScalar(service.Action, config.loki.actions, .no_action) != null)
         return error.InvalidLokiActions;
     if (!std.math.isFinite(config.service_limits.skadi.min_resample) or config.service_limits.skadi.min_resample <= 0)
@@ -349,6 +398,15 @@ test "environment overrides file, which overrides typed defaults" {
     for ([_][]const u8{ "-0.1", "1.5" }) |share| {
         const text = try std.fmt.allocPrint(state.allocator(), "{{\"zig_routing\":{{\"log_requests\":{s}}}}}", .{share});
         try testing.expectError(error.InvalidLogShare, decode(state.allocator(), text, "", null, null));
+    }
+    for ([_][]const u8{
+        "\"bundle_path\":\"a\",\"bundles\":[{\"name\":\"us\",\"path\":\"b\"}]",
+        "\"bundles\":[{\"name\":\"us\",\"path\":\"a\"},{\"name\":\"us\",\"path\":\"b\"}]",
+        "\"bundles\":[{\"name\":\"../us\",\"path\":\"a\"}]",
+        "\"refresh\":{\"bundle\":\"a&b\"}",
+    }, [_]anyerror{ error.InvalidBundles, error.InvalidBundleName, error.InvalidBundleName, error.InvalidBundleName }) |text, expected| {
+        const whole = try std.fmt.allocPrint(state.allocator(), "{{\"zig_routing\":{{{s}}}}}", .{text});
+        try testing.expectError(expected, decode(state.allocator(), whole, "", null, null));
     }
     try testing.expectError(error.InvalidSkadiMinResample, decode(state.allocator(),
         \\{"service_limits":{"skadi":{"min_resample":0}}}

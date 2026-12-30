@@ -48,6 +48,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoCandidates => .{ .code = 171 },
         else => blk: {
             std.log.err("/isochrone failed ({t})", .{err});
@@ -127,20 +128,11 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     var timing: search.Timing = .{};
     for (options.locations, correlated, origins) |location, found, *origin| {
         try control.check();
-        const usable = if (found.edges.len != 0) found.edges else found.filtered_edges;
-        const seeds = try a.alloc(endpoints.Candidate, usable.len);
-        for (usable, seeds) |edge, *seed| seed.* = .{
-            .edge = edge.id,
-            .fraction = edge.percent_along,
-            .score = @floatCast(edge.distance),
-            .begin_node = edge.node == .begin,
-            .end_node = edge.node == .end,
-            .reach = edge.reach,
-            .exclude_closures = found.exclude_closures,
-        };
+        const ranked = try endpoints.rank(a, found, options.costing, control);
+        const seeds = ranked.candidates(false);
         origin.* = .{ .location = .init(location.lng, location.lat), .seed = .{ .edges = seeds } };
         if (!timing.start.valid and location.date_time != null)
-            timing = try multi.startTiming(view, usable[0].id, options.date_time_type, location.date_time, io.wallSeconds(), control);
+            timing = try multi.startTiming(view, seeds[0].edge, options.date_time_type, location.date_time, io.wallSeconds(), control);
     }
     const wanted: isochrone.Request = .{
         .origins = origins,
@@ -172,7 +164,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
 }
 
 fn validate(a: Allocator, options: *request.Options, limits: service.IsochroneLimits, control: search.Control) !?errors.Failure {
-    if (options.locations.len == 0) return .{ .code = 120 };
+    if (options.locations.len == 0) return .{ .code = 110 };
     for (options.locations) |*location| location.heading = null;
     if (options.contours.len == 0) return .{ .code = 113 };
     if (options.contours.len > limits.max_contours) return over(a, 152, limits.max_contours);

@@ -53,11 +53,24 @@ pub const Record = struct {
         self.phase_ns[@backingInt(phase)] += now -| self.last_ns;
         self.last_ns = now;
     }
+
+    /// The value of a `Server-Timing` header, in milliseconds.
+    pub fn writeTiming(self: *const Record, w: *Writer) Writer.Error!void {
+        var separator: []const u8 = "";
+        for (std.enums.values(Phase), self.phase_ns) |phase, ns| if (ns != 0) {
+            try w.print("{s}{t};dur={d}.{d:0>6}", .{ separator, phase, ns / std.time.ns_per_ms, ns % std.time.ns_per_ms });
+            separator = ", ";
+        };
+    }
 };
 
 /// Bucket bounds of the latency histograms, in milliseconds and as labels in seconds.
 const bounds_ms = [_]u64{ 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 30_000, 120_000 };
 const bounds_text = [bounds_ms.len][]const u8{ "0.001", "0.002", "0.005", "0.01", "0.02", "0.05", "0.1", "0.2", "0.5", "1", "2", "5", "10", "30", "120" };
+
+/// Bucket bounds of the phases, many of which take microseconds.
+const phase_bounds_us = [_]u64{ 10, 100, 1000, 10_000, 100_000, 1_000_000, 10_000_000 };
+const phase_bounds_text = [phase_bounds_us.len][]const u8{ "0.00001", "0.0001", "0.001", "0.01", "0.1", "1", "10" };
 
 /// Statuses with a counter of their own. All others share the last one.
 const statuses = [_]u16{ 200, 204, 400, 404, 405, 408, 411, 413, 431, 499, 500, 501, 503, 504 };
@@ -84,7 +97,12 @@ const ByAction = struct {
     /// One more than the bounds, for what took longer.
     took: [bounds_ms.len + 1]Counter = @splat(.{}),
     took_ns: Counter = .{},
-    phase_ns: [std.enums.values(Phase).len]Counter = @splat(.{}),
+    phases: [std.enums.values(Phase).len]ByPhase = @splat(.{}),
+};
+
+const ByPhase = struct {
+    took: [phase_bounds_us.len + 1]Counter = @splat(.{}),
+    took_ns: Counter = .{},
 };
 
 pub const Shard = struct {
@@ -102,7 +120,13 @@ pub const Shard = struct {
         } else bounds_ms.len;
         action.took[bucket].add(1);
         action.took_ns.add(took_ns);
-        for (&action.phase_ns, record.phase_ns) |*sum, ns| if (ns != 0) sum.add(ns);
+        for (&action.phases, record.phase_ns) |*phase, ns| if (ns != 0) {
+            const slot = for (phase_bounds_us, 0..) |us, i| {
+                if (ns <= us * std.time.ns_per_us) break i;
+            } else phase_bounds_us.len;
+            phase.took[slot].add(1);
+            phase.took_ns.add(ns);
+        };
         self.guides[@backingInt(record.guide)].add(1);
         self.bytes.add(bytes);
     }
@@ -170,10 +194,25 @@ pub const Counters = struct {
             try w.print("zr_http_request_seconds_count{{action=\"{s}\"}} {d}\n", .{ action, total });
         }
 
-        try family(w, "zr_http_request_phase_seconds_total", "counter", "Time by what a worker did.");
+        try family(w, "zr_http_request_phase_seconds", "histogram", "Time by what a worker did.");
         for (self.actions, 0..) |action, i| for (std.enums.values(Phase)) |phase| {
-            const ns = self.sum(.{ "actions", "phase_ns" }, i, @backingInt(phase));
-            if (ns != 0) try w.print("zr_http_request_phase_seconds_total{{action=\"{s}\",phase=\"{t}\"}} {d}\n", .{ action, phase, seconds(ns) });
+            var buckets: [phase_bounds_us.len + 1]u64 = @splat(0);
+            var ns: u64 = 0;
+            for (self.shards) |*shard| {
+                const counted = &shard.actions[i].phases[@backingInt(phase)];
+                for (&buckets, &counted.took) |*bucket, *counter| bucket.* += counter.get();
+                ns += counted.took_ns.get();
+            }
+            var total: u64 = 0;
+            for (&buckets) |*bucket| {
+                total += bucket.*;
+                bucket.* = total;
+            }
+            if (total == 0) continue;
+            for (phase_bounds_text ++ .{"+Inf"}, buckets) |bound, n|
+                try w.print("zr_http_request_phase_seconds_bucket{{action=\"{s}\",phase=\"{t}\",le=\"{s}\"}} {d}\n", .{ action, phase, bound, n });
+            try w.print("zr_http_request_phase_seconds_sum{{action=\"{s}\",phase=\"{t}\"}} {d}\n", .{ action, phase, seconds(ns) });
+            try w.print("zr_http_request_phase_seconds_count{{action=\"{s}\",phase=\"{t}\"}} {d}\n", .{ action, phase, total });
         };
 
         try family(w, "zr_searches_total", "counter", "Requests by what guided their search.");
@@ -212,14 +251,20 @@ fn seconds(ns: u64) f64 {
     return @as(f64, @floatFromInt(ns)) / std.time.ns_per_s;
 }
 
-fn family(w: *Writer, name: []const u8, kind: []const u8, help: []const u8) Writer.Error!void {
+pub fn family(w: *Writer, name: []const u8, kind: []const u8, help: []const u8) Writer.Error!void {
     try w.print("# HELP {s} {s}\n# TYPE {s} {s}\n", .{ name, help, name, kind });
 }
 
 /// A metric without labels.
 pub fn value(w: *Writer, name: []const u8, kind: []const u8, help: []const u8, n: u64) Writer.Error!void {
     try family(w, name, kind, help);
-    try w.print("{s} {d}\n", .{ name, n });
+    try sample(w, name, "", n);
+}
+
+/// One value of a family. An empty bundle has no label.
+pub fn sample(w: *Writer, name: []const u8, bundle: []const u8, n: u64) Writer.Error!void {
+    if (bundle.len == 0) return w.print("{s} {d}\n", .{ name, n });
+    try w.print("{s}{{bundle=\"{s}\"}} {d}\n", .{ name, bundle, n });
 }
 
 const testing = std.testing;
@@ -304,7 +349,11 @@ test "counters of all workers add up in the text format" {
         .{ "zr_http_request_seconds_bucket{action=\"route\",le=\"120\"}", 6 },
         .{ "zr_http_request_seconds_bucket{action=\"route\",le=\"+Inf\"}", 9 },
         .{ "zr_http_request_seconds_count{action=\"route\"}", 9 },
-        .{ "zr_http_request_phase_seconds_total{action=\"route\",phase=\"search\"}", 3 },
+        .{ "zr_http_request_phase_seconds_sum{action=\"route\",phase=\"search\"}", 3 },
+        .{ "zr_http_request_phase_seconds_count{action=\"route\",phase=\"search\"}", 6 },
+        .{ "zr_http_request_phase_seconds_bucket{action=\"route\",phase=\"search\",le=\"0.1\"}", 0 },
+        .{ "zr_http_request_phase_seconds_bucket{action=\"route\",phase=\"search\",le=\"1\"}", 6 },
+        .{ "zr_http_request_phase_seconds_bucket{action=\"route\",phase=\"search\",le=\"+Inf\"}", 6 },
         .{ "zr_searches_total{guide=\"tables\"}", 6 },
         .{ "zr_searches_total{guide=\"metric\"}", 0 },
         .{ "zr_http_response_bytes_total", 6030 },
