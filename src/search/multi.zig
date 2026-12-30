@@ -136,6 +136,12 @@ fn isThrough(kind: api.LocationType) bool {
     return kind == .through or kind == .break_through;
 }
 
+/// Whether the turns of a trip are checked, also at its start. Nothing is
+/// known of an engine that has kernels of its own, which all do.
+fn turnsAreChecked(comptime K: type) bool {
+    return K == void or @hasDecl(K, "allowedTurn");
+}
+
 fn isBreak(kind: api.LocationType) bool {
     return kind == .@"break" or kind == .break_through;
 }
@@ -193,7 +199,9 @@ fn findPairs(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations:
                 const passing = if (reverse) &to else &from;
                 passing.* = try filter(a, passing.*, .{ .edge = edge }, control);
                 restricted = passing.*;
-                pair_options.forbid_initial_uturn = true;
+                // The costings only turn round where the street ends, and
+                // there the trip has no other way to go on.
+                pair_options.forbid_initial_uturn = comptime !turnsAreChecked(@TypeOf(kernel));
             }
         }
         const potential = try guide.aim(pair_options.direction, if (reverse) from.all else to.all, control);

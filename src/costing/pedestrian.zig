@@ -253,7 +253,7 @@ pub const Model = struct {
     }
 
     pub fn classFactor(profile: Profile, edge: EdgeClass) !f32 {
-        if (!profile.may_allow_edges and !profile.pathClassAllowed(&edge)) return inf;
+        if (!profile.may_allow_edges and !profile.pathClassAllowed(&base.smooth(&edge))) return inf;
         if (isUse(&edge, .ferry)) return profile.shared.ferry_factor;
         if (profile.shared.shortest) return 1;
         var factor = profile.useFactor(edge.category.use);
@@ -359,19 +359,7 @@ pub const Kernel = struct {
     /// PedestrianCost::Allowed in forward travel order. Conditional access
     /// restrictions live in the graph's cold policy for the search.
     pub fn allowed(profile: *const Profile, previous: *const EdgeClass, next: *const EdgeClass, edge: EdgeHot, check: PathCheck) bool {
-        return allowedForward(profile, previous, next, edge, check, true);
-    }
-
-    /// allowed() for a caller that prices every admitted edge with edgeCost
-    /// and drops it when the cost is forbidden. Without request-local edge
-    /// admission, the class factor is infinite exactly when
-    /// pathClassAllowed(next) fails, so edgeCost repeats that check.
-    pub fn allowedPriced(profile: *const Profile, previous: *const EdgeClass, next: *const EdgeClass, edge: EdgeHot, check: PathCheck) bool {
-        return allowedForward(profile, previous, next, edge, check, profile.may_allow_edges);
-    }
-
-    inline fn allowedForward(profile: *const Profile, previous: *const EdgeClass, next: *const EdgeClass, edge: EdgeHot, check: PathCheck, check_class: bool) bool {
-        return allowedPathWith(profile, previous, next, next, check, check_class) and
+        return allowedPath(profile, previous, next, next, check) and
             (check.allowed_by_linear_feature or profile.allow_transit_connections or
                 @as(u64, check.previous_distance) + edge.geom.len_m <= profile.max_distance);
     }
@@ -383,14 +371,10 @@ pub const Kernel = struct {
     }
 
     fn allowedPath(profile: *const Profile, incoming: *const EdgeClass, outgoing: *const EdgeClass, candidate: *const EdgeClass, check: PathCheck) bool {
-        return allowedPathWith(profile, incoming, outgoing, candidate, check, true);
-    }
-
-    inline fn allowedPathWith(profile: *const Profile, incoming: *const EdgeClass, outgoing: *const EdgeClass, candidate: *const EdgeClass, check: PathCheck, check_class: bool) bool {
         if (check.allowed_by_linear_feature) return true;
         return !check.shortcut and !check.avoided and !check.restricted and
             !(check.backtrack and !check.previous_dead_end and check.previous_pedestrian) and
-            (!check_class or profile.pathClassAllowed(candidate)) and profile.permission.allowedExclusions(incoming, outgoing);
+            profile.pathClassAllowed(candidate) and profile.permission.allowedExclusions(incoming, outgoing);
     }
 
     /// PedestrianCost::EdgeCost. The caller supplies the resolved ferry
@@ -629,9 +613,7 @@ test "pedestrian costs and bounds cover legal speeds, factors, grades and transp
             const factor = @max(raw.min_linear_factor, random.float(f32) * 2);
             const cost = Kernel.edgeCost(profile, tables, class, edge, speed, .{ .factor = factor });
             const bound = Kernel.edgeLowerBound(profile, tables, class, edge, 100);
-            if (class.access.forward == 0 or class.category.surface > @backingInt(profile.surface_limit) or
-                class.category.sac_scale > profile.max_hiking_difficulty)
-            {
+            if (class.access.forward == 0 or class.category.sac_scale > profile.max_hiking_difficulty) {
                 try t.expectEqual(Cost.forbidden, cost);
                 try t.expectEqual(compiled.forbidden_tick, bound);
                 continue;
@@ -786,15 +768,14 @@ test "priced admission leaves the class check to the infinite class factor" {
         try t.expect(!profile.may_allow_edges);
         var rejected: usize = 0;
         for (&classes, 0..) |*next, id| {
-            const admitted = profile.pathClassAllowed(next);
+            const admitted = profile.pathClassAllowed(&base.smooth(next));
             if (!admitted) rejected += 1;
             try t.expectEqual(!admitted, lease.tables().factor(@intCast(id)) == inf);
             const edge = testEdge(@intCast(id), 40, 6);
             if (!admitted) try t.expectEqual(Cost.forbidden, Kernel.edgeCost(profile, lease.tables(), next, edge, 0, .{}));
             for (&classes) |*previous| {
-                for ([_]PathCheck{ .{}, .{ .backtrack = true }, .{ .previous_distance = 99_990 } }) |check| {
-                    try t.expectEqual(Kernel.allowed(profile, previous, next, edge, check), Kernel.allowedPriced(profile, previous, next, edge, check) and admitted);
-                }
+                for ([_]PathCheck{ .{}, .{ .backtrack = true }, .{ .previous_distance = 99_990 } }) |check|
+                    try t.expect(!Kernel.allowed(profile, previous, next, edge, check) or profile.pathClassAllowed(next));
             }
         }
         try t.expect(rejected > 0);

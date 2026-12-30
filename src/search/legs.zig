@@ -119,6 +119,7 @@ pub fn buildTrace(a: std.mem.Allocator, view: *const View, path: []const Segment
 pub const Recost = struct {
     elapsed: Cost = .{},
     previous: search.Label = .{},
+    steps: usize = 0,
 
     pub const Step = struct {
         length_m: f32,
@@ -214,7 +215,7 @@ pub const Recost = struct {
             const range = try view.outEdgeRange(node);
             if (outgoing.cls.local >= row.len or range.first + outgoing.cls.local != @backingInt(outgoing_id)) return error.DisconnectedPath;
             const prior = self.previous.accessState();
-            const movement: search.Transition = .{
+            var movement: search.Transition = .{
                 .node = node,
                 .incoming = if (direction == .forward) self.previous.edgeId() else segment.edge,
                 .incoming_edge = incoming,
@@ -226,7 +227,10 @@ pub const Recost = struct {
                 .measured_speed = if (direction == .forward) self.previous.measuredSpeed() else traversal.measured_speed,
             };
             if (comptime @hasDecl(@TypeOf(kernel), "allowedTurn")) {
-                if (!allowed and !options.ignore_access and !try kernel.allowedTurn(view, movement, self.previous, direction)) return error.InvalidRouteAccess;
+                if (!allowed and !options.ignore_access and !try kernel.allowedTurn(view, movement, self.previous, direction)) {
+                    movement.at_end = if (direction == .forward) terminal else self.steps == 1;
+                    if (!movement.at_end or !try kernel.allowedTurn(view, movement, self.previous, direction)) return error.InvalidRouteAccess;
+                }
             }
             transition = try search.priceTurn(view, kernel, movement, self.previous, direction, time);
             if (transition.cost == std.math.inf(f32)) return error.InvalidRouteCost;
@@ -242,6 +246,7 @@ pub const Recost = struct {
         const alone = try search.priceCut(full, feature, .{ .begin = segment.begin, .end = segment.end }, scale, false, options.control);
         const step = transition.add(alone);
         self.elapsed = self.elapsed.add(step);
+        self.steps += 1;
         const pair = (Cost{ .cost = self.previous.cost, .secs = self.previous.secs }).add(step);
         const length = @as(f32, @floatFromInt(edge.geom.len_m)) * fraction;
         self.previous = .{

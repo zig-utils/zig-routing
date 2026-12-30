@@ -116,6 +116,12 @@ pub fn Motor(comptime model: type) type {
             return self.profile.allowedNode(node);
         }
 
+        /// Whether routes may lead over a street, and not only start or end
+        /// there.
+        pub fn leadsOver(self: Self, class: *const Class) bool {
+            return self.profile.pathClassAllowed(class);
+        }
+
         pub fn restrictionPermission(self: Self) costing.base.Permission {
             return self.profile.permission;
         }
@@ -190,7 +196,7 @@ pub fn Motor(comptime model: type) type {
             // A permissive table contains weights for classes that are only
             // routable on an explicitly permitted directed edge.
             if (model != costing.motorcycle and self.profile.may_allow_edges and
-                !permitted and !self.profile.pathClassAllowed(class)) return .{ .cost = .forbidden };
+                !permitted and !self.profile.pathClassAllowed(&costing.base.smooth(class))) return .{ .cost = .forbidden };
             const hot = if (self.traffic.forecasts) |overlay| overlay.applyStatic(id, edge.*) else edge.*;
             const speed = if (time == null) self.profile.untimedSpeed(hot) else self.profile.resolvedSpeed(hot, id, time, self.traffic);
             return .{
@@ -238,7 +244,8 @@ pub fn Motor(comptime model: type) type {
             const closed = !self.allowedNode(try movement.nodeRecord(view));
             if (closed and !backtrack) return false;
             const from = try movement.incomingClass(view);
-            const to = try movement.outgoingClass(view);
+            const next = try movement.outgoingClass(view);
+            const to = if (movement.at_end) &costing.base.smooth(next) else next;
             const turn: costing.base.Turn = .{ .row = movement.row };
             var check: model.PathCheck = .{
                 .backtrack = backtrack,
@@ -339,6 +346,12 @@ pub fn Active(comptime model: type) type {
             return self.profile.allowedNode(node);
         }
 
+        /// Whether routes may lead over a street, and not only start or end
+        /// there.
+        pub fn leadsOver(self: Self, class: *const Class) bool {
+            return self.profile.pathClassAllowed(class);
+        }
+
         pub fn restrictionPermission(self: Self) costing.base.Permission {
             return self.profile.permission;
         }
@@ -352,7 +365,7 @@ pub fn Active(comptime model: type) type {
         }
 
         fn priceClass(self: Self, id: EdgeId, edge: *const Hot, class: *const Class) Cost {
-            if (self.profile.may_allow_edges and !self.profile.pathClassAllowed(class)) {
+            if (self.profile.may_allow_edges and !self.profile.pathClassAllowed(&costing.base.smooth(class))) {
                 const features = self.features orelse return .forbidden;
                 if (!features.allows(id)) return .forbidden;
             }
@@ -388,7 +401,8 @@ pub fn Active(comptime model: type) type {
             const closed = !self.allowedNode(try movement.nodeRecord(view));
             if (closed and !backtrack) return false;
             const from = try movement.incomingClass(view);
-            const to = try movement.outgoingClass(view);
+            const next = try movement.outgoingClass(view);
+            const to = if (movement.at_end) &costing.base.smooth(next) else next;
             const deadend = closed or try movement.predecessorAtDeadEnd(view, from);
             return if (model == costing.pedestrian)
                 model.Kernel.allowed(self.profile, from, to, movement.outgoing_edge.*, .{
