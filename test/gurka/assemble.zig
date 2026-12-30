@@ -6062,6 +6062,7 @@ test "Gurka trip leg retains a near-end trim, an interior via and the physical i
     try testing.expectEqual(0, leg.node[0].edge.?.conditional_speed_limits.len);
     try testing.expectEqualDeep(@as([]const routing.api.trip.ConditionalSpeedLimit, &.{.{ .speed_limit = 20, .condition = .{
         .day_dow_type = .kNthDayOfWeek,
+        .dow_mask = 0x7f,
         .begin_month = 12,
         .begin_day_dow = 6,
         .begin_week = 5,
