@@ -9857,7 +9857,7 @@ test "an optimized route visits its places in the best order" {
         .{ .places = "[]", .code = 112 },
         .{ .places = try spots(a, fixture, "A"), .code = 120 },
         .{ .costing = "multimodal", .places = good, .code = 140 },
-        .{ .costing = "bikeshare", .places = good, .code = 107, .status = 501 },
+        .{ .costing = "auto_pedestrian", .places = good, .code = 107, .status = 501 },
         .{ .places = try spots(a, fixture, "ACXF"), .code = 170 },
     }) |case| {
         const root = try endpoint.post(a, "/optimized_route", try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":{s}}}", .{ case.costing, case.places }), case.status);
@@ -13283,11 +13283,13 @@ test "a bike share station is connected to a street for walking and one for cycl
         .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-plain"), .output = try child(a, &scratch.name, "plain"), .workers = 1 },
         .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-full"), .output = try child(a, &scratch.name, "full"), .workers = 2, .content = with },
         .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 1, .content = with, .to = .edges },
-        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 2, .from = .assemble },
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 2, .content = with, .from = .assemble },
     }) |options| {
         const stats = try build.driver.run(testing.allocator, options, null, &diagnostic);
         stats.deinit(testing.allocator);
     }
+    // The steps before were made with other options.
+    try testing.expectError(error.MissingCheckpoint, build.driver.run(testing.allocator, .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "other"), .workers = 1, .from = .assemble }, null, &diagnostic));
     var plain = try graph.reader.Bundle.openVerified(try child(a, &scratch.name, "plain"), .none, null);
     defer plain.close();
     try testing.expectError(error.TestStationNotFound, stationNode(&plain.view));
@@ -13406,9 +13408,11 @@ fn stationTown(town: *OsrmTown, a: std.mem.Allocator) !void {
         .{ .label = "DE", .tags = road }, .{ .label = "CF", .tags = road },
     }, &.{
         .{ .label = "S", .tags = station_tags },
-        .{ .label = "T", .tags = &.{ .{ .key = "amenity", .value = "bicycle_rental" }, .{ .key = "ref", .value = "8" } } },
+        .{ .label = "T", .tags = &.{ .{ .key = "amenity", .value = "bicycle_rental" }, .{ .key = "name", .value = "" }, .{ .key = "ref", .value = "8" } } },
     }, &.{}, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false, .content = .{ .import_bike_share_stations = true } });
     town.svc.register(.expansion, routing.api.expansion_action.handle);
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    town.svc.register(.optimized_route, routing.api.optimized_route_action.handle);
 }
 
 const Part = struct { mode: []const u8, change: enum { none, rent, @"return" } = .none };
@@ -13519,6 +13523,32 @@ test "walk to a station, ride to another one and walk on" {
     }
     try testing.expectApproxEqAbs(seconds, number(try dig(.{ .object = stops }, summary)), 0.01);
 
+    // A matrix has the trips of the routes, and the best order of places
+    // counts the rides.
+    const labels = [_][]const u8{ "A", "E", "F" };
+    var points: [labels.len]routing.geo.PointLL = undefined;
+    for (labels, &points) |label, *point| point.* = town.fixture.findNode(label).?.location;
+    const all = try placesJson(a, &points);
+    for ([_][]const u8{ "false", "true" }) |verbose| {
+        const table = try town.endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"bikeshare\",\"verbose\":{s},\"sources\":{s},\"targets\":{s}}}", .{ verbose, all, all }), 200);
+        try testing.expectEqualStrings("timedistancebssmatrix", table.get("algorithm").?.string);
+        for (labels, 0..) |from, i| for (labels, 0..) |to, j| {
+            if (i == j) continue;
+            const root = try town.endpoint.post(a, "/route", try place(&town, a, &.{ from, to }, ""), 200);
+            const seconds_there = number(try dig(.{ .object = root }, summary));
+            const cell = if (verbose[0] == 't')
+                try dig(.{ .object = table }, .{ "sources_to_targets", i, j, "time" })
+            else
+                try dig(.{ .object = table }, .{ "sources_to_targets", "durations", i, j });
+            errdefer std.debug.print("{s} to {s}: {d} on the route\n", .{ from, to, seconds_there });
+            try testing.expectApproxEqAbs(seconds_there, number(cell), 1.01);
+        };
+    }
+    const tour = try town.endpoint.post(a, "/optimized_route", try place(&town, a, &.{ "A", "F", "E", "A" }, ""), 200);
+    try testing.expectEqual(3, (try dig(.{ .object = tour }, .{ "trip", "legs" })).array.items.len);
+    const cells_seen = try town.endpoint.post(a, "/expansion", try std.fmt.allocPrint(a, "{{\"costing\":\"bikeshare\",\"action\":\"sources_to_targets\",\"sources\":{s},\"targets\":{s}}}", .{ all, all }), 200);
+    try testing.expect(cells_seen.get("features").?.array.items.len != 0);
+
     // Nobody is matched to the way to a station who does not rent there.
     const near = town.fixture.findNode("S").?.location;
     for ([_][]const u8{ "pedestrian", "bicycle", "auto" }) |mode| {
@@ -13552,6 +13582,17 @@ fn withStations(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, coun
         };
     }
     out.nodes = nodes;
+    return out;
+}
+
+/// Close every fourth street or so to bicycles.
+fn withFootways(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
+    for (ways) |*way| if (rng.uintLessThan(u8, 4) == 0) {
+        way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "bicycle", .value = "no" }} });
+    };
+    var out = town;
+    out.ways = ways;
     return out;
 }
 
@@ -13594,19 +13635,20 @@ test "no other stations make the trip cheaper" {
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
     var ridden: [3]usize = @splat(0);
     var none: usize = 0;
+    var rows: usize = 0;
     for (0..4) |round| {
         // Cheap stations are changed at more than once.
-        const options = if (round % 2 == 0) "{\"bss_rent_cost\":5,\"bss_return_cost\":5}" else "{\"bss_rent_cost\":60,\"bss_return_cost\":30}";
+        const options = if (round % 2 == 0) "{\"bss_rent_cost\":0,\"bss_return_cost\":0}" else "{\"bss_rent_cost\":60,\"bss_return_cost\":30}";
         const asked = try std.json.parseFromSliceLeaky(std.json.Value, a, options, .{});
         const foot_profile = try costing.pedestrian.Model.canonicalize(try costing.pedestrian.parse(a, asked, &warnings, .none));
         const bicycle_profile = try costing.bicycle.Model.canonicalize(try costing.bicycle.parse(a, asked, &warnings, .none));
-        var built = try Built.assembleWithOptions(try withStations(a, rng, try townDataset(a, rng, 12, 12), 6), .{ .scratch_dir = "", .workers = 2, .content = .{ .import_bike_share_stations = true } });
+        var built = try Built.assembleWithOptions(try withStations(a, rng, try withFootways(a, rng, try townDataset(a, rng, 12, 12)), 14), .{ .scratch_dir = "", .workers = 2, .content = .{ .import_bike_share_stations = true } });
         defer built.deinit();
         const view = &built.bundle.view;
         const classes = view.classes.?;
         const foot_tables = try costing.compiled.compileInto(costing.pedestrian.Model, foot_profile, classes, try a.alloc(f32, classes.len), .none);
         const bicycle_tables = try costing.compiled.compileInto(costing.bicycle.Model, bicycle_profile, classes, try a.alloc(f32, classes.len), .none);
-        const foot: Foot = .{ .profile = &foot_profile, .tables = &foot_tables, .mode_factor = 1.5 };
+        const foot: Foot = .{ .profile = &foot_profile, .tables = &foot_tables, .mode_factor = if (round % 2 == 0) 4 else 1.5 };
         const bicycle: Bicycle = .{ .profile = &bicycle_profile, .tables = &bicycle_tables };
         var arena: routing.infra.arena.Arena = .init(testing.allocator, .{});
         defer arena.deinit();
@@ -13709,7 +13751,40 @@ test "no other stations make the trip cheaper" {
             }
             ridden[@min(found.stretches.len / 2, 2)] += 1;
         }
+
+        // A row of a matrix has the same trips.
+        var places: [9]endpoints.Ranked = undefined;
+        for (&places) |*place| while (true) {
+            const id: format.EdgeId = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len)));
+            if ((try search.priceEdge(view, foot, id, try view.edge(id), .forward, .{}, true)).cost.cost == inf) continue;
+            place.* = .{ .all = try a.dupe(endpoints.Candidate, &.{placeOn(id, 0.1 + 0.8 * rng.float(f32), rng.float(f32) * 20)}), .preferred_count = 1, .ignored_filter = false };
+            break;
+        };
+        // A short line makes it look again for stations farther away.
+        for ([_]f32{ 0, 3000 }) |metres| {
+            var row: [8]?endpoints.Ranked = undefined;
+            for (&row, places[1..]) |*to, place| to.* = place;
+            row[3] = null;
+            var cells: [8]routing.search.matrix.Cell = undefined;
+            arena.reset();
+            try share.fill(&arena, walk, ride, .{ .from = places[0], .to = &row, .metres = metres }, &cells, .{});
+            for (cells, places[1..], 0..) |cell, to, i| {
+                arena.reset();
+                const found: ?share.Found = share.find(&arena, walk, ride, .{ .from = places[0], .to = to }, .{}) catch |err| if (err == error.NoPath) null else return err;
+                try testing.expectEqual(found != null and i != 3, cell.found);
+                if (!cell.found) continue;
+                const steps = try share.price(arena.allocator(), view, foot, bicycle, found.?, .{});
+                const last = steps[steps.len - 1].elapsed;
+                try testing.expectApproxEqRel(last.cost, cell.cost, 1e-4);
+                try testing.expectApproxEqRel(last.secs, cell.secs, 1e-4);
+                var length: f64 = 0;
+                for (steps) |step| length += step.length_m;
+                try testing.expectApproxEqAbs(length, @as(f64, @floatFromInt(cell.metres)), 0.01 * length + 3);
+                rows += 1;
+            }
+        }
     }
     errdefer std.debug.print("{any} trips without, with one and with more rides, {d} without a way\n", .{ ridden, none });
     try testing.expect(ridden[0] > 5 and ridden[1] > 20 and ridden[2] > 0);
+    try testing.expect(rows > 30);
 }
