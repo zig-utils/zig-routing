@@ -54,8 +54,7 @@ pub const Options = struct {
     scratch_dir: []const u8,
     drive_side: ?edge_class.DriveSide = null,
     workers: usize = 0,
-    include_construction: bool = false,
-    include_platforms: bool = false,
+    content: edges.Content = .{},
     dem_source: ?elevation.Source = null,
     admin_drive_side: ?enhance.AdminDriveSide = null,
     admin_index: ?graph.admin.View = null,
@@ -168,8 +167,7 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     var source_stats = try edges.buildWithGeometry(gpa, source, .{ .edges = edge_file, .shapes = shape_file }, .{
         .scratch_dir = options.scratch_dir,
         .workers = options.workers,
-        .include_construction = options.include_construction,
-        .include_platforms = options.include_platforms,
+        .content = options.content,
         .deadline = options.deadline,
     }, &metadata, Metadata.way, Metadata.node, Metadata.culdesac);
     source_stats.dataset_ids.?.max_changeset = @max(source_stats.dataset_ids.?.max_changeset, relation_changeset);
@@ -731,6 +729,7 @@ pub const Metadata = struct {
     gpa: Allocator,
     drive_side: ?edge_class.DriveSide,
     use_admin_db: bool,
+    use_urban_tag: bool,
     deadline: io.Deadline,
     strings: tags.names.StringTable,
     name_ids: std.ArrayList(tags.names.Id) = .empty,
@@ -757,6 +756,7 @@ pub const Metadata = struct {
             .gpa = gpa,
             .drive_side = options.drive_side,
             .use_admin_db = options.use_admin_db,
+            .use_urban_tag = options.content.use_urban_tag,
             .deadline = options.deadline,
             .strings = .init(gpa),
             .conditional = .init(gpa, options.deadline),
@@ -1023,7 +1023,7 @@ pub const Metadata = struct {
             .attr = .{
                 .access = @bitCast(attrs.access),
                 .type = @backingInt(attrs.type),
-                .density = 0,
+                .density = if (self.use_urban_tag and attrs.urban) enhance.max_density else 0,
                 .signal = @intFromBool(attrs.flags.traffic_signal),
                 .tagged_access = attrs.flags.tagged_access,
                 .private_access = attrs.flags.private_access,
@@ -2061,7 +2061,7 @@ const NodeEnhanceJob = struct {
         const deadline = self.options.deadline;
         for (self.active, 0..) |tile, i| {
             try checkDeadline(deadline, i);
-            try density.apply(self.gpa, self.network, self.tiles, tile, self.nodes, deadline);
+            if (!self.options.content.use_urban_tag) try density.apply(self.gpa, self.network, self.tiles, tile, self.nodes, deadline);
             for (self.tiles.nodes(tile), 0..) |id, j| {
                 try checkDeadline(deadline, j);
                 const node = &self.nodes[id];

@@ -3528,7 +3528,7 @@ test "construction edges require build inclusion and a routing override" {
     defer excluded.deinit();
     try testing.expectEqual(2, excluded.bundle.view.edges.len);
 
-    var included = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .include_construction = true });
+    var included = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .content = .{ .include_construction = true } });
     defer included.deinit();
     const view = &included.bundle.view;
     try testing.expectEqual(4, view.edges.len);
@@ -3539,6 +3539,64 @@ test "construction edges require build inclusion and a routing override" {
     try testing.expectEqual(0, attributes.access.reverse);
     try checkMotorTrip(auto, .auto, a, view, &fixture, "A", "C", "{}", null);
     try checkMotorTrip(auto, .auto, a, view, &fixture, "A", "C", "{\"ignore_construction\":true}", &.{ "AB", "BC" });
+}
+
+// As in test/gurka/test_graphfilter.cc, test_use_platforms.cc and test_rest_area.cc (Valhalla 3.9.3).
+test "a build leaves out the kinds of streets that its options name" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const service: gurka.Tag = .{ .key = "highway", .value = "service" };
+    const rest: gurka.Tag = .{ .key = "service", .value = "rest_area" };
+    const ways = [_]gurka.Way{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "BC", .tags = &.{ .{ .key = "highway", .value = "cycleway" }, .{ .key = "foot", .value = "no" } } },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "footway" }} },
+        .{ .label = "DE", .tags = &.{ service, .{ .key = "service", .value = "driveway" }, .{ .key = "access", .value = "private" } } },
+        .{ .label = "EF", .tags = &.{ service, .{ .key = "service", .value = "driveway" } } },
+        .{ .label = "FG", .tags = &.{ service, rest } },
+        .{ .label = "GH", .tags = &.{ service, rest, .{ .key = "amenity", .value = "yes" } } },
+        .{ .label = "HI", .tags = &.{.{ .key = "highway", .value = "motorway" }} },
+        .{ .label = "IJ", .tags = &.{.{ .key = "highway", .value = "platform" }} },
+        .{ .label = "JK", .tags = &.{ .{ .key = "highway", .value = "construction" }, .{ .key = "construction", .value = "primary" } } },
+    };
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A--B--C--D--E--F--G--H--I--J--K", 100), &ways, &.{
+        .{ .label = "A", .tags = &.{.{ .key = "urban", .value = "true" }} },
+    }, &.{});
+    const Content = build.edges.Content;
+    const cases = [_]struct { content: Content, missing: []const []const u8 }{
+        .{ .content = .{}, .missing = &.{ "IJ", "JK" } },
+        .{ .content = .{ .include_platforms = true, .include_construction = true }, .missing = &.{} },
+        .{ .content = .{ .include_driveways = false }, .missing = &.{ "DE", "IJ", "JK" } },
+        .{ .content = .{ .include_driving = false }, .missing = &.{ "HI", "IJ", "JK" } },
+        .{ .content = .{ .include_bicycle = false }, .missing = &.{ "BC", "IJ", "JK" } },
+        .{ .content = .{ .include_pedestrian = false }, .missing = &.{ "CD", "IJ", "JK" } },
+        .{ .content = .{ .use_rest_area = true, .use_urban_tag = true }, .missing = &.{ "IJ", "JK" } },
+    };
+    for (cases) |case| {
+        var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .content = case.content });
+        defer built.deinit();
+        const view = &built.bundle.view;
+        try testing.expectEqual(2 * (ways.len - case.missing.len), view.edges.len);
+        for (ways) |way| {
+            const edge = directedBetween(view, &fixture, way.label[0..1], way.label[1..2]);
+            for (case.missing) |label| {
+                if (std.mem.eql(u8, label, way.label)) break;
+            } else {
+                const use: graph.constants.Use = @fromBackingInt((try view.class((try view.edge(try edge)).cls.class_id)).category.use);
+                if (way.label[0] == 'F') try testing.expectEqual(if (case.content.use_rest_area) .rest_area else .service_road, use);
+                if (way.label[0] == 'G') try testing.expectEqual(if (case.content.use_rest_area) .service_area else .service_road, use);
+                continue;
+            }
+            try testing.expect(std.meta.isError(edge));
+        }
+        if (case.content.use_urban_tag) {
+            const tail = (try view.edge(try directedBetween(view, &fixture, "B", "A"))).head;
+            const head = (try view.edge(try directedBetween(view, &fixture, "A", "B"))).head;
+            try testing.expectEqual(15, (try view.node(@fromBackingInt(tail))).attr.density);
+            try testing.expectEqual(0, (try view.node(@fromBackingInt(head))).attr.density);
+        }
+    }
 }
 
 // Ported from test/gurka/test_sump_buster.cc (Valhalla 3.9.3).
