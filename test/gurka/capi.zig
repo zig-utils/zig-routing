@@ -244,6 +244,7 @@ fn soak(a: std.mem.Allocator, dir: []const u8, calls: usize) !void {
     defer zr_actor_free(actor);
     const warm = calls / 10;
     var before: usize = 0;
+    const timer = io.Timer.start();
     for (0..calls) |i| {
         if (i == warm) before = try resident();
         // Actors come and go as well.
@@ -255,14 +256,14 @@ fn soak(a: std.mem.Allocator, dir: []const u8, calls: usize) !void {
         defer zr_response_free(&response);
         try expect(actions.zr_route(actor, fixture.request.ptr, fixture.request.len, 0, &response) == .ok and response.status == 200);
     }
+    const spent = timer.read();
     const after = try resident();
-    std.debug.print("{d} calls: {d} KB resident after {d}, {d} KB at the end\n", .{ calls, before / 1024, warm, after / 1024 });
+    std.debug.print("{d} calls of {d} ns on average: {d} KB resident after {d}, {d} KB at the end\n", .{ calls, spent / calls, before / 1024, warm, after / 1024 });
     try expect(builtin.os.tag != .linux or before != 0);
     try expect(after <= before + 256 * 1024);
 }
 
-/// Bytes of this process that are in memory, on Linux.
-/// Only Linux tells. A file there has no size before it is read.
+/// Bytes of this process that are in memory. Only Linux tells. A file there has no size before it is read.
 fn resident() !usize {
     if (builtin.os.tag != .linux) return 0;
     const file = try io.File.open("/proc/self/statm", .read_only);
