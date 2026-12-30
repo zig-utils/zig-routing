@@ -71,6 +71,17 @@ pub const Matrix = struct {
     results: []memory.Arena,
     budget: *memory.Budget,
 
+    /// Cells that are filled by other means.
+    pub fn init(gpa: std.mem.Allocator, count: usize) !Matrix {
+        const budget = try gpa.create(memory.Budget);
+        errdefer gpa.destroy(budget);
+        budget.* = .{ .limit = 0 };
+        const cells = try gpa.alloc(Cell, count);
+        errdefer gpa.free(cells);
+        @memset(cells, .{});
+        return .{ .cells = cells, .gpa = gpa, .results = try gpa.alloc(memory.Arena, 0), .budget = budget };
+    }
+
     pub fn deinit(self: *Matrix) void {
         for (self.results) |*arena| arena.deinit();
         self.gpa.free(self.results);

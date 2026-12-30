@@ -963,7 +963,9 @@ pub const Metadata = struct {
         defer gpa.free(table);
         const countries = try gpa.alloc(country_access.Country, if (options.admin_index == null) 0 else stations.items.len);
         defer gpa.free(countries);
-        for (countries, stations.items) |*country, station| country.* = table[try options.admin_index.?.lookup(station.point.toPoint(), deadline)];
+        if (options.admin_index) |index| for (countries, stations.items) |*country, station| {
+            country.* = table[try index.lookup(station.point.toPoint(), deadline)];
+        };
 
         const edge_map = try io.Mapping.mapFd(files.edges, .read_only);
         defer edge_map.unmap();
