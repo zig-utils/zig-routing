@@ -63,9 +63,10 @@ pub fn collect(gpa: Allocator, source: anytype, strings: *names.StringTable, dea
     defer pass.message.deinit(gpa);
     errdefer pass.found.deinit(gpa);
     try source.forEach(gpa, deadline, &pass, Pass.consume);
-    std.mem.sort(Station, pass.found.items, {}, struct {
+    std.mem.sortUnstable(Station, pass.found.items, {}, struct {
         fn before(_: void, a: Station, b: Station) bool {
-            return a.id < b.id;
+            if (a.id != b.id) return a.id < b.id;
+            return @backingInt(a.info) < @backingInt(b.info);
         }
     }.before);
     // Extracts that touch hold the same station twice.
