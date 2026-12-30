@@ -40,10 +40,10 @@ jobs:
           tar xzf v.tgz -C $HOME/valhalla
           L=$( (find -L $GITHUB_WORKSPACE/pantry -maxdepth 6 -type d -name lib 2>/dev/null || true) | sort -u | paste -sd: -)
           export PATH="$HOME/valhalla/bin:$PATH"; P="$HOME/valhalla/lib:$L"
-          export LD_LIBRARY_PATH=$P
-          valhalla_build_config --mjolnir-tile-dir /tmp/none --mjolnir-tile-extract "" > base.json
+          LD_LIBRARY_PATH=$P valhalla_build_config --mjolnir-tile-dir /tmp/none --mjolnir-tile-extract "" > base.json
           git clone -q --depth 1 --branch 3.9.3 --filter=blob:none --sparse https://github.com/valhalla/valhalla.git up 2>&1 | tail -1; git -C up sparse-checkout set test/gurka
           python3 -I probe/extract.py up/test/gurka maps.json
+          mkdir bin; for t in valhalla_build_tiles valhalla_build_admins valhalla_service; do printf '#!/bin/sh\nLD_LIBRARY_PATH=%s exec %s "$@"\n' "$P" "$HOME/valhalla/bin/$t" > bin/$t; done; chmod +x bin/*; export PATH=$PWD/bin:$PATH
           python3 -I probe/compare.py maps.json base.json results.json --jobs 4 | sed 's/^/GURKA /'
       - uses: actions/upload-artifact@v4
         if: always()
