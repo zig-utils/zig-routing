@@ -13283,11 +13283,13 @@ test "a bike share station is connected to a street for walking and one for cycl
         .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-plain"), .output = try child(a, &scratch.name, "plain"), .workers = 1 },
         .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-full"), .output = try child(a, &scratch.name, "full"), .workers = 2, .content = with },
         .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 1, .content = with, .to = .edges },
-        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 2, .from = .assemble },
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 2, .content = with, .from = .order },
     }) |options| {
         const stats = try build.driver.run(testing.allocator, options, null, &diagnostic);
         stats.deinit(testing.allocator);
     }
+    // The steps before were made with other options.
+    try testing.expectError(error.MissingCheckpoint, build.driver.run(testing.allocator, .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "other"), .workers = 1, .from = .order }, null, &diagnostic));
     var plain = try graph.reader.Bundle.openVerified(try child(a, &scratch.name, "plain"), .none, null);
     defer plain.close();
     try testing.expectError(error.TestStationNotFound, stationNode(&plain.view));
@@ -13406,7 +13408,7 @@ fn stationTown(town: *OsrmTown, a: std.mem.Allocator) !void {
         .{ .label = "DE", .tags = road }, .{ .label = "CF", .tags = road },
     }, &.{
         .{ .label = "S", .tags = station_tags },
-        .{ .label = "T", .tags = &.{ .{ .key = "amenity", .value = "bicycle_rental" }, .{ .key = "ref", .value = "8" } } },
+        .{ .label = "T", .tags = &.{ .{ .key = "amenity", .value = "bicycle_rental" }, .{ .key = "name", .value = "" }, .{ .key = "ref", .value = "8" } } },
     }, &.{}, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false, .content = .{ .import_bike_share_stations = true } });
     town.svc.register(.expansion, routing.api.expansion_action.handle);
     town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
@@ -13474,7 +13476,7 @@ test "walk to a station, ride to another one and walk on" {
     // Protobuf tells what is known about the stations.
     {
         const none: io.Deadline = .none;
-        const res = try town.endpoint.send("/route", &.{}, try place(&town, a, &.{ "A", "E" }, ",\"format\":\"pbf\""), 200);
+        const res = try town.endpoint.send("/route", &.{}, try place(&town, a, &.{ "A", "E" }, ",\"format\":\"pbf\",\"pbf_field_selector\":{\"trip\":true,\"directions\":true}"), 200);
         const api = try routing.api.proto.Api.decode(res.body.items, none);
         const wanted = [_]struct { kind: []const u8, name: []const u8, ref: []const u8, capacity: u32 }{
             .{ .kind = "kRentBikeAtBikeShare", .name = "Central", .ref = "7", .capacity = 12 },
@@ -13583,6 +13585,17 @@ fn withStations(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, coun
     return out;
 }
 
+/// Close every fourth street or so to bicycles.
+fn withFootways(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
+    const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
+    for (ways) |*way| if (rng.uintLessThan(u8, 4) == 0) {
+        way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "bicycle", .value = "no" }} });
+    };
+    var out = town;
+    out.ways = ways;
+    return out;
+}
+
 /// What the ways between all stations cost in one way to travel. An arrival
 /// is a street into a station, and an exit a street out of one.
 fn StationWays(comptime Part_: type) type {
@@ -13625,17 +13638,17 @@ test "no other stations make the trip cheaper" {
     var rows: usize = 0;
     for (0..4) |round| {
         // Cheap stations are changed at more than once.
-        const options = if (round % 2 == 0) "{\"bss_rent_cost\":5,\"bss_return_cost\":5}" else "{\"bss_rent_cost\":60,\"bss_return_cost\":30}";
+        const options = if (round % 2 == 0) "{\"bss_rent_cost\":0,\"bss_return_cost\":0}" else "{\"bss_rent_cost\":60,\"bss_return_cost\":30}";
         const asked = try std.json.parseFromSliceLeaky(std.json.Value, a, options, .{});
         const foot_profile = try costing.pedestrian.Model.canonicalize(try costing.pedestrian.parse(a, asked, &warnings, .none));
         const bicycle_profile = try costing.bicycle.Model.canonicalize(try costing.bicycle.parse(a, asked, &warnings, .none));
-        var built = try Built.assembleWithOptions(try withStations(a, rng, try townDataset(a, rng, 12, 12), 6), .{ .scratch_dir = "", .workers = 2, .content = .{ .import_bike_share_stations = true } });
+        var built = try Built.assembleWithOptions(try withStations(a, rng, try withFootways(a, rng, try townDataset(a, rng, 12, 12)), 14), .{ .scratch_dir = "", .workers = 2, .content = .{ .import_bike_share_stations = true } });
         defer built.deinit();
         const view = &built.bundle.view;
         const classes = view.classes.?;
         const foot_tables = try costing.compiled.compileInto(costing.pedestrian.Model, foot_profile, classes, try a.alloc(f32, classes.len), .none);
         const bicycle_tables = try costing.compiled.compileInto(costing.bicycle.Model, bicycle_profile, classes, try a.alloc(f32, classes.len), .none);
-        const foot: Foot = .{ .profile = &foot_profile, .tables = &foot_tables, .mode_factor = 1.5 };
+        const foot: Foot = .{ .profile = &foot_profile, .tables = &foot_tables, .mode_factor = if (round % 2 == 0) 4 else 1.5 };
         const bicycle: Bicycle = .{ .profile = &bicycle_profile, .tables = &bicycle_tables };
         var arena: routing.infra.arena.Arena = .init(testing.allocator, .{});
         defer arena.deinit();

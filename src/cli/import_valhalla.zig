@@ -181,7 +181,10 @@ const Layout = struct {
             if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
             const tile = &tiles[ref.tile].tile;
             const raw = tile.edges[ref.index];
-            const dense, const opposite = try self.edgeDestination(tiles, raw);
+            const dense, const opposite = self.edgeDestination(tiles, raw) catch |err| {
+                try explain(tiles, tile, raw, ref.*, i, "none");
+                return err;
+            };
             if (opposite == i) return error.InvalidValhallaOpposingEdge;
             ref.opposite = opposite;
             const info = try tile.info(raw.attributes.info_offset);
@@ -212,7 +215,10 @@ const Layout = struct {
         for (self.first[0..self.nodes.len], self.first[1..], 0..) |begin, end, node| {
             if (node % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
             for (self.edges[begin..end], self.sources[begin..end], begin..end) |*edge, ref, i| {
-                if (self.sources[ref.opposite].opposite != i or self.edges[ref.opposite].head != node) return error.InvalidValhallaOpposingEdge;
+                if (self.sources[ref.opposite].opposite != i or self.edges[ref.opposite].head != node) {
+                    try explain(tiles, &tiles[ref.tile].tile, tiles[ref.tile].tile.edges[ref.index], ref, i, "not mutual");
+                    return error.InvalidValhallaOpposingEdge;
+                }
                 edge.cls.local = @intCast(i - begin);
             }
         }
@@ -223,6 +229,17 @@ const Layout = struct {
             edge.cls.class_id = try table.id(handle);
         }
         return table;
+    }
+
+    fn explain(tiles: []const SourceTile, tile: anytype, raw: tile_format.Edge, ref: EdgeSource, i: usize, what: []const u8) !void {
+        std.debug.print("OPPOSING {s} edge {d} index {d} opposing {d} length {d} use {d} access {d}/{d} station {} way {d} to {d}:{d}\n", .{ what, i, ref.index, raw.endpoint.opposing, raw.geometry.length, raw.speed.use, raw.access.forward, raw.access.reverse, raw.access.bike_share_connection, (try tile.info(raw.attributes.info_offset)).way, raw.endpoint.node.tile, raw.endpoint.node.index });
+        for (tiles) |target| {
+            if (target.tile.header.tile.id.tileKey() != raw.endpoint.node.tileKey()) continue;
+            const node = target.tile.nodes[raw.endpoint.node.index];
+            for (target.tile.edges[node.edges.first..][0..node.edges.count], 0..) |back, k| {
+                std.debug.print("OPPOSING   {d} opposing {d} length {d} use {d} access {d}/{d} station {} way {d} to {d}:{d}\n", .{ k, back.endpoint.opposing, back.geometry.length, back.speed.use, back.access.forward, back.access.reverse, back.access.bike_share_connection, (try target.tile.info(back.attributes.info_offset)).way, back.endpoint.node.tile, back.endpoint.node.index });
+            }
+        }
     }
 
     fn edgeDestination(self: *const Layout, tiles: []const SourceTile, raw: tile_format.Edge) !struct { u32, u32 } {

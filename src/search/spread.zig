@@ -442,6 +442,12 @@ const Job = struct {
             const slot = first.getOrPutAssumeCapacity(state.edge);
             slot.value_ptr.* = if (slot.found_existing) @min(slot.value_ptr.*, way.cost) else way.cost;
         }
+        // A street at the edge of the cell can have an origin that leads into
+        // the next one, and is painted from there.
+        for (self.starts) |start| {
+            const slot = try first.getOrPut(a, start.state.edge);
+            slot.value_ptr.* = if (slot.found_existing) @min(slot.value_ptr.*, start.way.cost) else start.way.cost;
+        }
         var painter: isochrone.Rasterizer = .plain(self.view, a, &worker.grid.?, self.bounds, control);
         for (states, ways, before) |state, way, from| {
             if (from == none) continue;

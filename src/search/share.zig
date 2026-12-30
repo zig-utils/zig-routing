@@ -207,7 +207,8 @@ fn among(arena: *memory.Arena, walk: anytype, ride: anytype, asked: Request, fil
         var tour: Tour = .{ .stations = .{ .a = arena.allocator(), .view = walk.engine.view, .left = &ahead, .estimate = Left.estimate, .limit = limit, .recorder = request.recorder } };
         const targets = try endpoints.Targets.init(arena.allocator(), request.to.all, .forward, control);
         try tour.explore(arena, walk, ride, ahead, request, &targets, control);
-        if (tour.best) |best| if (best.cost <= limit) return tour.trace(arena, walk, ride, ahead, request, control);
+        // If no search stopped early, nothing is cheaper.
+        if (tour.best) |best| if (best.cost <= limit or !tour.stations.cut) return tour.trace(arena, walk, ride, ahead, request, control);
         if (!tour.stations.cut) return error.NoPath;
         limit = if (tour.best) |best| best.cost else 2 * limit;
     }
