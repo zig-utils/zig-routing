@@ -208,7 +208,7 @@ try {
   let reloadAt = reloadEvery
   for (let minute = 1; minute <= hours * 60; minute++) {
     await Bun.sleep(Math.max(0, start + minute * 60_000 - performance.now()))
-    if (server.exitCode !== null || server.signalCode !== null) throw new Error(`the server ended after ${minute} minutes, see ${values.out}.log`)
+    if (server.exitCode !== null || server.signalCode !== null) throw new Error(`the server ended with ${server.signalCode ?? server.exitCode} after ${minute} minutes, see ${values.out}.log`)
     await sample((performance.now() - start) / 60_000)
     if (performance.now() - start >= reloadAt) {
       reloadAt += reloadEvery
