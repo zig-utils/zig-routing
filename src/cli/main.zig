@@ -776,6 +776,7 @@ fn buildSettings(loaded: config.Config) routing.build.driver.Options {
             .include_pedestrian = loaded.mjolnir.include_pedestrian,
             .use_rest_area = processing.use_rest_area,
             .use_urban_tag = processing.use_urban_tag,
+            .import_bike_share_stations = loaded.mjolnir.import_bike_share_stations,
         },
         .order = settings.order,
         .workers = settings.threads orelse configured.threads,

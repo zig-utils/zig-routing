@@ -82,6 +82,9 @@ pub const Stats = struct {
     self_edges: u64 = 0,
     zero_length_edges: u64 = 0,
     duplicate_edges: u64 = 0,
+    bike_share_stations: u64 = 0,
+    /// Stations without a street for walking or for cycling close by.
+    unconnected_bike_share_stations: u64 = 0,
     dataset_ids: ?osm.DatasetIds = null,
 };
 
@@ -100,6 +103,8 @@ pub const Content = struct {
     /// Take towns from the tag `urban` of the nodes and not from how close
     /// the streets are.
     use_urban_tag: bool = false,
+    /// Put the stations of bike share schemes into the graph.
+    import_bike_share_stations: bool = false,
 
     /// What a configuration says. The rest keeps its default.
     pub const Choice = struct {
@@ -111,6 +116,7 @@ pub const Content = struct {
         include_pedestrian: ?bool = null,
         use_rest_area: ?bool = null,
         use_urban_tag: ?bool = null,
+        import_bike_share_stations: ?bool = null,
 
         pub fn over(self: Choice, content: Content) Content {
             var result = content;

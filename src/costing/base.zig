@@ -502,6 +502,8 @@ pub const transition_density_factor = [16]f32{ 1, 1, 1, 1, 1, 1.1, 1.2, 1.3, 1.4
 
 pub const Turn = struct {
     row: graph.format.TurnEntry,
+    /// Only for destinations at the time of the trip. The classes have the
+    /// streets that always are.
     next_destination_only: bool = false,
     previous_destination_only: bool = false,
     hgv: bool = false,
@@ -524,7 +526,10 @@ pub const Turn = struct {
 
     fn entersDestinationOnly(self: Turn, previous: *const EdgeClass, next: *const EdgeClass) bool {
         const destonly = self.next_destination_only or if (self.hgv) next.flags.destination_only_hgv else next.flags.destination_only;
-        return destonly and !(self.previous_destination_only or previous.flags.destination_only);
+        // Valhalla's label of an edge counts either flag for lorries.
+        const inside = self.previous_destination_only or previous.flags.destination_only or
+            (self.hgv and previous.flags.destination_only_hgv);
+        return destonly and !inside;
     }
 
     pub fn turnSeconds(self: Turn, seconds: *const [8]f32) f32 {
@@ -570,6 +575,15 @@ pub const EdgeState = struct {
     simple_restriction: bool = false,
     shortcut: bool = false,
 };
+
+/// A street with a better surface. A surface that a costing refuses keeps
+/// routes from leading over a street, but one may start or end there. So the
+/// tables price such streets, and the turn onto them is what is refused.
+pub fn smooth(class: *const EdgeClass) EdgeClass {
+    var result = class.*;
+    result.category.surface = 0;
+    return result;
+}
 
 pub const Permission = struct {
     flags: std.EnumSet(Flag),

@@ -1,0 +1,67 @@
+{
+  "access": "A motorcycle turns round where the street goes on in 2 trips. Ours only does so where it ends.",
+  "admin_sidewalk_crossing_override": {
+    "status": "ported",
+    "why": "Not compared, since it needs borders."
+  },
+  "alternates": "The last street costs up to 0.05% more or less, because the place is rounded to another spot on it.",
+  "area_routing": {
+    "status": "deferred",
+    "why": "Walks across squares need `mjolnir.data_processing.pedestrian_areas`. Valhalla's build fails on one of the maps."
+  },
+  "avoid_uturns_on_internals": "A rounded length in one spoken instruction.",
+  "bicycle_steps": "A place right at a junction. Ours starts on the street that is left on, Valhalla on its neighbour.",
+  "build_admin": {
+    "status": "ported",
+    "why": "Not compared, since it reads Valhalla's admin database. Ours gives every place the same country, state, driving side and junction name."
+  },
+  "conditional_restrictions": "Three trips that end behind a limit of the vehicle are answered, see [route](../api/route.md#limits-at-the-ends). Four trips take a street that is open at the time.",
+  "config_speed": "Twelve streets meet in one place. Valhalla numbers eight of them, and prices turns into the others by the wrong heading. One map needs a file with speeds that the comparison does not have; ours is tested with it.",
+  "construction": "Places far from an open street are matched to the end of one, where the rounding decides which.",
+  "costing_type_blind": "Both places are at the same junction, and each side ends the trip of no length on another of its streets.",
+  "deadend": "A place far from the only street.",
+  "destination_only": "Valhalla finds no bicycle route through the middle of two of the maps; ours does.",
+  "exclude_unpaved_smoothness": "Walks that start or end on an impassable street, issue #369.",
+  "ferry_connections": "Streets for customers cost their penalty once, see [route](../api/route.md#streets-for-destinations). The others are rounded ends.",
+  "filter": "Streets for private use have a penalty; Valhalla takes a detour. It cuts a loop in another place after it removed the footways, so turns there cost up to 2 seconds more or less.",
+  "graphfilter": "Trips of no length at a junction. Two maps have the same way twice, which ours refuses to build.",
+  "gtfs": {
+    "status": "deferred",
+    "why": "Public transport, issue #194. Its tables are tested in `test/gurka/transit.zig`."
+  },
+  "ignore_restrictions": "Six trips end behind a limit of the vehicle, and one is a bicycle route that Valhalla does not find.",
+  "indoor": "Trips of no length at a junction.",
+  "instructions_collapse_merge": "Rounded ends, and places far from a street.",
+  "instructions_collapse_merge_toward": "Rounded ends, and places far from a street.",
+  "instructions_is_straightest": "Rounded ends, and places far from a street.",
+  "instructions_obvious_maneuver": "Rounded ends, and places far from a street.",
+  "landmarks": {
+    "status": "deferred",
+    "why": "Needs a landmark database, which no other data has."
+  },
+  "languages": "Trips of no length at a junction, and places far from a street.",
+  "linear_feature_factors": "Trips of no length at a junction.",
+  "lit": {
+    "status": "ported",
+    "why": "Not compared, since it has no trips."
+  },
+  "not_thru_pruning": "Bicycle routes that Valhalla does not find, because it leaves out streets that lead nowhere else.",
+  "only_restrictions": "Valhalla applies an `only_right_turn` to a trip that does not come from its first street, and drives round.",
+  "osrm_serializer": "A trip of no length, and rounded ends.",
+  "parse_osm": "A scooter whose trip ends on bare rock, issue #369. Rounded ends otherwise.",
+  "permissible_dimensions": "Trips that end behind a limit of the vehicle are answered, see [route](../api/route.md#limits-at-the-ends).",
+  "recost": "Valhalla's answer to one trip costs 0.4 more than the one that ours finds.",
+  "reproduce_tile_build": "Walks longer than the limit, see [route](../api/route.md#walking).",
+  "restricted_area": "The private street costs its penalty; Valhalla drives round the block instead.",
+  "route": "In two maps Valhalla counts a street that leads nowhere as the nearest one, and adds the same amount to every trip. Two have the same way twice, which ours refuses to build. One request stops at a place that Valhalla matches to the street beyond a dead end.",
+  "route_summary": "Trips of no length at a junction, and a heading of 360 that is 0 after rounding.",
+  "route_with_pronunciations": "Trips of no length at a junction.",
+  "shortest": "Places right beside a junction, where rounding picks the street.",
+  "speeds": "Trips of no length at a junction, and rounded ends.",
+  "stopimpact": "Trips of no length at a junction.",
+  "tagged_values": "One map has the same node twice, which ours refuses.",
+  "trace_attributes": "Valhalla's answer to one request is not valid UTF-8.",
+  "traffic_smoothing": "Walks longer than the limit, see [route](../api/route.md#walking).",
+  "use": "A trip of no length at a junction.",
+  "vector_tiles": "Trips that end behind a limit of the vehicle are answered."
+}
