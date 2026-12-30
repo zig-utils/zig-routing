@@ -277,6 +277,8 @@ pub fn Motor(comptime model: type) type {
             const to = try movement.outgoingClass(view);
             var turn = try model.Turn.fromRange(view, movement.node, try movement.edgeRange(view), movement.incoming_edge.cls.opp_local, movement.outgoing_edge.cls.local, movement.row, self.arena, self.control.deadline);
             turn.measured_speed = movement.measured_speed;
+            turn.movement.base_turn.previous_destination_only = movement.incoming_access.destination_only;
+            turn.movement.base_turn.next_destination_only = movement.outgoing_access.destination_only;
             const node = try movement.nodeRecord(view);
             if (!beside.halfUTurn()) return model.Kernel.turnCost(self.profile, node, from, to, turn);
             if (direction == .forward) {
@@ -417,8 +419,14 @@ pub fn Active(comptime model: type) type {
                 .from = from_local,
                 .to = to_local,
                 .row = movement.row,
+                .next_destination_only = movement.outgoing_access.destination_only,
+                .previous_destination_only = movement.incoming_access.destination_only,
             });
-            const turn: model.Turn = .{ .base_turn = .{ .row = movement.row }, .sides = try view.turnSidesAtDegree(movement.node, degree, from_local, to_local) };
+            const turn: model.Turn = .{ .base_turn = .{
+                .row = movement.row,
+                .next_destination_only = movement.outgoing_access.destination_only,
+                .previous_destination_only = movement.incoming_access.destination_only,
+            }, .sides = try view.turnSidesAtDegree(movement.node, degree, from_local, to_local) };
             return model.Kernel.turnCost(self.profile, node, from, to, turn);
         }
     };

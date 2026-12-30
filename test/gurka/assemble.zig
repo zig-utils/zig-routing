@@ -7400,8 +7400,8 @@ fn townDataset(a: std.mem.Allocator, rng: std.Random, width: usize, height: usiz
 fn withDestinationStreets(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !gurka.Dataset {
     var out = town;
     const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
-    for (ways) |*way| if (rng.uintLessThan(u8, 9) == 0) {
-        way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "access", .value = "destination" }} });
+    for (ways, 0..) |*way, i| if (rng.uintLessThan(u8, 9) == 0) {
+        way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = if (i % 3 == 0) "hgv" else "access", .value = "destination" }} });
     };
     out.ways = ways;
     return out;
@@ -11189,6 +11189,55 @@ const lorry_limits = [_]struct { tag: []const u8, value: []const u8, option: []c
     .{ .tag = "maxaxles", .value = "3", .option = "\"axle_count\":5" },
     .{ .tag = "hazmat", .value = "no", .option = "\"hazmat\":true" },
 };
+
+test "a zone that is only for destinations is paid for once" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const lorries: gurka.Tag = .{ .key = "hgv", .value = "destination" };
+    const always: gurka.Tag = .{ .key = "access", .value = "destination" };
+    const by_day: gurka.Tag = .{ .key = "motor_vehicle:conditional", .value = "destination @ (Mo 08:00-18:00)" };
+    const by_night: gurka.Tag = .{ .key = "motor_vehicle:conditional", .value = "destination @ (Mo 20:00-22:00)" };
+    // 2026-12-28 is a Monday.
+    const departs = ",\"date_time\":{\"type\":1,\"value\":\"2026-12-28T12:00\"}";
+    const arrives = ",\"date_time\":{\"type\":2,\"value\":\"2026-12-28T12:00\"}";
+    const both: []const []const u8 = &.{ departs, arrives };
+    for ([_]struct { zone: [3]?gurka.Tag, costing: []const u8, clocks: []const []const u8 = &.{""}, times: f64 = 1 }{
+        .{ .zone = .{ lorries, lorries, lorries }, .costing = "truck" },
+        .{ .zone = .{ lorries, always, lorries }, .costing = "truck" },
+        .{ .zone = .{ always, lorries, always }, .costing = "truck" },
+        .{ .zone = .{ lorries, null, lorries }, .costing = "truck", .times = 2 },
+        .{ .zone = .{ lorries, lorries, lorries }, .costing = "auto", .times = 0 },
+        .{ .zone = .{ always, always, always }, .costing = "auto" },
+        .{ .zone = .{ by_day, by_day, by_day }, .costing = "auto", .clocks = both },
+        .{ .zone = .{ by_day, by_day, by_day }, .costing = "truck", .clocks = both },
+        .{ .zone = .{ by_day, always, by_day }, .costing = "auto", .clocks = both },
+        .{ .zone = .{ always, by_day, always }, .costing = "auto", .clocks = both },
+        .{ .zone = .{ by_day, null, by_day }, .costing = "auto", .clocks = both, .times = 2 },
+        .{ .zone = .{ by_night, by_night, by_night }, .costing = "auto", .clocks = both, .times = 0 },
+        // Without a time nobody knows whether it holds.
+        .{ .zone = .{ by_day, by_day, by_day }, .costing = "auto", .times = 0 },
+    }, 0..) |case, i| for (case.clocks) |clock| {
+        errdefer std.debug.print("case {d}{s}\n", .{ i, clock });
+        var costs: [2]f64 = undefined;
+        for (&costs, [_]bool{ false, true }) |*cost, tagged| {
+            var ways: [4]gurka.Way = undefined;
+            for (&ways, [_][]const u8{ "AB", "BC", "CD", "DE" }, 0..) |*way, label, j| {
+                const road: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+                const zone: ?gurka.Tag = if (tagged and j > 0) case.zone[j - 1] else null;
+                way.* = .{ .label = label, .tags = if (zone) |tag| try std.mem.concat(a, gurka.Tag, &.{ road, &.{tag} }) else road };
+            }
+            var town: OsrmTown = undefined;
+            try town.start(a, try gurka.mapToCoordinates("A-----B-----C-----D-----E", 50), &ways, &.{}, &.{});
+            defer town.deinit();
+            const points = [_]routing.geo.PointLL{ town.fixture.findNode("A").?.location, town.fixture.findNode("E").?.location };
+            const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":{s}{s}}}", .{ case.costing, try placesJson(a, &points), clock });
+            const root = try town.endpoint.post(a, "/route", body, 200);
+            cost.* = number(try dig(.{ .object = root }, .{ "trip", "summary", "cost" }));
+        }
+        try testing.expectApproxEqAbs(case.times * 600, costs[1] - costs[0], 0.01);
+    };
+}
 
 // Ported from test/gurka/test_avoid_uturns_on_internals.cc (Valhalla 3.9.3).
 test "cars and lorries do not turn back over the link of a dual carriageway" {
