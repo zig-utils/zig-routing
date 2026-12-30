@@ -5387,6 +5387,15 @@ test "several graphs behind one server" {
         try testing.expectEqual(4, current.active.raw.responses.?.counters.hits.load(.monotonic));
     }
 
+    // A place a kilometre outside of all graphs still has a street in reach.
+    for ([_]gurka.Map{ ring, east, west }, endpoints[1..], [_]f64{ 0.015, -0.0001, -0.01 }) |map, *alone, aside| {
+        const node = Place.of(map, "A");
+        const places = try placesJson(a, &.{ .init(node.lng, node.lat + aside), Place.of(map, "B") });
+        const body = try std.fmt.allocPrint(a, "{{\"locations\":{s},\"costing\":\"auto\"}}", .{places});
+        const expected = try a.dupe(u8, (try alone.send("/route", &.{}, body, 200)).body.items);
+        try testing.expectEqualStrings(expected, (try all.send("/route", &.{}, body, 200)).body.items);
+    }
+
     // Places of two graphs, and one far from all of them.
     const far: Point = .init(100, -20);
     for ([_]struct { places: [2]Point, code: f64 }{

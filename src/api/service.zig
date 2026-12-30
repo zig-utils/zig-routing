@@ -389,7 +389,7 @@ pub const Service = struct {
             },
         }
         if (self.graphs.len > 1 and isOnOneGraph(options.action)) {
-            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, ctx.deadline) catch |err| switch (err) {
+            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, self.limits.places.search_cutoff, ctx.deadline) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.DeadlineExceeded => {
                     res.status = 504;
