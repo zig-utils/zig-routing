@@ -22,7 +22,9 @@ does the same in its two passes. Two details differ:
   the route between its places.
 
 Streets that are open to destinations only, whatever the vehicle, such as
-`access=destination`, have a penalty of 600 seconds instead. Valhalla leaves them
+`access=destination`, have a penalty of 600 seconds instead. It is charged once
+for streets that follow each other. `hgv=destination` counts for lorries, and
+`destination @ (Mo-Fr 07:00-19:00)` for trips in that time. Valhalla leaves them
 out first and looks again only if it finds nothing, so it may take a much longer
 way round than the penalty is worth.
 

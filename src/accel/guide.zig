@@ -258,8 +258,12 @@ pub fn Bounds(comptime K: type) type {
             const row = try view.turnRowAt(node, range.count(), from.cls.opp_local);
             const outgoing_class = try view.class(to.cls.class_id);
             var least = std.math.inf(f64);
-            // A measured speed on the edge before changes the penalty.
-            for ([_]bool{ false, true }) |measured| {
+            // A measured speed on the edge before changes the penalty. So
+            // does a limit there that lets in only destinations at the time
+            // of the trip, if the next edge always lets in only them.
+            const enters = outgoing_class.flags.destination_only or outgoing_class.flags.destination_only_hgv;
+            for ([_]bool{ false, true }) |measured| for ([_]bool{ false, true }) |inside| {
+                if (inside and !(enters and from.cls.cold_checks != 0)) continue;
                 const cost = try self.kernel.turnCost(view, .{
                     .node = at,
                     .incoming = incoming,
@@ -268,12 +272,13 @@ pub fn Bounds(comptime K: type) type {
                     .outgoing_edge = to,
                     .row = row[to.cls.local],
                     .measured_speed = measured,
+                    .incoming_access = .{ .destination_only = inside },
                     .node_record = node,
                     .edge_range = range,
                     .outgoing_class = outgoing_class,
                 }, .{}, .forward);
                 least = @min(least, cost.cost);
-            }
+            };
             if (least == std.math.inf(f64)) return null;
             return compiled.floorTicks(@max(0, least));
         }

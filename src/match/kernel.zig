@@ -272,14 +272,42 @@ pub fn Motor(comptime model: type) type {
             return motor.internalTurn(node, class, link.*, .{ .row = row }) != .none;
         }
 
-        pub fn turnCost(self: Self, view: *const View, movement: search.Transition, beside: search.Label, _: search.Direction) !Cost {
+        pub fn turnCost(self: Self, view: *const View, movement: search.Transition, beside: search.Label, direction: search.Direction) !Cost {
             const from = try movement.incomingClass(view);
             const to = try movement.outgoingClass(view);
             var turn = try model.Turn.fromRange(view, movement.node, try movement.edgeRange(view), movement.incoming_edge.cls.opp_local, movement.outgoing_edge.cls.local, movement.row, self.arena, self.control.deadline);
             turn.measured_speed = movement.measured_speed;
+            turn.movement.base_turn.previous_destination_only = movement.incoming_access.destination_only;
+            turn.movement.base_turn.next_destination_only = movement.outgoing_access.destination_only;
             const node = try movement.nodeRecord(view);
-            if (beside.halfUTurn()) turn.internal_turn = if (node.attr.drive_on_left) .right else .left;
-            return model.Kernel.turnCost(self.profile, node, from, to, turn);
+            if (!beside.halfUTurn()) return model.Kernel.turnCost(self.profile, node, from, to, turn);
+            if (direction == .forward) {
+                turn.internal_turn = if (node.attr.drive_on_left) .right else .left;
+                return model.Kernel.turnCost(self.profile, node, from, to, turn);
+            }
+            var cost = model.Kernel.turnCost(self.profile, node, from, to, turn);
+            if (motor.internalTurn(node, to, movement.outgoing_edge.*, .{ .row = movement.row }) != .none)
+                cost.cost += try self.uTurnCharge(view, movement.outgoing_edge, to, beside);
+            return cost;
+        }
+
+        /// What a U-turn adds to the turn at the end of a link. A backward
+        /// search has priced that turn before it knows the first one. The
+        /// price depends on the junction there, so it cannot be put on the
+        /// first one.
+        noinline fn uTurnCharge(self: Self, view: *const View, link: *const Hot, class: *const Class, beside: search.Label) !f32 {
+            const at: graph.format.NodeId = @fromBackingInt(link.head);
+            const node = try view.node(at);
+            const range = try view.outEdgeRange(at);
+            const exit = beside.linkExit();
+            const row = try view.turnRowAt(node, range.count(), link.cls.opp_local);
+            if (exit >= row.len) return error.InvalidLocalEdge;
+            const to = try view.class(view.edges[range.first + exit].cls.class_id);
+            var turn = try model.Turn.fromRange(view, at, range, link.cls.opp_local, exit, row[exit], self.arena, self.control.deadline);
+            turn.measured_speed = beside.measuredSpeed();
+            const plain = model.Kernel.turnCost(self.profile, node, class, to, turn);
+            turn.internal_turn = if (node.attr.drive_on_left) .right else .left;
+            return model.Kernel.turnCost(self.profile, node, class, to, turn).cost - plain.cost;
         }
     };
 }
@@ -391,8 +419,14 @@ pub fn Active(comptime model: type) type {
                 .from = from_local,
                 .to = to_local,
                 .row = movement.row,
+                .next_destination_only = movement.outgoing_access.destination_only,
+                .previous_destination_only = movement.incoming_access.destination_only,
             });
-            const turn: model.Turn = .{ .base_turn = .{ .row = movement.row }, .sides = try view.turnSidesAtDegree(movement.node, degree, from_local, to_local) };
+            const turn: model.Turn = .{ .base_turn = .{
+                .row = movement.row,
+                .next_destination_only = movement.outgoing_access.destination_only,
+                .previous_destination_only = movement.incoming_access.destination_only,
+            }, .sides = try view.turnSidesAtDegree(movement.node, degree, from_local, to_local) };
             return model.Kernel.turnCost(self.profile, node, from, to, turn);
         }
     };

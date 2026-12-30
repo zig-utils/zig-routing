@@ -38,7 +38,13 @@ for port,other in ((8003,8002),(8004,8001)):
         if o[0]!=v[0]: n['status']+=1; ex['status'].append((o[0],v[0],o[1][:120],v[1][:120],json.dumps(b)[:300])); continue
         if o[0]!=200: n['refused']+=1; continue
         o,v=json.loads(o[1]),json.loads(v[1])
-        if line(o)!=line(v): n['other path']+=1; continue
+        co,cv=o['trip']['summary']['cost'],v['trip']['summary']['cost']
+        if line(o)!=line(v):
+            n['other path']+=1; r=(co-cv)/max(cv,1)
+            n['other path, '+('same cost' if abs(r)<=1e-3 else 'ours cheaper' if r<0 else 'ours dearer')]+=1
+            if r>1e-3: ex['dearer'].append((co,cv,json.dumps(b)[:400]))
+            continue
+        n['same path, '+('same cost' if abs(co-cv)<=1e-3*max(cv,1) else 'other cost')]+=1
         n['same path']+=1; by[kind,'same path']+=1; bad=set()
         for lo,lv in zip(o['trip']['legs'],v['trip']['legs']):
             mo,mv=lo['maneuvers'],lv['maneuvers']
