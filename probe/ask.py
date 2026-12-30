@@ -6,7 +6,7 @@ def get(path, **q):
 def show(name, found): print('ASK', name, '|', '; '.join(' '.join(str(f['properties'].get(k, '')) for k in ('type', 'osm_key', 'osm_value', 'name', 'housenumber', 'street', 'postcode', 'city')) for f in found[0][:5]))
 show('vad', get('/api', q='vad')); show('landstr', get('/api', q='landstr', limit=5)); show('landstrasse vaduz', get('/api', q='landstrasse vaduz'))
 show('schaan museum', get('/api', q='museum', osm_tag='tourism')); show('city', get('/api', q='schaan', layer='city'))
-show('structured', get('/structured', city='Vaduz', street='Landstrasse', housenumber='1')); show('structured town', get('/structured', city='Balzers'))
+show('structured', get('/structured', city='Vaduz', street='Landstrasse', housenumber='120')); show('structured town', get('/structured', city='Balzers'))
 show('reverse', get('/reverse', lat=47.141, lon=9.5215, limit=5)); show('peaks', get('/api', include='osm.natural.peak', limit=5))
 show('far', get('/reverse', lat=47.05, lon=9.6, radius=0.01))
 words = ['v', 'va', 'vad', 'vadu', 'vaduz', 'schaan', 'landstrasse', 'landstrasse 4', 'hauptstr', 'kirchstrasse balzers', 'essanestrasse 20', 'trisenberg', 'museum', 'post', 'bnk']

@@ -32,5 +32,6 @@ jobs:
           for i in $(seq 60); do curl -sf localhost:8002/photon/status > /dev/null && break; sleep 1; done
           python3 -I probe/ask.py
           cp probe/photon.test.ts ts-maps/packages/ts-maps/test/testing/zz-photon.test.ts
-          cd ts-maps/packages/ts-maps; bun test test/testing/zz-photon.test.ts 2>&1 | tail -40
-          cat ../../../serve.log | tail -5
+          # From here, so that the client's own preload is left out.
+          bun test ./ts-maps/packages/ts-maps/test/testing/zz-photon.test.ts 2>&1 | tail -40
+          tail -5 serve.log
