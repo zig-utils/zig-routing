@@ -169,6 +169,20 @@ class Server:
         self.log.close()
 
 
+def like(before, value):
+    """An option of a test, which is text, as the kind of value the setting has."""
+    text = str(value).lower()
+    if text in ("true", "false"):
+        return text == "true"
+    if isinstance(before, bool) and text in ("0", "1"):
+        return text == "1"
+    if re.fullmatch(r"-?\d+", text):
+        return int(text)
+    if re.fullmatch(r"-?\d*\.\d+", text):
+        return float(text)
+    return value
+
+
 def settings(m, base, folder, port, admins):
     config = copy.deepcopy(base)
     text = json.dumps(config).replace("ipc:///tmp/", f"ipc://{folder}/")
@@ -183,7 +197,7 @@ def settings(m, base, folder, port, admins):
         inner = config
         for part in path:
             inner = inner.setdefault(part, {})
-        inner[last] = {"true": True, "false": False}.get(str(value).lower(), int(value) if re.fullmatch(r"-?\d+(\.0)?", str(value)) and "." not in str(value) else value)
+        inner[last] = like(inner.get(last), value)
     config["zig_routing"] = {"bundle_path": f"{folder}/graph", "threads": 1}
     return config
 
@@ -197,6 +211,34 @@ def requests(m, rng):
         for a, b in rng.sample(pairs, min(count, len(pairs))):
             stops = [{"lon": m["places"][c][0], "lat": m["places"][c][1]} for c in (a, b)]
             yield f"{a} to {b}", "route", {"locations": stops, "costing": costing}
+
+
+# What a graph numbers or stores in its own way.
+OWN = {"edge_id", "node_id", "id", "tile_id", "value", "end_node", "local_edge_index", "opp_local_index", "way_id", "osm_id", "last_updated"}
+
+
+def flat(value, at=""):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if key not in OWN:
+                yield from flat(inner, f"{at}.{key}" if at else key)
+    elif isinstance(value, float) or isinstance(value, int) and not isinstance(value, bool):
+        yield at, round(float(value), 2)
+    else:
+        yield at, json.dumps(value, sort_keys=True)
+
+
+def streets(answer):
+    """The streets and the junction that /locate found at a place."""
+    out = {}
+    for found in answer or []:
+        for edge in found.get("edges") or []:
+            info = edge.get("edge_info", {})
+            key = f"street {info.get('way_id')} {info.get('shape', '')} {edge.get('edge', {}).get('forward')}"
+            out[key] = dict(flat({"info": info, "edge": edge.get("edge", {}), "access": edge.get("access_restrictions")}))
+        for node in found.get("nodes") or []:
+            out[f"junction {round(node.get('lon', 0), 5)} {round(node.get('lat', 0), 5)}"] = dict(flat(node))
+    return out
 
 
 def close(a, b, share, least):
@@ -243,7 +285,7 @@ def differences(action, ours, theirs):
 def compare(m, base, port, root):
     folder = tempfile.mkdtemp(prefix="g", dir=root)
     name = f"{m['suite']}/{m['number']}"
-    out = {"map": name, "asked": 0, "same": 0, "different": []}
+    out = {"map": name, "asked": 0, "same": 0, "different": [], "stored": []}
     servers = []
     try:
         open(f"{folder}/map.pbf", "wb").write(osm(m))
@@ -267,6 +309,22 @@ def compare(m, base, port, root):
             if not server.ready():
                 out["failed"] = ["serve " + str(server.port - port), open(f"{folder}/{server.port - port}.log", errors="replace").read()[-300:]]
                 return out
+        used = sorted({c for way in m["ways"] for c in way})
+        spots = [{"lon": m["places"][c][0], "lat": m["places"][c][1]} for c in used]
+        for costing in ("auto", "bicycle", "pedestrian"):
+            body = {"locations": spots, "costing": costing, "verbose": True}
+            ours, theirs = (server.ask("locate", body) for server in servers)
+            if ours[0] != 200 or theirs[0] != 200:
+                out["stored"].append([costing, "status", ours[0], theirs[0]])
+                continue
+            x, y = streets(ours[1]), streets(theirs[1])
+            for key in sorted(set(x) | set(y)):
+                if key not in x or key not in y:
+                    out["stored"].append([key, "missing", "ours" if key not in x else "Valhalla", costing])
+                    continue
+                for name in sorted(set(x[key]) | set(y[key])):
+                    if x[key].get(name) != y[key].get(name):
+                        out["stored"].append([key, name, x[key].get(name), y[key].get(name)])
         for label, action, body in requests(m, random.Random(name)):
             costing = body.get("costing")
             if costing in PAIRS and action == "route":
@@ -340,6 +398,14 @@ def main():
         for *_, found, _ in r["different"]:
             kinds[found[0][0]] += 1
             suites[suite][found[0][0]] += 1
+    stored, places = collections.Counter(), collections.defaultdict(list)
+    for r in results:
+        for street, name, ours, theirs in r["stored"]:
+            stored[name, str(ours)[:40], str(theirs)[:40]] += 1
+            if r["map"] not in places[name, str(ours)[:40], str(theirs)[:40]]:
+                places[name, str(ours)[:40], str(theirs)[:40]].append(r["map"])
+    for (name, ours, theirs), count in stored.most_common(300):
+        print("STORED", count, name, "| ours", ours, "| Valhalla", theirs, "|", *places[name, ours, theirs][:4])
     for suite, counts in sorted(suites.items()):
         print("SUITE", suite, dict(counts))
     print("TOTAL", len(results), "maps", sum(r["asked"] for r in results), "requests", sum(r["same"] for r in results), "the same,", dict(kinds.most_common()))

@@ -12176,9 +12176,10 @@ test "routes, places and tiles say the same about an incident" {
 
     // The next list replaces the last one, and so does an empty one.
     for ([_]usize{ 1, 0 }) |count| {
-        const input = if (count == 0) "" else try std.fmt.allocPrint(a, "{{\"id\":7,\"type\":\"event\",\"locations\":[{{\"edge_key\":\"{s}\"}}]}}", .{try live.key(a, "CB")});
+        const input = if (count == 0) "" else try std.fmt.allocPrint(a, "{{\"id\":7,\"type\":\"planned_event\",\"locations\":[{{\"edge_key\":\"{s}\"}}]}}", .{try live.key(a, "CB")});
         const report = try live.incidents(input);
         defer report.deinit(testing.allocator);
+        try testing.expectEqual(count, report.places);
         const later = try dig(try live.town.route(a, &.{ "C", "H" }, "auto", include), .{ "routes", 0, "legs", 0 });
         if (count == 0) {
             try testing.expect(later.object.get("incidents") == null);
@@ -12188,7 +12189,7 @@ test "routes, places and tiles say the same about an incident" {
     }
     // A file that is broken costs the incidents and not the route.
     {
-        const report = try live.incidents(try std.fmt.allocPrint(a, "{{\"id\":7,\"type\":\"event\",\"locations\":[{{\"edge_key\":\"{s}\"}}]}}", .{street}));
+        const report = try live.incidents(try std.fmt.allocPrint(a, "{{\"id\":7,\"type\":\"planned_event\",\"locations\":[{{\"edge_key\":\"{s}\"}}]}}", .{street}));
         defer report.deinit(testing.allocator);
         try live.dir.writeAtomic(traffic_incidents.filename, "broken");
         const plain = ",\"id\":\"again\"" ++ include;
