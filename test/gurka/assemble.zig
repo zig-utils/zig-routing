@@ -13057,7 +13057,7 @@ test "drive to a car park and walk on" {
             const req: http.Request = .{ .method = .POST, .target = "/route", .path = "/route", .query = &.{}, .headers = &.{}, .body = body, .keep_alive = false };
             var res: http.Response = .{ .gpa = own.allocator() };
             town.svc.handle(&ctx, &req, &res);
-            try testing.expectEqual(if (turn == 4) 504 else 200, res.status);
+            try testing.expectEqual(@as(u16, if (turn == 4) 504 else 200), res.status);
         }
         try testing.expectEqual(0, counting.calls());
     }
