@@ -140,6 +140,19 @@ fn check(a: std.mem.Allocator, dir: []const u8, example: []const u8) !void {
     try expect(response.status == 200 and response.data.?[response.length] == 0);
     try expect(std.mem.startsWith(u8, std.mem.span(response.content_type.?), "application/json"));
 
+    // A graph with a name, as one of several has.
+    const several = try std.json.Stringify.valueAlloc(a, .{ .zig_routing = .{
+        .bundles = .{.{ .name = "town", .path = try std.fs.path.join(a, &.{ std.fs.path.dirname(fixture.path).?, "bundle" }) }},
+    } }, .{});
+    const named = zr_engine_create(several.ptr, several.len, 1) orelse return failed();
+    const local = zr_actor_create(named) orelse return failed();
+    zr_engine_free(named);
+    var again: Response = .{};
+    try expect(actions.zr_route(local, fixture.request.ptr, fixture.request.len, 0, &again) == .ok);
+    try expect(std.mem.eql(u8, wanted, again.data.?[0..again.length]));
+    zr_response_free(&again);
+    zr_actor_free(local);
+
     // An actor for each thread, and no more than were asked for.
     var others: [4]*Actor = undefined;
     for (&others) |*other| other.* = zr_actor_create(engine) orelse return failed();

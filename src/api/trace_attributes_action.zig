@@ -402,7 +402,8 @@ fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attr
             .recosts = try recosts.price(a, view, extras.vehicles, .{ .segments = leg.segments, .timing = leg.timing }, control),
             .elevation = extras.elevation,
         }, control);
-        out.location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance, control);
+        const stop: u32 = @intCast(index - first_leg);
+        out.location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance, .{ .route = @intCast(routes.items.len), .origin = stop, .destination = stop + 1 }, control);
         if (walked or segments[n - 1].discontinuity or index + 1 == result.legs.len) {
             try routes.append(a, .{ .legs = built[first_leg .. index + 1] });
             first_leg = index + 1;
@@ -475,7 +476,7 @@ fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: A
         .elevation = extras.elevation,
         .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
     }, control);
-    built[0].location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance, control);
+    built[0].location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance, .{}, control);
     return .{
         .legs = built,
         .matched_points = points,
