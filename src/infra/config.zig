@@ -126,6 +126,9 @@ pub const Config = struct {
         mlock_hot: bool = false,
         threads: usize = 0,
         request_memory_bytes: usize = (http.Config{}).arena_cap_bytes,
+        /// Unused memory that is kept for later requests, which saves
+        /// getting it from the system for every matrix.
+        spare_memory_bytes: usize = (http.Config{}).spare_memory_bytes,
         max_header_bytes: usize = (http.Config{}).max_header_bytes,
         max_body_bytes: usize = (http.Config{}).max_body_bytes,
         /// Memory for building metrics, and for those that cannot be put in
@@ -168,6 +171,7 @@ pub const Config = struct {
             .request_timeout_ms = timeout_ms,
             .drain_timeout_ms = @as(u64, httpd.drain_seconds) * std.time.ms_per_s,
             .arena_cap_bytes = self.zig_routing.request_memory_bytes,
+            .spare_memory_bytes = self.zig_routing.spare_memory_bytes,
             .max_header_bytes = self.zig_routing.max_header_bytes,
             .max_body_bytes = self.zig_routing.max_body_bytes,
             .heavy_threads = self.zig_routing.heavy_threads orelse heavyThreads(std.Thread.getCpuCount() catch 2),

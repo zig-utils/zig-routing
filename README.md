@@ -101,7 +101,8 @@ URI form. `timeout_seconds` sets the processing deadline (`-1` disables it), and
 
 `zig_routing.threads` defaults to one worker per CPU when set to zero.
 `request_memory_bytes`, `max_header_bytes` and `max_body_bytes` set the corresponding
-server limits. `bundle_path` names the graph.
+server limits. `spare_memory_bytes` (128 MiB) is how much unused memory the server keeps for the threads
+of later matrices and isochrones. `bundle_path` names the graph.
 
 A bundle built with `--order nested_dissection` has a hierarchy that guides the search. A set of
 costing options needs a metric for it, which is built in the background once the options repeat
