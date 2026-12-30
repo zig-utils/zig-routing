@@ -63,6 +63,37 @@ for both servers. [Raw HGT comparison](../oracle/README.md#usdach-height-through
 | US+DACH | 269,702 | 5,956 | 33,935 |
 | Utrecht | 75,189 | 519,426 | 2,236,665 |
 
+### zig-routing against Valhalla on the height corpora
+
+The table above is from the benchmark host. This comparison ran on GitHub's
+machines with four cores, where the client shares them with the server. Both
+servers use four threads and take turns, and each number is the median of three
+rounds. The corpus is `height.us-dach` with the 188 pinned tiles that it needs.
+Valhalla reads raw HGT files. zig-routing reads the same files, or the pack
+that is made from them.
+
+| CPU | Connections | Valhalla, requests/s | zig-routing, raw HGT | zig-routing, packed | p99 in ms: Valhalla / raw / packed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Xeon 6975P-C | 1 | 2,026 | 21,794 (10.8x) | 13,220 (6.5x) | 1.872 / 0.136 / 0.246 |
+| Xeon 6975P-C | 4 | 4,452 | 94,951 (21.3x) | 47,952 (10.8x) | 2.990 / 0.141 / 0.306 |
+| Xeon 6975P-C | 8 | 4,999 | 90,931 (18.2x) | 46,507 (9.3x) | 4.170 / 0.236 / 0.503 |
+| Neoverse-N2 | 1 | 1,349 | 13,836 (10.3x) | 9,729 (7.2x) | 2.695 / 0.173 / 0.265 |
+| Neoverse-N2 | 4 | 3,245 | 54,535 (16.8x) | 38,092 (11.7x) | 3.580 / 0.178 / 0.278 |
+| Neoverse-N2 | 8 | 4,102 | 55,421 (13.5x) | 38,264 (9.3x) | 4.833 / 0.335 / 0.517 |
+
+On the same files zig-routing answers at least ten times as many requests in
+every row. The pack takes 861 MB in place of 4.9 GB, and unpacking it costs
+the target at one and at eight connections. `zr diff` finds all 1,000 answers
+of both readers equal to Valhalla's.
+
+An hour of the corpus against the packed reader followed, with four
+connections: 172 million requests on the Xeon and 133 million on the Neoverse,
+none of which failed. The resident memory was 504,708 KiB before and after on
+the first, and went from 503,104 to 503,112 KiB on the second.
+
+The corpora of Liechtenstein and Utrecht are 10.5 to 17.3 times as fast on the
+Neoverse. [All rounds](../bench/experiments/height.json)
+
 ## Matrices
 
 A search per pair misses the pass line of experiment E6: 50x50 car matrices
