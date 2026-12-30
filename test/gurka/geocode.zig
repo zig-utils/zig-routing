@@ -508,7 +508,8 @@ test "the Photon API searches forward, by address and in reverse" {
     try town.expect("/photon/structured?city=West&layer=city", &.{11});
     try town.expect("/photon/structured?city=West&countrycode=FR", &.{});
 
-    try town.expect("/photon/reverse?lat=1.001&lon=2.001&limit=2", &.{ 12, 104 });
+    try town.expect("/photon/reverse?lat=1&lon=2&limit=2", &.{ 12, 104 });
+    try town.expect("/photon/reverse?lat=1.001&lon=2.001&limit=2", &.{ 104, 12 });
     try town.expect("/photon/reverse?lat=1&lon=2&layer=street", &.{104});
     try town.expect("/photon/reverse?lat=1&lon=2&layer=country", &.{201});
     try town.expect("/photon/reverse?lat=3&lon=5.5&radius=100&osm_tag=natural", &.{20});
