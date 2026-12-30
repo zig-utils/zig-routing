@@ -16,6 +16,7 @@ pub const query = @import("query.zig");
 pub const autocomplete = @import("autocomplete.zig");
 pub const reverse = @import("reverse.zig");
 pub const place = @import("place.zig");
+pub const objects = @import("objects.zig");
 pub const Geocoder = @import("geocoder.zig").Geocoder;
 
 test {
