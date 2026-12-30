@@ -33,7 +33,7 @@ for c in ('auto','bicycle','pedestrian'):
     s=json.loads(ask(8002,'/route',{**r,'shape_format':'polyline6'})[2])['trip']['legs'][0]['shape']
     for match in ('map_snap','walk_or_snap'):
         R.append(('/trace_route',{'encoded_polyline':s,'costing':c,'shape_match':match})); R.append(('/trace_attributes',{'encoded_polyline':s,'costing':c,'shape_match':match}))
-types=collections.Counter(); n=0; bad=0; seen=collections.Counter()
+types=collections.Counter(); tot=collections.Counter(); diff=collections.Counter(); n=0; bad=0; seen=collections.Counter()
 for path,b in R:
     o,v=ask(PORT,path,{**b,'format':'pbf'}),ask(8002,path,{**b,'format':'pbf'}); n+=1
     types[o[1],v[1],v[2][:1]==b'{']+=1
@@ -43,6 +43,11 @@ for path,b in R:
     if uo: print('PBF UNKNOWN',path,uo[:5]); bad+=1
     a=[k for k in fo if k not in fv and not k.startswith('options.')]; t=[k for k in fv if k not in fo and not k.startswith('options.')]
     seen[path]+=1
-    if a or t: bad+=1; print('PBF FIELDS',path,json.dumps(b)[:150],'| only ours',a[:12],'| only theirs',t[:12])
+    tot[path]+=1
+    for k in a: diff[path,'only ours',k]+=1
+    for k in t: diff[path,'only theirs',k]+=1
+    if a or [k for k in t if not k.startswith('info')]: bad+=1
+    if path=='/sources_to_targets' and 'info.warnings' in t: print('PBF WARNING',json.dumps(b)[-160:],re.findall(rb'[ -~]{12,}',v[2])[:6])
+for (path,who,k),c in sorted(diff.items()): print('PBF',path,who,k,c,'of',tot[path])
 print('PBF TOTAL',n,'bad',bad,dict(seen))
 print('PBF TYPES',dict(types))
