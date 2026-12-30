@@ -7,6 +7,7 @@ const io = @import("../infra/io.zig");
 const memory = @import("../infra/arena.zig");
 const costing = @import("../costing/compiled.zig");
 const base = @import("../costing/base.zig");
+const link_length = @import("../costing/motor.zig").link_length;
 const linear = @import("../costing/linear.zig");
 const snap_edge = @import("../snap/edge.zig");
 const DirectedEdge = snap_edge.DirectedEdge;
@@ -52,7 +53,16 @@ pub const Label = extern struct {
     const replaced: u32 = 1 << 18;
     /// The four bits of `graph.speed.Flow`.
     const sources_shift = 19;
+    /// The trip has come into the zone that it ends in, and stays there.
+    const last_zone: u32 = 1 << 23;
+    /// The turn before this edge, a short link, was half of a U-turn.
+    const half_uturn: u32 = 1 << 24;
+    /// Backward, that is the turn at the end of the link, and these five bits
+    /// say onto which edge of the node.
+    const exit_shift = 25;
     const closure_mask = origin_closure | terminal_closure;
+    /// What a street can be reached in besides the turns on the way to it.
+    const phase_mask = closure_mask | last_zone | half_uturn | 0x1f << exit_shift;
 
     pub fn edgeId(self: Label) EdgeId {
         return @fromBackingInt(self.edge);
@@ -78,6 +88,21 @@ pub const Label = extern struct {
 
     pub fn setTraversal(self: *Label, access: base.AccessState, traversal: Traversal) void {
         self.flags = contextFlags(.{}, access) | traversal.flags();
+    }
+
+    pub fn halfUTurn(self: Label) bool {
+        return self.flags & half_uturn != 0;
+    }
+
+    /// The edge that a backward search left the link for, by its place among
+    /// those of the node.
+    pub fn linkExit(self: Label) u5 {
+        return @truncate(self.flags >> exit_shift);
+    }
+
+    /// `exit` is only for a backward search.
+    pub fn setHalfUTurn(self: *Label, exit: u5) void {
+        self.flags |= half_uturn | @as(u32, exit) << exit_shift;
     }
 
     fn turnContext(self: Label) TurnContext {
@@ -161,6 +186,8 @@ pub const PartialRequest = struct {
     forbid_initial_uturn: bool = false,
     timing: Timing = .{},
     excluded: []const ExcludedEdge = &.{},
+    /// Let the vehicle pass through streets that it may only drive to.
+    through_zones: bool = false,
 };
 
 pub const ExpansionBounds = struct {
@@ -437,10 +464,19 @@ pub const PathAccess = struct {
     check_access: bool,
     /// Learns whether the clock forbade anything.
     notes: ?*Notes = null,
+    /// Keep the vehicle out of the zones that it may only drive to: streets
+    /// with a limit that exempts destinations and that the vehicle exceeds.
+    /// A trip can leave such a zone, or come into the one where it ends,
+    /// which the search has to see to. Upstream also counts limits that the
+    /// vehicle keeps, and opens the zone behind them.
+    zones: bool = false,
 
     pub const Notes = struct { refused: bool = false, settled: usize = 0 };
 
-    pub const Position = enum { start, middle, end };
+    /// Trips start and end on streets whose limits the vehicle exceeds, as
+    /// their places have no other street. `end_node` is the last edge of a
+    /// path between two nodes, which has to keep the limits.
+    pub const Position = enum { start, middle, end, end_node };
 
     pub inline fn evaluate(self: PathAccess, id: EdgeId, edge: *const EdgeHot, node: NodeId, previous: Label, position: Position) !base.AccessEvaluation {
         return self.evaluateWith(id, edge, node, previous, position, null);
@@ -470,7 +506,9 @@ pub const PathAccess = struct {
         if (position == .start) {
             // Valhalla starts on the snapped edge and records the access
             // exemptions needed to leave a restricted area.
-            return .{ .state = try self.permission.startingAccess(record.access_limits, !record.reverse, local, self.control.deadline) };
+            var start: base.AccessEvaluation = .{ .state = try self.permission.startingAccess(record.access_limits, !record.reverse, local, self.control.deadline) };
+            if (self.zones) start.state.vehicle_exceptions = try self.exceeded(record, limits);
+            return start;
         }
         var prior = previous.accessState();
         if (previous.edge != no_index and !prior.destination_only) {
@@ -478,15 +516,85 @@ pub const PathAccess = struct {
             prior.destination_only = self.permission.destinationOnly(previous_class);
         }
         var permission = self.permission;
-        permission.allow_destination_only = permission.allow_destination_only or position == .end;
-        const evaluation = try permission.evaluateRestrictions(record.access_limits, !record.reverse, local, prior, limits, self.control.deadline);
-        // It has the index of the last rule with opening hours.
-        if (!evaluation.allowed and local != null and evaluation.restriction_index != null) if (self.notes) |notes| {
+        permission.allow_destination_only = permission.allow_destination_only or position == .end or position == .end_node;
+        var evaluation = if (position == .end)
+            try permission.evaluateRestrictions(record.access_limits, !record.reverse, local, prior, null, self.control.deadline)
+        else
+            try permission.evaluateRestrictions(record.access_limits, !record.reverse, local, prior, limits, self.control.deadline);
+        if (!evaluation.allowed and local != null and evaluation.timed != null) if (self.notes) |notes| {
             notes.refused = true;
         };
+        if (self.zones) {
+            evaluation.state.vehicle_exceptions = try self.exceeded(record, limits);
+            evaluation.outside = position != .end and evaluation.state.vehicle_exceptions & ~previous.accessState().vehicle_exceptions != 0;
+            evaluation.allowed = evaluation.allowed and !evaluation.outside;
+        }
         return evaluation;
     }
+
+    /// The kinds of limits on an edge that exempt destinations and that the
+    /// vehicle exceeds.
+    pub fn exceededOn(self: PathAccess, id: EdgeId, edge: *const EdgeHot, limits: anytype) !u7 {
+        if (!self.check_access or edge.cls.cold_checks == 0) return 0;
+        const modes: u16 = @bitCast(self.permission.access_mask);
+        if ((try self.view.class(edge.cls.class_id)).detail.access_restriction & modes == 0) return 0;
+        return self.exceeded(try self.view.coldRecordWithDeadline(id, self.control.deadline), limits);
+    }
+
+    fn exceeded(self: PathAccess, record: anytype, limits: anytype) !u7 {
+        if (comptime @TypeOf(limits) == @TypeOf(null)) return 0;
+        const modes: u16 = @bitCast(self.permission.access_mask);
+        var kinds: u7 = 0;
+        for (record.access_limits, 0..) |limit, i| {
+            if (i % 256 == 255) try self.control.check();
+            if (!limit.attr.except_destination or !limit.applies(!record.reverse) or limit.modes() & modes == 0) continue;
+            if (!limits.allowed(limit)) kinds |= limit.attr.kind.exceptionMask();
+        }
+        return kinds;
+    }
 };
+
+/// Whether a trip may end on an edge although the vehicle exceeds a limit
+/// there. The tables of the cells lead to no such edge.
+pub fn exceedsAtEnd(view: *const View, kernel: anytype, id: EdgeId, control: Control) !bool {
+    if (comptime !@hasDecl(@TypeOf(kernel), "restrictionDimensions")) return false;
+    const permission = permissionOf(kernel);
+    if ((try view.edge(id)).cls.cold_checks == 0 or permission.flags.contains(.ignore_restrictions)) return false;
+    const modes: u16 = @bitCast(permission.access_mask);
+    const limits = kernel.restrictionDimensions();
+    const record = try view.coldRecordWithDeadline(id, control.deadline);
+    for (record.access_limits) |limit| {
+        if (limit.applies(!record.reverse) and limit.modes() & modes != 0 and !limits.allowed(limit)) return true;
+    }
+    return false;
+}
+
+/// Whether a path keeps out of the zones that it neither starts nor ends in.
+pub fn keepsToZones(view: *const View, kernel: anytype, segments: anytype, control: Control) !bool {
+    if (comptime !@hasDecl(@TypeOf(kernel), "restrictionDimensions")) return true;
+    const permission = permissionOf(kernel);
+    const access: PathAccess = .{
+        .view = view,
+        .permission = permission,
+        .direction = .forward,
+        .timing = .{},
+        .control = control,
+        .check_access = !permission.flags.contains(.ignore_restrictions),
+    };
+    const limits = kernel.restrictionDimensions();
+    var arriving = false;
+    var previous: u7 = 0;
+    for (segments, 0..) |segment, i| {
+        if (i % 64 == 0) try control.check();
+        const zone = try access.exceededOn(segment.edge, try view.edge(segment.edge), limits);
+        if (i != 0) {
+            if (zone & ~previous != 0) arriving = true;
+            if (arriving and previous & ~zone != 0) return false;
+        }
+        previous = zone;
+    }
+    return true;
+}
 
 pub const Restrictions = struct {
     const AliasKey = struct {
@@ -645,9 +753,9 @@ pub const Restrictions = struct {
     const minute = 60;
 
     fn timedKey(self: *const Restrictions, label: Label, context: TurnContext) AliasKey {
-        var key = aliasKey(label.edge, context, label.flags & Label.closure_mask);
+        var key = aliasKey(label.edge, context, label.flags & Label.phase_mask);
         key.elapsed = if (self.exact_time) @bitCast(label.secs) else std.math.lossyCast(u32, label.secs / minute);
-        const access = Label.destination_only | (0x7f << Label.exception_shift) | Label.closure_mask |
+        const access = Label.destination_only | (0x7f << Label.exception_shift) | Label.phase_mask |
             Label.excluded_start | Label.forbid_uturn | Label.measured_speed;
         key.access_flags = label.flags & access;
         return key;
@@ -691,6 +799,8 @@ pub const Restrictions = struct {
 
 const ClosureEdge = enum { none, closed, connector };
 const TerminalClosures = paged.Array(ClosureEdge, .none);
+/// By edge, the kinds of limits that the vehicle exceeds there.
+const Zones = paged.Array(u7, 0);
 
 /// Whether no turn restriction forbids a path, for one that is put together
 /// from several searches. Each of `steps` tells when its segment ends.
@@ -748,11 +858,14 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         const Pool = memory.PagePool(16 * 1024);
         const timed_costs = @hasDecl(K, "edgeCostAt") or @hasDecl(K, "turnCostAt") or @hasDecl(K, "endpointCostAt");
         const model_access = @hasDecl(K, "restrictionPermission");
+        const charges_links = @hasDecl(K, "halfUTurn");
 
         view: *const View,
         allocator: std.mem.Allocator,
         status: paged.EdgeStatus(Status),
         watch: ?Watch = null,
+        /// Whether the last search kept the vehicle out of a zone.
+        kept_out: bool = false,
 
         pub fn init(allocator: std.mem.Allocator, view: *const View) !Self {
             const virtual = if (view.restriction_automaton) |states| states.len - automaton.first_context else 0;
@@ -782,6 +895,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         /// destination edge, including a stop before the edge's far node.
         pub fn runPartial(self: *Self, arena: *memory.Arena, kernel: K, request: PartialRequest, potential: anytype, control: Control) !Result {
             try control.check();
+            self.kept_out = false;
             defer self.status.clear();
             return switch (request.direction) {
                 .forward => self.runDirection(.forward, arena, kernel, request, potential, control),
@@ -921,6 +1035,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 try self.terminalClosures(a, kernel, direction, query.targets, permission, control)
             else
                 null;
+            const zoned = comptime partial and with_restrictions and @hasDecl(K, "restrictionDimensions");
             var pool: Pool = .init(arena);
             var labels: std.ArrayList(Label) = .empty;
             if (!partial_starts and target != null and query.start == target.?) {
@@ -941,6 +1056,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     .control = control,
                     .check_access = check_access,
                     .notes = arrivals.notes,
+                    .zones = if (zoned) !query.through_zones else false,
                 },
                 .states = self.view.restriction_automaton orelse &.{},
                 .modes = permission.restrictionModes(),
@@ -952,6 +1068,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 .pareto = distance_only and arrivals.keep_time and !query.timing.start.valid,
             } else {};
             const tracker = if (with_restrictions) &restrictions else null;
+            const last_zones: ?*Zones = if (zoned) try self.lastZones(a, tracker.access, direction, query.targets, limits) else null;
             var fractions: ?*ExclusionFractions = null;
             if (has_exclusions) {
                 try labels.append(a, .{ .cost = -std.math.inf(f32) });
@@ -1125,16 +1242,38 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     if (with_restrictions and next_context.value == no_index) continue;
                     if (profiled) observer.expansionStage(.successors);
                     const terminal_edge: ClosureEdge = if (terminal_closures) |closures| closures.get(@backingInt(next_id)) else .none;
-                    const phase = closureBits(last);
+                    const phase = closureBits(last) & Label.closure_mask;
                     const kind = if (phase == Label.origin_closure and terminal_edge == .none)
                         try self.closureKind(kernel, permission, next_id, outward)
                     else
                         terminal_edge;
-                    const next_phase: u32 = if (comptime @hasDecl(K, "closed")) switch (phase) {
+                    const closing: u32 = if (comptime @hasDecl(K, "closed")) switch (phase) {
                         Label.terminal_closure => if (terminal_edge != .none) Label.terminal_closure else continue,
                         Label.origin_closure => if (kind != .none) Label.origin_closure else 0,
                         else => if (terminal_edge == .closed) Label.terminal_closure else 0,
                     } else 0;
+                    var before = last;
+                    var arriving: u32 = 0;
+                    if (zoned) if (last_zones) |zones| {
+                        const here = last.accessState().vehicle_exceptions;
+                        const there = zones.get(@backingInt(next_id));
+                        const leaves = here & ~there != 0;
+                        if (last.flags & Label.last_zone != 0) {
+                            if (leaves) {
+                                self.kept_out = true;
+                                continue;
+                            }
+                            arriving = Label.last_zone;
+                        } else if (there & ~here != 0 and !leaves) {
+                            arriving = Label.last_zone;
+                        }
+                        if (arriving != 0) before.flags |= @as(u32, there) << Label.exception_shift;
+                    };
+                    const half: u32 = if (!distance_only and charges_links and next.geom.len_m <= link_length)
+                        try self.halfUTurn(kernel, direction, node, exits.count(), previous_edge, next)
+                    else
+                        0;
+                    const next_phase = closing | arriving | half;
                     if (profiled) observer.expansionStage(.status);
                     const prior = self.findStatus(tracker, @backingInt(next_id), next_context, next_phase);
                     if (profiled) observer.expansionStage(.labels);
@@ -1143,7 +1282,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     var targets = if (partial) query.targets.on(next_id) else {};
                     if (dominated and !observe_edges and (!partial or targets.index == 0)) continue;
                     const closed = kind == .closed or (phase == 0 and kind == .none and try self.edgeClosed(kernel, permission, next_id));
-                    if (closed and next_phase == 0) continue;
+                    if (closed and closing == 0) continue;
                     const head: NodeId = @fromBackingInt(outward.head);
                     const needs_access = with_restrictions and (model_access or (check_access and next.cls.cold_checks != 0));
                     const next_class: ?*const EdgeClass = if (restrict_class) |class|
@@ -1156,11 +1295,12 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     const access = if (allowed)
                         base.AccessEvaluation{ .state = last.accessState() }
                     else if (needs_access)
-                        try tracker.access.evaluateClass(next_id, next, next_class.?, at, last, if (target != null and head == target.?) .end else .middle, limits)
+                        try tracker.access.evaluateClass(next_id, next, next_class.?, at, before, if (target != null and head == target.?) .end_node else .middle, limits)
                     else
                         base.AccessEvaluation{};
+                    if (access.outside) self.kept_out = true;
                     if (!access.allowed) {
-                        if (!partial or targets.index == 0 or permission.allow_destination_only) continue;
+                        if (!partial or targets.index == 0) continue;
                         const endpoint_access = if (with_restrictions)
                             try tracker.access.evaluateClass(next_id, next, next_class.?, at, last, .end, limits)
                         else
@@ -1411,7 +1551,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 const within = !expanding or query.expansion.bounds.allows(cost, metres);
                 if (!within and !observe_edges) continue;
                 const access = if (!allowed and @TypeOf(tracker) != @TypeOf(null) and (model_access or check_limits))
-                    try tracker.access.evaluate(id, edge, tail, .{}, .start)
+                    try tracker.access.evaluateWith(id, edge, tail, .{}, .start, if (comptime @hasDecl(K, "restrictionDimensions")) kernel.restrictionDimensions() else null)
                 else
                     base.AccessEvaluation{};
                 if (!access.allowed) continue;
@@ -1503,7 +1643,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         }
 
         inline fn closureBits(label: Label) u32 {
-            return if (comptime @hasDecl(K, "closed")) label.flags & Label.closure_mask else 0;
+            return if (comptime @hasDecl(K, "closed") or @hasDecl(K, "restrictionDimensions")) label.flags & Label.phase_mask else 0;
         }
 
         /// Follow closed edges backward from admitted targets in search order.
@@ -1546,6 +1686,59 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 }
             }
             return marked;
+        }
+
+        /// The flags of a label on a short link, if the turn between it and
+        /// the edge before it in the search is half of a U-turn.
+        noinline fn halfUTurn(self: *const Self, kernel: K, comptime direction: Direction, node: *const NodeHot, count: anytype, known: *const EdgeHot, link: *const EdgeHot) !u32 {
+            const from, const to = if (direction == .forward) .{ known, link } else .{ link, known };
+            const row = try self.view.turnRowAt(node, count, from.cls.opp_local);
+            if (to.cls.local >= row.len) return error.InvalidLocalEdge;
+            if (!kernel.halfUTurn(node, link, try self.view.class(link.cls.class_id), row[to.cls.local])) return 0;
+            var label: Label = undefined;
+            label.flags = 0;
+            label.setHalfUTurn(if (direction == .forward) 0 else to.cls.local);
+            return label.flags;
+        }
+
+        /// The zones that hold the targets, as far as a search that comes to
+        /// a target does not leave them again. Null if there are none.
+        noinline fn lastZones(self: *Self, a: std.mem.Allocator, access: PathAccess, comptime direction: Direction, targets: *const endpoints.Targets, limits: anytype) !?*Zones {
+            if (!access.zones) return null;
+            var stack: std.ArrayList(EdgeId) = .empty;
+            var found: ?*Zones = null;
+            for (targets.entries, 0..) |entry, i| {
+                if (i % 64 == 0) try access.control.check();
+                const id = entry.candidate.edge;
+                const kinds = try access.exceededOn(id, try self.view.edge(id), limits);
+                if (kinds == 0) continue;
+                const zones = found orelse blk: {
+                    const created = try a.create(Zones);
+                    created.* = .{};
+                    found = created;
+                    break :blk created;
+                };
+                (try zones.at(a, @backingInt(id))).* = kinds;
+                try stack.append(a, id);
+            }
+            const zones = found orelse return null;
+            while (stack.pop()) |edge| {
+                try access.control.check();
+                const beyond = zones.get(@backingInt(edge));
+                const toward_predecessors = if (direction == .forward) try self.view.oppEdge(edge) else edge;
+                const at: NodeId = @fromBackingInt((try self.view.edge(toward_predecessors)).head);
+                const exits = try self.view.outEdgeRange(at);
+                for (exits.first..exits.end) |i| {
+                    const outward: EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+                    const candidate = if (direction == .forward) try self.view.oppEdge(outward) else outward;
+                    if (zones.get(@backingInt(candidate)) != 0) continue;
+                    const kinds = try access.exceededOn(candidate, try self.view.edge(candidate), limits);
+                    if (kinds == 0 or kinds & ~beyond != 0) continue;
+                    (try zones.at(a, @backingInt(candidate))).* = kinds;
+                    try stack.append(a, candidate);
+                }
+            }
+            return zones;
         }
 
         /// Start the graph reads of the queue top before the pop reorders

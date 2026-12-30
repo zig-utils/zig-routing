@@ -112,6 +112,7 @@ const NodeHot = extern struct {            // 8 B (+ first_edge: u32 in its own 
 - **Turn model.** Per-node turn tables, deduplicated globally (0.796 B/node on the pinned Luxembourg extract, see [measurements](../../oracle/README.md#turn-tables)). The edge-expanded graph is never materialised; labels are per edge. Simple restrictions sit in the turn entry. Complex, timed and per-mode restrictions go in `restr.bin`, keyed by first edge with automaton states. Truck dimensions and hazmat go in a side table reached only when `cold_checks` is set.
 - **Cold data.** `cold_idx: u32` names the shared undirected record and its travel direction. That record contains the u64 way ID, an E7 delta zigzag varint shape with a u32 length, shared string references, speed limit and mean elevation. Signs, lanes and elevation samples are later sections. Node coordinates (2 x i32), timezone and admin (u16) are separate warm arrays. See the [cold section layout and measurements](../../oracle/README.md#cold-graph-data).
 - **Node ordering.** The builder applies the node permutation before emitting any ID-keyed sections: Hilbert by default, or Hilbert followed by nested dissection of the junction graph. The metadata records the kind and hash of the permutation from encounter order; for nested dissection the hash also covers the cell tree. See the [locality measurements](../../oracle/README.md#node-ordering).
+- **Speed limits by time.** A street with `maxspeed:conditional` has them behind its names in `cold.bin`: a bit in the header for the reverse names, a `u32` count and one `u64` per limit, which is a time domain with the limit in bits 54 to 61, as in `valhalla/baldr/conditional_speed_limit.h`. Bundles without them read as before.
 - **OSM dataset ID.** The optional `dataset_id.bin` warm section holds one `u64` ID for native builds. It comes from `mjolnir.dataset_id`, the maximum retained source changeset, or the maximum node ID in the last extract when changeset metadata is absent. Imports with differing tile IDs store a representative ID first, followed by each node's original tile ID in CSR order. Older bundles without this section supply the default zero trip-leg ID.
 - **Build identity.** The dataset UUID includes ordered OSM input fingerprints, an explicit OSM dataset ID override, drive side, node ordering (with the partition settings for nested dissection) and the selected DEM tiles' bytes. The tile catalog chooses duplicates by encoding and then byte order, and hashes tiles in geographic index order. Paths and worker counts stay outside the identity. Checkpoint reports carry run timings outside the bundle. The builder uses portable trigonometry with a fixed rounding order for stored lengths, curvature, turn headings, density and elevation resampling.
 - **Lifted limits.** 21-bit per-tile ids to dense u32. 7-bit opposing index removed. 8 local edges with turn data to 32 (the build splits rarer cases). 15 names to 255. 65535-byte shapes to u32. 12-bit access masks to 16.
@@ -295,6 +296,37 @@ validation and publication path as the one-shot command.
 ```sh
 zig build bench-traffic-feed -Doptimize=ReleaseFast
 ```
+
+### Incidents
+
+`zr traffic incidents BUNDLE FILE` replaces all incidents by those of a JSON
+lines file, and `POST /incidents` on `zr traffic serve` does the same with an
+`application/x-ndjson` body. An empty file removes them all. Every line is one
+incident with the streets it is on:
+
+```json
+{"id":1234,"type":"construction","impact":"major","description":"Bridge works","end_time":1798761600,"road_closed":true,"locations":[{"edge_key":"88293320,1025569552,1025568991,reverse","begin":0.25,"end":0.75}]}
+```
+
+`id`, `type` and `locations` are required. `begin` and `end` are fractions of
+the directed street and default to its ends. The other fields are those of
+Valhalla's incident metadata: `impact`, `description`, `long_description`,
+`sub_type`, `sub_type_description`, `creation_time`, `start_time`, `end_time`,
+`road_closed`, `lanes_blocked`, `num_lanes_blocked`, `clear_lanes`, `length`,
+`alertc_codes`, `congestion` and `display_ll` with `lat` and `lon`.
+`type` and `impact` take the names that the OSRM format writes. Times are Unix
+seconds, and an incident whose `end_time` has passed is left out. The report
+counts the incidents, their streets, unknown keys and invalid lines.
+
+The feeder writes `traffic-incidents.bin` atomically and then sets the incident
+bit in the live record of each street. Setting or expiring a speed leaves that
+bit alone. A request opens the file only when a street of its answer has the
+bit, so a graph without incidents pays nothing. A missing or damaged file costs
+the incidents and not the route. Incidents describe the road. They do not
+change speeds or close streets: send a speed of zero for that.
+
+Routes and traces list them with the filter attribute `incidents`, verbose
+`/locate` with each street, and `/tile` as the layer `incidents`.
 
 ### Predicted traffic profiles
 

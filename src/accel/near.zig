@@ -72,15 +72,8 @@ pub fn explore(arena: std.mem.Allocator, bounds: anytype, direction: search.Dire
     while (rim.next()) |entry| {
         if (entry.value_ptr.settled) continue;
         const edge: EdgeId = @fromBackingInt(entry.key_ptr.*);
-        var ticks = entry.value_ptr.ticks +| (state.whole(edge) orelse continue);
-        // The search pays for the turn into the edge on the way to it, but a
-        // search against the traffic pays when it leaves the edge.
-        if (direction == .forward and own) {
-            const turn = bounds.turnBound(edge);
-            if (turn == compiled.forbidden_tick) continue;
-            ticks +|= turn;
-        }
-        try seeds.append(arena, .{ .node = try bounds.front(edge, direction), .ticks = @intCast(@min(ticks, metric.greatest)) });
+        const ticks = entry.value_ptr.ticks +| (state.whole(edge) orelse continue);
+        if (try bounds.seed(.{ .edge = edge, .ticks = ticks }, direction, own)) |seed| try seeds.append(arena, seed);
     }
     return state.prices;
 }
@@ -99,8 +92,7 @@ fn Explorer(comptime Bounds: type) type {
         /// the sums of a label lose to rounding.
         fn whole(self: *const Self, edge: EdgeId) ?Tick {
             const ticks = self.bounds.edgeBound(edge);
-            if (ticks == compiled.forbidden_tick or !self.bounds.leadsThrough(edge)) return null;
-            return ticks -| metric.slack_ticks;
+            return if (ticks == compiled.forbidden_tick) null else ticks -| metric.slack_ticks;
         }
 
         /// Price every edge from which the search can turn into `edge`.
@@ -110,7 +102,6 @@ fn Explorer(comptime Bounds: type) type {
             const forward = self.direction == .forward;
             const at: NodeId = @fromBackingInt(try self.bounds.front(edge, self.direction));
             const node = try view.node(at);
-            if (!self.bounds.kernel.tables.allowedNode(node)) return;
             const range = try view.outEdgeRange(at);
             for (range.first..range.end) |index| {
                 const out: EdgeId = @fromBackingInt(@as(u32, @intCast(index)));

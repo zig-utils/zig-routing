@@ -70,4 +70,4 @@ jobs:
             nohup zr --config $g.json serve > $g.log 2>&1 &
           done
           for p in 8001 8002 8003 8004; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
-          cd ..; for f in corpora/matrix-*.tsv; do python3 -I probe/iso.py 8004 $f 8001; python3 -I probe/iso.py 8003 $f 8002; done; grep -c RESTARTED d/vs.log d/ls.log || true; tail -3 d/same.log d/graph.log; exit 0
+          cd ..; if [ $D = utrecht ]; then python3 -I probe/basic.py 8003 8002 oracle/corpora/isochrones.utrecht.txt; python3 -I probe/basic.py 8004 8001 oracle/corpora/isochrones.utrecht.txt; fi; for f in corpora/matrix-*.tsv; do python3 -I probe/iso.py 8004 $f 8001; python3 -I probe/iso.py 8003 $f 8002; done; grep -c RESTARTED d/vs.log d/ls.log || true; tail -3 d/same.log d/graph.log; exit 0
