@@ -46,6 +46,14 @@ jobs:
       - name: Test on nested-dissection bundles
         run: zig build test -Dtest-order=nested_dissection --summary all
       - run: zig build -Doptimize=ReleaseFast
+      - uses: oven-sh/setup-bun@v2
+      - name: Bun package
+        run: |
+          zig build lib capi-fixture -Doptimize=ReleaseFast
+          cd packages/bun
+          bun install
+          bun run typecheck
+          bun test
       # The mirrors refuse connections now and then. Every file is checked
       # against its pinned SHA-256 again when it is read from the cache.
       - name: Restore pinned extracts

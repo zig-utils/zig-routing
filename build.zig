@@ -346,6 +346,12 @@ pub fn build(b: *std.Build) void {
     const write_fixture = b.addRunArtifact(capi_check);
     write_fixture.addArg("fixture");
     const capi_fixture = write_fixture.addOutputDirectoryArg2("capi-fixture", .{});
+    // For the tests of the Bun package.
+    b.step("capi-fixture", "Install the graph that the C library is tested with").dependOn(&b.addInstallDirectory(.{
+        .source_dir = capi_fixture,
+        .install_dir = .prefix,
+        .install_subdir = "capi-fixture",
+    }).step);
     const capi_step = b.step("test-capi", "Compare the answers of the C library with those of the server");
     for ([_]*std.Build.Step.Compile{ shared, static }) |library| {
         const example = b.addExecutable(.{ .name = "c-route", .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }) });

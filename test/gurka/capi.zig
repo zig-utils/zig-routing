@@ -230,6 +230,7 @@ fn soak(a: std.mem.Allocator, dir: []const u8, calls: usize) !void {
     defer zr_actor_free(actor);
     const warm = calls / 10;
     var before: usize = 0;
+    const timer = io.Timer.start();
     for (0..calls) |i| {
         if (i == warm) before = try resident(a);
         // Actors come and go as well.
@@ -241,8 +242,9 @@ fn soak(a: std.mem.Allocator, dir: []const u8, calls: usize) !void {
         defer zr_response_free(&response);
         try expect(actions.zr_route(actor, fixture.request.ptr, fixture.request.len, 0, &response) == .ok and response.status == 200);
     }
+    const spent = timer.read();
     const after = try resident(a);
-    std.debug.print("{d} calls: {d} KB resident after {d}, {d} KB at the end\n", .{ calls, before / 1024, warm, after / 1024 });
+    std.debug.print("{d} calls of {d} ns on average: {d} KB resident after {d}, {d} KB at the end\n", .{ calls, spent / calls, before / 1024, warm, after / 1024 });
     try expect(after <= before + 256 * 1024);
 }
 
