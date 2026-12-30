@@ -2,11 +2,17 @@
 """Build every map of Valhalla's gurka tests with both engines and compare.
 
     compare.py MAPS.json VALHALLA.json OUT.json [--jobs N] [--only SUITE,...]
+               [--timezones TZ.sqlite --rules RULES.ztz]
 
 MAPS.json comes from extract.py and VALHALLA.json from valhalla_build_config.
 `valhalla_build_tiles`, `valhalla_build_admins`, `valhalla_service` and `zr`
 have to be on the PATH. Each map answers the requests of its own test and
 routes between its places by car, truck, bicycle and on foot.
+
+Opening hours need to know the time zone. TZ.sqlite comes from
+`valhalla_build_timezones`, and RULES.ztz is in src/graph/timezones. The
+program `spatialite` has to be on the PATH to look up the zone of a map, which
+our build then uses for all of it.
 """
 
 import argparse
@@ -14,6 +20,7 @@ import collections
 import concurrent.futures
 import copy
 import json
+import math
 import os
 import random
 import re
@@ -183,13 +190,29 @@ def like(before, value):
     return value
 
 
-def settings(m, base, folder, port, admins):
+def zone_of(m, timezones):
+    """The time zone at the middle of a map, or None on the high seas."""
+    x, y = (sum(place[i] for place in m["places"].values()) / len(m["places"]) for i in (0, 1))
+    query = f"SELECT TZID FROM tz_world WHERE ST_Contains(geom, MakePoint({x}, {y}, 4326)) LIMIT 1;"
+    done = subprocess.run(["spatialite", timezones, query], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, check=True)
+    return done.stdout.decode().strip().strip("'\"") or None
+
+
+def zone_file(m, name):
+    """A GeoJSON file in which one zone covers the map."""
+    xs, ys = ([place[i] for place in m["places"].values()] for i in (0, 1))
+    west, east, south, north = min(xs) - 0.5, max(xs) + 0.5, max(min(ys) - 0.5, -90), min(max(ys) + 0.5, 90)
+    ring = [[west, south], [east, south], [east, north], [west, north], [west, south]]
+    return {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"tzid": name}, "geometry": {"type": "Polygon", "coordinates": [ring]}}]}
+
+
+def settings(m, base, folder, port, admins, timezones):
     config = copy.deepcopy(base)
     text = json.dumps(config).replace("ipc:///tmp/", f"ipc://{folder}/")
     config = json.loads(text)
     config["httpd"]["service"]["listen"] = f"tcp://127.0.0.1:{port}"
     build = config["mjolnir"]
-    build.update(tile_dir=f"{folder}/tiles", tile_extract="", admin=f"{folder}/admin.sqlite", timezone="", concurrency=1, traffic_extract="")
+    build.update(tile_dir=f"{folder}/tiles", tile_extract="", admin=f"{folder}/admin.sqlite", timezone=timezones, concurrency=1, traffic_extract="")
     build.setdefault("data_processing", {})["use_admin_db"] = admins
     config.setdefault("additional_data", {}).pop("elevation", None)
     for key, value in m["options"].items():
@@ -245,8 +268,59 @@ def close(a, b, share, least):
     return a is not None and b is not None and abs(a - b) <= max(least, share * abs(b))
 
 
-def differences(action, ours, theirs):
-    """What differs, the most important first."""
+def metres(a, b):
+    return math.hypot((a[0] - b[0]) * math.cos(math.radians(a[1])), a[1] - b[1]) * 111_195
+
+
+def first_point(shape):
+    """Where a line in polyline6 begins."""
+    out, i = [], 0
+    for _ in range(2):
+        value = shift = 0
+        while True:
+            byte = ord(shape[i]) - 63
+            i += 1
+            value |= (byte & 31) << shift
+            shift += 5
+            if byte < 32:
+                break
+        out.append((~(value >> 1) if value & 1 else value >> 1) / 1e6)
+    return out[1], out[0]
+
+
+# Where a request asks for something that says little about the routes.
+FAR = 50
+SHORT = 10
+WALK = 100
+
+
+def asks_little(body, ours, theirs):
+    """Why a different cost or status is no surprise, if there is a reason."""
+    trips = [answer[1]["trip"] for answer in (ours, theirs) if answer[0] == 200 and "trip" in answer[1]]
+    if body.get("costing") == "pedestrian" and len(trips) == 1 and trips[0]["summary"]["length"] > WALK:
+        # Ours holds for the trip, Valhalla's for each half of the search.
+        return "walking limit"
+    for trip in trips:
+        for leg, place in zip(trip["legs"], body["locations"]):
+            # The score of a place counts in the cost.
+            if metres((place["lon"], place["lat"]), first_point(leg["shape"])) > FAR:
+                return "far from a street"
+            if leg["summary"]["length"] * 1000 <= SHORT:
+                return "a few metres"
+    return None
+
+
+def differences(action, body, ours, theirs):
+    """What differs, the most important first. A known reason goes ahead."""
+    found = answers(action, ours, theirs)
+    if action == "route" and found and found[0][0] in ("status", "cheaper", "dearer"):
+        reason = asks_little(body, ours, theirs)
+        if reason:
+            return [(reason, *found[0][1:]), *found]
+    return found
+
+
+def answers(action, ours, theirs):
     if ours[0] != theirs[0] or ours[0] != 200:
         codes = [answer[1].get("error_code") if isinstance(answer[1], dict) else None for answer in (ours, theirs)]
         return [] if ours[0] == theirs[0] and codes[0] == codes[1] else [("status", f"{ours[0]} {codes[0]}", f"{theirs[0]} {codes[1]}")]
@@ -282,7 +356,7 @@ def differences(action, ours, theirs):
     return out
 
 
-def compare(m, base, port, root):
+def compare(m, base, port, root, timezones, rules):
     folder = tempfile.mkdtemp(prefix="g", dir=root)
     name = f"{m['suite']}/{m['number']}"
     out = {"map": name, "asked": 0, "same": 0, "different": [], "stored": []}
@@ -291,11 +365,15 @@ def compare(m, base, port, root):
         open(f"{folder}/map.pbf", "wb").write(osm(m))
         admins = any(r["tags"].get("boundary") == "administrative" for r in m["relations"])
         for side in range(2):
-            json.dump(settings(m, base, folder, port + side, admins), open(f"{folder}/{side}.json", "w"))
+            json.dump(settings(m, base, folder, port + side, admins, timezones), open(f"{folder}/{side}.json", "w"))
         steps = [["valhalla_build_tiles", "-c", f"{folder}/1.json", f"{folder}/map.pbf"]]
         if admins:
             steps.insert(0, ["valhalla_build_admins", "-c", f"{folder}/1.json", f"{folder}/map.pbf"])
         steps.append(["zr", "--config", f"{folder}/0.json", "build", f"{folder}/map.pbf", "--output", f"{folder}/graph", "--work-dir", f"{folder}/work", "--threads", "1"])
+        zone = zone_of(m, timezones) if timezones else None
+        if zone:
+            json.dump(zone_file(m, zone), open(f"{folder}/zone.json", "w"))
+            steps[-1] += ["--timezones", f"{folder}/zone.json", "--timezone-rules", rules]
         for step in steps:
             done = subprocess.run(step, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
             if done.returncode:
@@ -339,7 +417,7 @@ def compare(m, base, port, root):
                 servers[1].ready()
                 out["different"].append([label, action, costing, [["no answer", ours[0], theirs[1].get("error")]], body])
                 continue
-            found = differences(action, ours, theirs)
+            found = differences(action, body, ours, theirs)
             if found:
                 out["different"].append([label, action, costing, found[:6], body])
             else:
@@ -361,7 +439,11 @@ def main():
     options.add_argument("out")
     options.add_argument("--jobs", type=int, default=4)
     options.add_argument("--only", default="")
+    options.add_argument("--timezones", default="")
+    options.add_argument("--rules", default="")
     args = options.parse_args()
+    if bool(args.timezones) != bool(args.rules):
+        options.error("--timezones and --rules belong together")
     only = set(filter(None, args.only.split(",")))
     maps = [m for m in json.load(open(args.maps)) if not only or m["suite"] in only]
     base = json.load(open(args.base))
@@ -372,7 +454,7 @@ def main():
     def work(m):
         port = ports.pop()
         try:
-            return compare(m, base, port, root)
+            return compare(m, base, port, root, args.timezones, args.rules)
         finally:
             ports.append(port)
 
