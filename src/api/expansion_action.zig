@@ -48,7 +48,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     const events = try chosen(a, view, recorder.events.items, options, control);
     const mode: TravelMode = switch (options.costing) {
         .pedestrian => .kPedestrian,
-        .bicycle => .kBicycle,
+        .bicycle, .bikeshare => .kBicycle,
         else => .kDrive,
     };
     var shapes: Shapes = .{ .a = a, .view = view, .tolerance = options.generalize orelse default_generalization, .control = control };

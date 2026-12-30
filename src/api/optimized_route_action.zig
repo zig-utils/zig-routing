@@ -47,7 +47,7 @@ fn validate(a: Allocator, options: *request.Options, limits: service.Limits, con
     if (locations.len < 2) return .{ .code = 120 };
     if (options.costing == .none) return .{ .code = 124 };
     if (options.costing == .multimodal) return .{ .code = 140, .extra = @tagName(options.action) };
-    if (!street_route.served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
+    if (!street_route.served(options.costing) and options.costing != .bikeshare) return .{ .code = 107, .extra = @tagName(options.costing) };
     const limit = limits.route.of(options.costing);
     if (try std.math.mul(usize, locations.len, locations.len) > limit.max_matrix_location_pairs)
         return .{ .code = 150, .extra = try std.fmt.allocPrint(a, "{d}.000000", .{limit.max_matrix_location_pairs}) };
