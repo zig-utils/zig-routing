@@ -10785,7 +10785,7 @@ fn withLinks(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Rand
     return out;
 }
 
-const Swept = struct { found: usize = 0, none: usize = 0, direct: usize = 0, painted: usize = 0, apart: usize = 0, beside: usize = 0 };
+const Swept = struct { found: usize = 0, none: usize = 0, direct: usize = 0, tied: usize = 0, painted: usize = 0, apart: usize = 0, beside: usize = 0 };
 
 /// Another request that asks for a thread again and again, so that the
 /// helpers of the one at hand keep leaving.
@@ -10929,7 +10929,9 @@ fn compareSwept(comptime model: type, comptime Kernel: type, a: std.mem.Allocato
         stats.found += 1;
         stats.direct += @intFromBool(one.begin == one.end);
         try testing.expectApproxEqAbs(one.cost, other.cost, 0.01 + one.cost * 1e-5);
-        try testing.expectApproxEqAbs(one.secs, other.secs, 0.01 + one.secs * 1e-5);
+        // Streets are whole metres long, so two ways round a block can cost the
+        // same. Their times count the angles of the turns.
+        stats.tied += @intFromBool(@abs(one.secs - other.secs) > 0.01 + one.secs * 1e-5);
         try testing.expect(@max(one.metres, other.metres) - @min(one.metres, other.metres) <= 1);
         try testing.expectEqual(one.begin, other.begin);
         try testing.expectEqual(one.end, other.end);
@@ -11032,6 +11034,7 @@ test "a matrix from tables between cells has the same cells as a search per pair
             }) |stats| {
                 errdefer std.debug.print("{any}\n", .{stats});
                 try testing.expect(stats.found > 100);
+                try testing.expect(stats.tied <= 1 + stats.found / 200);
                 try testing.expect(stats.painted > 50);
                 try testing.expect(stats.apart * 50 < stats.painted);
                 // One tie moves a cell or two, which is much of a small area.
