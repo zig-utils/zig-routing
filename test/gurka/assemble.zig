@@ -3637,7 +3637,7 @@ test "a build leaves out the kinds of streets that its options name" {
                 if (std.mem.eql(u8, label, way.label)) break;
             } else {
                 const use: graph.constants.Use = @fromBackingInt((try view.class((try view.edge(try edge)).cls.class_id)).category.use);
-                if (way.label[0] == 'F') try testing.expectEqual(if (case.content.use_rest_area) .rest_area else .service_road, use);
+                if (way.label[0] == 'F') try testing.expectEqual(@as(@TypeOf(use), if (case.content.use_rest_area) .rest_area else .service_road), use);
                 if (way.label[0] == 'G') try testing.expectEqual(if (case.content.use_rest_area) .service_area else .service_road, use);
                 continue;
             }
