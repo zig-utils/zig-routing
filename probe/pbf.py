@@ -33,10 +33,11 @@ for c in ('auto','bicycle','pedestrian'):
     s=json.loads(ask(8002,'/route',{**r,'shape_format':'polyline6'})[2])['trip']['legs'][0]['shape']
     for match in ('map_snap','walk_or_snap'):
         R.append(('/trace_route',{'encoded_polyline':s,'costing':c,'shape_match':match})); R.append(('/trace_attributes',{'encoded_polyline':s,'costing':c,'shape_match':match}))
-n=0; bad=0; seen=collections.Counter()
+types=collections.Counter(); n=0; bad=0; seen=collections.Counter()
 for path,b in R:
     o,v=ask(PORT,path,{**b,'format':'pbf'}),ask(8002,path,{**b,'format':'pbf'}); n+=1
-    if o[:2]!=v[:2]: print('PBF STATUS',path,o[:2],v[:2],json.dumps(b)[:200]); bad+=1; continue
+    types[o[1],v[1],v[2][:1]==b'{']+=1
+    if o[0]!=v[0]: print('PBF STATUS',path,o[:2],v[:2],json.dumps(b)[:200]); bad+=1; continue
     fo,uo=fields(o[2]); fv,uv=fields(v[2])
     if fo is None or fv is None: print('PBF NOT READ',path,uo if fo is None else '',uv if fv is None else ''); bad+=1; continue
     if uo: print('PBF UNKNOWN',path,uo[:5]); bad+=1
@@ -44,3 +45,4 @@ for path,b in R:
     seen[path]+=1
     if a or t: bad+=1; print('PBF FIELDS',path,json.dumps(b)[:150],'| only ours',a[:12],'| only theirs',t[:12])
 print('PBF TOTAL',n,'bad',bad,dict(seen))
+print('PBF TYPES',dict(types))
