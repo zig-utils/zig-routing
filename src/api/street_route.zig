@@ -23,6 +23,7 @@ const Recorder = @import("../search/record.zig").Recorder;
 const queue = @import("../search/queue.zig");
 const multi = @import("../search/multi.zig");
 const park = @import("../search/park.zig");
+const share = @import("../search/share.zig");
 const endpoints = @import("../search/endpoints.zig");
 const alternates = @import("../search/alternates.zig");
 const matrix = @import("../search/matrix.zig");
@@ -132,7 +133,7 @@ pub fn prepare(svc: *const service.Service, a: Allocator, body: []const u8) !voi
 }
 
 /// The costings with one way to travel. Bikeshare changes it at stations, and
-/// auto_pedestrian at car parks, which only /route and /expansion do. Scheduled
+/// auto_pedestrian at car parks, which only some actions do. Scheduled
 /// routes need the transit narrative before they are served.
 pub fn served(mode: request.Costing) bool {
     return switch (mode) {
@@ -145,7 +146,7 @@ pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, optio
     if (try validate(ctx.arena.allocator(), options, svc.limits.route, svc.limits.places, .{ .deadline = ctx.deadline })) |failure| return failure;
     if (options.costing == .auto_pedestrian) {
         if (try walkingDistances(ctx.arena.allocator(), options, svc.limits.route.pedestrian)) |failure| return failure;
-    } else if (!served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
+    } else if (!served(options.costing) and options.costing != .bikeshare) return .{ .code = 107, .extra = @tagName(options.costing) };
     return answer(svc, view, ctx, options, res, recorder);
 }
 
@@ -254,7 +255,8 @@ pub fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outc
         .bicycle => try active(costing.bicycle, call, try costing.bicycle.parse(a, object, clamped, call.control.deadline)),
         .pedestrian => try active(costing.pedestrian, call, try costing.pedestrian.parse(a, object, clamped, call.control.deadline)),
         .auto_pedestrian => try parked(call, values, clamped),
-        .none, .bikeshare, .transit, .multimodal => unreachable,
+        .bikeshare => try shared(call, values, clamped),
+        .none, .transit, .multimodal => unreachable,
     };
 }
 
@@ -464,12 +466,95 @@ fn parked(call: Call, values: json.Value, clamped: *std.ArrayList(costing.base.W
     var shape = try legs.buildTrace(a, view, found.segments, steps, cuts, 0, 1, control);
     shape.summary.length_m = @as(f64, path.legs[0].length_km) * 1000;
     const output = try a.alloc(model.TripRoute, 1);
-    output[0] = try outline(call, path, correlated, &.{shape}, live_cuts.priced(car), .{ .drive = .kCar }, .{
+    output[0] = try outline(call, path, correlated, &.{shape}, live_cuts.priced(car), .{ .drive = .kCar }, .{ .changes = &.{&.{.{
         .from = found.driven,
-        .travel = @fromBackingInt(@backingInt(foot.profile.transport)),
+        .travel = .{ .pedestrian = @fromBackingInt(@backingInt(foot.profile.transport)) },
+    }}} });
+    return .{ .routes = output };
+}
+
+/// Walk, and ride a bicycle of a bike share scheme from one of its stations
+/// to another where that is worth it. As in Valhalla the time of day does not
+/// change the way.
+fn shared(call: Call, values: json.Value, clamped: *std.ArrayList(costing.base.Warning)) !Outcome {
+    const a = call.arena.allocator();
+    const view = call.view;
+    const options = call.options;
+    const control = call.control;
+    const walking = try costing.pedestrian.parse(a, optionsOf(values, "pedestrian"), clamped, control.deadline);
+    const cycling = try costing.bicycle.parse(a, optionsOf(values, "bicycle"), clamped, control.deadline);
+    var foot = try activeKernel(costing.pedestrian, call, walking);
+    foot.mode_factor = walking.mode_factor;
+    foot.bikeshare = true;
+    const bicycle = try activeKernel(costing.bicycle, call, cycling);
+
+    const correlated = switch (try snap.location.route(view, a, options.locations, call.defaults, foot, call.blocks, control.deadline)) {
+        .ok => |found| found,
+        .failure => |failure| return .{ .failure = failure },
+    };
+    try noteIgnoredFilters(a, options, correlated);
+    const kept_out = [_][]const search.ExcludedEdge{
+        try snap.exclusions.resolve(view, a, options, &.{}, call.defaults, foot, control.deadline),
+        try snap.exclusions.resolve(view, a, options, &.{}, call.defaults, bicycle, control.deadline),
+    };
+    call.mark(.locate);
+
+    var walks = try search.Search(@TypeOf(foot), queue.Heap).init(call.scratch.allocator(), view);
+    defer walks.deinit();
+    var rides = try search.Search(@TypeOf(bicycle), queue.Heap).init(call.scratch.allocator(), view);
+    defer rides.deinit();
+    const settings: guide.Settings = .{ .speeds = .untimed };
+    const lease = hold(call, bicycle, settings, if (call.metrics != null) metric_file.keyOf(bicycle, settings) else undefined);
+    defer if (lease) |held| held.release();
+    // Neither knows what the other way to travel costs, so all of the trip
+    // together is guided by the straight line.
+    var to_door: guide.Guide(@TypeOf(foot)) = .init(call.scratch, null, .{ .view = view, .kernel = foot, .settings = settings });
+    defer to_door.deinit();
+    const rooms = try a.create(Arena);
+    rooms.* = Arena.init(call.scratch.allocator(), .{});
+    var to_station: guide.Guide(@TypeOf(bicycle)) = .init(
+        rooms,
+        if (lease) |held| .{ .topology = call.metrics.?.topology, .view = held.weights(), .share = held.share } else null,
+        .{ .view = view, .kernel = bicycle, .settings = settings },
+    );
+    defer to_station.deinit();
+
+    const walk = park.part(&walks, foot, &to_door, .{ .costing = .pedestrian, .excluded = kept_out[0] });
+    const ride = park.part(&rides, bicycle, &to_station, .{ .costing = .bicycle, .excluded = kept_out[1] });
+    var engine: share.Engine(@TypeOf(walk), @TypeOf(ride)) = .{
+        .view = view,
+        .walk = walk,
+        .ride = ride,
+        .recorder = call.recorder,
+        .pairs = try a.alloc(share.Pair, options.locations.len - 1),
+    };
+    const path = try multi.route(&engine, call.arena, {}, options.locations, correlated, .{
+        .search = .{ .costing = options.costing },
+        .defaults = call.defaults,
+        .date_time_type = options.date_time_type,
+        .now = io.wallSeconds(),
+    }, control);
+    call.mark(.search);
+
+    const prices: share.Prices = .{ .pairs = engine.pairs };
+    const geometry = try legs.build(a, view, prices, path, correlated, control);
+    const on_foot: tripleg.Travel = .{ .pedestrian = @fromBackingInt(@backingInt(foot.profile.transport)) };
+    const riding: tripleg.Travel = .{ .bicycle = @fromBackingInt(@backingInt(bicycle.profile.bicycle_type)) };
+    const changes = try a.alloc([]const tripleg.Change, path.legs.len);
+    for (path.legs, changes) |leg, *out| out.* = try prices.changes(a, leg, on_foot, riding);
+    const output = try a.alloc(model.TripRoute, 1);
+    output[0] = try outline(call, path, correlated, geometry.legs, live_cuts.priced(foot), on_foot, .{
+        .changes = changes,
+        .station_secs = .{ foot.profile.shared.bike_share.secs, bicycle.profile.shared.bike_share.secs },
     });
     return .{ .routes = output };
 }
+
+/// Where a trip changes the way to travel, for each leg.
+const Plan = struct {
+    changes: []const []const tripleg.Change = &.{},
+    station_secs: ?[2]f32 = null,
+};
 
 fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     const a = call.arena.allocator();
@@ -573,10 +658,10 @@ pub fn holdTables(call: Call, kernel: anytype) ?Cache.Lease {
 
 pub fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Route, correlated: []const candidates.PathLocation) !model.TripRoute {
     const geometry = try legs.build(call.arena.allocator(), call.view, kernel, path, correlated, call.control);
-    return outline(call, path, correlated, geometry.legs, live_cuts.priced(kernel), travel, null);
+    return outline(call, path, correlated, geometry.legs, live_cuts.priced(kernel), travel, .{});
 }
 
-fn outline(call: Call, path: multi.Route, correlated: []const candidates.PathLocation, shapes: []const legs.Leg, speeds: ?traffic_live.View, travel: tripleg.Travel, walk: ?tripleg.Walk) !model.TripRoute {
+fn outline(call: Call, path: multi.Route, correlated: []const candidates.PathLocation, shapes: []const legs.Leg, speeds: ?traffic_live.View, travel: tripleg.Travel, plan: Plan) !model.TripRoute {
     const a = call.arena.allocator();
     const view = call.view;
     const options = call.options;
@@ -593,7 +678,8 @@ fn outline(call: Call, path: multi.Route, correlated: []const candidates.PathLoc
             .notes = notes,
             .attributes = attributes,
             .travel = travel,
-            .walk = walk,
+            .changes = if (plan.changes.len == 0) &.{} else plan.changes[i],
+            .station_secs = plan.station_secs,
             .locations = .{
                 .requested = options.locations,
                 .correlations = correlated,

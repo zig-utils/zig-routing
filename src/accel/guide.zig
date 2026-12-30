@@ -525,6 +525,19 @@ pub fn Guide(comptime K: type) type {
             return .{ .estimator = null, .straight = &nowhere, .bounds = &self.bounds, .direction = .forward, .prices = &no_prices };
         }
 
+        /// Ask no more than so much for each metre of the straight line. The
+        /// last potential that was aimed without a metric follows.
+        pub fn limitTo(self: *Self, cost_per_metre: f32) void {
+            std.debug.assert(self.metric == null);
+            if (self.straight.line) |*line| line.cost_per_metre = @min(line.cost_per_metre, cost_per_metre);
+        }
+
+        /// Along the straight line of another kernel's guide.
+        pub fn beside(self: *const Self, other: anytype) Aimed {
+            std.debug.assert(other.estimator == null);
+            return .{ .estimator = null, .straight = other.straight, .bounds = &self.bounds, .direction = other.direction, .prices = &no_prices };
+        }
+
         /// The ways over every node that both ends may lead over, with their
         /// memory in `arena`. Null without a metric. A way joins the seeds of
         /// `starts` and `goals`, which `Between` maps to the candidates.

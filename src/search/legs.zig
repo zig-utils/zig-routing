@@ -297,13 +297,17 @@ fn buildLeg(a: std.mem.Allocator, view: *const View, kernel: anytype, leg: multi
     for (leg.segment_contexts) |context| {
         if (context.pair < leg.origin or context.pair >= leg.destination) return error.InvalidRoute;
     }
-    const arriving = if (route.arrive_by) try arrivingSteps(a, view, kernel, leg, route.waypoints, control) else null;
+    // Trips that change the way to travel are priced already.
+    const priced = comptime @hasDecl(@TypeOf(kernel), "legSteps");
+    const known: ?[]const Recost.Step = if (priced)
+        try kernel.legSteps(a, leg)
+    else if (route.arrive_by) try arrivingSteps(a, view, kernel, leg, route.waypoints, control) else null;
     for (leg.segments, leg.segment_contexts, edges, 0..) |segment, context, *output, i| {
         try control.check();
         const edge = try view.edge(segment.edge);
         const class = try view.class(edge.cls.class_id);
         if (i == 0 or context.starts_pair) timing.start = route.waypoints[context.pair].clock;
-        const step = if (arriving) |steps| steps[i] else try recost.addDirected(view, kernel, segment, edge, context.starts_pair, i + 1 == edges.len, .forward, .{
+        const step = if (known) |steps| steps[i] else if (priced) unreachable else try recost.addDirected(view, kernel, segment, edge, context.starts_pair, i + 1 == edges.len, .forward, .{
             .timing = timing,
             .control = control,
         });
