@@ -152,6 +152,14 @@ random, at half their speed. p95 is 279 ms over 10 km, 1,751 ms over 100 km and 
 [P10.06](https://github.com/zig-utils/zig-routing/issues/201) has to reach. There is no Valhalla
 baseline for it. [E7](../bench/experiments/E7.md)
 
+## Valhalla's own test maps
+
+Valhalla 3.9.3 tests itself on small maps. 478 of them were built with both
+engines, which then answered the requests of the tests and routed between the
+places on the map. 48,308 of 51,688 answers are equal, and 2,602 are other
+streets at the same cost. The other 778 have a note each.
+[All 136 suites](upstream/gurka-tests.md)
+
 ## Reproduction
 
 Use the pinned Zig toolchain and native Linux oracle image on a host with
