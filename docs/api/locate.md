@@ -31,7 +31,10 @@ arrays and includes a reason in verbose mode.
 - Each native node array lists unique nodes in the order their first
   incoming candidate appears. Valhalla collects these nodes in an
   unordered set. [Valhalla node serialization](https://github.com/valhalla/valhalla/blob/3.9.3/src/tyr/locate_serializer.cc).
-- `live_speed` is an empty object and `predicted_speeds` an empty array.
+- `live_speed`, `predicted_speeds`, `timed_predicted_speed` and `incidents`
+  come from the graph's traffic files. Without them `live_speed` is an empty
+  object and `predicted_speeds` an empty array. Live speeds older than five
+  minutes count as unknown, as they do for routes.
 - `format: "osrm"` selects an [OSRM nearest-style response](https://project-osrm.org/docs/v5.24.0/api/#nearest-service)
   with one nearest waypoint per location and a `NoSegment` error when
   an input cannot snap. Each waypoint uses `[longitude, latitude]` and

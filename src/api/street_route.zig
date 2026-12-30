@@ -29,6 +29,7 @@ const matrix_action = @import("matrix_action.zig");
 const isochrone_action = @import("isochrone_action.zig");
 const centroid_action = @import("centroid_action.zig");
 const legs = @import("../search/legs.zig");
+const live_cuts = @import("../search/live_cuts.zig");
 const tripleg = @import("../search/tripleg.zig");
 const directions_builder = @import("../narrative/directions_builder.zig");
 const directions = @import("directions.zig");
@@ -451,13 +452,17 @@ pub fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi
     const options = call.options;
     const control = call.control;
     const geometry = try legs.build(a, view, kernel, path, correlated, control);
-    const attributes = try options.tripAttributes(true, control.deadline);
+    const attributes = try options.tripAttributes(false, control.deadline);
+    const speeds = live_cuts.priced(kernel);
     const output = try a.alloc(model.TripLeg, path.legs.len);
-    for (path.legs, geometry.legs, output, 0..) |leg, *shape, *out, i| {
+    for (path.legs, geometry.legs, output, 0..) |leg, plain, *out, i| {
         try control.check();
+        var shape = plain;
+        const notes = try live_cuts.annotate(a, view, leg.segments, &shape, attributes, speeds, control);
         out.* = try tripleg.build(a, view, .{
             .segments = leg.segments,
-            .geometry = shape,
+            .geometry = &shape,
+            .notes = notes,
             .attributes = attributes,
             .travel = travel,
             .locations = .{

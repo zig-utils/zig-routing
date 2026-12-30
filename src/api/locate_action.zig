@@ -11,6 +11,7 @@ const request = @import("request.zig");
 const service = @import("service.zig");
 const details = @import("locate_details.zig");
 const Failure = @import("errors.zig").Failure;
+const live = @import("../traffic/live.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
@@ -100,7 +101,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
         return .{ .code = 150, .extra = try std.fmt.allocPrint(res.gpa, "for auto_pedestrian: {d}", .{options.locations.len}) };
     }
     const view = svc.graph orelse return .{ .code = 171 };
-    return locate(view, res.gpa, options, &res.body, ctx.deadline) catch |err| switch (err) {
+    return locate(view, svc.liveSpeeds(), res.gpa, options, &res.body, ctx.deadline) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.DeadlineExceeded => blk: {
             res.body.clearRetainingCapacity();
@@ -111,7 +112,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
     };
 }
 
-fn locate(view: *const View, a: Allocator, options: *const request.Options, out: *std.ArrayList(u8), deadline: Deadline) !?Failure {
+fn locate(view: *const View, speeds: ?live.View, a: Allocator, options: *const request.Options, out: *std.ArrayList(u8), deadline: Deadline) !?Failure {
     const values = options.costing_options orelse .null;
     const mode: request.Costing = if (options.costing == .auto_pedestrian) .auto else options.costing;
     const profile = try Profile.init(a, mode, values, deadline);
@@ -142,7 +143,7 @@ fn locate(view: *const View, a: Allocator, options: *const request.Options, out:
         } else {
             const checkpoint = w;
             const length = out.items.len;
-            writeLocation(&w, view, input, result, options.verbose, deadline) catch |err| switch (err) {
+            writeLocation(&w, view, speeds, input, result, options.verbose, deadline) catch |err| switch (err) {
                 error.OutOfMemory, error.DeadlineExceeded => return err,
                 else => {
                     out.shrinkRetainingCapacity(length);
@@ -182,10 +183,10 @@ fn writeMissing(w: *Writer, input: request.Location, verbose: bool) !void {
     try w.endObject();
 }
 
-fn writeLocation(w: *Writer, view: *const View, input: request.Location, path: snap.PathLocation, verbose: bool, deadline: Deadline) !void {
+fn writeLocation(w: *Writer, view: *const View, speeds: ?live.View, input: request.Location, path: snap.PathLocation, verbose: bool, deadline: Deadline) !void {
     try writeInput(w, input);
-    try writeEdges(w, view, "edges", path.edges, verbose, deadline);
-    if (path.filtered_edges.len != 0) try writeEdges(w, view, "filtered_edges", path.filtered_edges, verbose, deadline);
+    try writeEdges(w, view, speeds, input.date_time, "edges", path.edges, verbose, deadline);
+    if (path.filtered_edges.len != 0) try writeEdges(w, view, speeds, input.date_time, "filtered_edges", path.filtered_edges, verbose, deadline);
     try w.beginArrayField("nodes");
     var nodes: std.AutoHashMapUnmanaged(NodeId, void) = .empty;
     for (path.edges) |edge| {
@@ -206,7 +207,7 @@ fn writeLocation(w: *Writer, view: *const View, input: request.Location, path: s
     try w.endObject();
 }
 
-fn writeEdges(w: *Writer, view: *const View, comptime key: []const u8, edges: []const snap.PathEdge, verbose: bool, deadline: Deadline) !void {
+fn writeEdges(w: *Writer, view: *const View, speeds: ?live.View, at: ?[]const u8, comptime key: []const u8, edges: []const snap.PathEdge, verbose: bool, deadline: Deadline) !void {
     try w.beginArrayField(key);
     for (edges) |edge| {
         if (deadline.expired()) return error.DeadlineExceeded;
@@ -220,7 +221,7 @@ fn writeEdges(w: *Writer, view: *const View, comptime key: []const u8, edges: []
         w.setPrecision(5);
         try w.field("percent_along", @as(f64, edge.percent_along));
         w.setPrecision(3);
-        if (verbose) try details.writeEdge(w, view, edge, record, deadline);
+        if (verbose) try details.writeEdge(w, view, edge, record, speeds, at, deadline);
         try w.endObject();
     }
     try w.endArray();

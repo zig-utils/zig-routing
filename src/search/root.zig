@@ -9,6 +9,7 @@ pub const endpoints = @import("endpoints.zig");
 pub const heights = @import("heights.zig");
 pub const isochrone = @import("isochrone.zig");
 pub const legs = @import("legs.zig");
+pub const live_cuts = @import("live_cuts.zig");
 pub const matrix = @import("matrix.zig");
 pub const multi = @import("multi.zig");
 pub const multimodal = @import("multimodal.zig");

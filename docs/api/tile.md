@@ -29,8 +29,16 @@ lifetime with `loki.service_defaults.mvt_max_age`.
 
 Feature IDs and directional ID properties use dense graph IDs. The flat
 native graph reports `tile_level=0`. The graph renderer covers the
-`edges` and `nodes` layers. Unknown live speeds use Valhalla's 254 km/h
-sentinel, with zero breakpoints and congestion.
+`edges`, `nodes` and `incidents` layers. Unknown live speeds use Valhalla's
+254 km/h sentinel, with zero breakpoints and congestion.
+
+The `incidents` layer has a line for the part of the street that an incident
+is on. An incident at a single point, or with a `display_ll`, also has a point.
+Its properties are the `incident.*` filter attributes. Three details differ
+from Valhalla 3.9.3. An incident on the opposite direction of a street is
+measured from the start of that direction, a point incident does not hide the
+ones after it on the same street, and points carry the incident ID as well.
+The country codes are those of the street.
 
 ## Oracle and latency checks
 
