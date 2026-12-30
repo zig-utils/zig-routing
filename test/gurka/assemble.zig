@@ -9655,6 +9655,42 @@ test "isochrones hold the places that a route reaches in time" {
     };
 }
 
+test "an isochrone starts on the nearest street, not on every street around" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    // The lower road is close to the place, and nine minutes away by car.
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\A--1--------------------E
+        \\                        |
+        \\F--D--------------------G
+        \\   |
+        \\   |
+        \\   |
+        \\   |
+        \\   |
+        \\   H
+    , 90), &.{
+        .{ .label = "AEGDF", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "maxspeed", .value = "30" } } },
+        .{ .label = "DH", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "maxspeed", .value = "30" } } },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.isochrone, routing.api.isochrone_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    const start = fixture.layout.get("1").?;
+    for ([_]u32{ 0, 190 }) |radius| {
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":[{{\"lat\":{d},\"lon\":{d},\"radius\":{d}}}],\"polygons\":true,\"denoise\":0,\"generalize\":0,\"contours\":[{{\"time\":2}}]}}", .{ start.lat, start.lng, radius });
+        const root = try endpoint.post(a, "/isochrone", body, 200);
+        const outline = root.get("features").?.array.items[0].object.get("geometry").?.object;
+        errdefer std.debug.print("radius {d}\n", .{radius});
+        try testing.expect(coversCell(outline, fixture.findNode("A").?.location, 0.001));
+        try testing.expect(!covers(outline, fixture.findNode("H").?.location));
+    }
+}
+
 test "an isochrone keeps to its limits and writes lines, places and protobuf" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();
