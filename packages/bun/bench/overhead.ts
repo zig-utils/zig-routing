@@ -11,7 +11,6 @@ const config = JSON.parse(readFileSync(join(fixture, 'config.json'), 'utf8'))
 config.zig_routing.bundle_path = join(fixture, 'bundle')
 const request = JSON.parse(readFileSync(join(fixture, 'request.json'), 'utf8'))
 const text = JSON.stringify(request)
-await using router = new Router({ config, library: process.env.ZIG_ROUTING_LIBRARY ?? join(root, 'zig-out', 'lib', `libzig_routing.${suffix}`), workers: 1 })
 
 async function measure(name: string, call: () => unknown): Promise<void> {
   const samples: number[] = []
@@ -27,7 +26,12 @@ async function measure(name: string, call: () => unknown): Promise<void> {
   console.log(`BUN ${name}: mean ${mean.toFixed(1)} us, p50 ${at(0.5)}, p95 ${at(0.95)}, p99 ${at(0.99)}`)
 }
 
-await measure('this thread, text', () => router.sendSync('route', text))
-await measure('this thread, objects', () => router.callSync('route', request))
-await measure('another thread, text', () => router.send('route', text))
-await measure('another thread, objects', () => router.route(request))
+async function main(): Promise<void> {
+  await using router = new Router({ config, library: process.env.ZIG_ROUTING_LIBRARY ?? join(root, 'zig-out', 'lib', `libzig_routing.${suffix}`), workers: 1 })
+  await measure('this thread, text', () => router.sendSync('route', text))
+  await measure('this thread, objects', () => router.callSync('route', request))
+  await measure('another thread, text', () => router.send('route', text))
+  await measure('another thread, objects', () => router.route(request))
+}
+
+void main()
