@@ -314,6 +314,8 @@ pub fn Bounds(comptime K: type) type {
                 if (whole == compiled.forbidden_tick) return null;
                 edge = back;
                 ticks +|= (whole -| metric.slack_ticks) +| (self.turnInto(edge, direction, own) orelse return null);
+                // Nobody comes onto a street between two closed gates.
+                if (try self.wayBack(edge, direction) != null) return null;
             }
             return .{ .node = try self.front(edge, direction), .ticks = @intCast(@min(ticks, metric.greatest)) };
         }
@@ -595,8 +597,9 @@ pub fn Guide(comptime K: type) type {
                 if (try self.bounds.seed(last, direction, own)) |seed| try seeds.append(a, seed);
                 // From a closed gate the end is nearer than the way back.
                 const back = try self.bounds.wayBack(last.edge, direction) orelse continue;
+                const ticks = last.ticks +| (self.bounds.turnInto(last.edge, direction, own) orelse continue);
                 const slot = try prices.getOrPut(a, @backingInt(back));
-                if (!slot.found_existing or slot.value_ptr.ticks > last.ticks) slot.value_ptr.* = .{ .ticks = last.ticks };
+                if (!slot.found_existing or slot.value_ptr.ticks > ticks) slot.value_ptr.* = .{ .ticks = ticks };
             }
             return seeds.items;
         }
