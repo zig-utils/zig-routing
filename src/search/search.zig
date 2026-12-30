@@ -57,9 +57,12 @@ pub const Label = extern struct {
     const last_zone: u32 = 1 << 23;
     /// The turn before this edge, a short link, was half of a U-turn.
     const half_uturn: u32 = 1 << 24;
+    /// Backward, that is the turn at the end of the link, and these five bits
+    /// say onto which edge of the node.
+    const exit_shift = 25;
     const closure_mask = origin_closure | terminal_closure;
     /// What a street can be reached in besides the turns on the way to it.
-    const phase_mask = closure_mask | last_zone | half_uturn;
+    const phase_mask = closure_mask | last_zone | half_uturn | 0x1f << exit_shift;
 
     pub fn edgeId(self: Label) EdgeId {
         return @fromBackingInt(self.edge);
@@ -91,8 +94,15 @@ pub const Label = extern struct {
         return self.flags & half_uturn != 0;
     }
 
-    pub fn setHalfUTurn(self: *Label, half: bool) void {
-        if (half) self.flags |= half_uturn;
+    /// The edge that a backward search left the link for, by its place among
+    /// those of the node.
+    pub fn linkExit(self: Label) u5 {
+        return @truncate(self.flags >> exit_shift);
+    }
+
+    /// `exit` is only for a backward search.
+    pub fn setHalfUTurn(self: *Label, exit: u5) void {
+        self.flags |= half_uturn | @as(u32, exit) << exit_shift;
     }
 
     fn turnContext(self: Label) TurnContext {
@@ -1259,8 +1269,10 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         }
                         if (arriving != 0) before.flags |= @as(u32, there) << Label.exception_shift;
                     };
-                    const half: u32 = if (!distance_only and charges_links and next.geom.len_m <= link_length and
-                        try self.halfUTurn(kernel, direction, node, exits.count(), previous_edge, next)) Label.half_uturn else 0;
+                    const half: u32 = if (!distance_only and charges_links and next.geom.len_m <= link_length)
+                        try self.halfUTurn(kernel, direction, node, exits.count(), previous_edge, next)
+                    else
+                        0;
                     const next_phase = closing | arriving | half;
                     if (profiled) observer.expansionStage(.status);
                     const prior = self.findStatus(tracker, @backingInt(next_id), next_context, next_phase);
@@ -1676,13 +1688,17 @@ pub fn Search(comptime K: type, comptime Q: type) type {
             return marked;
         }
 
-        /// Whether the turn between an edge that is known and a short link
-        /// that the search goes on to is half of a U-turn.
-        noinline fn halfUTurn(self: *const Self, kernel: K, comptime direction: Direction, node: *const NodeHot, count: anytype, known: *const EdgeHot, link: *const EdgeHot) !bool {
+        /// The flags of a label on a short link, if the turn between it and
+        /// the edge before it in the search is half of a U-turn.
+        noinline fn halfUTurn(self: *const Self, kernel: K, comptime direction: Direction, node: *const NodeHot, count: anytype, known: *const EdgeHot, link: *const EdgeHot) !u32 {
             const from, const to = if (direction == .forward) .{ known, link } else .{ link, known };
             const row = try self.view.turnRowAt(node, count, from.cls.opp_local);
             if (to.cls.local >= row.len) return error.InvalidLocalEdge;
-            return kernel.halfUTurn(node, link, try self.view.class(link.cls.class_id), row[to.cls.local]);
+            if (!kernel.halfUTurn(node, link, try self.view.class(link.cls.class_id), row[to.cls.local])) return 0;
+            var label: Label = undefined;
+            label.flags = 0;
+            label.setHalfUTurn(if (direction == .forward) 0 else to.cls.local);
+            return label.flags;
         }
 
         /// The zones that hold the targets, as far as a search that comes to

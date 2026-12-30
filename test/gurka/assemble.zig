@@ -10744,10 +10744,15 @@ fn restrictPaths(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
     return out;
 }
 
-/// Make some of the streets short links between the halves of a road.
-fn withLinks(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, one_in: u8) !graph.reader.View {
+/// Make some of the streets short links between the halves of a road. Unless
+/// links may follow each other, the ends of each move together, so that no
+/// street is shorter than the straight line.
+fn withLinks(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, one_in: u8, chains: bool) !graph.reader.View {
     var out = view.*;
     const edges = try a.dupe(format.EdgeHot, view.edges);
+    const coordinates = try a.dupe(format.Coordinate, view.coordinates.?);
+    const linked = try a.alloc(bool, view.nodes.len);
+    @memset(linked, false);
     const classes = try a.alloc(graph.class_table.EdgeClass, edges.len);
     for (edges, classes, 0..) |*edge, *class, i| {
         class.* = (try view.class(edge.cls.class_id)).*;
@@ -10756,11 +10761,25 @@ fn withLinks(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Rand
     for (0..edges.len) |i| {
         const other = @backingInt(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))));
         if (other < i or rng.uintLessThan(u8, one_in) != 0) continue;
+        if (!chains) {
+            const from = edges[other].head;
+            const to = edges[i].head;
+            if (from == to or linked[from] or linked[to]) continue;
+            linked[from] = true;
+            linked[to] = true;
+            coordinates[to] = coordinates[from];
+        }
         for ([_]usize{ i, other }) |edge| {
             edges[edge].geom.len_m = 6;
             classes[edge].flags.internal = true;
         }
     }
+    if (!chains) for (0..edges.len) |i| {
+        const other = @backingInt(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))));
+        const metres = coordinates[edges[other].head].toPoint().distance(coordinates[edges[i].head].toPoint());
+        edges[i].geom.len_m = @max(edges[i].geom.len_m, @as(u24, @intFromFloat(metres)) + 1);
+    };
+    out.coordinates = coordinates;
     out.edges = edges;
     out.classes = classes;
     return out;
@@ -11003,7 +11022,7 @@ test "a matrix from tables between cells has the same cells as a search per pair
         defer built.deinit();
         for ([_]usize{ 0, 150 }, [_][]const u32{ &.{ 8, 40 }, &.{ 5, 15, 45 } }) |closed, sizes| {
             const restricted = try restrictPaths(a, &built.bundle.view, rng, closed);
-            const view = try withLinks(a, &restricted, rng, 12);
+            const view = try withLinks(a, &restricted, rng, 6, false);
             for ([_]Swept{
                 try compareSwept(costing.auto, kernels.Motor(costing.auto), a, &view, rng, try costing.auto.parse(a, .auto, .null, &warnings, .none), .auto, sizes),
                 try compareSwept(costing.truck, kernels.Motor(costing.truck), a, &view, rng, try costing.truck.parse(a, .null, &warnings, .none), .truck, sizes),
@@ -11311,7 +11330,7 @@ test "no way that keeps to the zones is cheaper than the route, also over short 
         const a = storage.allocator();
         var built = try Built.assemble((try withLimits(a, rng, try townDataset(a, rng, 4, 3), false)), 1);
         defer built.deinit();
-        const linked = try withLinks(a, &built.bundle.view, rng, 4);
+        const linked = try withLinks(a, &built.bundle.view, rng, 4, true);
         const view = &linked;
         const classes = view.classes.?;
         var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
