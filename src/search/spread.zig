@@ -463,6 +463,10 @@ const Job = struct {
         var painter: isochrone.Rasterizer = .plain(self.view, a, &worker.grid.?, self.bounds, control);
         for (states, ways, before) |state, way, from| {
             if (from == none) continue;
+            // An origin on the street has counted it as done, as in a search
+            // without cells, even if the way comes round to its other end.
+            const own = first.get(state.edge).?;
+            if (own.origin and own.way.cost < way.cost) continue;
             const id: graph.format.EdgeId = @fromBackingInt(state.edge);
             const opposite = try self.view.oppEdge(id);
             // Who came the other way has painted the street already.
