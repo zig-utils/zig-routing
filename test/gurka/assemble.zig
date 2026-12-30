@@ -201,6 +201,7 @@ test "assemble directs speed and access and preserves node attributes and coordi
             .{ .key = "maxspeed:forward", .value = "45" },
             .{ .key = "maxspeed:backward", .value = "25" },
             .{ .key = "maxspeed:hgv", .value = "20" },
+            .{ .key = "maxspeed:hgv:backward", .value = "15" },
             .{ .key = "oneway", .value = "yes" },
         } },
         .{ .label = "BC", .tags = road },
@@ -230,7 +231,7 @@ test "assemble directs speed and access and preserves node attributes and coordi
     try testing.expectEqual(@backingInt(b), edge.head);
     try testing.expectEqual(@backingInt(a), reverse.head);
     try testing.expectEqualSlices(u8, &.{ 45, 0, 0, 20 }, &edge.speed);
-    try testing.expectEqualSlices(u8, &.{ 25, 0, 0, 20 }, &reverse.speed);
+    try testing.expectEqualSlices(u8, &.{ 25, 0, 0, 15 }, &reverse.speed);
     try testing.expect((try view.class(edge.cls.class_id)).forwardAccess().auto);
     try testing.expect(!(try view.class(reverse.cls.class_id)).forwardAccess().auto);
 }
@@ -1154,6 +1155,8 @@ test "Gurka locate reports directed shapes, snapped nodes and missing matches" {
             .{ .key = "name", .value = "Market St" },
             .{ .key = "oneway", .value = "yes" },
             .{ .key = "maxheight", .value = "3.8" },
+            .{ .key = "maxspeed", .value = "50" },
+            .{ .key = "maxspeed:conditional", .value = "30 @ (Mo-Fr 07:00-16:00; Sa 09:00-16:00)" },
         } },
     }, &.{}, &.{});
     var built = try Built.assemble(fixture.osm, 1);
@@ -1191,6 +1194,9 @@ test "Gurka locate reports directed shapes, snapped nodes and missing matches" {
     try testing.expect(edge.get("linear_reference").?.string.len >= 20);
     const info = edge.get("edge_info").?.object;
     try testing.expectEqualStrings("Market St", info.get("names").?.array.items[0].string);
+    const by_time = info.get("conditional_speed_limits").?.object;
+    try testing.expectEqual(2, by_time.count());
+    for ([_][]const u8{ "Mo-Fr 07:00-16:00", "Sa 09:00-16:00" }) |when| try testing.expectEqual(30, by_time.get(when).?.integer);
     const restriction = edge.get("access_restrictions").?.array.items[0].object;
     try testing.expectEqualStrings("max_height", restriction.get("type").?.string);
     try testing.expectApproxEqAbs(@as(f64, 3.8), restriction.get("value").?.float, 0.01);
@@ -3074,6 +3080,58 @@ test "barriers permit the forced return without admitting through traffic" {
     }
 }
 
+// Ported from test/gurka/test_barrier_uturns.cc and test_deadend.cc (Valhalla 3.9.3).
+test "a request turns round at a closed gate and nobody drives through it" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "primary" }};
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A----B----C
+        \\     1    |
+        \\     D    /
+        \\     |   /
+        \\     E--F
+    , 25), &.{
+        .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road }, .{ .label = "BD", .tags = road },
+        .{ .label = "DE", .tags = road }, .{ .label = "EF", .tags = road }, .{ .label = "CF", .tags = road },
+    }, &.{.{ .label = "D", .tags = &.{ .{ .key = "barrier", .value = "fence" }, .{ .key = "access", .value = "no" } } }}, &.{});
+    defer town.deinit();
+    const place = struct {
+        fn of(from: *OsrmTown, label: []const u8) routing.geo.PointLL {
+            return if (from.fixture.findNode(label)) |node| node.location else from.fixture.layout.get(label).?;
+        }
+    }.of;
+    const from = place(&town, "A");
+    const stop = place(&town, "1");
+    const to = place(&town, "F");
+    const gate = place(&town, "D");
+    // The street past the stop, there and back.
+    const detour = 2 * stop.distance(gate);
+    for ([_][]const u8{ "auto", "truck", "motorcycle", "bicycle", "pedestrian" }) |costing| {
+        var metres: [2]f64 = undefined;
+        for (&metres, [_][]const u8{ "break", "break_through" }) |*length, kind| {
+            const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"directions_type\":\"none\",\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d},\"type\":\"{s}\"}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ costing, from.lat, from.lng, stop.lat, stop.lng, kind, to.lat, to.lng });
+            const root = try town.endpoint.post(a, "/route", body, 200);
+            const trip = root.get("trip").?;
+            try testing.expectEqual(2, (try dig(trip, .{"legs"})).array.items.len);
+            length.* = number(try dig(trip, .{ "summary", "length" })) * 1000;
+        }
+        try testing.expectApproxEqAbs(metres[0] + detour, metres[1], 3);
+    }
+    // Who starts towards the gate has to come back, whether or not the clock
+    // counts, and nobody comes through.
+    for ([_][]const u8{ "", ",\"date_time\":{\"type\":1,\"value\":\"2020-10-30T09:00\"}", ",\"date_time\":{\"type\":2,\"value\":\"2020-10-30T09:00\"}" }) |clock| {
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"directions_type\":\"none\",\"locations\":[{{\"lat\":{d},\"lon\":{d},\"heading\":180,\"heading_tolerance\":45}},{{\"lat\":{d},\"lon\":{d}}}]{s}}}", .{ stop.lat, stop.lng, to.lat, to.lng, clock });
+        const root = try town.endpoint.post(a, "/route", body, 200);
+        const corner = place(&town, "C");
+        const start = place(&town, "B");
+        const expected = detour + stop.distance(start) + start.distance(corner) + corner.distance(to);
+        try testing.expectApproxEqAbs(expected, number(try dig(root.get("trip").?, .{ "summary", "length" })) * 1000, 4);
+    }
+}
+
 // Ported from test_closure_penalty.cc and test_search_filter.cc using a pinned
 // live closure observation on each directed edge (Valhalla 3.9.3).
 test "live closure penalties find the earliest exit from a closed stretch" {
@@ -3476,7 +3534,7 @@ test "construction edges require build inclusion and a routing override" {
     defer excluded.deinit();
     try testing.expectEqual(2, excluded.bundle.view.edges.len);
 
-    var included = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .include_construction = true });
+    var included = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .content = .{ .include_construction = true } });
     defer included.deinit();
     const view = &included.bundle.view;
     try testing.expectEqual(4, view.edges.len);
@@ -3487,6 +3545,158 @@ test "construction edges require build inclusion and a routing override" {
     try testing.expectEqual(0, attributes.access.reverse);
     try checkMotorTrip(auto, .auto, a, view, &fixture, "A", "C", "{}", null);
     try checkMotorTrip(auto, .auto, a, view, &fixture, "A", "C", "{\"ignore_construction\":true}", &.{ "AB", "BC" });
+}
+
+// As in test/gurka/test_conditional_restrictions.cc, test_crosswalk.cc and
+// test_route.cc (Valhalla 3.9.3).
+test "a route tells of opening hours, calls a sidewalk a walkway and passes over a small island" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tag = .{ .key = "highway", .value = "secondary" };
+    const footway: gurka.Tag = .{ .key = "highway", .value = "footway" };
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\G---H---A---B---C---D
+        \\
+        \\
+        \\        E---F
+    , 100), &.{
+        .{ .label = "GHAB", .tags = &.{road} },
+        .{ .label = "BC", .tags = &.{ road, .{ .key = "hgv:conditional", .value = "yes @ (09:00-12:00)" }, .{ .key = "access:conditional", .value = "no @ (13:00-14:00)" } } },
+        .{ .label = "CD", .tags = &.{ footway, .{ .key = "footway", .value = "sidewalk" }, .{ .key = "name", .value = "" } } },
+        .{ .label = "EF", .tags = &.{road} },
+    }, &.{}, &.{});
+    defer town.deinit();
+    const Case = struct { from: []const u8, to: []const u8, costing: []const u8, minimum: u32 = 50, timed: bool = false, instruction: []const u8 = "", status: u16 = 200 };
+    for ([_]Case{
+        .{ .from = "A", .to = "C", .costing = "auto", .timed = true },
+        .{ .from = "A", .to = "C", .costing = "truck", .timed = true },
+        .{ .from = "A", .to = "B", .costing = "auto" },
+        .{ .from = "C", .to = "D", .costing = "pedestrian", .instruction = "Walk east on the walkway." },
+        // Nothing leads to the island. With streets nearby that lead further, the
+        // place is on those.
+        .{ .from = "G", .to = "E", .costing = "auto", .minimum = 0, .status = 400 },
+        .{ .from = "G", .to = "E", .costing = "auto", .minimum = 3 },
+    }) |case| {
+        town.svc.limits.places.minimum_reachability = case.minimum;
+        const points = [_]routing.geo.PointLL{ town.fixture.findNode(case.from).?.location, town.fixture.findNode(case.to).?.location };
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":{s}}}", .{ case.costing, try placesJson(a, &points) });
+        const root: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", body, case.status) };
+        if (case.status != 200) {
+            try testing.expectEqual(442, (try dig(root, .{"error_code"})).integer);
+            continue;
+        }
+        try testing.expectEqual(case.timed, (try dig(root, .{ "trip", "summary", "has_time_restrictions" })).bool);
+        try testing.expectEqual(case.timed, (try dig(root, .{ "trip", "legs", 0, "summary", "has_time_restrictions" })).bool);
+        const maneuver = try dig(root, .{ "trip", "legs", 0, "maneuvers", 0 });
+        try testing.expectEqual(case.timed, maneuver.object.get("has_time_restrictions") != null);
+        if (case.instruction.len != 0) try testing.expectEqualStrings(case.instruction, (try dig(maneuver, .{"instruction"})).string);
+    }
+}
+
+// As in test/gurka/test_graphfilter.cc, test_use_platforms.cc and test_rest_area.cc (Valhalla 3.9.3).
+test "a build leaves out the kinds of streets that its options name" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const service: gurka.Tag = .{ .key = "highway", .value = "service" };
+    const rest: gurka.Tag = .{ .key = "service", .value = "rest_area" };
+    const ways = [_]gurka.Way{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "BC", .tags = &.{ .{ .key = "highway", .value = "cycleway" }, .{ .key = "foot", .value = "no" } } },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "footway" }} },
+        .{ .label = "DE", .tags = &.{ service, .{ .key = "service", .value = "driveway" }, .{ .key = "access", .value = "private" } } },
+        .{ .label = "EF", .tags = &.{ service, .{ .key = "service", .value = "driveway" } } },
+        .{ .label = "FG", .tags = &.{ service, rest } },
+        .{ .label = "GH", .tags = &.{ service, rest, .{ .key = "amenity", .value = "yes" } } },
+        .{ .label = "HI", .tags = &.{.{ .key = "highway", .value = "motorway" }} },
+        .{ .label = "IJ", .tags = &.{.{ .key = "highway", .value = "platform" }} },
+        .{ .label = "JK", .tags = &.{ .{ .key = "highway", .value = "construction" }, .{ .key = "construction", .value = "primary" } } },
+    };
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A--B--C--D--E--F--G--H--I--J--K", 100), &ways, &.{
+        .{ .label = "A", .tags = &.{.{ .key = "urban", .value = "true" }} },
+    }, &.{});
+    const Content = build.edges.Content;
+    const cases = [_]struct { content: Content, missing: []const []const u8 }{
+        .{ .content = .{}, .missing = &.{ "IJ", "JK" } },
+        .{ .content = .{ .include_platforms = true, .include_construction = true }, .missing = &.{} },
+        .{ .content = .{ .include_driveways = false }, .missing = &.{ "DE", "IJ", "JK" } },
+        .{ .content = .{ .include_driving = false }, .missing = &.{ "HI", "IJ", "JK" } },
+        .{ .content = .{ .include_bicycle = false }, .missing = &.{ "BC", "IJ", "JK" } },
+        .{ .content = .{ .include_pedestrian = false }, .missing = &.{ "CD", "IJ", "JK" } },
+        .{ .content = .{ .use_rest_area = true, .use_urban_tag = true }, .missing = &.{ "IJ", "JK" } },
+    };
+    for (cases) |case| {
+        var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .content = case.content });
+        defer built.deinit();
+        const view = &built.bundle.view;
+        try testing.expectEqual(2 * (ways.len - case.missing.len), view.edges.len);
+        for (ways) |way| {
+            const edge = directedBetween(view, &fixture, way.label[0..1], way.label[1..2]);
+            for (case.missing) |label| {
+                if (std.mem.eql(u8, label, way.label)) break;
+            } else {
+                const use: graph.constants.Use = @fromBackingInt((try view.class((try view.edge(try edge)).cls.class_id)).category.use);
+                if (way.label[0] == 'F') try testing.expectEqual(@as(@TypeOf(use), if (case.content.use_rest_area) .rest_area else .service_road), use);
+                if (way.label[0] == 'G') try testing.expectEqual(@as(@TypeOf(use), if (case.content.use_rest_area) .service_area else .service_road), use);
+                continue;
+            }
+            try testing.expect(std.meta.isError(edge));
+        }
+        if (case.content.use_urban_tag) {
+            const tail = (try view.edge(try directedBetween(view, &fixture, "B", "A"))).head;
+            const head = (try view.edge(try directedBetween(view, &fixture, "A", "B"))).head;
+            try testing.expectEqual(15, (try view.node(@fromBackingInt(tail))).attr.density);
+            try testing.expectEqual(0, (try view.node(@fromBackingInt(head))).attr.density);
+        }
+    }
+}
+
+// Ported from test/gurka/test_ferry_connections.cc (Valhalla 3.9.3).
+test "streets for customers on the way to a ferry are open to all" {
+    const trunk: gurka.Tags = &.{.{ .key = "highway", .value = "trunk" }};
+    const open: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    const customers: gurka.Tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "access", .value = "customers" } };
+    const ferry: gurka.Tags = &.{
+        .{ .key = "motor_vehicle", .value = "yes" }, .{ .key = "motorcar", .value = "yes" },   .{ .key = "bicycle", .value = "yes" },
+        .{ .key = "moped", .value = "yes" },         .{ .key = "bus", .value = "yes" },        .{ .key = "hov", .value = "yes" },
+        .{ .key = "taxi", .value = "yes" },          .{ .key = "motorcycle", .value = "yes" }, .{ .key = "route", .value = "ferry" },
+    };
+    // The street at the ferry decides: only one that is for customers opens
+    // the streets behind it. A crossing of 1.4 km opens none.
+    for ([_]f64{ 500, 200 }) |grid| {
+        var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer storage.deinit();
+        const a = storage.allocator();
+        const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+            \\A--B--C--D------E--F---G--H--M
+            \\   |  |            |   |
+            \\   I--J            K---L
+        , grid), &.{
+            .{ .label = "AB", .tags = trunk },     .{ .label = "BC", .tags = customers },
+            .{ .label = "BIJC", .tags = open },    .{ .label = "CD", .tags = customers },
+            .{ .label = "DE", .tags = ferry },     .{ .label = "EF", .tags = open },
+            .{ .label = "FG", .tags = customers }, .{ .label = "FKLG", .tags = open },
+            .{ .label = "GH", .tags = open },      .{ .label = "HM", .tags = trunk },
+        }, &.{}, &.{});
+        var built = try Built.assemble(fixture.osm, 1);
+        defer built.deinit();
+        const view = &built.bundle.view;
+        const long = grid == 500;
+        for ([_]struct { []const u8, []const u8, bool }{ .{ "B", "C", !long }, .{ "C", "D", !long }, .{ "F", "G", true } }) |street| {
+            for ([_][2][]const u8{ .{ street[0], street[1] }, .{ street[1], street[0] } }) |ends| {
+                const edge = try view.edge(try directedBetween(view, &fixture, ends[0], ends[1]));
+                try testing.expectEqual(street[2], (try view.class(edge.cls.class_id)).flags.destination_only);
+            }
+        }
+        if (!long) continue;
+        const expected: []const []const u8 = &.{ "AB", "BC", "CD", "DE", "EF", "FKLG", "GH", "HM" };
+        for ([_]routing.costing.auto.Mode{ .auto, .bus, .taxi }) |mode|
+            try checkMotorTrip(routing.costing.auto, mode, a, view, &fixture, "A", "M", "{}", expected);
+        try checkTruckTrip(a, view, &fixture, "A", "M", "{}", expected);
+        try checkMotorTrip(routing.costing.motorcycle, .motorcycle, a, view, &fixture, "A", "M", "{}", expected);
+    }
 }
 
 // Ported from test/gurka/test_sump_buster.cc (Valhalla 3.9.3).
@@ -5813,6 +6023,7 @@ test "Gurka trip leg retains a near-end trim, an interior via and the physical i
             .{ .key = "tunnel:name", .value = "East Tunnel" },
             .{ .key = "bicycle", .value = "dismount" },
             .{ .key = "level", .value = "1.2" },
+            .{ .key = "maxspeed:conditional", .value = "20 @ (Dec Fr[-1]-Jan Mo[2])" },
         } },
         .{ .label = "BD", .tags = &.{
             .{ .key = "highway", .value = "motorway_link" },
@@ -5893,6 +6104,18 @@ test "Gurka trip leg retains a near-end trim, an interior via and the physical i
     const leg = try tripleg.build(arena.allocator(), view, input, .{});
     try testing.expectEqual(@as(?u64, 1001), view.datasetId());
     try testing.expectEqual(1001, leg.osm_changeset);
+    // As in test/gurka/test_speeds.cc (Valhalla 3.9.3).
+    try testing.expectEqual(0, leg.node[0].edge.?.conditional_speed_limits.len);
+    try testing.expectEqualDeep(@as([]const routing.api.trip.ConditionalSpeedLimit, &.{.{ .speed_limit = 20, .condition = .{
+        .day_dow_type = .kNthDayOfWeek,
+        .dow_mask = 0x7f,
+        .begin_month = 12,
+        .begin_day_dow = 6,
+        .begin_week = 5,
+        .end_month = 1,
+        .end_day_dow = 2,
+        .end_week = 2,
+    } }}), leg.node[1].edge.?.conditional_speed_limits);
     var legacy = view.*;
     legacy.dataset_id = null;
     const legacy_leg = try tripleg.build(arena.allocator(), &legacy, input, .{});
@@ -6914,7 +7137,11 @@ test "staged nested-dissection builds resume after the order stage with identica
         }
     }.join;
     const grid = try path(a, &scratch.name, "grid.osm.pbf");
-    try (try gridDataset(a, 8, 7, 40)).writePbf(a, grid);
+    var streets = try gridDataset(a, 8, 7, 40);
+    const ways = try a.dupe(@typeInfo(@TypeOf(streets.ways)).pointer.child, streets.ways);
+    for (ways[0..3]) |*way| way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "maxspeed:conditional", .value = "30 @ (Mo-Fr 07:00-16:00; Sa 09:00-16:00)" }} });
+    streets.ways = ways;
+    try streets.writePbf(a, grid);
     var diagnostic: build.driver.Diagnostic = .{};
     const full = try build.driver.run(testing.allocator, .{
         .inputs = &.{grid},
@@ -7101,6 +7328,22 @@ fn withDestinationStreets(a: std.mem.Allocator, rng: std.Random, town: gurka.Dat
     const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
     for (ways) |*way| if (rng.uintLessThan(u8, 9) == 0) {
         way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "access", .value = "destination" }} });
+    };
+    out.ways = ways;
+    return out;
+}
+
+/// Limits on some of the streets. Most of them exempt destinations.
+fn withLimits(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, plain: bool) !gurka.Dataset {
+    var out = town;
+    const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
+    for (ways) |*way| switch (rng.uintLessThan(u8, 12)) {
+        0, 1 => way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{ .{ .key = "maxweight", .value = "7.5" }, .{ .key = "maxweight:conditional", .value = "none @ destination" } } }),
+        2 => way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{ .{ .key = "maxheight", .value = "3.5" }, .{ .key = "maxheight:conditional", .value = "none @ delivery" } } }),
+        3 => if (plain) {
+            way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "maxweight", .value = "12" }} });
+        },
+        else => {},
     };
     out.ways = ways;
     return out;
@@ -8517,7 +8760,7 @@ test "every matrix cell is the route between its pair" {
     const a = storage.allocator();
     var random = std.Random.DefaultPrng.init(159);
     const rng = random.random();
-    const dataset = try townDataset(a, rng, 12, 12);
+    const dataset = try withLimits(a, rng, try townDataset(a, rng, 12, 12), true);
     var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
     defer built.deinit();
     const view = &built.bundle.view;
@@ -10498,6 +10741,28 @@ fn restrictPaths(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
     return out;
 }
 
+/// Make some of the streets short links between the halves of a road.
+fn withLinks(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, one_in: u8) !graph.reader.View {
+    var out = view.*;
+    const edges = try a.dupe(format.EdgeHot, view.edges);
+    const classes = try a.alloc(graph.class_table.EdgeClass, edges.len);
+    for (edges, classes, 0..) |*edge, *class, i| {
+        class.* = (try view.class(edge.cls.class_id)).*;
+        edge.cls.class_id = @intCast(i);
+    }
+    for (0..edges.len) |i| {
+        const other = @backingInt(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))));
+        if (other < i or rng.uintLessThan(u8, one_in) != 0) continue;
+        for ([_]usize{ i, other }) |edge| {
+            edges[edge].geom.len_m = 6;
+            classes[edge].flags.internal = true;
+        }
+    }
+    out.edges = edges;
+    out.classes = classes;
+    return out;
+}
+
 const Swept = struct { found: usize = 0, none: usize = 0, direct: usize = 0, painted: usize = 0, apart: usize = 0, beside: usize = 0 };
 
 /// Another request that asks for a thread again and again, so that the
@@ -10734,7 +10999,8 @@ test "a matrix from tables between cells has the same cells as a search per pair
         var built = try Built.assembleWithOptions(town, .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
         defer built.deinit();
         for ([_]usize{ 0, 150 }, [_][]const u32{ &.{ 8, 40 }, &.{ 5, 15, 45 } }) |closed, sizes| {
-            const view = try restrictPaths(a, &built.bundle.view, rng, closed);
+            const restricted = try restrictPaths(a, &built.bundle.view, rng, closed);
+            const view = try withLinks(a, &restricted, rng, 12);
             for ([_]Swept{
                 try compareSwept(costing.auto, kernels.Motor(costing.auto), a, &view, rng, try costing.auto.parse(a, .auto, .null, &warnings, .none), .auto, sizes),
                 try compareSwept(costing.truck, kernels.Motor(costing.truck), a, &view, rng, try costing.truck.parse(a, .null, &warnings, .none), .truck, sizes),
@@ -10806,6 +11072,286 @@ pub const OsrmTown = struct {
         return dig(try self.route(a, &.{ from, to }, "auto", extra), .{ "routes", 0, "legs", 0, "steps" });
     }
 };
+
+fn metresOf(town: *OsrmTown, a: std.mem.Allocator, stops: []const []const u8, costing: []const u8, options: []const u8) !?f64 {
+    const points = try a.alloc(routing.geo.PointLL, stops.len);
+    for (stops, points) |label, *point| point.* = town.fixture.findNode(label).?.location;
+    const places = try placesJson(a, points);
+    const settings = try std.fmt.allocPrint(a, "\"costing\":\"{s}\",\"costing_options\":{{\"{s}\":{{{s}}}}}", .{ costing, costing, options });
+    // A cell of a matrix is the route between its places.
+    const table = try town.endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{{s},\"sources\":{s},\"targets\":{s}}}", .{ settings, places, places }), 200);
+    const cell = try dig(.{ .object = table }, .{ "sources_to_targets", 0, stops.len - 1, "distance" });
+    const root = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{{s},\"locations\":{s}}}", .{ settings, places }), if (cell == .null) 400 else 200);
+    if (cell == .null) return null;
+    const length = number(try dig(.{ .object = root }, .{ "trip", "summary", "length" }));
+    try testing.expectApproxEqAbs(length, number(cell), 0.0021);
+    return length * 1000;
+}
+
+const lorry_limits = [_]struct { tag: []const u8, value: []const u8, option: []const u8 }{
+    .{ .tag = "maxheight", .value = "3", .option = "\"height\":5" },
+    .{ .tag = "maxlength", .value = "3", .option = "\"length\":5" },
+    .{ .tag = "maxwidth", .value = "3", .option = "\"width\":5" },
+    .{ .tag = "maxweight", .value = "3", .option = "\"weight\":5" },
+    .{ .tag = "maxaxles", .value = "3", .option = "\"axle_count\":5" },
+    .{ .tag = "hazmat", .value = "no", .option = "\"hazmat\":true" },
+};
+
+// Ported from test/gurka/test_avoid_uturns_on_internals.cc (Valhalla 3.9.3).
+test "cars and lorries do not turn back over the link of a dual carriageway" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var ways: std.ArrayList(gurka.Way) = .empty;
+    for ([_][3][]const u8{
+        .{ "CEJOSW", "tertiary", "Rijkerstreek" }, .{ "XTPKFD", "tertiary", "Rijkerstreek" }, .{ "JK", "tertiary", "" },
+        .{ "OP", "tertiary", "" },                 .{ "ST", "tertiary", "" },                 .{ "FGH", "unclassified", "Toekanweg" },
+        .{ "GI", "unclassified", "Maraboeweg" },   .{ "KLN", "unclassified", "" },            .{ "PQ", "unclassified", "Valkweg" },
+        .{ "TU", "unclassified", "Valkweg" },      .{ "QRVU", "service", "" },                .{ "QU", "unclassified", "" },
+    }) |way| {
+        var tags: std.ArrayList(gurka.Tag) = .empty;
+        try tags.append(a, .{ .key = "highway", .value = way[1] });
+        if (way[2].len != 0) try tags.append(a, .{ .key = "name", .value = way[2] });
+        if (way[0].len == 6) try tags.append(a, .{ .key = "oneway", .value = "yes" });
+        try ways.append(a, .{ .label = way[0], .tags = tags.items });
+    }
+    // A column is 3 metres wide here, as it is upstream so far north.
+    var town: OsrmTown = undefined;
+    try town.startWith(a, try gurka.mapToCoordinates(
+        \\             C D
+        \\             | |
+        \\             | |
+        \\             | |
+        \\             E-F-------G-------H
+        \\            1| |       |
+        \\             | |       |
+        \\             | |2      |3
+        \\             | |       I
+        \\             J-K--L
+        \\             | |  |
+        \\             | |  N
+        \\             | |
+        \\             O-P---Q-------R
+        \\             | |   |       |
+        \\             S-T---U-------V
+        \\             | |
+        \\             | |
+        \\             | |
+        \\             W X
+    , 3), ways.items, &.{}, &.{}, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false });
+    defer town.deinit();
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    for ([_][]const u8{ "auto", "taxi", "bus", "truck", "bicycle", "motor_scooter", "motorcycle", "pedestrian" }) |costing| {
+        errdefer std.debug.print("{s}\n", .{costing});
+        const here = (try metresOf(&town, a, &.{ "C", "H" }, costing, "")).?;
+        const turns = std.mem.startsWith(u8, costing, "motor") or std.mem.eql(u8, costing, "bicycle") or std.mem.eql(u8, costing, "pedestrian");
+        // Down to the link, over it, and back up, or first round by the
+        // Valkweg, where the roads are farther apart.
+        if (turns) try testing.expect(here < 120) else try testing.expect(here > 140);
+    }
+}
+
+// Ported from the DestinationAccessRestriction tests in
+// test/gurka/test_ignore_restrictions.cc (Valhalla 3.9.3).
+test "lorries keep out of streets for destinations unless a trip ends there" {
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const layout =
+        \\A----B-----C----D------E------F
+        \\     |          |
+        \\     |          |
+        \\     |          |
+        \\     |          |
+        \\     G----------H
+    ;
+    for (lorry_limits) |limit| for ([_][]const u8{ "", ":forward", ":backward" }) |way| {
+        if (way.len != 0 and std.mem.eql(u8, limit.tag, "maxaxles")) continue;
+        const back = std.mem.eql(u8, way, ":backward");
+        var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer storage.deinit();
+        const a = storage.allocator();
+        const tag = try std.mem.concat(a, u8, &.{ limit.tag, way });
+        const zone: gurka.Tags = &.{ road, .{ .key = tag, .value = limit.value }, .{ .key = try std.mem.concat(a, u8, &.{ tag, ":conditional" }), .value = "none @ destination" } };
+        errdefer std.debug.print("{s}\n", .{tag});
+        for ([_]bool{ true, false }) |simple| {
+            var town: OsrmTown = undefined;
+            try town.start(a, try gurka.mapToCoordinates(layout, 100), &.{
+                .{ .label = "AB", .tags = &.{road} }, .{ .label = "BC", .tags = zone },     .{ .label = "CD", .tags = if (simple) &.{road} else zone },
+                .{ .label = "BG", .tags = &.{road} }, .{ .label = "GH", .tags = &.{road} }, .{ .label = "HD", .tags = &.{road} },
+                .{ .label = "DE", .tags = &.{road} }, .{ .label = "EF", .tags = &.{road} },
+            }, &.{}, &.{});
+            defer town.deinit();
+            town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+            const through: []const []const u8 = if (back) &.{ "F", "A" } else &.{ "A", "F" };
+            try testing.expectApproxEqAbs(4000, (try metresOf(&town, a, through, "truck", limit.option)).?, 10);
+            // Both ends of a zone may be the end of a trip.
+            const inside: []const []const u8 = if (back) &.{ "F", "C" } else &.{ "C", "F" };
+            try testing.expectApproxEqAbs(1900, (try metresOf(&town, a, inside, "truck", limit.option)).?, 10);
+            const into: []const []const u8 = if (back) &.{ "C", "A" } else &.{ "A", "C" };
+            try testing.expectApproxEqAbs(1100, (try metresOf(&town, a, into, "truck", limit.option)).?, 10);
+            // Without another way the lorry passes after all.
+            var line: OsrmTown = undefined;
+            try line.start(a, try gurka.mapToCoordinates("A----B-----C----D", 100), &.{ .{ .label = "AB", .tags = &.{road} }, .{ .label = "BC", .tags = zone }, .{ .label = "CD", .tags = &.{road} } }, &.{}, &.{});
+            defer line.deinit();
+            line.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+            try testing.expectApproxEqAbs(1600, (try metresOf(&line, a, if (back) &.{ "D", "A" } else &.{ "A", "D" }, "truck", limit.option)).?, 10);
+        }
+    };
+}
+
+// Ported from MultipleDestinationAccessRestrictions in the same file.
+test "a lorry leaves a zone only through streets with no other limits" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const limits = [_]gurka.Tag{
+        road,
+        .{ .key = "maxheight", .value = "2" },
+        .{ .key = "maxheight:conditional", .value = "no @ destination" },
+        .{ .key = "maxweight", .value = "2" },
+        .{ .key = "maxweight:conditional", .value = "no @ destination" },
+        .{ .key = "maxwidth", .value = "2" },
+        .{ .key = "maxwidth:conditional", .value = "no @ destination" },
+    };
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A----B-----C----D------E------F
+        \\     |                 |
+        \\     |                 |
+        \\     G-----------------H
+    , 100), &.{
+        .{ .label = "AB", .tags = &.{road} },     .{ .label = "BC", .tags = &limits },  .{ .label = "CD", .tags = limits[0..5] },
+        .{ .label = "DE", .tags = limits[0..3] }, .{ .label = "BG", .tags = &.{road} }, .{ .label = "GH", .tags = &.{road} },
+        .{ .label = "HE", .tags = &.{road} },     .{ .label = "EF", .tags = &.{road} },
+    }, &.{}, &.{});
+    defer town.deinit();
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    const options = "\"height\":4,\"weight\":4,\"width\":4";
+    try testing.expectApproxEqAbs(3600, (try metresOf(&town, a, &.{ "A", "F" }, "truck", options)).?, 10);
+    try testing.expectApproxEqAbs(2500, (try metresOf(&town, a, &.{ "B", "F" }, "truck", options)).?, 10);
+    try testing.expectApproxEqAbs(2900, (try metresOf(&town, a, &.{ "E", "A" }, "truck", options)).?, 10);
+}
+
+test "a trip can start and end on a street with a limit that the vehicle exceeds" {
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    for (lorry_limits) |limit| for ([_][]const u8{ "truck", "auto" }) |costing| {
+        const car = std.mem.eql(u8, costing, "auto");
+        if (car and (std.mem.eql(u8, limit.tag, "maxaxles") or std.mem.eql(u8, limit.tag, "hazmat"))) continue;
+        var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer storage.deinit();
+        const a = storage.allocator();
+        errdefer std.debug.print("{s} {s}\n", .{ costing, limit.tag });
+        var town: OsrmTown = undefined;
+        try town.start(a, try gurka.mapToCoordinates("A----B-----C----D", 100), &.{
+            .{ .label = "AB", .tags = &.{road} },
+            .{ .label = "BC", .tags = &.{ road, .{ .key = limit.tag, .value = limit.value } } },
+            .{ .label = "CD", .tags = &.{road} },
+        }, &.{}, &.{});
+        defer town.deinit();
+        town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        try testing.expectApproxEqAbs(1100, (try metresOf(&town, a, &.{ "A", "C" }, costing, limit.option)).?, 10);
+        try testing.expectApproxEqAbs(1100, (try metresOf(&town, a, &.{ "C", "A" }, costing, limit.option)).?, 10);
+        // No trip leads through it.
+        try testing.expectEqual(null, try metresOf(&town, a, &.{ "A", "D" }, costing, limit.option));
+    };
+}
+
+/// Every way from one edge to another that costs less than `bound` and keeps
+/// to the zones of a lorry.
+const Cheaper = struct {
+    const Kernel = routing.match.kernel.Motor(routing.costing.truck);
+
+    view: *const graph.reader.View,
+    kernel: Kernel,
+    goal: format.EdgeId,
+    bound: f32,
+    looked: usize = 0,
+    found: bool = false,
+    path: std.ArrayList(routing.search.endpoints.Segment) = .empty,
+
+    fn look(self: *Cheaper, a: std.mem.Allocator) anyerror!void {
+        self.looked += 1;
+        if (self.found or self.looked > 20_000) return;
+        const last = self.path.items[self.path.items.len - 1];
+        const cost = routing.search.legs.Recost.walk(self.view, self.kernel, self.path.items, null, .forward, .{ .ignore_access = false }) catch |err| switch (err) {
+            error.InvalidRouteAccess, error.InvalidRouteCost => return,
+            else => return err,
+        };
+        if (cost.cost >= self.bound) return;
+        if (last.edge == self.goal) {
+            self.found = try search.keepsToZones(self.view, self.kernel, self.path.items, .{});
+            return;
+        }
+        const range = try self.view.outEdgeRange(@fromBackingInt((try self.view.edge(last.edge)).head));
+        next: for (range.first..range.end) |index| {
+            const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
+            for (self.path.items) |taken| if (taken.edge == id) continue :next;
+            try self.path.append(a, .{ .edge = id, .begin = 0, .end = 1 });
+            try self.look(a);
+            _ = self.path.pop();
+        }
+    }
+};
+
+test "no way that keeps to the zones is cheaper than the route, also over short links" {
+    const truck = routing.costing.truck;
+    const endpoints = routing.search.endpoints;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    var random = std.Random.DefaultPrng.init(359);
+    const rng = random.random();
+    var kept: usize = 0;
+    var passed: usize = 0;
+    var longer: usize = 0;
+    for (0..12) |_| {
+        _ = storage.reset(.retain_capacity);
+        const a = storage.allocator();
+        var built = try Built.assemble((try withLimits(a, rng, try townDataset(a, rng, 4, 3), false)), 1);
+        defer built.deinit();
+        const linked = try withLinks(a, &built.bundle.view, rng, 4);
+        const view = &linked;
+        const classes = view.classes.?;
+        var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
+        const profile = try truck.Model.canonicalize(try truck.parse(a, .null, &warnings, .none));
+        const tables = try routing.costing.compiled.compileInto(truck.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+        const kernel: Cheaper.Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+        var engine = try search.Search(Cheaper.Kernel, routing.search.queue.Heap).init(testing.allocator, view);
+        defer engine.deinit();
+        var arena = routing.infra.arena.Arena.init(testing.allocator, .{});
+        defer arena.deinit();
+        for (0..20) |_| {
+            arena.reset();
+            const start: format.EdgeId = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len)));
+            const goal: format.EdgeId = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len)));
+            if (start == goal or !tables.allowed(.{ .hot = try view.edge(start) }) or !tables.allowed(.{ .hot = try view.edge(goal) })) continue;
+            const from = try endpoints.rank(a, snapLocation(try a.dupe(routing.snap.candidates.PathEdge, &.{snapEdge(start, 0, 0)}), &.{}), .truck, .{});
+            const to = try endpoints.rank(a, snapLocation(try a.dupe(routing.snap.candidates.PathEdge, &.{snapEdge(goal, 1, 0)}), &.{}), .truck, .{});
+            const path = endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .truck }, search.Zero{}, .{}) catch |err| {
+                try testing.expectEqual(error.NoPath, err);
+                try testing.expectError(error.NoPath, endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .truck, .direction = .reverse }, search.Zero{}, .{}));
+                continue;
+            };
+            const legal = try search.keepsToZones(view, kernel, path.segments, .{});
+            const back = try endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .truck, .direction = .reverse }, search.Zero{}, .{});
+            try testing.expectApproxEqAbs(path.cost, back.cost, 0.01 + path.cost * 1e-5);
+            try testing.expectEqual(legal, try search.keepsToZones(view, kernel, back.segments, .{}));
+            var cheaper: Cheaper = .{ .view = view, .kernel = kernel, .goal = goal, .bound = if (legal) path.cost * (1 - 1e-5) - 0.01 else std.math.inf(f32) };
+            try cheaper.path.append(a, .{ .edge = start, .begin = 0, .end = 1 });
+            try cheaper.look(a);
+            errdefer std.debug.print("{d} to {d}, {any}\n", .{ @backingInt(start), @backingInt(goal), cheaper.path.items });
+            try testing.expect(!cheaper.found);
+            if (legal) kept += 1 else passed += 1;
+            // Trips past a zone.
+            const limits = kernel.restrictionDimensions();
+            const access: search.PathAccess = .{ .view = view, .permission = profile.permission, .direction = .forward, .timing = .{}, .control = .{}, .check_access = true };
+            for (path.segments) |segment| {
+                if (try access.exceededOn(segment.edge, try view.edge(segment.edge), limits) != 0) break;
+            } else longer += @intFromBool(engine.kept_out);
+        }
+    }
+    errdefer std.debug.print("{d} kept, {d} passed, {d} longer\n", .{ kept, passed, longer });
+    try testing.expect(kept > 60 and passed > 2 and longer > 5);
+}
 
 // Ported from test/gurka/test_osrm_serializer.cc (Valhalla 3.9.3).
 test "OSRM routes give the whole line or an overview of it" {
@@ -12176,9 +12722,10 @@ test "routes, places and tiles say the same about an incident" {
 
     // The next list replaces the last one, and so does an empty one.
     for ([_]usize{ 1, 0 }) |count| {
-        const input = if (count == 0) "" else try std.fmt.allocPrint(a, "{{\"id\":7,\"type\":\"event\",\"locations\":[{{\"edge_key\":\"{s}\"}}]}}", .{try live.key(a, "CB")});
+        const input = if (count == 0) "" else try std.fmt.allocPrint(a, "{{\"id\":7,\"type\":\"planned_event\",\"locations\":[{{\"edge_key\":\"{s}\"}}]}}", .{try live.key(a, "CB")});
         const report = try live.incidents(input);
         defer report.deinit(testing.allocator);
+        try testing.expectEqual(count, report.places);
         const later = try dig(try live.town.route(a, &.{ "C", "H" }, "auto", include), .{ "routes", 0, "legs", 0 });
         if (count == 0) {
             try testing.expect(later.object.get("incidents") == null);
@@ -12188,7 +12735,7 @@ test "routes, places and tiles say the same about an incident" {
     }
     // A file that is broken costs the incidents and not the route.
     {
-        const report = try live.incidents(try std.fmt.allocPrint(a, "{{\"id\":7,\"type\":\"event\",\"locations\":[{{\"edge_key\":\"{s}\"}}]}}", .{street}));
+        const report = try live.incidents(try std.fmt.allocPrint(a, "{{\"id\":7,\"type\":\"planned_event\",\"locations\":[{{\"edge_key\":\"{s}\"}}]}}", .{street}));
         defer report.deinit(testing.allocator);
         try live.dir.writeAtomic(traffic_incidents.filename, "broken");
         const plain = ",\"id\":\"again\"" ++ include;

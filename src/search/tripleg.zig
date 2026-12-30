@@ -483,6 +483,13 @@ fn projectAdmins(a: std.mem.Allocator, attrs: Attributes, admins: []const graph.
     return result;
 }
 
+/// GetTripLegUse of valhalla/proto_conversions.h: sidewalks are walkways, and
+/// a use without a counterpart, such as a platform, is a street.
+fn useOf(class: *const graph.class_table.EdgeClass) model.Use {
+    if (class.category.use == @backingInt(graph.constants.Use.sidewalk)) return .kFootwayUse;
+    return std.enums.fromInt(model.Use, class.category.use) orelse .kRoadUse;
+}
+
 fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node: *const format.NodeHot, directed: *const format.EdgeHot, segment: Segment, edge: legs.Edge, input: Input, control: Control) !model.Edge {
     const attrs = input.attributes;
     const class = try view.class(directed.cls.class_id);
@@ -494,7 +501,9 @@ fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node:
         result.speed = @floatCast(@as(f64, metres_per_second) * 3.6);
     }
     if (attrs.has(.@"edge.road_class")) result.road_class = @fromBackingInt(class.category.road_class);
-    if (attrs.has(.@"edge.use")) result.use = std.enums.fromInt(model.Use, class.category.use) orelse .kOtherUse;
+    if (attrs.has(.@"edge.use")) result.use = useOf(class);
+    result.has_time_restrictions = edge.timed != null;
+    if (edge.timed) |kind| result.restriction = .{ .type = @backingInt(kind) };
     if (attrs.has(.@"edge.surface")) result.surface = @fromBackingInt(class.category.surface);
     if (attrs.has(.@"edge.toll")) result.toll = class.flags.toll;
     if (attrs.has(.@"edge.unpaved")) result.unpaved = class.category.surface >= @backingInt(graph.constants.Surface.compacted);
@@ -569,13 +578,15 @@ fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node:
     if (attrs.has(.@"edge.travel_mode")) result.travel_mode = mode;
 
     if (attrs.has(.@"edge.way_id") or attrs.has(.@"edge.forward") or attrs.has(.@"edge.traversability") or
-        attrs.has(.@"edge.speed_limit") or attrs.has(.@"edge.mean_elevation") or attrs.has(.@"edge.names") or
+        attrs.has(.@"edge.speed_limit") or attrs.has(.@"edge.conditional_speed_limits") or attrs.has(.@"edge.mean_elevation") or attrs.has(.@"edge.names") or
         attrs.has(.@"edge.tagged_values") or attrs.has(.@"edge.levels"))
     {
         const record = try view.coldRecordWithDeadline(edge.id, control.deadline);
         if (attrs.has(.@"edge.way_id")) result.way_id = record.wayId();
         if (attrs.has(.@"edge.forward")) result.forward = !record.reverse;
         if (attrs.has(.@"edge.speed_limit")) result.speed_limit = record.speedLimit();
+        if (attrs.has(.@"edge.conditional_speed_limits") and record.speed_limits.len != 0)
+            result.conditional_speed_limits = try conditionalSpeeds(a, record.speed_limits, control);
         if (attrs.has(.@"edge.mean_elevation")) result.mean_elevation = record.meanElevation();
         if (attrs.has(.@"edge.traversability")) {
             const forward = class.forwardAccess();
@@ -625,6 +636,29 @@ fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node:
         result.lane_connectivity = out;
     }
     return result;
+}
+
+fn conditionalSpeeds(a: std.mem.Allocator, limits: []align(1) const graph.cold.SpeedLimit, control: Control) ![]const model.ConditionalSpeedLimit {
+    const out = try a.alloc(model.ConditionalSpeedLimit, limits.len);
+    for (limits, out, 0..) |limit, *speed, i| {
+        if (i % 64 == 0) try control.check();
+        const when = limit.condition();
+        speed.* = .{ .speed_limit = limit.kph, .condition = .{
+            .day_dow_type = if (when.nth_weekday) .kNthDayOfWeek else .kDayOfMonth,
+            .dow_mask = when.dow,
+            .begin_hrs = when.begin_hour,
+            .begin_mins = when.begin_minute,
+            .begin_month = when.begin_month,
+            .begin_day_dow = when.begin_day,
+            .begin_week = when.begin_week,
+            .end_hrs = when.end_hour,
+            .end_mins = when.end_minute,
+            .end_month = when.end_month,
+            .end_day_dow = when.end_day,
+            .end_week = when.end_week,
+        } };
+    }
+    return out;
 }
 
 fn traversal(along: bool, against: bool) model.Traversability {
@@ -806,7 +840,7 @@ fn intersections(a: std.mem.Allocator, view: *const View, from: format.NodeId, c
             if (attrs.has(.@"node.intersecting_edge.cyclability")) value.cyclability = traversal(forward.bicycle, reverse.bicycle);
             if (attrs.has(.@"node.intersecting_edge.walkability")) value.walkability = traversal(forward.pedestrian, reverse.pedestrian);
             if (attrs.has(.@"node.intersecting_edge.use"))
-                value.use = std.enums.fromInt(model.Use, class.category.use) orelse .kOtherUse;
+                value.use = useOf(class);
             if (attrs.has(.@"node.intersecting_edge.road_class")) value.road_class = @fromBackingInt(class.category.road_class);
             if (attrs.has(.@"node.intersecting_edge.lane_count")) value.lane_count = class.category.lanes;
             if (attrs.has(.@"node.intersecting_edge.sign_info") and attrs.hasAny("edge.sign.") and class.flags.sign) {

@@ -320,7 +320,8 @@ fn allowed(view: *const View, kernel: anytype, route: Priced, timing: core.Timin
         error.InvalidRouteAccess => return false,
         else => return err,
     };
-    return core.restrictionsAllow(view, kernel, route.segments, route.steps, timing, control);
+    return try core.keepsToZones(view, kernel, route.segments, control) and
+        try core.restrictionsAllow(view, kernel, route.segments, route.steps, timing, control);
 }
 
 pub fn price(a: std.mem.Allocator, view: *const View, kernel: anytype, route: multi.Route, timing: core.Timing, control: core.Control) !Priced {

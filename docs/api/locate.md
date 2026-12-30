@@ -35,6 +35,9 @@ arrays and includes a reason in verbose mode.
   come from the graph's traffic files. Without them `live_speed` is an empty
   object and `predicted_speeds` an empty array. Live speeds older than five
   minutes count as unknown, as they do for routes.
+- `conditional_speed_limits` has the limits of `maxspeed:conditional`, in the
+  order of the tag. Limits in miles per hour are converted, which Valhalla
+  does not do.
 - `format: "osrm"` selects an [OSRM nearest-style response](https://project-osrm.org/docs/v5.24.0/api/#nearest-service)
   with one nearest waypoint per location and a `NoSegment` error when
   an input cannot snap. Each waypoint uses `[longitude, latitude]` and

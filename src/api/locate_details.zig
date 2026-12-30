@@ -213,6 +213,16 @@ fn writeEdgeInfo(w: *Writer, view: *const View, record: graph.cold.Record, class
         }
         try w.endArray();
     }
+    if (record.speed_limits.len != 0) {
+        try w.beginObjectField("conditional_speed_limits");
+        for (record.speed_limits) |timed| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            var text: [graph.time_domain.TimeDomain.max_text]u8 = undefined;
+            try w.key(timed.condition().text(&text));
+            try w.int(timed.kph);
+        }
+        try w.endObject();
+    }
     try w.endObject();
 }
 
@@ -254,7 +264,16 @@ fn writeAttributes(w: *Writer, edge: *const EdgeHot, class: *const EdgeClass, sl
     try w.field("country_crossing", flags.country_crossing);
     try w.field("sidewalk_left", flags.sidewalk_left);
     try w.field("sidewalk_right", flags.sidewalk_right);
-    try w.field("sac_scale", @tagName(@as(graph.constants.SacScale, @fromBackingInt(@intCast(class.category.sac_scale)))));
+    const sac_scale: []const u8 = switch (@as(graph.constants.SacScale, @fromBackingInt(@intCast(class.category.sac_scale)))) {
+        .none => "none",
+        .hiking => "hiking",
+        .mountain_hiking => "mountain hiking",
+        .demanding_mountain_hiking => "demanding mountain hiking",
+        .alpine_hiking => "alpine hiking",
+        .demanding_alpine_hiking => "demanding alpine hiking",
+        .difficult_alpine_hiking => "difficult alpine hiking",
+    };
+    try w.field("sac_scale", sac_scale);
     try w.field("deadend", flags.dead_end);
     try w.beginObjectField("geo_attributes");
     try w.field("length", edge.geom.len_m);
