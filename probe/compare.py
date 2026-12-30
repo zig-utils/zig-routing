@@ -176,7 +176,7 @@ class Server:
         self.log.close()
 
 
-def parts(raw):
+def pb_parts(raw):
     """The fields of a protobuf message."""
     i, out = 0, []
 
@@ -210,14 +210,14 @@ def parts(raw):
     return out
 
 
-def one(raw, number, default=b""):
-    return next((v for n, v in parts(raw) if n == number), default)
+def pb_one(raw, number, default=b""):
+    return next((v for n, v in pb_parts(raw) if n == number), default)
 
 
 KINDS = {"bicycle": 1, "bus": 2, "motor_scooter": 3, "pedestrian": 5, "truck": 7, "motorcycle": 8, "taxi": 9, "auto": 10}
 
 
-def steps(server, body):
+def pb_steps(server, body):
     """What each street of a route and the turn into it cost."""
     raw = field(4, 3) + field(8, 1) + field(12, KINDS[body["costing"]]) + field(52, field(2, 1))
     for place in body["locations"]:
@@ -226,23 +226,23 @@ def steps(server, body):
     request = urllib.request.Request(f"http://127.0.0.1:{server.port}/route", data=field(1, raw), headers={"Content-Type": "application/x-protobuf"})
     try:
         with urllib.request.urlopen(request, timeout=30) as answer:
-            trip = one(answer.read(), 2)
+            trip = pb_one(answer.read(), 2)
     except urllib.error.HTTPError as error:
         return [str(error.read()[:120])]
     out = []
-    for n, route in parts(trip):
+    for n, route in pb_parts(trip):
         if n != 1:
             continue
-        for m, leg in parts(route):
+        for m, leg in pb_parts(route):
             if m != 1:
                 continue
-            for k, node in parts(leg):
+            for k, node in pb_parts(leg):
                 if k != 6:
                     continue
-                edge, cost = one(node, 1), one(node, 12)
-                gone, turn = one(cost, 1), one(cost, 2)
-                names = "/".join(one(v, 1).decode() if isinstance(one(v, 1), bytes) else "?" for a, v in parts(edge) if a == 1)
-                out.append([names, round(one(edge, 2, 0) * 1000), round(one(edge, 3, 0), 1), round(one(turn, 2, 0.0), 2), round(one(turn, 1, 0.0), 2), round(one(gone, 2, 0.0), 2), round(one(gone, 1, 0.0), 2)])
+                edge, cost = pb_one(node, 1), pb_one(node, 12)
+                gone, turn = pb_one(cost, 1), pb_one(cost, 2)
+                names = "/".join(pb_one(v, 1).decode() if isinstance(pb_one(v, 1), bytes) else "?" for a, v in pb_parts(edge) if a == 1)
+                out.append([names, round(pb_one(edge, 2, 0) * 1000), round(pb_one(edge, 3, 0), 1), round(pb_one(turn, 2, 0.0), 2), round(pb_one(turn, 1, 0.0), 2), round(pb_one(gone, 2, 0.0), 2), round(pb_one(gone, 1, 0.0), 2)])
         break
     return out
 
@@ -492,7 +492,7 @@ def compare(m, base, port, root, timezones, rules):
             if found:
                 row = [label, action, costing, found[:6], body]
                 if action == "route" and label != "own" and costing in KINDS and found[0][0] in ("cheaper", "dearer", "maneuvers", "time"):
-                    row.append([steps(server, body) for server in servers])
+                    row.append([pb_steps(server, body) for server in servers])
                     row.append([[m["instruction"] for leg in answer[1]["trip"]["legs"] for m in leg.get("maneuvers", [])] for answer in (ours, theirs)])
                 out["different"].append(row)
             else:
