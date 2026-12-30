@@ -473,6 +473,9 @@ narrative.
 Live speed overlay (separate mmap, updated in place by a feeder), predicted speeds with deduplicated
 weekly profiles, incidents, ingestion from feeds, traffic-aware ETAs on the same accelerated search.
 
+[E7](../bench/experiments/E7.md) failed its limit for congested routes. Its fallback applies:
+time-dependent potentials (P10.06) are the next task of this phase, before incidents and feeds.
+
 ### Phase 11: Vector map tiles
 
 Basemap MVT built from the same OSM extract (schema chosen to match the styles `ts-maps` renders),
