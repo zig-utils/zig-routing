@@ -62,6 +62,7 @@ pub fn failed(path: []const u8, err: anyerror, res: *http.Response) Allocator.Er
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoPath, error.NoCandidates => .{ .code = 442 },
         else => blk: {
             std.log.err("{s} failed ({t})", .{ path, err });

@@ -11543,6 +11543,54 @@ test "the heights along a route are those that /height gives for its line" {
     for (heights[0 .. heights.len - 2], heights[1 .. heights.len - 1]) |from, to| try testing.expectApproxEqAbs(step, number(to) - number(from), 0.21);
 }
 
+test "options that make a road cost less than nothing are refused" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: []const gurka.Tag = &.{.{ .key = "highway", .value = "residential" }};
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("A----B----C", 40), &.{
+        .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const api = routing.api;
+    var svc: api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.route, api.street_route.handle);
+    svc.register(.optimized_route, api.optimized_route_action.handle);
+    svc.register(.sources_to_targets, api.matrix_action.handle);
+    svc.register(.isochrone, api.isochrone_action.handle);
+    svc.register(.expansion, api.expansion_action.handle);
+    svc.register(.centroid, api.centroid_action.handle);
+    svc.register(.trace_route, api.trace_route_action.handle);
+    svc.register(.trace_attributes, api.trace_attributes_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+    var points: [3]routing.geo.PointLL = undefined;
+    for ([_][]const u8{ "A", "B", "C" }, &points) |label, *point| point.* = fixture.findNode(label).?.location;
+    const all = try placesJson(a, &points);
+    const one = try placesJson(a, points[0..1]);
+    const requests = [_]struct { []const u8, []const u8 }{
+        .{ "/route", try std.fmt.allocPrint(a, "\"locations\":{s}", .{all}) },
+        .{ "/optimized_route", try std.fmt.allocPrint(a, "\"locations\":{s}", .{all}) },
+        .{ "/sources_to_targets", try std.fmt.allocPrint(a, "\"sources\":{s},\"targets\":{s}", .{ one, all }) },
+        .{ "/isochrone", try std.fmt.allocPrint(a, "\"locations\":{s},\"contours\":[{{\"time\":5}}]", .{one}) },
+        .{ "/expansion", try std.fmt.allocPrint(a, "\"action\":\"route\",\"locations\":{s}", .{all}) },
+        .{ "/centroid", try std.fmt.allocPrint(a, "\"locations\":{s}", .{all}) },
+        .{ "/trace_route", try std.fmt.allocPrint(a, "\"shape_match\":\"edge_walk\",\"shape\":{s}", .{all}) },
+        .{ "/trace_attributes", try std.fmt.allocPrint(a, "\"shape_match\":\"map_snap\",\"shape\":{s}", .{all}) },
+    };
+    for (requests) |request| {
+        const path, const places = request;
+        errdefer std.debug.print("{s}\n", .{path});
+        for ([_]struct { f32, u16 }{ .{ 0.5, 200 }, .{ 0.1, 400 } }) |case| {
+            const factor, const status = case;
+            const body = try std.fmt.allocPrint(a, "{{\"costing\":\"truck\",\"costing_options\":{{\"truck\":{{\"low_class_factor\":{d},\"use_tolls\":1}}}},{s}}}", .{ factor, places });
+            const root = try endpoint.post(a, path, body, status);
+            if (status == 400) try testing.expectEqual(197, root.get("error_code").?.integer);
+        }
+    }
+}
+
 test "a trace with recorded times takes as long as it did" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
     defer storage.deinit();
