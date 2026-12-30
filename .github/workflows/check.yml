@@ -61,4 +61,4 @@ jobs:
           done
           for p in 8002 8003 8004; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
           cd ..; nproc; lscpu | grep -i "model name"
-          python3 -I probe/dump.py
+          python3 -I probe/start.py
