@@ -1,4 +1,4 @@
-//! A service with what it answers from: the graph and the heights. The
+//! A service with what it answers from: the graphs and the heights. The
 //! server, the one-shot commands and the C library open it the same way.
 const std = @import("std");
 const io = @import("../infra/io.zig");
@@ -7,6 +7,7 @@ const cache = @import("../accel/cache.zig");
 const elevation = @import("../elevation/root.zig");
 const service = @import("service.zig");
 const dataset = @import("dataset.zig");
+const regions = @import("regions.zig");
 const centroid_action = @import("centroid_action.zig");
 const expansion_action = @import("expansion_action.zig");
 const height_action = @import("height_action.zig");
@@ -21,16 +22,21 @@ const trace_attributes_action = @import("trace_attributes_action.zig");
 const trace_route_action = @import("trace_route_action.zig");
 const transit_available_action = @import("transit_available_action.zig");
 
+const gpa = std.heap.c_allocator;
+
 pub const Runtime = struct {
     svc: service.Service,
     /// Gives up long work at the start and in a reload.
     stop: *const std.atomic.Value(bool) = &io.termination_requested,
-    datasets: ?dataset.Current = null,
+    graphs: std.ArrayList(regions.Region) = .empty,
+    /// The name of the graph that `openGraph` failed at, if it has one.
+    failed: []const u8 = "",
     warmup: ?std.Thread = null,
     stopping: std.atomic.Value(bool) = .init(false),
     tiles: ?elevation.hgt.Tiles = null,
     pack: ?elevation.@"packed".Pack = null,
     source: elevation.Source = undefined,
+    paths: std.heap.ArenaAllocator = .init(gpa),
 
     /// `path` is where the heights are, if there are any.
     pub fn open(self: *Runtime, path: ?[]const u8) !void {
@@ -40,7 +46,7 @@ pub const Runtime = struct {
             self.pack = try elevation.@"packed".Pack.open(place);
             self.source = .{ .pack = &self.pack.? };
         } else {
-            self.tiles = try elevation.hgt.Tiles.init(std.heap.c_allocator, place);
+            self.tiles = try elevation.hgt.Tiles.init(gpa, place);
             self.source = .{ .tiles = &self.tiles.? };
         }
         self.svc.state = &self.source;
@@ -50,23 +56,50 @@ pub const Runtime = struct {
     pub fn close(self: *Runtime) void {
         self.stopping.store(true, .release);
         if (self.warmup) |worker| worker.join();
-        if (self.datasets) |*datasets| datasets.deinit();
+        for (self.graphs.items) |region| {
+            region.datasets.deinit();
+            gpa.destroy(region.datasets);
+        }
+        self.graphs.deinit(gpa);
+        self.paths.deinit();
         if (self.pack) |*pack| pack.close();
         if (self.tiles) |*tiles| tiles.deinit();
     }
 
     /// `workers` is how many requests can be under way at once.
     pub fn openGraph(self: *Runtime, settings: config.Config.ZigRouting, workers: usize, with_metrics: bool) !void {
+        const only: [1]config.Config.Bundle = .{.{ .name = "", .path = settings.bundle_path orelse "" }};
+        const bundles = if (settings.bundle_path != null) &only else settings.bundles;
+        if (bundles.len == 0) return;
+        try self.graphs.ensureTotalCapacity(gpa, bundles.len);
+        for (bundles) |bundle| {
+            const current = try gpa.create(dataset.Current);
+            errdefer gpa.destroy(current);
+            errdefer self.failed = bundle.name;
+            current.* = try self.openBundle(settings, bundle, workers, with_metrics);
+            self.graphs.appendAssumeCapacity(.{ .name = bundle.name, .datasets = current });
+        }
+        self.svc.graphs = self.graphs.items;
+        self.registerGraph();
+    }
+
+    fn openBundle(self: *Runtime, settings: config.Config.ZigRouting, bundle: config.Config.Bundle, workers: usize, with_metrics: bool) !dataset.Current {
         var opened = graphSettings(settings);
-        opened.path = settings.bundle_path orelse return;
+        opened.path = bundle.path;
+        // They would take each other's metrics for old ones.
+        if (with_metrics and bundle.name.len != 0) if (settings.metric_dir) |directory| {
+            opened.metric_dir = try std.fs.path.join(self.paths.allocator(), &.{ directory, bundle.name });
+            const parent = try io.Directory.open(directory);
+            defer parent.close();
+            const own = try parent.ensureChild(try self.paths.allocator().dupeSentinel(u8, bundle.name, 0));
+            own.close();
+        };
         if (!with_metrics) {
             opened.metric_bytes = 0;
             opened.response_bytes = 0;
             opened.guide_bytes = 0;
         }
-        self.datasets = try dataset.Current.init(std.heap.c_allocator, opened, workers, self.stop, null);
-        self.svc.datasets = &self.datasets.?;
-        self.registerGraph();
+        return dataset.Current.init(gpa, opened, workers, self.stop, null);
     }
 
     pub fn registerGraph(self: *Runtime) void {
@@ -85,14 +118,15 @@ pub const Runtime = struct {
 
     /// Ask for the configured metrics. They are built while the server runs.
     pub fn preload(self: *Runtime, bodies: []const []const u8) !void {
-        const datasets = if (self.datasets) |*datasets| datasets else return;
-        var svc = self.svc;
-        datasets.active.raw.apply(&svc);
-        for (bodies) |body| try street_route.prepare(&svc, std.heap.c_allocator, body);
+        for (self.graphs.items) |region| {
+            var svc = self.svc;
+            region.datasets.active.raw.apply(&svc);
+            for (bodies) |body| try street_route.prepare(&svc, gpa, body);
+        }
     }
 
     pub fn startWarmup(self: *Runtime, worker: usize, lock_hot: bool) void {
-        if (self.datasets == null) return;
+        if (self.graphs.items.len == 0) return;
         self.warmup = std.Thread.spawn(.{}, warmBundle, .{ self, worker, lock_hot }) catch |err| {
             std.log.warn("could not start graph warm-up ({t})", .{err});
             return;
@@ -100,23 +134,29 @@ pub const Runtime = struct {
     }
 
     fn warmBundle(self: *Runtime, worker: usize, lock_hot: bool) void {
-        const pinned = self.datasets.?.pin(worker);
-        defer pinned.release();
-        pinned.dataset.bundle.warm(lock_hot, &self.stopping);
+        for (self.graphs.items) |region| {
+            const pinned = region.datasets.pin(worker);
+            defer pinned.release();
+            pinned.dataset.bundle.warm(lock_hot, &self.stopping);
+        }
     }
 
     /// Act on SIGHUP. A request that comes during a reload is kept.
     pub fn reload(self: *Runtime) void {
-        const datasets = if (self.datasets) |*datasets| datasets else return;
-        if (!io.reload_requested.swap(false, .acq_rel)) return;
+        if (self.graphs.items.len == 0 or !io.reload_requested.swap(false, .acq_rel)) return;
+        for (self.graphs.items) |region| self.reloadGraph(region);
+    }
+
+    fn reloadGraph(self: *Runtime, region: regions.Region) void {
         var report: dataset.Report = .{};
-        if (datasets.reload(&self.svc, &report)) |_| {
-            std.log.info("the graph was reloaded", .{});
+        const space = if (region.name.len == 0) "" else " ";
+        if (region.datasets.reload(&self.svc, &report)) |_| {
+            std.log.info("the graph{s}{s} was reloaded", .{ space, region.name });
         } else |err| switch (err) {
             error.ReloadInProgress => io.reload_requested.store(true, .release),
             error.Cancelled => {},
-            else => std.log.err("the graph was not reloaded, the old one is still served ({t}{s}{s})", .{
-                err, if (report.section == null) "" else " in ", report.section orelse "",
+            else => std.log.err("the graph{s}{s} was not reloaded, the old one is still served ({t}{s}{s})", .{
+                space, region.name, err, if (report.section == null) "" else " in ", report.section orelse "",
             }),
         }
     }

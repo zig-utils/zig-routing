@@ -19,7 +19,7 @@ cc -Izig-out/include examples/c/route.c -Lzig-out/lib -lzig_routing -o route
 
 ## Engines and actors
 
-An engine holds the graph and what is derived from it. Threads share one.
+An engine holds the graph, or several, and what is derived from it. Threads share one.
 `zr_engine_open()` takes the path of a configuration file, the same as for the
 server, and `zr_engine_create()` its text. Settings of the listener are ignored,
 and environment variables are not read.

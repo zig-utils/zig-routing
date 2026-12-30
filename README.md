@@ -157,6 +157,20 @@ serving and the reason is logged and returned. Put the new bundle in a directory
 to. During a change both bundles are open, and each has its own `metric_cache_bytes`,
 `response_cache_bytes` and `guide_cache_bytes`.
 
+One server can have the graphs of several regions, listed in `bundles` instead of `bundle_path`:
+
+```json
+{"zig_routing": {"bundles": [{"name": "us", "path": "/var/lib/zr/us/current"}, {"name": "dach", "path": "/var/lib/zr/dach/current"}]}}
+```
+
+A request goes to the first graph that has all of its places. Where the regions overlap, a place
+belongs to the graph with the closest street. No route leads from one graph to another: such a
+request gets error 170, so build one bundle of both regions where that matters. Each has metrics,
+kept answers and guides of its own, and the limits for their memory apply to each. With a
+`metric_dir`, each has a directory of its name in it. SIGHUP and `POST /reload` open all of them
+again, one after the other, and `POST /reload?bundle=us` only that one. Requests on the others go on
+as before.
+
 `zr refresh` does all of that with newer map data: it downloads the extracts, builds and checks the
 bundle, replaces the link and has the server reload. `zr refresh --rollback` goes back.
 [Keeping the map data fresh](docs/runbooks/data-refresh.md)

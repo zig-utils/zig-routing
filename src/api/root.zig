@@ -27,6 +27,7 @@ pub const responses = @import("responses.zig");
 pub const service = @import("service.zig");
 pub const dataset = @import("dataset.zig");
 pub const runtime = @import("runtime.zig");
+pub const regions = @import("regions.zig");
 pub const admin = @import("admin.zig");
 pub const shape = @import("shape.zig");
 pub const height_action = @import("height_action.zig");

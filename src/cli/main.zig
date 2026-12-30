@@ -352,7 +352,7 @@ fn openGraph(ctx: *Context, runtime: *Runtime, settings: config.Config.ZigRoutin
         switch (err) {
             error.LiveTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-live.bin dataset UUID does not match the configured graph bundle"),
             error.PredictedTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-pred.bin dataset UUID does not match the configured graph bundle"),
-            else => {},
+            else => if (runtime.failed.len != 0) ctx.setDiagnostic(try std.fmt.allocPrint(ctx.allocator, "the bundle {s} cannot be opened: {t}", .{ runtime.failed, err })),
         }
         return err;
     };
@@ -379,7 +379,7 @@ fn serve(ctx: *Context) !u8 {
     try openGraph(ctx, &runtime, loaded.config.zig_routing, workers + 2, true);
     try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
-    if (runtime.datasets != null) io.installReloadHandler();
+    if (runtime.graphs.items.len != 0) io.installReloadHandler();
     var counters = try routing.server.metrics.Counters.init(std.heap.c_allocator, workers, &service.action_names);
     defer counters.deinit(std.heap.c_allocator);
     var log: routing.server.log.Log = try .init(std.heap.c_allocator, workers, .{
@@ -413,7 +413,7 @@ fn serve(ctx: *Context) !u8 {
     defer if (operator) |*listener| listener.stop();
     if (try loaded.config.adminConfig()) |admin_settings| {
         admin = .{
-            .datasets = if (runtime.datasets) |*datasets| datasets else null,
+            .graphs = runtime.graphs.items,
             .svc = &runtime.svc,
             .worker = workers + 1,
             .counters = &counters,
@@ -737,6 +737,7 @@ fn refreshGraph(ctx: *Context) !u8 {
             .address = if (std.mem.eql(u8, &listener.address.ip, &.{ 0, 0, 0, 0 })) .loopback(listener.address.port) else listener.address,
             .host = try std.fmt.bufPrint(&host, "localhost:{d}", .{listener.address.port}),
         } else null,
+        .reload_path = if (configured.refresh.bundle) |name| try std.fmt.allocPrint(ctx.allocator, "/reload?bundle={s}", .{name}) else "/reload",
     };
     var diagnostic: refresh.Diagnostic = .{};
     const progress = if (ctx.wantsJson()) null else ctx.out;
