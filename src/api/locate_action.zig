@@ -101,7 +101,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
         return .{ .code = 150, .extra = try std.fmt.allocPrint(res.gpa, "for auto_pedestrian: {d}", .{options.locations.len}) };
     }
     const view = svc.graph orelse return .{ .code = 171 };
-    return locate(view, svc.liveSpeeds(), res.gpa, options, &res.body, ctx.deadline) catch |err| switch (err) {
+    return locate(view, svc.limits.places, svc.liveSpeeds(), res.gpa, options, &res.body, ctx.deadline) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.DeadlineExceeded => blk: {
             res.body.clearRetainingCapacity();
@@ -112,7 +112,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
     };
 }
 
-fn locate(view: *const View, speeds: ?live.View, a: Allocator, options: *const request.Options, out: *std.ArrayList(u8), deadline: Deadline) !?Failure {
+fn locate(view: *const View, defaults: snap.Defaults, speeds: ?live.View, a: Allocator, options: *const request.Options, out: *std.ArrayList(u8), deadline: Deadline) !?Failure {
     const values = options.costing_options orelse .null;
     const mode: request.Costing = if (options.costing == .auto_pedestrian) .auto else options.costing;
     const profile = try Profile.init(a, mode, values, deadline);
@@ -129,7 +129,7 @@ fn locate(view: *const View, speeds: ?live.View, a: Allocator, options: *const r
     for (options.locations, 0..) |input, i| {
         if (deadline.expired()) return error.DeadlineExceeded;
         const chosen = if (i == 1 and alternative != null) &alternative.? else &profile;
-        const result = snap.search(view, a, input, .{}, chosen, deadline) catch |err| switch (err) {
+        const result = snap.search(view, a, input, defaults, chosen, deadline) catch |err| switch (err) {
             error.OutOfMemory, error.DeadlineExceeded => return err,
             else => {
                 if (osrm) return .{ .code = 171 };

@@ -40,6 +40,8 @@ pub const Limits = struct {
     /// the time of day. Upstream's default turns timed matrices off.
     max_timedep_distance_matrix: u32 = 0,
     allow_hard_exclusions: bool = false,
+    /// How to find the streets of a place that does not say.
+    places: @import("../snap/search.zig").Defaults = .{},
 };
 
 pub const CostingLimits = struct { max_distance: f32, max_locations: usize, max_matrix_distance: f32 = 0, max_matrix_location_pairs: usize = 0 };

@@ -483,6 +483,13 @@ fn projectAdmins(a: std.mem.Allocator, attrs: Attributes, admins: []const graph.
     return result;
 }
 
+/// GetTripLegUse of valhalla/proto_conversions.h: sidewalks are walkways, and
+/// a use without a counterpart, such as a platform, is a street.
+fn useOf(class: *const graph.class_table.EdgeClass) model.Use {
+    if (class.category.use == @backingInt(graph.constants.Use.sidewalk)) return .kFootwayUse;
+    return std.enums.fromInt(model.Use, class.category.use) orelse .kRoadUse;
+}
+
 fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node: *const format.NodeHot, directed: *const format.EdgeHot, segment: Segment, edge: legs.Edge, input: Input, control: Control) !model.Edge {
     const attrs = input.attributes;
     const class = try view.class(directed.cls.class_id);
@@ -494,7 +501,9 @@ fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node:
         result.speed = @floatCast(@as(f64, metres_per_second) * 3.6);
     }
     if (attrs.has(.@"edge.road_class")) result.road_class = @fromBackingInt(class.category.road_class);
-    if (attrs.has(.@"edge.use")) result.use = std.enums.fromInt(model.Use, class.category.use) orelse .kOtherUse;
+    if (attrs.has(.@"edge.use")) result.use = useOf(class);
+    result.has_time_restrictions = edge.timed != null;
+    if (edge.timed) |kind| result.restriction = .{ .type = @backingInt(kind) };
     if (attrs.has(.@"edge.surface")) result.surface = @fromBackingInt(class.category.surface);
     if (attrs.has(.@"edge.toll")) result.toll = class.flags.toll;
     if (attrs.has(.@"edge.unpaved")) result.unpaved = class.category.surface >= @backingInt(graph.constants.Surface.compacted);
@@ -806,7 +815,7 @@ fn intersections(a: std.mem.Allocator, view: *const View, from: format.NodeId, c
             if (attrs.has(.@"node.intersecting_edge.cyclability")) value.cyclability = traversal(forward.bicycle, reverse.bicycle);
             if (attrs.has(.@"node.intersecting_edge.walkability")) value.walkability = traversal(forward.pedestrian, reverse.pedestrian);
             if (attrs.has(.@"node.intersecting_edge.use"))
-                value.use = std.enums.fromInt(model.Use, class.category.use) orelse .kOtherUse;
+                value.use = useOf(class);
             if (attrs.has(.@"node.intersecting_edge.road_class")) value.road_class = @fromBackingInt(class.category.road_class);
             if (attrs.has(.@"node.intersecting_edge.lane_count")) value.lane_count = class.category.lanes;
             if (attrs.has(.@"node.intersecting_edge.sign_info") and attrs.hasAny("edge.sign.") and class.flags.sign) {
