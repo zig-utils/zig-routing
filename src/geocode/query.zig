@@ -21,6 +21,12 @@ pub const Text = parse.Text;
 pub const Structured = parse.Structured;
 pub const max_input_bytes = parse.max_input_bytes;
 pub const max_results = 100;
+pub const describe = rank.describe;
+
+/// On the whole range of a u16.
+pub fn importanceOf(data: bundle.Data, document: format.Document) u16 {
+    return retrieve.record(data, document).attr.importance;
+}
 
 pub const Request = struct {
     text: Text,

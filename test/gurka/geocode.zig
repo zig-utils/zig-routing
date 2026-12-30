@@ -413,6 +413,29 @@ const Asked = struct {
         return res.body.items;
     }
 
+    fn json(self: Asked, target: []const u8) !std.json.Value {
+        return std.json.parseFromSliceLeaky(std.json.Value, self.arena, try self.get(target, "", 200), .{});
+    }
+
+    /// The OSM IDs of a list of places, or of one place.
+    fn expectPlaces(self: Asked, target: []const u8, ids: []const i64) !void {
+        const found = try self.json(target);
+        const list: []const std.json.Value = if (found == .array) found.array.items else &.{found};
+        errdefer {
+            std.debug.print("{s}\n", .{target});
+            for (list) |one| std.debug.print("{d} {s}\n", .{ one.object.get("osm_id").?.integer, one.object.get("display_name").?.string });
+        }
+        try std.testing.expectEqual(ids.len, list.len);
+        for (ids, list) |id, one| try std.testing.expectEqual(id, one.object.get("osm_id").?.integer);
+    }
+
+    /// The names of the fields of the first place.
+    fn expectKeys(self: Asked, target: []const u8, names: []const u8) !void {
+        const found = try self.json(target);
+        const place = if (found == .array) found.array.items[0] else found;
+        try std.testing.expectEqualStrings(names, try std.mem.join(self.arena, " ", place.object.keys()));
+    }
+
     /// The OSM IDs of an answer, in order.
     fn expect(self: Asked, target: []const u8, ids: []const i64) !void {
         const body = try self.get(target, "", 200);
@@ -424,15 +447,8 @@ const Asked = struct {
     }
 };
 
-test "the Photon API searches forward, by address and in reverse" {
-    const testing = std.testing;
-    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer storage.deinit();
-    const a = storage.allocator();
-    var temporary = testing.tmpDir(.{});
-    defer temporary.cleanup();
-    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/photon.osm.pbf", .{temporary.sub_path});
-    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/photon", .{temporary.sub_path});
+/// Two towns with a Main Street each, and some places in them.
+fn writeTown(a: std.mem.Allocator, source: []const u8) !void {
     const residential: gurka.Tag = .{ .key = "highway", .value = "residential" };
     const main_street: gurka.Tag = .{ .key = "name", .value = "Main Street" };
     const boundary: gurka.Tag = .{ .key = "boundary", .value = "administrative" };
@@ -471,6 +487,18 @@ test "the Photon API searches forward, by address and in reverse" {
         },
     };
     try dataset.writePbf(a, source);
+}
+
+test "the Photon API searches forward, by address and in reverse" {
+    const testing = std.testing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/photon.osm.pbf", .{temporary.sub_path});
+    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/photon", .{temporary.sub_path});
+    try writeTown(a, source);
     _ = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
     _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
     var places = try geocode.Geocoder.open(testing.allocator, output, .none);
@@ -524,4 +552,104 @@ test "the Photon API searches forward, by address and in reverse" {
         "/photon/api?q=W&countrycode=DEU",
     }) |wrong| try testing.expect(std.mem.startsWith(u8, try town.get(wrong, "", 400), "{\"message\":\""));
     _ = try town.get("/photon/search?q=West", "", 404);
+}
+
+test "the Nominatim API searches, looks up and goes in reverse" {
+    const testing = std.testing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/nominatim.osm.pbf", .{temporary.sub_path});
+    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/nominatim", .{temporary.sub_path});
+    try writeTown(a, source);
+    _ = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
+    _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
+    var places = try geocode.Geocoder.open(testing.allocator, output, .none);
+    defer places.close();
+    var svc: routing.api.service.Service = .{ .geocoder = &places };
+    const town: Asked = .{ .svc = &svc, .arena = a };
+
+    // The fields of each format, as documented.
+    const kept = "place_id licence osm_type osm_id lat lon ";
+    try town.expectKeys("/nominatim/search?q=West&featureType=city&format=json", kept ++ "class type importance display_name boundingbox");
+    try town.expectKeys("/nominatim/search?q=West&featureType=city&format=json&addressdetails=1", kept ++ "class type importance display_name address boundingbox");
+    const second = kept ++ "category type place_rank importance addresstype name display_name ";
+    try town.expectKeys("/nominatim/search?q=West&featureType=city", second ++ "boundingbox");
+    try town.expectKeys("/nominatim/reverse?lat=1&lon=2", second ++ "address boundingbox");
+    try town.expectKeys("/nominatim/reverse?lat=1&lon=2&addressdetails=0", second ++ "boundingbox");
+    const west = try town.get("/nominatim/search?q=West&featureType=city&addressdetails=1", "", 200);
+    for ([_][]const u8{
+        "\"licence\":\"Data © OpenStreetMap contributors, ODbL 1.0. https://osm.org/copyright\"",
+        "\"osm_type\":\"node\",\"osm_id\":11,\"lat\":\"1.0000000\"",
+        "\"category\":\"place\",\"type\":\"town\",\"place_rank\":18,",
+        "\"addresstype\":\"town\",\"name\":\"West\",\"display_name\":\"West, Land\"",
+        "\"address\":{\"town\":\"West\",\"country\":\"Land\",\"country_code\":\"de\"}",
+        // The extent of its boundary.
+        "\"boundingbox\":[\"0.0000000\",\"4.0000000\",\"0.0000000\",\"3.0000000\"]",
+    }) |part| try expectPart(west, part);
+    const house = try town.get("/nominatim/reverse?format=geojson&lat=1&lon=2", "fr-CH, fr;q=0.9", 200);
+    for ([_][]const u8{
+        "{\"type\":\"FeatureCollection\",\"licence\":\"Data ©",
+        "\"display_name\":\"10a Main Street, 12345 Ouest, Pays\",\"address\":{\"house_number\":\"10a\",\"road\":\"Main Street\",\"city\":\"Ouest\",\"postcode\":\"12345\",\"country\":\"Pays\",\"country_code\":\"de\"}}",
+        "\"bbox\":[1.9999,0.9999,2.0001,1.0001],\"geometry\":{\"type\":\"Point\",\"coordinates\":[2.0,1.0]}",
+    }) |part| try expectPart(house, part);
+
+    try town.expectPlaces("/nominatim/search.php?q=Bakery", &.{19});
+    try town.expectPlaces("/nominatim/search?q=Bakery,+Land&countrycodes=fr,de", &.{19});
+    try town.expectPlaces("/nominatim/search?q=Bakery&countrycodes=fr", &.{});
+    try town.expectPlaces("/nominatim/search?q=Main+Street&featureType=settlement", &.{});
+    try town.expectPlaces("/nominatim/search?q=Town&layer=poi", &.{ 17, 19 });
+    try town.expectPlaces("/nominatim/search?q=Town&layer=poi&limit=1", &.{17});
+    try town.expectPlaces("/nominatim/search?q=Town&layer=poi&dedupe=0&exclude_place_ids=N17", &.{ 18, 19 });
+    try town.expectPlaces("/nominatim/search?q=Town&layer=natural,railway", &.{20});
+    const museum = (try town.json("/nominatim/lookup?osm_ids=N17")).array.items[0].object.get("place_id").?.integer;
+    try town.expectPlaces(try std.fmt.allocPrint(a, "/nominatim/search?q=Town&layer=poi&dedupe=0&exclude_place_ids={d},W104", .{museum}), &.{ 18, 19 });
+    // A box draws results near, or rules out the others.
+    const near = try town.json("/nominatim/search?street=Main+Street&viewbox=6,0,4,2");
+    try testing.expectEqual(106, near.array.items[0].object.get("osm_id").?.integer);
+    try town.expectPlaces("/nominatim/search?street=Main+Street&viewbox=6,0,4,2&bounded=1", &.{106});
+    try town.expectPlaces("/nominatim/search?q=[museum]&viewbox=1,2,2,4&bounded=1&dedupe=0", &.{ 17, 18 });
+
+    try town.expectPlaces("/nominatim/search?street=10a+Main+Street&city=West", &.{12});
+    try town.expectPlaces("/nominatim/search?street=Main+Street&city=East", &.{106});
+    try town.expectPlaces("/nominatim/search?amenity=Town+Museum&city=West&country=Land", &.{17});
+    try town.expectPlaces("/nominatim/search?city=West", &.{11});
+    try town.expectPlaces("/nominatim/search?city=West&country=Atlantis", &.{});
+
+    // The regions have no records of their own, but they can be looked up.
+    try town.expectPlaces("/nominatim/lookup?osm_ids=R202,N11,w104,N12,W101,N999,R201", &.{ 202, 11, 104, 12, 201 });
+    const region = try town.get("/nominatim/lookup?osm_ids=R203", "", 200);
+    try expectPart(region, "\"lat\":\"2.0000000\",\"lon\":\"5.0000000\",\"category\":\"boundary\",\"type\":\"administrative\",\"place_rank\":16,");
+    try expectPart(region, "\"addresstype\":\"city\",\"name\":\"East\",\"display_name\":\"East, Land\",\"address\":{\"city\":\"East\",\"country\":\"Land\",\"country_code\":\"de\"}");
+
+    try town.expectPlaces("/nominatim/reverse?lat=1.001&lon=2.001", &.{104});
+    try town.expectPlaces("/nominatim/reverse?lat=1.0001&lon=2&zoom=17", &.{104});
+    try town.expectPlaces("/nominatim/reverse?lat=3&lon=5.0001&layer=poi", &.{19});
+    try town.expectPlaces("/nominatim/reverse?lat=1&lon=1.001&zoom=15", &.{11});
+    // No main road, no quarter and no building near by: the town.
+    for ([_][]const u8{ "16", "14", "12", "10" }) |zoom|
+        try town.expectPlaces(try std.fmt.allocPrint(a, "/nominatim/reverse?lat=1&lon=2&zoom={s}", .{zoom}), &.{202});
+    try town.expectPlaces("/nominatim/reverse?lat=3.5&lon=0.5", &.{202});
+    // There is no county and no state.
+    try town.expectPlaces("/nominatim/reverse?lat=1&lon=2&zoom=8", &.{201});
+    try town.expectPlaces("/nominatim/reverse?lat=1&lon=2&zoom=3", &.{201});
+    try testing.expectEqualStrings("{\"error\":\"Unable to geocode\"}", try town.get("/nominatim/reverse?lat=0&lon=-140", "", 200));
+
+    try testing.expectEqualStrings("OK", try town.get("/nominatim/status", "", 200));
+    try testing.expect(std.mem.startsWith(u8, try town.get("/nominatim/status?format=json", "", 200), "{\"status\":0,\"message\":\"OK\","));
+    for ([_][]const u8{
+        "/nominatim/search",                   "/nominatim/search?q=",                   "/nominatim/search?q=West&city=West",        "/nominatim/search?q=West&format=xml",
+        "/nominatim/search?q=West&limit=many", "/nominatim/search?q=West&viewbox=1,2,3", "/nominatim/search?q=West&layer=street",     "/nominatim/search?q=West&featureType=house",
+        "/nominatim/search?q=[museum]",        "/nominatim/search?q=W&countrycodes=DEU", "/nominatim/search?q=W&exclude_place_ids=a", "/nominatim/search?q=W&json_callback=f",
+        "/nominatim/reverse?lat=1",            "/nominatim/reverse?lat=91&lon=1",        "/nominatim/reverse?lat=1&lon=1&zoom=19",    "/nominatim/lookup",
+        "/nominatim/lookup?osm_ids=12",        "/nominatim/status?format=xml",
+    }) |wrong| try testing.expect(std.mem.startsWith(u8, try town.get(wrong, "", 400), "{\"error\":{\"code\":400,\"message\":\""));
+    _ = try town.get("/nominatim/details?osmid=1", "", 404);
+}
+
+fn expectPart(body: []const u8, part: []const u8) !void {
+    errdefer std.debug.print("{s}\nis not in\n{s}\n", .{ part, body });
+    try std.testing.expect(std.mem.indexOf(u8, body, part) != null);
 }

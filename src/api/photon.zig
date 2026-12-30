@@ -52,15 +52,8 @@ pub const Params = struct {
 
 pub fn handle(places: *const geocode.Geocoder, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) Allocator.Error!void {
     const refused = answer(places, ctx, req, res) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.DeadlineExceeded => Refused{ .status = 504, .message = "The request took too long." },
-        error.GeocodeQueryTooLong, error.TooManyGeocodeTokens => Refused{ .message = "The text to search for is too long." },
-        error.InvalidUtf8 => Refused{ .message = "The text to search for is not valid UTF-8." },
         error.InvalidGeocodePostcode => return writeFeatures(res, &.{}),
-        else => blk: {
-            std.log.err("geocoding failed ({t})", .{err});
-            break :blk Refused{ .status = 500, .message = "The search failed." };
-        },
+        else => |other| try refusalFor(other),
     } orelse return;
     res.body.clearRetainingCapacity();
     res.status = refused.status;
@@ -68,6 +61,20 @@ pub fn handle(places: *const geocode.Geocoder, ctx: *http.Ctx, req: *const http.
     try w.beginObject();
     try w.field("message", refused.message);
     try w.endObject();
+}
+
+/// What to say about an error of the geocoder.
+pub fn refusalFor(err: anyerror) Allocator.Error!Refused {
+    switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.DeadlineExceeded => return .{ .status = 504, .message = "The request took too long." },
+        error.GeocodeQueryTooLong, error.TooManyGeocodeTokens => return .{ .message = "The text to search for is too long." },
+        error.InvalidUtf8 => return .{ .message = "The text to search for is not valid UTF-8." },
+        else => {
+            std.log.err("geocoding failed ({t})", .{err});
+            return .{ .status = 500, .message = "The search failed." };
+        },
+    }
 }
 
 fn answer(places: *const geocode.Geocoder, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) !?Refused {
@@ -159,7 +166,7 @@ pub fn read(a: Allocator, req: *const http.Request, params: *Params) Allocator.E
     return null;
 }
 
-fn number(text: []const u8, least: f64, most: f64) ?f64 {
+pub fn number(text: []const u8, least: f64, most: f64) ?f64 {
     const value = std.fmt.parseFloat(f64, text) catch return null;
     return if (value >= least and value <= most) value else null;
 }
@@ -211,7 +218,7 @@ fn categories(a: Allocator, text: []const u8) !?[]const place.Tag {
 }
 
 /// The first language of an `Accept-Language` header.
-fn preferred(header: []const u8) []const u8 {
+pub fn preferred(header: []const u8) []const u8 {
     const end = std.mem.indexOfAny(u8, header, ",;") orelse header.len;
     const tag = std.mem.trim(u8, header[0..end], " \t");
     return if (std.mem.eql(u8, tag, "*")) "" else tag;
@@ -308,7 +315,7 @@ fn around(a: Allocator, places: *const geocode.Geocoder, params: Params, point: 
     return out[0..count];
 }
 
-fn isNew(earlier: []const place.Details, one: place.Details) bool {
+pub fn isNew(earlier: []const place.Details, one: place.Details) bool {
     for (earlier) |other| if (one.same(other)) return false;
     return true;
 }

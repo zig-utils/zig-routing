@@ -30,8 +30,9 @@ jobs:
           echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"zig_routing":{"geocode_path":"places"}}' > c.json
           $zr --config c.json serve > serve.log 2>&1 &
           for i in $(seq 60); do curl -sf localhost:8002/photon/status > /dev/null && break; sleep 1; done
-          python3 -I probe/ask.py
+          python3 -I probe/ask.py; python3 -I probe/nomi.py
           cp probe/photon.test.ts ts-maps/packages/ts-maps/test/testing/zz-photon.test.ts
           # From here, so that the client's own preload is left out.
-          bun test ./ts-maps/packages/ts-maps/test/testing/zz-photon.test.ts 2>&1 | tail -40
+          cp probe/nominatim.test.ts ts-maps/packages/ts-maps/test/testing/zz-nominatim.test.ts
+          bun test ./ts-maps/packages/ts-maps/test/testing/zz-photon.test.ts ./ts-maps/packages/ts-maps/test/testing/zz-nominatim.test.ts 2>&1 | tail -40
           tail -5 serve.log
