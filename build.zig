@@ -302,6 +302,74 @@ pub fn build(b: *std.Build) void {
     tag_dump.expectStdOutMatch("\"name\":\"Main Street\"");
     test_step.dependOn(&tag_dump.step);
 
+    // zig build lib: the C library, static and shared, with its header.
+    const capi = b.createModule(.{
+        .root_source_file = b.path("src/capi.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .imports = graph_imports,
+    });
+    const shared = b.addLibrary(.{ .name = "zig_routing", .linkage = .dynamic, .root_module = capi });
+    const static = b.addLibrary(.{ .name = "zig_routing", .linkage = .static, .root_module = capi });
+    // Other linkers do not bring it.
+    static.bundle_compiler_rt = true;
+    const lib_step = b.step("lib", "Build the C library and install it with its header");
+    lib_step.dependOn(&b.addInstallArtifact(shared, .{}).step);
+    lib_step.dependOn(&b.addInstallArtifact(static, .{}).step);
+    lib_step.dependOn(&b.addInstallHeaderFile(b.path("include/zig_routing.h"), "zig_routing.h").step);
+
+    const c_header = b.addExecutable(.{ .name = "c-header", .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/c_header.zig"),
+        .target = b.graph.host,
+        .imports = &.{.{ .name = "io", .module = fixture_io }},
+    }) });
+    const write_header = b.addRunArtifact(c_header);
+    write_header.addArgs(&.{ "src/capi.zig", "include/zig_routing.h", "--write" });
+    write_header.setCwd(b.path("."));
+    write_header.has_side_effects = true;
+    b.step("c-header", "Write include/zig_routing.h from src/capi.zig").dependOn(&write_header.step);
+    const check_header = b.addRunArtifact(c_header);
+    check_header.addFileArg(b.path("src/capi.zig"));
+    check_header.addFileArg(b.path("include/zig_routing.h"));
+    test_step.dependOn(&check_header.step);
+
+    const cpp_header = b.addObject(.{ .name = "capi-cpp", .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }) });
+    cpp_header.root_module.addCSourceFile(.{ .file = b.path("test/gurka/capi.cpp"), .flags = &.{ "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic" } });
+    cpp_header.root_module.addIncludePath(b.path("include"));
+    test_step.dependOn(&cpp_header.step);
+
+    // The example is linked against both libraries.
+    const capi_tests = b.createModule(.{ .root_source_file = b.path("test/gurka/capi.zig"), .target = target, .optimize = optimize, .imports = gurka_imports });
+    capi_tests.linkLibrary(shared);
+    const capi_check = b.addExecutable(.{ .name = "capi-check", .root_module = capi_tests });
+    const write_fixture = b.addRunArtifact(capi_check);
+    write_fixture.addArg("fixture");
+    const capi_fixture = write_fixture.addOutputDirectoryArg2("capi-fixture", .{});
+    const capi_step = b.step("test-capi", "Compare the answers of the C library with those of the server");
+    for ([_]*std.Build.Step.Compile{ shared, static }) |library| {
+        const example = b.addExecutable(.{ .name = "c-route", .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }) });
+        example.root_module.addCSourceFile(.{ .file = b.path("examples/c/route.c"), .flags = &.{ "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic" } });
+        example.root_module.addIncludePath(b.path("include"));
+        example.root_module.linkLibrary(library);
+        const example_run = b.addRunArtifact(example);
+        example_run.addFileArg(capi_fixture.path(b, "config.json"));
+        example_run.addFileArg(capi_fixture.path(b, "request.json"));
+        const compare = b.addRunArtifact(capi_check);
+        compare.addArg("check");
+        compare.addDirectoryArg2(capi_fixture, .{});
+        compare.addFileArg(example_run.captureStdOut(.{}));
+        compare.expectExitCode(0);
+        capi_step.dependOn(&compare.step);
+    }
+    test_step.dependOn(capi_step);
+    const capi_soak = b.addRunArtifact(capi_check);
+    capi_soak.addArg("soak");
+    capi_soak.addDirectoryArg2(capi_fixture, .{});
+    capi_soak.addArg(b.fmt("{d}", .{b.option(usize, "capi-calls", "Calls of the C library in soak-capi (default 1000000)") orelse 1_000_000}));
+    capi_soak.has_side_effects = true;
+    b.step("soak-capi", "Check that many calls of the C library leave no memory behind").dependOn(&capi_soak.step);
+
     // Stage timings (ReleaseFast): zig build perf
     const perf = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("test/perf_height.zig"),
