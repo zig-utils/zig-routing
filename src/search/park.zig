@@ -249,7 +249,7 @@ fn arrive(a: Allocator, view: *const View, drive: anytype, walk: anytype, node: 
         const into = try view.oppEdge(@fromBackingInt(@as(u32, @intCast(index))));
         const incoming = try view.edge(into);
         const street = try core.priceEdge(view, drive, into, incoming, .forward, .{}, false);
-        if (street.cost.cost == std.math.inf(f32)) continue;
+        if (street.cost.cost == std.math.inf(f32) or !try core.leadsOver(view, drive, into)) continue;
         const row = try view.turnRow(node, incoming.cls.opp_local);
         const turns = try a.alloc(Cost, exits.count());
         for (turns, exits.first..) |*turn, exit| {

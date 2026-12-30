@@ -286,7 +286,7 @@ const Tour = struct {
                 const id: EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
                 const outgoing = try view.edge(id);
                 const street = try core.priceEdge(view, kernel, id, outgoing, .forward, .{}, false);
-                if (street.cost.cost == std.math.inf(f32)) continue;
+                if (street.cost.cost == std.math.inf(f32) or !try core.leadsOver(view, kernel, id)) continue;
                 const turn = try core.priceTurn(view, kernel, .{
                     .node = node,
                     .incoming = arrival.edge,

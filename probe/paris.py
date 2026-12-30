@@ -35,10 +35,14 @@ dear = {'pedestrian': {'bss_rent_cost': 0, 'bss_rent_penalty': 1800}, 'bicycle':
 upstream = [((48.864655,2.361374),(48.859608,2.36117),free),((48.865020,2.369113),(48.859782,2.36101),dear),((48.8601411,2.3716413),(48.8594916,2.3602581),free),((48.864218,2.362034),(48.869068,2.362151),free)]
 asked = [({'lat':a[0],'lon':a[1]},{'lat':b[0],'lon':b[1]},o) for a,b,o in upstream]
 for i in range(600): asked.append((point(), point(), [None, free][i % 2]))
-def compare(name, theirs, ours):
+def even(o):
+    # Valhalla forgets mode_factor for the pieces of street at both ends
+    o = json.loads(json.dumps(o or {})); o.setdefault('pedestrian', {})['mode_factor'] = 1; return o
+def compare(name, theirs, ours, change=lambda o: o):
     n = collections.Counter(); shown = 0
     for i, (a, b, o) in enumerate(asked):
         body = {'locations': [a, b], 'costing': 'bikeshare'}
+        o = change(o)
         if o: body['costing_options'] = o
         x, y = ask(theirs, '/route', body), ask(ours, '/route', body)
         if x[0] != 200 or y[0] != 200:
@@ -47,7 +51,7 @@ def compare(name, theirs, ours):
             continue
         p, q = trip(x[1]), trip(y[1]); n['asked'] += 1
         n[f"rides {len(q['stops'])//2}"] += 1
-        same = together(p, q); n['same stations'] += same; n['same line'] += p['line'] == q['line']; n['same maneuvers'] += p['says'] == q['says']
+        same = together(p, q); n['same stations'] += same; n['same line'] += p['line'] == q['line']; n['same line, other cost'] += p['line'] == q['line'] and abs(q['cost'] - p['cost']) > 0.5; n['same maneuvers'] += p['says'] == q['says']
         off = q['cost'] - p['cost']; n['ours cheaper' if off < -0.5 else 'ours dearer' if off > 0.5 else 'same cost'] += 1
         if i < 4: print('UPSTREAM', name, i, p['cost'], p['time'], p['stops'], '|', q['cost'], q['time'], q['stops'])
         if (off > 0.5 or not same or (p['line'] == q['line'] and p['says'] != q['says'])) and shown < 40:
@@ -71,5 +75,5 @@ def cells(name, theirs, ours):
                 if 'cost' in p and 'cost' in q: n['cell ours dearer'] += q['cost'] > p['cost'] + 0.5; n['cell ours cheaper'] += q['cost'] < p['cost'] - 0.5
                 if not near and shown < 12: shown += 1; print('CELL', name, i, p, q, json.dumps(body['sources'][q['from_index']]), json.dumps(body['targets'][q['to_index']]), 'free' if i % 2 else 'usual')
     print('CELLS', name, dict(n))
-compare('imported graph', V, S); cells('imported graph', V, S)
-compare('own graph', L, G); cells('own graph', L, G)
+compare('imported graph', V, S); compare('imported graph, factor 1', V, S, even); cells('imported graph', V, S)
+compare('own graph', L, G); compare('own graph, factor 1', L, G, even); cells('own graph', L, G)
