@@ -1,0 +1,36 @@
+name: Branch check
+on:
+  push:
+    branches: ['check/bun']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: bun-${{ matrix.os }}
+      - uses: oven-sh/setup-bun@v2
+      - run: zig build lib capi-fixture -Doptimize=ReleaseFast
+      - run: cd packages/bun && bun install && bun run typecheck
+      - if: always()
+        run: cd packages/bun && bun test
+      - if: always()
+        run: bunx --bun pickier packages/bun
+      - if: always()
+        run: |
+          zig build soak-capi -Doptimize=ReleaseFast -Dcapi-calls=100000 2>&1 | sed 's/^/BUN C /'
+          bun packages/bun/bench/overhead.ts
+      - if: matrix.os == 'ubuntu-latest'
+        run: |
+          cd packages/bun && bun run prebuild && find prebuilds -type f | xargs ls -l
+          file prebuilds/*/*
