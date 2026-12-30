@@ -17,6 +17,7 @@ pub const queue = @import("queue.zig");
 pub const park = @import("park.zig");
 pub const record = @import("record.zig");
 pub const search = @import("search.zig");
+pub const share = @import("share.zig");
 pub const steps = @import("steps.zig");
 pub const spread = @import("spread.zig");
 pub const sweep = @import("sweep.zig");

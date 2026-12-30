@@ -197,7 +197,11 @@ fn findPairs(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations:
             }
         }
         const potential = try guide.aim(pair_options.direction, if (reverse) from.all else to.all, control);
-        const path = endpoints.routeRanked(engine, arena, kernel, from, to, pair_options, potential, control) catch |err| {
+        const result = if (comptime @hasDecl(@typeInfo(@TypeOf(engine)).pointer.child, "routePair"))
+            engine.routePair(arena, pair, from, to, pair_options, control)
+        else
+            endpoints.routeRanked(engine, arena, kernel, from, to, pair_options, potential, control);
+        const path = result catch |err| {
             if (err != error.NoPath or !allow_reach_retry) return err;
             if (restricted) |choice| {
                 if (choice.preferred_count != 0 and

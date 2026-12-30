@@ -24,15 +24,19 @@ pub const Travel = union(enum) {
     bicycle: model.BicycleType,
 };
 
-/// On foot from a street of the leg on, after the car was parked.
-pub const Walk = struct { from: usize, travel: model.PedestrianType };
+/// Another way to travel from a street of the leg on.
+pub const Change = struct { from: usize, travel: Travel };
 
 pub const Input = struct {
     segments: []const Segment,
     geometry: *const legs.Leg,
     attributes: Attributes = .{},
     travel: Travel = .{ .drive = .kCar },
-    walk: ?Walk = null,
+    /// In the order of the streets.
+    changes: []const Change = &.{},
+    /// The seconds to rent a bicycle and to return it. Stations are only
+    /// described on a trip that may do that.
+    station_secs: ?[2]f32 = null,
     locations: ?Locations = null,
     algorithms: []const []const u8 = &.{},
     trace: bool = false,
@@ -73,6 +77,8 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
     var end_node: format.NodeId = undefined;
     var previous: ?format.EdgeId = null;
     var previous_ride: ?Ride = null;
+    var travel = input.travel;
+    var changed: usize = 0;
     for (input.segments, geometry.edges, nodes[0..input.segments.len], 0..) |segment, edge, *out, index| {
         try control.check();
         if (segment.edge != edge.id or edge.shape_begin > edge.shape_end or edge.shape_end >= geometry.shape.len or
@@ -99,9 +105,8 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
                 platform = (try transit.stops(table, ride)).to;
             }
             var here = input;
-            if (input.walk) |walk| if (index >= walk.from) {
-                here.travel = .{ .pedestrian = walk.travel };
-            };
+            while (changed < input.changes.len and input.changes[changed].from <= index) : (changed += 1) travel = input.changes[changed].travel;
+            here.travel = travel;
             break :blk try buildEdge(a, view, from, try view.node(from), directed, segment, edge, here, control);
         };
         const node = try view.node(from);
@@ -116,6 +121,9 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
         }
         if (attrs.has(.@"node.type"))
             out.type = std.enums.fromInt(model.NodeType, node.attr.type) orelse .kStreetIntersection;
+        if (input.station_secs) |secs| if (node.attr.type == @backingInt(graph.constants.NodeType.bike_share)) {
+            out.bss_info = try stationInfo(view, edge.id, secs, control);
+        };
         if (attrs.has(.@"node.traffic_signal")) out.traffic_signal = node.attr.signal != 0;
         if (attrs.has(.@"node.fork")) out.fork = node.attr.intersection == .fork;
         if (attrs.has(.@"node.time_zone")) {
@@ -684,6 +692,28 @@ fn streetName(name: graph.cold.Name) model.StreetName {
         else
             null,
     };
+}
+
+/// AddBssNode of src/thor/triplegbuilder_utils.h. The ways to and from a
+/// station know what it is called.
+fn stationInfo(view: *const View, edge: format.EdgeId, secs: [2]f32, control: Control) !model.BikeShareStationInfo {
+    var result: model.BikeShareStationInfo = .{ .rent_cost = secs[0], .return_cost = secs[1] };
+    const names = try view.namesWithOptions(edge, .{ .include_tagged = true, .deadline = control.deadline });
+    for (names.ordinaryCount()..names.count()) |i| {
+        if (try names.tagKind(i) != .bike_share_station) continue;
+        // Bad data is like missing data.
+        readStation((try names.valueAt(i)).text, &result, control) catch |err| if (err == error.DeadlineExceeded) return err;
+        break;
+    }
+    return result;
+}
+
+fn readStation(bytes: []const u8, out: *model.BikeShareStationInfo, control: Control) !void {
+    const message = try model.BikeShareStationInfo.Schema.decode(bytes, control.deadline);
+    inline for (.{ "name", "ref", "network", "operator", "capacity" }) |key| {
+        const value = try message.get(key, control.deadline);
+        @field(out, key) = if (@typeInfo(@TypeOf(value)) == .optional) value orelse continue else value;
+    }
 }
 
 fn populateNamesAndLevels(a: std.mem.Allocator, table: graph.cold.View, record: graph.cold.Record, attrs: Attributes, out: *model.Edge, control: Control) !void {

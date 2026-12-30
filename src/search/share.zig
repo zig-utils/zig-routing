@@ -13,6 +13,8 @@ const Cost = @import("../costing/compiled.zig").Cost;
 const core = @import("search.zig");
 const endpoints = @import("endpoints.zig");
 const legs = @import("legs.zig");
+const multi = @import("multi.zig");
+const tripleg = @import("tripleg.zig");
 const Recorder = @import("record.zig").Recorder;
 const Allocator = std.mem.Allocator;
 const EdgeId = graph.format.EdgeId;
@@ -29,6 +31,8 @@ pub const Stations = struct {
     /// The least that is left from a node, or null if nothing is known.
     left: ?*const anyopaque = null,
     estimate: *const fn (?*const anyopaque, EdgeId, NodeId, f32) f32 = nothingLeft,
+    /// What a search counts the estimates for, see `linearCosts`.
+    share: f32 = 1,
     limit: f32 = std.math.inf(f32),
     /// Whether a search stopped at the limit.
     cut: bool = false,
@@ -47,7 +51,7 @@ pub const Stations = struct {
             return;
         }
         const head: NodeId = @fromBackingInt((try self.view.edge(label.edgeId())).head);
-        if (label.cost + self.estimate(self.left, label.edgeId(), head, label.cost) > self.limit) {
+        if (label.cost + self.share * self.estimate(self.left, label.edgeId(), head, label.cost) > self.limit) {
             self.cut = true;
             return error.Stopped;
         }
@@ -66,6 +70,8 @@ const Exit = struct {
     cost: f32,
     from: EdgeId,
     turn: Cost,
+    /// Whether the stretch before it starts at a station.
+    returned: bool,
 };
 
 /// The streets that leave the stations, for one way to travel.
@@ -114,6 +120,7 @@ pub const Found = struct {
 pub const Request = struct {
     from: endpoints.Ranked,
     to: endpoints.Ranked,
+    forbid_initial_uturn: bool = false,
     recorder: ?*Recorder = null,
 };
 
@@ -121,11 +128,10 @@ pub const Request = struct {
 /// and `ride` are parts as in `park.part`.
 pub fn find(arena: *memory.Arena, walk: anytype, ride: anytype, request: Request, control: core.Control) !Found {
     std.debug.assert(walk.engine.watch == null and ride.engine.watch == null);
-    const Aimed = @typeInfo(@typeInfo(@TypeOf(@TypeOf(walk.aim.*).aim)).@"fn".return_type.?).error_union.payload;
-    var ahead = try walk.aim.aim(.forward, request.to.all, control);
-    // Nothing about the way that is left tells whether it is ridden.
+    const ahead = try walk.aim.aim(.forward, request.to.all, control);
+    // What is left of the way may be ridden.
     walk.aim.limitTo(ride.kernel.metreLowerBound());
-    ahead = walk.aim.along(ahead);
+    const Aimed = @TypeOf(ahead);
     const Left = struct {
         fn estimate(context: ?*const anyopaque, edge: EdgeId, node: NodeId, cost: f32) f32 {
             const aimed: *const Aimed = @ptrCast(@alignCast(context.?));
@@ -139,7 +145,15 @@ pub fn find(arena: *memory.Arena, walk: anytype, ride: anytype, request: Request
         limit = @max(limit, ahead.estimate(node));
     }
     limit = 2 * limit + 900;
+    const seen = if (request.recorder) |recorder| recorder.events.items.len else 0;
+    defer if (request.recorder) |recorder| {
+        recorder.on_foot = false;
+    };
     while (true) : (arena.rewind(start)) {
+        if (request.recorder) |recorder| {
+            recorder.events.shrinkRetainingCapacity(seen);
+            recorder.on_foot = true;
+        }
         var tour: Tour = .{ .stations = .{ .a = arena.allocator(), .view = walk.engine.view, .left = &ahead, .estimate = Left.estimate, .limit = limit, .recorder = request.recorder } };
         try tour.explore(arena, walk, ride, ahead, request, control);
         if (tour.best) |best| if (best.cost <= limit) return tour.trace(arena, walk, ride, ahead, request, control);
@@ -167,29 +181,31 @@ const Tour = struct {
         var places = try endpoints.starts(a, request.from.candidates(false), &targets, .forward, control);
         var returned = false;
         while (true) : (returned = true) {
-            if (try self.look(arena, walk, places, &targets, ahead, control)) |cost| {
+            if (try self.look(arena, walk, places, &targets, ahead, request.forbid_initial_uturn and !returned, control)) |cost| {
                 if (self.best == null or cost < self.best.?.cost) self.best = .{ .cost = cost, .returned = returned };
                 self.stations.limit = @min(self.stations.limit, self.best.?.cost);
             }
-            try self.change(a, ride.kernel, &self.rides, control);
+            try self.change(a, ride.kernel, &self.rides, returned, control);
             if (self.rides.changed.count() == 0) return;
             if (self.stations.recorder) |recorder| recorder.on_foot = false;
-            _ = try self.look(arena, ride, try self.rides.starts(a), &none, ride.aim.beside(ahead), control);
+            _ = try self.look(arena, ride, try self.rides.starts(a), &none, ride.aim.beside(ahead), false, control);
             if (self.stations.recorder) |recorder| recorder.on_foot = true;
-            try self.change(a, walk.kernel, &self.walks, control);
+            try self.change(a, walk.kernel, &self.walks, true, control);
             if (self.walks.changed.count() == 0) return;
             places = try self.walks.starts(a);
         }
     }
 
     /// Search from `places` and return what it costs to come to the target.
-    fn look(self: *Tour, arena: *memory.Arena, part: anytype, places: []const endpoints.Candidate, targets: *const endpoints.Targets, ahead: anytype, control: core.Control) !?f32 {
+    fn look(self: *Tour, arena: *memory.Arena, part: anytype, places: []const endpoints.Candidate, targets: *const endpoints.Targets, ahead: anytype, forbid_initial_uturn: bool, control: core.Control) !?f32 {
         self.stations.arrivals.clearRetainingCapacity();
+        self.stations.share = if (core.linearCosts(part.kernel)) |features| features.floor else 1;
         part.engine.watch = .{ .renting = &self.stations };
         defer part.engine.watch = null;
         const result = part.engine.runPartial(arena, part.kernel, .{
             .starts = places,
             .targets = targets,
+            .forbid_initial_uturn = forbid_initial_uturn,
             .excluded = part.options.excluded,
         }, ahead, control) catch |err| switch (err) {
             error.Stopped, error.NoPath => return null,
@@ -199,7 +215,7 @@ const Tour = struct {
     }
 
     /// Go on in the other way to travel from the stations that were noted.
-    fn change(self: *Tour, a: Allocator, kernel: anytype, exits: *Exits, control: core.Control) !void {
+    fn change(self: *Tour, a: Allocator, kernel: anytype, exits: *Exits, returned: bool, control: core.Control) !void {
         const view = self.stations.view;
         for (self.stations.arrivals.items) |arrival| {
             try control.check();
@@ -222,10 +238,13 @@ const Tour = struct {
                     .row = row[outgoing.cls.local],
                 }, .{}, .forward, .{});
                 const cost = arrival.cost + turn.cost;
-                if (cost > self.stations.limit) continue;
+                if (cost > self.stations.limit) {
+                    self.stations.cut = true;
+                    continue;
+                }
                 const known = try exits.known.getOrPut(a, id);
                 if (known.found_existing and known.value_ptr.cost <= cost) continue;
-                known.value_ptr.* = .{ .cost = cost, .from = arrival.edge, .turn = turn };
+                known.value_ptr.* = .{ .cost = cost, .from = arrival.edge, .turn = turn, .returned = returned };
                 try exits.changed.put(a, id, {});
             }
         }
@@ -242,8 +261,10 @@ const Tour = struct {
         const walks = ranked(try self.walks.all(a));
         const rides = ranked(try self.rides.all(a));
         while (true) {
+            var options = walk.options;
+            options.forbid_initial_uturn = request.forbid_initial_uturn and !returned;
             const path = if (on_foot)
-                try endpoints.routeRanked(walk.engine, arena, walk.kernel, if (returned) walks else request.from, to, walk.options, if (stretches.items.len == 0) ahead else walk.aim.unaimed(), control)
+                try endpoints.routeRanked(walk.engine, arena, walk.kernel, if (returned) walks else request.from, to, options, if (stretches.items.len == 0) ahead else walk.aim.unaimed(), control)
             else
                 try endpoints.routeRanked(ride.engine, arena, ride.kernel, rides, to, ride.options, try ride.aim.aim(.forward, to.all, control), control);
             if (on_foot and !returned) {
@@ -255,9 +276,7 @@ const Tour = struct {
             try stretches.append(a, .{ .segments = path.segments, .ride = !on_foot, .turn = exit.turn });
             to = ranked(try a.dupe(endpoints.Candidate, &.{.{ .edge = exit.from, .fraction = 1, .score = 0, .begin_node = false, .end_node = true }}));
             on_foot = !on_foot;
-            // A walk to a station started at the place, unless one from
-            // another station is cheaper.
-            if (on_foot) returned = try self.cameByBike(arena, walk, walks, request.from, to, control);
+            returned = exit.returned;
         }
         std.mem.reverse(Stretch, stretches.items);
         var count: usize = 0;
@@ -269,19 +288,6 @@ const Tour = struct {
             count += stretch.segments.len;
         }
         return .{ .stretches = stretches.items, .segments = segments, .cost = self.best.?.cost };
-    }
-
-    fn cameByBike(_: *Tour, arena: *memory.Arena, walk: anytype, walks: endpoints.Ranked, from: endpoints.Ranked, to: endpoints.Ranked, control: core.Control) !bool {
-        if (walks.all.len == 0) return false;
-        const kept = arena.mark();
-        defer arena.rewind(kept);
-        var least: [2]f32 = @splat(std.math.inf(f32));
-        for (&least, [_]endpoints.Ranked{ from, walks }) |*cost, places| {
-            const path = endpoints.routeRanked(walk.engine, arena, walk.kernel, places, to, walk.options, walk.aim.unaimed(), control) catch |err|
-                if (err == error.NoPath) continue else return err;
-            cost.* = path.cost;
-        }
-        return least[1] < least[0];
     }
 };
 
@@ -305,3 +311,101 @@ pub fn price(a: Allocator, view: *const View, walk: anytype, ride: anytype, foun
     }
     return steps;
 }
+
+/// Trips between the stops of a request, for `multi.route`.
+pub fn Engine(comptime Walk: type, comptime Ride: type) type {
+    return struct {
+        view: *const View,
+        walk: Walk,
+        ride: Ride,
+        recorder: ?*Recorder = null,
+        /// One for the way from each stop to the next.
+        pairs: []Pair,
+
+        pub fn routePair(self: *@This(), arena: *memory.Arena, index: usize, from: endpoints.Ranked, to: endpoints.Ranked, options: endpoints.Options, control: core.Control) !endpoints.Path {
+            const found = try find(arena, self.walk, self.ride, .{
+                .from = from,
+                .to = to,
+                .forbid_initial_uturn = options.forbid_initial_uturn,
+                .recorder = self.recorder,
+            }, control);
+            const steps = try price(arena.allocator(), self.view, self.walk.kernel, self.ride.kernel, found, control);
+            self.pairs[index] = .{ .found = found, .steps = steps };
+            return .{
+                .segments = found.segments,
+                .cost = found.cost,
+                .secs = steps[steps.len - 1].elapsed.secs,
+                .distance = 0,
+                .ignored_filter = .{ from.ignored_filter, to.ignored_filter },
+                .retried = false,
+                .settled = 0,
+            };
+        }
+    };
+}
+
+pub const Pair = struct {
+    found: Found,
+    steps: []const legs.Recost.Step,
+};
+
+/// The prices of trips that were found, for `legs.build`.
+pub const Prices = struct {
+    pairs: []const Pair,
+
+    /// Where the streets of a pair are in a leg. `multi.route` leaves out a
+    /// street at a stop that is only there to turn into the next one.
+    const Part = struct { pair: *const Pair, first: usize, count: usize, skipped: usize };
+
+    fn part(self: Prices, leg: multi.Leg, index: usize, first: usize) Part {
+        const pair = &self.pairs[index];
+        var count: usize = 0;
+        for (leg.segment_contexts[first..]) |context| {
+            if (context.pair != index) break;
+            count += 1;
+        }
+        const skipped = count != 0 and !std.meta.eql(leg.segments[first], pair.found.segments[0]);
+        return .{ .pair = pair, .first = first, .count = count, .skipped = @intFromBool(skipped) };
+    }
+
+    pub fn legSteps(self: Prices, a: Allocator, leg: multi.Leg) ![]const legs.Recost.Step {
+        const out = try a.alloc(legs.Recost.Step, leg.segments.len);
+        var before: Cost = .{};
+        var carried: ?Cost = null;
+        var first: usize = 0;
+        for (leg.origin..leg.destination) |index| {
+            const here = self.part(leg, index, first);
+            const steps = here.pair.steps;
+            for (out[first..][0..here.count], steps[here.skipped..][0..here.count]) |*to, step| {
+                to.* = step;
+                to.elapsed = before.add(step.elapsed);
+            }
+            if (here.count != 0) {
+                // The way into the street belongs to the trip before.
+                if (carried) |turn| out[first].transition = turn;
+                const end = here.skipped + here.count;
+                carried = if (end < steps.len) steps[end].transition else null;
+            }
+            before = before.add(steps[steps.len - 1].elapsed);
+            first += here.count;
+        }
+        if (first != out.len) return error.InvalidRoute;
+        return out;
+    }
+
+    /// Where a leg goes on by bicycle, and where on foot.
+    pub fn changes(self: Prices, a: Allocator, leg: multi.Leg, walk: tripleg.Travel, ride: tripleg.Travel) ![]const tripleg.Change {
+        var out: std.ArrayList(tripleg.Change) = .empty;
+        var first: usize = 0;
+        for (leg.origin..leg.destination) |index| {
+            const here = self.part(leg, index, first);
+            var passed: usize = 0;
+            for (here.pair.found.stretches) |stretch| {
+                try out.append(a, .{ .from = first + (passed -| here.skipped), .travel = if (stretch.ride) ride else walk });
+                passed += stretch.segments.len;
+            }
+            first += here.count;
+        }
+        return out.items;
+    }
+};
