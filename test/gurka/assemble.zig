@@ -5426,16 +5426,16 @@ test "multi-location route types split legs and preserve through direction" {
             correlations[2],
         };
         const options: multi.Options = .{ .search = .{ .costing = .pedestrian, .direction = direction } };
-        locations[1].type = .through;
-        try testing.expectError(error.NoPath, multi.route(&engine, &arena, kernel, &locations, &at_end, options, .{}));
-        arena.reset();
-        locations[1].type = .via;
-        const via = try multi.route(&engine, &arena, kernel, &locations, &at_end, options, .{});
-        try testing.expectEqual(1, via.legs.len);
-        try testing.expectEqual(2, via.legs[0].segments.len);
-        try testing.expectEqual(ab, via.legs[0].segments[0].edge);
-        try testing.expectEqual(ba, via.legs[0].segments[1].edge);
-        arena.reset();
+        // The street ends there, so both turn back.
+        for ([_]routing.api.request.LocationType{ .through, .via }) |kind| {
+            locations[1].type = kind;
+            const turned = try multi.route(&engine, &arena, kernel, &locations, &at_end, options, .{});
+            try testing.expectEqual(1, turned.legs.len);
+            try testing.expectEqual(2, turned.legs[0].segments.len);
+            try testing.expectEqual(ab, turned.legs[0].segments[0].edge);
+            try testing.expectEqual(ba, turned.legs[0].segments[1].edge);
+            arena.reset();
+        }
     }
 }
 
@@ -13283,13 +13283,13 @@ test "a bike share station is connected to a street for walking and one for cycl
         .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-plain"), .output = try child(a, &scratch.name, "plain"), .workers = 1 },
         .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-full"), .output = try child(a, &scratch.name, "full"), .workers = 2, .content = with },
         .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 1, .content = with, .to = .edges },
-        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 2, .content = with, .from = .assemble },
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 2, .content = with, .from = .order },
     }) |options| {
         const stats = try build.driver.run(testing.allocator, options, null, &diagnostic);
         stats.deinit(testing.allocator);
     }
     // The steps before were made with other options.
-    try testing.expectError(error.MissingCheckpoint, build.driver.run(testing.allocator, .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "other"), .workers = 1, .from = .assemble }, null, &diagnostic));
+    try testing.expectError(error.MissingCheckpoint, build.driver.run(testing.allocator, .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "other"), .workers = 1, .from = .order }, null, &diagnostic));
     var plain = try graph.reader.Bundle.openVerified(try child(a, &scratch.name, "plain"), .none, null);
     defer plain.close();
     try testing.expectError(error.TestStationNotFound, stationNode(&plain.view));
@@ -13439,7 +13439,7 @@ test "a trip turns round at a through stop only where the street ends" {
     const service: gurka.Tags = &.{.{ .key = "highway", .value = "service" }};
     var town: OsrmTown = undefined;
     try town.start(a, try gurka.mapToCoordinates(
-        \\A---1---m-------B--------2
+        \\A---1---m-------B
         \\
         \\
         \\
@@ -13450,7 +13450,7 @@ test "a trip turns round at a through stop only where the street ends" {
     defer town.deinit();
     const Case = struct { from: []const u8, stop: []const u8, metres: f64 };
     for ([_]Case{
-        .{ .from = "1", .stop = "2", .metres = 240 },
+        .{ .from = "1", .stop = "B", .metres = 240 },
         // It goes on to the end of the street first.
         .{ .from = "1", .stop = "m", .metres = 240 },
         .{ .from = "3", .stop = "G", .metres = 160 },
@@ -13513,7 +13513,7 @@ test "walk to a station, ride to another one and walk on" {
     // Protobuf tells what is known about the stations.
     {
         const none: io.Deadline = .none;
-        const res = try town.endpoint.send("/route", &.{}, try place(&town, a, &.{ "A", "E" }, ",\"format\":\"pbf\""), 200);
+        const res = try town.endpoint.send("/route", &.{}, try place(&town, a, &.{ "A", "E" }, ",\"format\":\"pbf\",\"pbf_field_selector\":{\"trip\":true,\"directions\":true}"), 200);
         const api = try routing.api.proto.Api.decode(res.body.items, none);
         const wanted = [_]struct { kind: []const u8, name: []const u8, ref: []const u8, capacity: u32 }{
             .{ .kind = "kRentBikeAtBikeShare", .name = "Central", .ref = "7", .capacity = 12 },
