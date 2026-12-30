@@ -167,6 +167,9 @@ fn createCommands(a: Allocator) !*Command {
         option("format", "Input format (csv or jsonl)", .string),
         option("max-age", "Maximum observation age in seconds (default 300)", .int),
     }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Traffic update file") });
+    _ = try command(traffic_cmd, "incidents", "Replace the incidents by those of a JSON lines file", setIncidents, &.{
+        option("max-age", "Maximum observation age in seconds (default 300)", .int),
+    }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Incidents with the stable keys of their edges") });
     _ = try command(traffic_cmd, "serve", "Run the loopback traffic update endpoint", serveTraffic, &.{
         option("port", "Loopback TCP port (default 8003)", .int),
         option("max-age", "Maximum observation age in seconds (default 300)", .int),
@@ -1007,9 +1010,19 @@ fn missingEdgeKeys(ctx: *Context) error{MissingEdgeKeys} {
 }
 
 fn setTraffic(ctx: *Context) !u8 {
+    return feedTraffic(ctx, false);
+}
+
+fn setIncidents(ctx: *Context) !u8 {
+    return feedTraffic(ctx, true);
+}
+
+fn feedTraffic(ctx: *Context, comptime incidents: bool) !u8 {
     const input = ctx.getArgument(1).?;
     const FeedFormat = routing.traffic.feed.Format;
-    const kind: FeedFormat = if (ctx.getOption("format")) |name|
+    const kind: FeedFormat = if (incidents)
+        .jsonl
+    else if (ctx.getOption("format")) |name|
         std.meta.stringToEnum(FeedFormat, name) orelse return badOption(ctx, "--format expects csv or jsonl")
     else if (std.mem.endsWith(u8, input, ".jsonl") or std.mem.endsWith(u8, input, ".ndjson"))
         .jsonl
@@ -1025,7 +1038,10 @@ fn setTraffic(ctx: *Context) !u8 {
     };
     defer owned.close();
     const now = std.math.cast(u64, io.wallSeconds()) orelse return error.InvalidLiveTrafficTime;
-    const report = try owned.feeder.apply(a, map.bytes, kind, now, .none);
+    const report = if (incidents)
+        try owned.feeder.setIncidents(a, map.bytes, now, .none)
+    else
+        try owned.feeder.apply(a, map.bytes, kind, now, .none);
     defer report.deinit(a);
     try ctx.writeJson(report);
     return 0;

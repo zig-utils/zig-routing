@@ -7,6 +7,9 @@ const graph = @import("../graph/root.zig");
 const Deadline = @import("../infra/io.zig").Deadline;
 const mvt = @import("mvt.zig");
 const props = @import("graph_tile_attributes.zig");
+const incidents_file = @import("../traffic/incidents.zig");
+const live = @import("../traffic/live.zig");
+const country = @import("../api/country.zig");
 const Allocator = std.mem.Allocator;
 const Point = geo.PointLL;
 const EdgeId = graph.format.EdgeId;
@@ -59,9 +62,11 @@ const Projection = struct {
     }
 };
 
+/// `speeds` are the live speeds that count now.
 pub fn render(
     a: Allocator,
     view: *const View,
+    speeds: ?live.View,
     tile: request.Tile,
     zoom: [8]u8,
     filters: attributes.Controller,
@@ -70,7 +75,7 @@ pub fn render(
     deadline: Deadline,
 ) !void {
     if (deadline.expired()) return error.DeadlineExceeded;
-    if (tile.z < zoom[0] or (tile.exclude_nodes and tile.exclude_edges)) return;
+    if (tile.z < zoom[0] or (tile.exclude_nodes and tile.exclude_edges and tile.exclude_incidents)) return;
     const index = view.spatial_index orelse return;
     const projection: Projection = .init(tile);
     const tolerance = tolerances[@min(tile.z, tolerances.len - 1)] * @exp2(-@as(f64, @floatFromInt(tile.z -| (tolerances.len - 1))));
@@ -79,6 +84,8 @@ pub fn render(
     defer edges.deinit();
     var nodes: mvt.Layer = .init(a, "nodes");
     defer nodes.deinit();
+    var incidents: Incidents = .{ .layer = .init(a, "incidents"), .texts = .init(a) };
+    defer incidents.deinit(a);
     var seen_edges: std.AutoHashMapUnmanaged(EdgeId, void) = .empty;
     defer seen_edges.deinit(a);
     var seen_nodes: std.AutoHashMapUnmanaged(NodeId, void) = .empty;
@@ -100,13 +107,19 @@ pub fn render(
             if (geometry.parts.items.len == 0) continue;
             const twin_id = try view.oppEdge(id);
             const twin = try view.edge(twin_id);
+            if (!tile.exclude_incidents) if (view.live_traffic) |marks| {
+                for ([_]EdgeId{ id, twin_id }) |one| {
+                    const known = marks.record(one) orelse continue;
+                    if (known.has_incidents) try incidents.add(a, view, one, projection, epsilon, filters, deadline);
+                }
+            };
             var has_line = false;
             if (!tile.exclude_edges) {
-                const values = try props.edgeProperties(view, filters, id, edge, class, twin_id, twin, record);
+                const values = try props.edgeProperties(view, filters, id, edge, class, twin_id, twin, record, speeds);
                 // A shared shape can have separate directional edge info.
                 // Valhalla bins one feature per distinct name record.
                 const reverse_values = if (record.reverse_references != null)
-                    try props.edgeProperties(view, filters, twin_id, twin, try view.class(twin.cls.class_id), id, edge, record)
+                    try props.edgeProperties(view, filters, twin_id, twin, try view.class(twin.cls.class_id), id, edge, record, speeds)
                 else
                     null;
                 for (geometry.parts.items) |part| {
@@ -147,7 +160,65 @@ pub fn render(
     }
     try edges.write(out, deadline);
     try nodes.write(out, deadline);
+    try incidents.layer.write(out, deadline);
 }
+
+const Incidents = struct {
+    layer: mvt.Layer,
+    opened: ?incidents_file.Source.Opened = null,
+    missing: bool = false,
+    part: std.ArrayList(Point) = .empty,
+    geometry: Geometry = .{},
+    /// The layer keeps its texts by reference.
+    texts: std.heap.ArenaAllocator,
+
+    fn deinit(self: *Incidents, a: Allocator) void {
+        self.layer.deinit();
+        if (self.opened) |file| file.close();
+        self.part.deinit(a);
+        self.geometry.deinit(a);
+        self.texts.deinit();
+    }
+
+    fn add(self: *Incidents, a: Allocator, view: *const View, id: EdgeId, projection: Projection, epsilon: f64, filters: attributes.Controller, deadline: Deadline) !void {
+        if (self.missing) return;
+        if (self.opened == null) self.opened = incidents_file.open(view.incidents);
+        const file = (self.opened orelse {
+            self.missing = true;
+            return;
+        }).view;
+        const places = file.on(id);
+        if (places.len == 0) return;
+        const record = try view.coldRecordWithDeadline(id, deadline);
+        const line = try self.texts.allocator().alloc(Point, record.header.point_count);
+        try record.decodeTilePoints(line, deadline);
+        for (places) |place| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            var meta = try file.read(self.texts.allocator(), place.incident);
+            const names = try view.nodeAdmin(@fromBackingInt((try view.edge(id)).head));
+            meta.iso_3166_1_alpha2 = names.country_iso;
+            meta.iso_3166_1_alpha3 = country.alpha3(names.country_iso) orelse "";
+            const values = try props.incidentProperties(self.texts.allocator(), filters, meta);
+            self.part.clearRetainingCapacity();
+            try self.part.appendSlice(a, line);
+            geo.line.trimShapePct(place.begin, place.end, &self.part);
+            const single = place.begin == place.end;
+            const shown: ?Point = if (meta.display_ll) |at|
+                (if (at.lat != null and at.lng != null) Point.init(at.lng.?, at.lat.?) else null)
+            else if (single and self.part.items.len != 0) self.part.items[0] else null;
+            if (shown) |point| {
+                const position = projection.project(Projection.mercator(point));
+                if (clip_box.covers(position)) try self.layer.addPoint(meta.id, try mvt.roundPoint(position.lng, position.lat), values.slice(), deadline);
+            }
+            if (single) continue;
+            try self.geometry.lay(a, projection, self.part.items, epsilon, deadline);
+            for (self.geometry.parts.items) |part| {
+                const points = try self.geometry.quantize(a, part, deadline);
+                if (points.len > 1) try self.layer.addLine(meta.id, points, values.slice(), deadline);
+            }
+        }
+    }
+};
 
 const Geometry = struct {
     vertices: std.ArrayList(graph.format.Coordinate) = .empty,
@@ -165,16 +236,22 @@ const Geometry = struct {
     }
 
     fn prepare(self: *Geometry, a: Allocator, p: Projection, record: graph.cold.Record, epsilon: f64, deadline: Deadline) !void {
-        self.parts.clearRetainingCapacity();
-        self.clipped.clearRetainingCapacity();
         try self.vertices.resize(a, record.header.point_count);
         try record.decodeShape(self.vertices.items, deadline);
-        try self.plane.resize(a, self.vertices.items.len);
+        return self.lay(a, p, self.vertices.items, epsilon, deadline);
+    }
+
+    /// The parts of a line inside the tile.
+    fn lay(self: *Geometry, a: Allocator, p: Projection, line: anytype, epsilon: f64, deadline: Deadline) !void {
+        self.parts.clearRetainingCapacity();
+        self.clipped.clearRetainingCapacity();
+        if (line.len == 0) return;
+        try self.plane.resize(a, line.len);
         var crosses = false;
-        var previous = self.vertices.items[0].toTilePoint();
-        for (self.vertices.items, self.plane.items, 0..) |fixed, *projected, i| {
+        var previous = tilePoint(line[0]);
+        for (line, self.plane.items, 0..) |vertex, *projected, i| {
             if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
-            const v = fixed.toTilePoint();
+            const v = tilePoint(vertex);
             if (!crosses) crosses = p.bounds.covers(v) or geo.polygon.clipSegment(previous, v, p.bounds) != null;
             previous = v;
             projected.* = Projection.mercator(v);
@@ -186,6 +263,10 @@ const Geometry = struct {
             v.* = p.project(v.*);
         }
         try geo.polygon.clipPolyline(a, self.plane.items, clip_box, &self.clipped, &self.parts, deadline);
+    }
+
+    fn tilePoint(vertex: anytype) Point {
+        return if (@TypeOf(vertex) == Point) vertex else vertex.toTilePoint();
     }
 
     fn quantize(self: *Geometry, a: Allocator, part: geo.polygon.LineRange, deadline: Deadline) ![]mvt.Point {

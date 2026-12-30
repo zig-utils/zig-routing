@@ -23,7 +23,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *service.Options, 
             res.status = 504;
             return null;
         };
-    renderer.render(res.gpa, view, tile, limits.min_zoom, filters, options.generalize orelse 4, &res.body, ctx.deadline) catch |err| switch (err) {
+    renderer.render(res.gpa, view, svc.liveSpeeds(), tile, limits.min_zoom, filters, options.generalize orelse 4, &res.body, ctx.deadline) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.DeadlineExceeded => {
             res.body.clearRetainingCapacity();
