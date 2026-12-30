@@ -42,6 +42,7 @@ pub const Config = struct {
         include_driving: ?bool = null,
         include_bicycle: ?bool = null,
         include_pedestrian: ?bool = null,
+        import_bike_share_stations: ?bool = null,
         default_speeds_config: ?[]const u8 = null,
         data_processing: struct {
             infer_turn_channels: ?bool = null,

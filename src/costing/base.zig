@@ -576,6 +576,15 @@ pub const EdgeState = struct {
     shortcut: bool = false,
 };
 
+/// A street with a better surface. A surface that a costing refuses keeps
+/// routes from leading over a street, but one may start or end there. So the
+/// tables price such streets, and the turn onto them is what is refused.
+pub fn smooth(class: *const EdgeClass) EdgeClass {
+    var result = class.*;
+    result.category.surface = 0;
+    return result;
+}
+
 pub const Permission = struct {
     flags: std.EnumSet(Flag),
     flow: Flow,

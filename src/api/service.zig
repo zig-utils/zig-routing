@@ -57,12 +57,23 @@ pub fn CostingDefaults(comptime max_distance: f32, comptime max_locations: usize
     };
 }
 
+/// Metres that a trip with other parts may walk at its ends or between them.
+pub const PedestrianLimits = struct {
+    const defaults: CostingDefaults(250_000, 50, 200_000, 2500) = .{};
+    max_distance: f32 = defaults.max_distance,
+    max_locations: usize = defaults.max_locations,
+    max_matrix_distance: f32 = defaults.max_matrix_distance,
+    max_matrix_location_pairs: usize = defaults.max_matrix_location_pairs,
+    min_multimodal_walking_distance: u32 = 1,
+    max_multimodal_walking_distance: u32 = 10_000,
+};
+
 pub const RouteLimits = struct {
     auto: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
     bus: CostingDefaults(5_000_000, 50, 400_000, 2500) = .{},
     taxi: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
     truck: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
-    pedestrian: CostingDefaults(250_000, 50, 200_000, 2500) = .{},
+    pedestrian: PedestrianLimits = .{},
     bicycle: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
     motor_scooter: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
     motorcycle: CostingDefaults(500_000, 50, 200_000, 2500) = .{},

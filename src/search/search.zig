@@ -286,6 +286,8 @@ pub const Transition = struct {
     incoming_class: ?*const EdgeClass = null,
     outgoing_class: ?*const EdgeClass = null,
     compact_movement: ?compact.Movement = null,
+    /// The trip ends on the outgoing edge, whatever its surface.
+    at_end: bool = false,
 
     pub inline fn nodeRecord(self: Transition, view: *const View) !*const NodeHot {
         return self.node_record orelse try view.node(self.node);
@@ -554,9 +556,10 @@ pub const PathAccess = struct {
     }
 };
 
-/// Whether a trip may end on an edge although the vehicle exceeds a limit
-/// there. The tables of the cells lead to no such edge.
-pub fn exceedsAtEnd(view: *const View, kernel: anytype, id: EdgeId, control: Control) !bool {
+/// Whether trips may end on an edge, but not lead over it. The tables of the
+/// cells lead to no such edge.
+pub fn onlyAtEnd(view: *const View, kernel: anytype, id: EdgeId, control: Control) !bool {
+    if (!try leadsOver(view, kernel, id)) return true;
     if (comptime !@hasDecl(@TypeOf(kernel), "restrictionDimensions")) return false;
     const permission = permissionOf(kernel);
     if ((try view.edge(id)).cls.cold_checks == 0 or permission.flags.contains(.ignore_restrictions)) return false;
@@ -567,6 +570,11 @@ pub fn exceedsAtEnd(view: *const View, kernel: anytype, id: EdgeId, control: Con
         if (limit.applies(!record.reverse) and limit.modes() & modes != 0 and !limits.allowed(limit)) return true;
     }
     return false;
+}
+
+pub fn leadsOver(view: *const View, kernel: anytype, id: EdgeId) !bool {
+    if (comptime !@hasDecl(@TypeOf(kernel), "leadsOver")) return true;
+    return kernel.leadsOver(try view.class((try view.edge(id)).cls.class_id));
 }
 
 /// Whether a path keeps out of the zones that it neither starts nor ends in.
@@ -1334,7 +1342,17 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         .compact_movement = if (compact_moves) packed_move else null,
                     };
                     if (comptime @hasDecl(K, "allowedTurn")) {
-                        if (!allowed and cached_turn == null and !try kernel.allowedTurn(self.view, movement, last, direction)) continue;
+                        if (!allowed and cached_turn == null and !try kernel.allowedTurn(self.view, movement, last, direction)) {
+                            const ends = if (direction == .reverse)
+                                partial_starts and last.flags & Label.partial_start != 0
+                            else if (partial)
+                                targets.index != 0
+                            else
+                                false;
+                            if (!ends) continue;
+                            movement.at_end = true;
+                            if (!try kernel.allowedTurn(self.view, movement, last, direction)) continue;
+                        }
                     } else if (!allowed and row & 0x80 != 0 and permission.restrictionModes() != 0) continue;
                     if (comptime @hasDecl(K, "slowAllowed")) {
                         if (!allowed and next.cls.cold_checks != 0 and !try Self.slowAllowed(kernel, self.view, next_id, next, last, direction)) continue;
@@ -1389,6 +1407,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         }
                     }
                     if (beyond_visitor or prior.label_plus_one == Status.exclusion or dominated or !access.allowed) continue;
+                    if (direction == .forward and movement.at_end) continue;
                     const total = if (partial)
                         previous.add(delay).add(edge_cost)
                     else if (expanding)
@@ -1456,6 +1475,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 const allowed = feature != null and feature.?.allow;
                 const closed = try self.edgeClosed(kernel, permission, id);
                 if (closed and permission.filter_closures) continue;
+                if (!allowed and self.view.classes != null and !try leadsOver(self.view, kernel, id)) continue;
                 if (comptime @hasDecl(K, "slowAllowed")) {
                     if (!allowed and edge.cls.cold_checks != 0 and !try Self.slowAllowed(kernel, self.view, id, edge, null, direction)) continue;
                 }

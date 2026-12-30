@@ -386,6 +386,8 @@ pub const Builder = struct {
         ref_first: bool,
         forward: bool,
         point: cold_point.PointLL,
+        /// The message of the station that the street leads to.
+        station: []const u8 = "",
     };
 
     const cold_point = @import("../geo/point.zig");
@@ -453,6 +455,8 @@ pub const Builder = struct {
         }
         if (hasGroup(present, .level_ref))
             try self.resolveGroup(output, table, strings, input_names.rows, &languages, .level_ref, .both, .both, .level_ref);
+        if (input_names.station.len != 0 and output.count() < cold.max_names)
+            try self.addTagged(output, table, strings, input_names.station, .bike_share_station);
         std.sort.insertion(linguistics.Entry, output.linguistic.items, {}, beforeName);
     }
 

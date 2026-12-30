@@ -703,7 +703,16 @@ fn buildSegments(session: *checkpoint.Session, metadata: *assemble.Metadata, inp
         // batches so the two phases do not start competing worker pools.
         var edge_source = source;
         edge_source.decode.workers = 1;
-        const stats = try edges.generate(gpa, edge_source, .{ .edges = edge_file, .shapes = shape_file }, options, &prep, store, metadata, assemble.Metadata.way, assemble.Metadata.culdesac);
+        var stats = try edges.generate(gpa, edge_source, .{ .edges = edge_file, .shapes = shape_file }, options, &prep, store, metadata, assemble.Metadata.way, assemble.Metadata.culdesac);
+        if (options.content.import_bike_share_stations) {
+            const tags = try session.open(.tags);
+            defer tags.close();
+            const areas = if (tags.manifest.files.get(.admin_index) != null) try tags.map(.admin_index, deadline) else null;
+            defer if (areas) |mapped| mapped.unmap();
+            var connect_options = graph_options;
+            if (areas) |mapped| connect_options.admin_index = try graph.admin.View.parse(mapped.bytes);
+            try metadata.connectStations(source, .{ .edges = edge_file, .shapes = shape_file }, &stats, connect_options);
+        }
         try edge_file.sync();
         try shape_file.sync();
         try metadata.saveWays(&tx);
