@@ -69,7 +69,7 @@ pub fn writeEdge(w: *Writer, view: *const View, hit: snap.PathEdge, record: grap
 }
 
 fn wholeKph(speed: f32) u64 {
-    return @intFromFloat(std.math.clamp(speed, 0.5, graph.speed.max_traffic_kph) + 0.5);
+    return @intFromFloat(std.math.clamp(speed, 0.5, @as(f32, graph.speed.max_traffic_kph)) + 0.5);
 }
 
 fn writeLiveSpeed(w: *Writer, word: live.Record) !void {
