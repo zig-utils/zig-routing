@@ -44,9 +44,9 @@ int main(int argc, char **argv) {
 
     int code = 1;
     zr_engine *engine = zr_engine_open(argv[1], 1);
-    zr_actor *actor = zr_actor_create(engine);
+    zr_actor *actor = engine ? zr_actor_create(engine) : NULL;
     zr_response response = {0};
-    if (engine && actor && zr_route(actor, request, length, ZR_JSON, &response) == ZR_OK) {
+    if (actor && zr_route(actor, request, length, ZR_JSON, &response) == ZR_OK) {
         /* An error has a body as well, and another status. */
         fwrite(response.data, 1, response.length, stdout);
         code = response.status == 200 ? 0 : 1;
