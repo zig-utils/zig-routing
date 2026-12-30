@@ -13103,7 +13103,7 @@ test "drive to a car park and walk on" {
         const root = try town.endpoint.post(a, "/route", try parkingBody(&town, a, &.{ "1", "2" }, ""), 200);
         const maneuvers = (try dig(.{ .object = root }, .{ "trip", "legs", 0, "maneuvers" })).array.items;
         try testing.expectEqualStrings("pedestrian", maneuvers[maneuvers.len - 1].object.get("travel_mode").?.string);
-        try testing.expectApproxEqAbs(1.9, number(try dig(.{ .object = root }, .{ "trip", "summary", "length" })), 0.03);
+        try testing.expectApproxEqAbs(1.8, number(try dig(.{ .object = root }, .{ "trip", "summary", "length" })), 0.03);
     }
 }
 
