@@ -3564,7 +3564,7 @@ test "a route tells of opening hours, calls a sidewalk a walkway and passes over
     , 100), &.{
         .{ .label = "GHAB", .tags = &.{road} },
         .{ .label = "BC", .tags = &.{ road, .{ .key = "hgv:conditional", .value = "yes @ (09:00-12:00)" }, .{ .key = "access:conditional", .value = "no @ (13:00-14:00)" } } },
-        .{ .label = "CD", .tags = &.{ footway, .{ .key = "footway", .value = "sidewalk" } } },
+        .{ .label = "CD", .tags = &.{ footway, .{ .key = "footway", .value = "sidewalk" }, .{ .key = "name", .value = "" } } },
         .{ .label = "EF", .tags = &.{road} },
     }, &.{}, &.{});
     defer town.deinit();
@@ -6108,6 +6108,7 @@ test "Gurka trip leg retains a near-end trim, an interior via and the physical i
     try testing.expectEqual(0, leg.node[0].edge.?.conditional_speed_limits.len);
     try testing.expectEqualDeep(@as([]const routing.api.trip.ConditionalSpeedLimit, &.{.{ .speed_limit = 20, .condition = .{
         .day_dow_type = .kNthDayOfWeek,
+        .dow_mask = 0x7f,
         .begin_month = 12,
         .begin_day_dow = 6,
         .begin_week = 5,
