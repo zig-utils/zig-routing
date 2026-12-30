@@ -53,5 +53,10 @@ that are a few metres off, by car, on foot and by bicycle.
   [the length of that street differs](../api/formats.md#differences-from-valhalla).
 - With `edge_walk`, which needs a trace that lies exactly on the streets,
   Valhalla fails with error 443 on 8 traces of Utrecht that ours can walk.
+  Of the others, 19 have another line, because a trace that starts or ends
+  exactly at a crossing repeats a point there. Ours repeats the first point where
+  Valhalla does not, and Valhalla repeats the last one where ours does not. The
+  heading of that last street without a length also makes the arrival "on the
+  left" instead of plain in 3 of them.
 
 [Run](https://github.com/zig-utils/zig-routing/actions/runs/52677568207)
