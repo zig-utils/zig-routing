@@ -15,13 +15,13 @@ const Writer = @import("json_writer.zig").Writer;
 const Allocator = std.mem.Allocator;
 
 pub const prefix = "/photon";
-const max_limit = 50;
-const max_radius_km = 5000;
+pub const max_limit = 50;
+pub const max_radius_km = 5000;
 
 /// A request that cannot be answered, with a sentence for who sent it.
-const Refused = struct { status: u16 = 400, message: []const u8 };
+pub const Refused = struct { status: u16 = 400, message: []const u8 };
 
-const Params = struct {
+pub const Params = struct {
     q: []const u8 = "",
     lang: []const u8 = "",
     limit: ?usize = null,
@@ -104,7 +104,8 @@ fn answer(places: *const geocode.Geocoder, ctx: *http.Ctx, req: *const http.Requ
     return null;
 }
 
-fn read(a: Allocator, req: *const http.Request, params: *Params) !?Refused {
+/// What a request asks for. The texts belong to the request.
+pub fn read(a: Allocator, req: *const http.Request, params: *Params) Allocator.Error!?Refused {
     var types: std.EnumSet(place.Type) = .empty;
     var countries: std.ArrayList([]const u8) = .empty;
     var tags: std.ArrayList(place.Tag) = .empty;
