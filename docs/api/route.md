@@ -56,6 +56,33 @@ the walk those of `pedestrian`.
 Valhalla's search may in principle walk to the car first. Here a trip starts by
 car. Valhalla 3.9.3 reads only the first of the two names of the distance.
 
+## Bike share
+
+`"costing":"bikeshare"` walks to a station of a bike share scheme, rides to
+another one and walks on. It rents again where that costs less, and walks all
+the way where no ride is worth it. The options of the walks are those of
+`pedestrian`, and those of the rides those of `bicycle`. Each has a
+`bss_rent_cost`, `bss_rent_penalty`, `bss_return_cost` and
+`bss_return_penalty`.
+
+- The graph needs the stations. Build it with
+  `mjolnir.import_bike_share_stations`, which is off by default as in Valhalla.
+  Without them the trip is a walk.
+- A station is a point with `amenity=bicycle_rental`. It is connected to the
+  nearest street for walking and to the nearest for cycling, up to 500 metres
+  away.
+- The trip is the one of the lowest cost over all stations and any number of
+  rentals.
+- The instructions say where to rent and where to return a bicycle. With
+  `"format":"pbf"` the maneuvers and nodes also have the name, reference,
+  capacity, network and operator of the station.
+- There is one route, without alternates. A `date_time` gives the times of the
+  trip, but does not change the way.
+- `/sources_to_targets`, `/optimized_route` and `/expansion` take this costing
+  too, and `/isochrone` does not.
+
+Whether a station has bicycles or free docks at the moment is not known.
+
 ## Turning round
 
 A vehicle turns round where the street ends for it: at a dead end, and at a gate
