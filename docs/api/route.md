@@ -33,6 +33,14 @@ way round than the penalty is worth.
 A trip may start and end on a street with a limit that the vehicle exceeds, since
 it has to get there somehow. It does not drive through one.
 
+The same goes for a surface that the way to travel refuses, such as bare rock for
+a scooter or an `impassable` path on foot. Hiking paths above
+`max_hiking_difficulty` stay closed at the ends too.
+
+With `exclude_unpaved`, a trip may leave the unpaved streets where it starts and
+come onto those where it ends, however many they are. In between it keeps off
+them.
+
 ## Park and walk
 
 `"costing":"auto_pedestrian"` drives to a car park and walks on from there. It

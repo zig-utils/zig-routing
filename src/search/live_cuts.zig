@@ -137,7 +137,7 @@ const Work = struct {
             try self.cut(mark.begin, segment);
             try self.cut(mark.end, segment);
         }
-        std.mem.sort(f64, self.cuts.items, {}, std.sort.asc(f64));
+        std.mem.sortUnstable(f64, self.cuts.items, {}, std.sort.asc(f64));
 
         // The first street, and one after a gap, bring their first point.
         const kept = if (self.shape.items.len == 0) null else self.last_point;
