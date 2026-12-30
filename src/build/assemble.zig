@@ -1030,7 +1030,11 @@ pub const Metadata = struct {
             const pair = way_there.by_direction;
             for (&way_there.by_direction, 0..) |*class, direction| class.* = stationClass(pair[direction ^ @intFromBool(reversed)]);
             way_there.speeds.limit = 0;
-            if (reversed) std.mem.swap(u8, &way_there.speeds.forward, &way_there.speeds.backward);
+            if (reversed) {
+                const speed = way_there.speeds;
+                way_there.speeds.forward = speed.backward;
+                way_there.speeds.backward = speed.forward;
+            }
             try self.ways.putNoClobber(gpa, next_way, way_there);
             try self.addStationWay(.{ .id = next_way, .source = street.way_id, .station = station.id, .info = station.info, .reversed = @intFromBool(reversed) });
             connected += @intFromBool(i == 0 or connections.items[i - 1].station != connection.station);
