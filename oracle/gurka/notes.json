@@ -21,7 +21,7 @@
   "costing_type_blind": "Both places are at the same junction, and each side ends the trip of no length on another of its streets.",
   "deadend": "A place far from the only street.",
   "destination_only": "Valhalla finds no bicycle route through the middle of two of the maps; ours does.",
-  "exclude_unpaved_smoothness": "(TO DO)",
+  "exclude_unpaved_smoothness": "Ours finds 3 trips that end on a street with a bad surface where Valhalla finds none. It does find the way back.",
   "ferry_connections": "Streets for customers cost their penalty once, see [route](../api/route.md#streets-for-destinations). The others are rounded ends.",
   "filter": "Streets for private use have a penalty; Valhalla takes a detour. It cuts a loop in another place after it removed the footways, so turns there cost up to 2 seconds more or less.",
   "graphfilter": "Trips of no length at a junction. Two maps have the same way twice, which ours refuses to build.",
