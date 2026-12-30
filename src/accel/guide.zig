@@ -10,6 +10,7 @@ const metric = @import("metric.zig");
 const metric_file = @import("metric_file.zig");
 const near = @import("near.zig");
 const potential = @import("potential.zig");
+const vias = @import("vias.zig");
 const EdgeId = graph.format.EdgeId;
 const NodeId = graph.format.NodeId;
 
@@ -232,6 +233,13 @@ const Straight = struct {
 const nowhere: Straight = .{};
 const no_prices: near.Prices = .empty;
 
+/// Ways over single nodes, and which candidates their ends are.
+pub const Between = struct {
+    vias: vias.Vias,
+    starts: []const u32,
+    goals: []const u32,
+};
+
 /// Potentials for one route after another. The memory of the last one is
 /// taken back when the next is aimed, so nothing else may stay in `arena`.
 /// Without a hierarchy or a metric the straight line is the bound, which
@@ -312,6 +320,31 @@ pub fn Guide(comptime K: type) type {
         /// For a search that ends nowhere in particular.
         pub fn unaimed(self: *const Self) Aimed {
             return .{ .estimator = null, .straight = &nowhere, .bounds = &self.bounds, .direction = .forward, .prices = &no_prices };
+        }
+
+        /// The ways over every node that both ends may lead over, with their
+        /// memory in `arena`. Null without a metric. A way joins the seeds of
+        /// `starts` and `goals`, which `Between` maps to the candidates.
+        pub fn between(self: *const Self, arena: *memory.Arena, starts: []const endpoints.Candidate, goals: []const endpoints.Candidate, stretch: f64, control: search.Control) !?Between {
+            const weights = self.metric orelse return null;
+            const a = arena.allocator();
+            var seeds: [2]std.ArrayList(potential.Seed) = .{ .empty, .empty };
+            var places: [2]std.ArrayList(u32) = .{ .empty, .empty };
+            for ([_][]const endpoints.Candidate{ starts, goals }, [_]search.Direction{ .reverse, .forward }, &seeds, &places) |candidates, direction, *list, *from| {
+                for (candidates, 0..) |candidate, i| {
+                    try control.check();
+                    const last = try self.bounds.end(candidate, direction) orelse continue;
+                    var seed = try self.bounds.seed(last, direction) orelse continue;
+                    seed.ticks = @intFromFloat(@min(@as(f64, @floatFromInt(seed.ticks)) / weights.share, metric.greatest));
+                    try list.append(a, seed);
+                    try from.append(a, @intCast(i));
+                }
+            }
+            return .{
+                .vias = try .init(arena, weights.topology, weights.view, seeds[0].items, seeds[1].items, stretch, control),
+                .starts = places[0].items,
+                .goals = places[1].items,
+            };
         }
 
         /// `goal` holds every place where a search in this direction may end.
