@@ -158,7 +158,8 @@ test "places of a request" {
     while (it.next()) |_| count += 1;
     try testing.expectEqual(5, count);
 
-    options = .{ .shape = &@as([1000]request.Location, @splat(place)) };
+    var trace: [1000]request.Location = @splat(place);
+    options = .{ .shape = &trace };
     it = .{ .options = &options };
     var looked: usize = 0;
     count = 0;
