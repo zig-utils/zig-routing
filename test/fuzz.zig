@@ -535,6 +535,7 @@ fn fuzzGeocodeBundle(_: void, s: *Smith) !void {
             @memcpy(storage[0..@sizeOf(model.Header)], std.mem.asBytes(&header));
             if (bytes[1] != 0) storage[bytes[1] % @sizeOf(model.Header)] ^= bytes[2];
             const read = model.readSection(kind, storage[0 .. model.payload_offset + payload.len], @splat(0), .none) catch return;
+            if (comptime kind.objectSection()) return checkObjectOrder(@tagName(kind), read.records);
             var data: geocode.bundle.Data = .{};
             if (comptime kind.addressSection()) {
                 var addresses: geocode.bundle.AddressData = .{};
@@ -561,12 +562,30 @@ fn fuzzGeocodeBundle(_: void, s: *Smith) !void {
     }
 }
 
+/// There is one right order of the objects, and nothing else may pass.
+fn checkObjectOrder(comptime section: []const u8, rows: []const u32) !void {
+    const objects = routing.geocode.objects;
+    const Address = routing.geocode.model.Address;
+    var addresses: [3]Address = undefined;
+    for (&addresses, [_]i64{ 5, 2, 5 }) |*address, id| {
+        address.* = .{ .record = .{ .osm_id = id, .coordinate = .{ .lat = 0, .lng = 0 }, .attr = .{ .source = .node, .importance = 0 } } };
+    }
+    const data: routing.geocode.bundle.Data = .{ .addresses = &addresses, .street_ways = &.{ 8, 4, 6 } };
+    var storage: [1024]u8 = undefined;
+    var fixed: std.heap.FixedBufferAllocator = .init(&storage);
+    const right = try objects.build(std.testing.allocator, fixed.allocator(), data, .none);
+    var order = right;
+    @field(order, section) = rows;
+    order.validate(data, .none) catch return try std.testing.expect(!std.mem.eql(u32, @field(right, section), rows));
+    try std.testing.expectEqualSlices(u32, @field(right, section), rows);
+}
+
 test "fuzz geocode-bundle" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var admin_row: [27]u8 = @splat(0);
     admin_row[0] = 4;
-    const inputs = &.{ "", "\x06\x00\x00town", "\x00\x00\x00", "\x05\x08\x04", &admin_row };
+    const inputs = &.{ "", "\x06\x00\x00town", "\x00\x00\x00", "\x05\x08\x04", &admin_row, "\x12\x00\x00" ++ comptime std.mem.asBytes(&[_]u32{ 1, 0, 2 }), "\x13\x00\x00" ++ comptime std.mem.asBytes(&[_]u32{ 1, 2, 0 }) };
     try std.testing.fuzz({}, fuzzGeocodeBundle, .{ .corpus = try seeds(arena.allocator(), inputs) });
 }
 
