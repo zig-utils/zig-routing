@@ -95,6 +95,12 @@ pub const Admin = struct {
             try metrics.value(w, "zr_response_cache_evicted_total", "counter", "Answers given up for others.", cache.counters.evicted.load(.monotonic));
             try metrics.value(w, "zr_response_cache_bytes", "gauge", "Memory of the kept answers and their requests.", cache.used());
         }
+        if (bound.guides) |cache| {
+            try metrics.value(w, "zr_guide_cache_hits_total", "counter", "Searches guided by what earlier ones to the same place learned.", cache.counters.hits.load(.monotonic));
+            try metrics.value(w, "zr_guide_cache_kept_total", "counter", "Places that got a guide of their own.", cache.counters.kept.load(.monotonic));
+            try metrics.value(w, "zr_guide_cache_evicted_total", "counter", "Guides given up for others.", cache.counters.evicted.load(.monotonic));
+            try metrics.value(w, "zr_guide_cache_bytes", "gauge", "Memory of the kept guides that nobody uses at the moment.", cache.used());
+        }
         const cache = bound.metrics orelse return;
         const memory, const mapped = cache.held();
         try metrics.value(w, "zr_metric_cache_bytes", "gauge", "Memory of metrics and tables that are in no file.", memory);
