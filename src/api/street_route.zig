@@ -488,7 +488,11 @@ fn shared(call: Call, values: json.Value, clamped: *std.ArrayList(costing.base.W
     foot.bikeshare = true;
     const bicycle = try activeKernel(costing.bicycle, call, cycling);
 
-    const correlated = switch (try snap.location.route(view, a, options.locations, call.defaults, foot, call.blocks, control.deadline)) {
+    const all = if (call.matrix == null) options.locations else try std.mem.concat(a, request.Location, &.{ options.sources, options.targets });
+    const correlated = switch (try if (call.matrix == null)
+        snap.location.route(view, a, all, call.defaults, foot, call.blocks, control.deadline)
+    else
+        snap.location.each(view, a, all, call.defaults, foot, control.deadline)) {
         .ok => |found| found,
         .failure => |failure| return .{ .failure = failure },
     };
@@ -521,6 +525,10 @@ fn shared(call: Call, values: json.Value, clamped: *std.ArrayList(costing.base.W
 
     const walk = park.part(&walks, foot, &to_door, .{ .costing = .pedestrian, .excluded = kept_out[0] });
     const ride = park.part(&rides, bicycle, &to_station, .{ .costing = .bicycle, .excluded = kept_out[1] });
+    if (call.matrix) |query| {
+        query.correlated.* = correlated;
+        return .{ .matrix = try matrix_action.fillShared(call, walk, ride, correlated) };
+    }
     var engine: share.Engine(@TypeOf(walk), @TypeOf(ride)) = .{
         .view = view,
         .walk = walk,
