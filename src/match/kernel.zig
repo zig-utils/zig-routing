@@ -1,6 +1,7 @@
 //! Static street costing for candidate search, transitions and trace recosting.
 const std = @import("std");
 const costing = @import("../costing/root.zig");
+const motor = @import("../costing/motor.zig");
 const graph = @import("../graph/root.zig");
 const search = @import("../search/search.zig");
 const linear = @import("../costing/linear.zig");
@@ -268,7 +269,7 @@ pub fn Motor(comptime model: type) type {
         /// so that the price of the other half depends on it.
         pub fn halfUTurn(_: Self, node: *const graph.format.NodeHot, link: *const Hot, class: *const Class, row: graph.format.TurnEntry) bool {
             if (model == costing.motorcycle) return false;
-            return costing.motor.internalTurn(node, class, link.*, .{ .row = row }) != .none;
+            return motor.internalTurn(node, class, link.*, .{ .row = row }) != .none;
         }
 
         pub fn turnCost(self: Self, view: *const View, movement: search.Transition, beside: search.Label, _: search.Direction) !Cost {
