@@ -120,6 +120,7 @@ pub const Recost = struct {
     elapsed: Cost = .{},
     previous: search.Label = .{},
     steps: usize = 0,
+    unpaved: search.Unpaved = .{},
 
     pub const Step = struct {
         length_m: f32,
@@ -225,6 +226,14 @@ pub const Recost = struct {
                 .incoming_access = if (direction == .forward) prior else access,
                 .outgoing_access = if (direction == .forward) access else prior,
                 .measured_speed = if (direction == .forward) self.previous.measuredSpeed() else traversal.measured_speed,
+            };
+            if (comptime @hasDecl(@TypeOf(kernel), "excludesUnpaved")) if (kernel.excludesUnpaved()) {
+                const here = base.unpaved(try view.class(preceding.cls.class_id));
+                const there = base.unpaved(try view.class(edge.cls.class_id));
+                if (direction == .reverse and self.steps == 1) self.unpaved.last = here;
+                if (self.unpaved.step(direction, here, there)) |enters| {
+                    movement.stays_unpaved = enters;
+                } else if (!options.ignore_access) return error.InvalidRouteAccess;
             };
             if (comptime @hasDecl(@TypeOf(kernel), "allowedTurn")) {
                 if (!allowed and !options.ignore_access and !try kernel.allowedTurn(view, movement, self.previous, direction)) {

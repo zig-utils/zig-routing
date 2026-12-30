@@ -122,6 +122,11 @@ pub fn Motor(comptime model: type) type {
             return self.profile.pathClassAllowed(class);
         }
 
+        /// Whether trips keep to hard surfaces where they can.
+        pub fn excludesUnpaved(self: Self) bool {
+            return model != costing.motorcycle and self.profile.permission.flags.contains(.exclude_unpaved);
+        }
+
         pub fn restrictionPermission(self: Self) costing.base.Permission {
             return self.profile.permission;
         }
@@ -243,7 +248,8 @@ pub fn Motor(comptime model: type) type {
             // A closed gate is the end of the street for whoever may not pass.
             const closed = !self.allowedNode(try movement.nodeRecord(view));
             if (closed and !backtrack) return false;
-            const from = try movement.incomingClass(view);
+            const before = try movement.incomingClass(view);
+            const from = if (movement.stays_unpaved) &costing.base.withoutPavement(before) else before;
             const next = try movement.outgoingClass(view);
             const to = if (movement.at_end) &costing.base.smooth(next) else next;
             const turn: costing.base.Turn = .{ .row = movement.row };
