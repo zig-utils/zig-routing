@@ -2317,6 +2317,56 @@ test "fuzz photon" {
 }
 
 // ---------------------------------------------------------------------------
+// nominatim: the input is the query string of a search, as for photon.
+
+pub fn fuzzNominatim(_: void, s: *Smith) !void {
+    const nominatim = routing.api.nominatim;
+    var buf: [max_input]u8 = undefined;
+    const in = draw(s, &buf, 0x6e6f_6d69);
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const req: http.Request = .{ .method = .GET, .target = "/nominatim/search", .path = "/nominatim/search", .query = try http.parseQuery(arena, in), .headers = &.{}, .body = "", .keep_alive = false };
+    var params: nominatim.Params = .{};
+    if (try nominatim.read(arena, &req, &params)) |refused| {
+        try std.testing.expect(refused.status == 400 and refused.message.len != 0);
+        return;
+    }
+    try std.testing.expect(params.limit >= 1 and params.limit <= nominatim.max_limit);
+    if (params.lat) |lat| try std.testing.expect(lat >= -90 and lat <= 90);
+    if (params.lon) |lon| try std.testing.expect(lon >= -180 and lon <= 180);
+    if (params.viewbox) |box| try std.testing.expect(box.valid());
+    try std.testing.expect(params.zoom <= 18);
+    try std.testing.expect(params.language.len < 64);
+    try std.testing.expect(params.objects.len <= nominatim.max_objects);
+    for (params.objects) |object| try std.testing.expect(object.id >= 0);
+    for (params.rules.countries) |country| try std.testing.expectEqual(2, country.len);
+    switch (try nominatim.wantedBy(arena, &params)) {
+        .refused => |refused| try std.testing.expect(refused.status == 400),
+        .text => |text| switch (text) {
+            .free => |free| try std.testing.expect(free.len != 0),
+            .structured => |fields| try std.testing.expect(fields.byteCount() != 0),
+        },
+        .all => try std.testing.expect(params.bounded and params.viewbox != null),
+    }
+}
+
+const nominatim_seeds = [_][]const u8{
+    "q=135+pilkington+avenue,+birmingham&format=geojson&addressdetails=1&limit=3&accept-language=en-GB,de;q=0.5",
+    "street=135+pilkington+avenue&city=birmingham&county=west+midlands&state=england&country=uk&postalcode=B72+1LH",
+    "q=%5Bpub%5D&viewbox=-1.9,52.4,-1.7,52.6&bounded=1&layer=poi,natural&countrycodes=gb,de&dedupe=0",
+    "osm_ids=R146656,W104393803,N240109189&exclude_place_ids=125279639,N107775&featureType=settlement",
+    "lat=52.5487429714954&lon=-1.81602098644987&zoom=18&format=jsonv2",
+    "limit=99999999999999999999&lat=nan&lon=inf&viewbox=,,,&zoom=-1&osm_ids=N&street=,+",
+};
+
+test "fuzz nominatim" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    try std.testing.fuzz({}, fuzzNominatim, .{ .corpus = try seeds(arena_state.allocator(), &nominatim_seeds) });
+}
+
+// ---------------------------------------------------------------------------
 // polyline: the first byte picks the decoder (polyline at 5, 6 or 7 digits,
 // or varint), the rest is the encoded line. A decoded line re-encodes and
 // decodes back to the same points.

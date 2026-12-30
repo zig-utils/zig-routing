@@ -56,6 +56,9 @@ pub const Result = struct {
     document: ?format.Document = null,
     /// Of a region.
     division: ?model.Division = null,
+    region: model.AdminId = .unknown,
+    /// The row of the range that a house between two others is in.
+    range: u32 = 0,
     /// Of a house between two others.
     street: []const u8 = "",
     number: []const u8 = "",
@@ -146,10 +149,15 @@ pub const Engine = struct {
         self.* = undefined;
     }
 
+    /// The regions that a point is in.
+    pub fn regionsAt(self: *const Engine, a: Allocator, point: geo.PointLL, deadline: io.Deadline) !model.Hierarchy {
+        return if (self.polygons) |polygons| polygons.lookup(a, point, deadline) else .{};
+    }
+
     pub fn lookup(self: *const Engine, a: Allocator, request: Request, deadline: io.Deadline) !Response {
         try validate(request, deadline);
         const data = self.bundle.data;
-        const at_point: model.Hierarchy = if (self.polygons) |polygons| try polygons.lookup(a, request.point, deadline) else .{};
+        const at_point = try self.regionsAt(a, request.point, deadline);
         var response: Response = .{ .hierarchy = try describeHierarchy(data, at_point, request.language, deadline) };
         if (request.layer == .city or request.layer == .country) {
             const region = if (request.layer == .city) at_point.city else at_point.country;
@@ -299,6 +307,7 @@ pub const Engine = struct {
                 .hierarchy = hierarchy,
                 .street = street_name,
                 .number = number,
+                .range = hit.row,
             };
         }
         const doc = document(hit.target, hit.row);
@@ -387,6 +396,7 @@ fn adminResult(a: Allocator, data: bundle.Data, request: Request, id: model.Admi
         .distance_m = 0,
         .hierarchy = hierarchy,
         .division = row.attr.division,
+        .region = id,
     };
     return answer[0..1];
 }
