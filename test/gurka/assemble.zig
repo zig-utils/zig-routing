@@ -11078,6 +11078,8 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
                 // Rounding decides from which end a street is painted if both
                 // are reached at the same price. That moves its rim.
                 stats.beside += 1;
+                // Only bicycles and people keep one speed, so that prices tie.
+                try testing.expect(!@hasField(@TypeOf(kernel), "arena"));
                 try testing.expect(hasBeside(if (one[0] < other[0]) cells else single, i, @min(one[0], other[0]), 1.5));
             }
             // Only a turn at the end of a path sets the ordinary search apart.
@@ -11124,7 +11126,7 @@ test "a matrix from tables between cells has the same cells as a search per pair
                 try testing.expect(stats.painted > 50);
                 try testing.expect(stats.apart * 50 < stats.painted);
                 // One tie moves a cell or two, which is much of a small area.
-                try testing.expect(if (ties) stats.beside <= 3 + stats.painted / 500 else stats.beside == 0);
+                try testing.expect(stats.beside <= 3 + stats.painted / 500);
             }
         }
     }
