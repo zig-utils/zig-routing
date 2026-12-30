@@ -7753,6 +7753,63 @@ test "matrices and isochrones take no memory from the heap once a server is warm
     }
 }
 
+test "zr diff prices the routes of the other server" {
+    const http = routing.server.http;
+    const diff = routing.cli.diff;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(242);
+    const rng = random.random();
+    const dataset = try townDataset(a, rng, 12, 12);
+    var built = try Built.assemble(dataset, 1);
+    defer built.deinit();
+    var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    svc.register(.route, routing.api.street_route.handle);
+    svc.register(.trace_route, routing.api.trace_route_action.handle);
+    // Answers with the shortest route instead of the best one.
+    const Short = struct {
+        fn handle(context: *anyopaque, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) void {
+            const inner: *routing.api.service.Service = @ptrCast(@alignCast(context));
+            var changed = req.*;
+            changed.body = std.mem.replaceOwned(u8, ctx.arena.allocator(), req.body, "\"shortest\":false", "\"shortest\":true") catch return;
+            inner.handle(ctx, &changed, res);
+        }
+    };
+    var best = http.Server.init(testing.allocator, .{ .address = .loopback(0), .threads = 2 }, svc.handler());
+    try best.start();
+    defer best.stop();
+    var short = http.Server.init(testing.allocator, .{ .address = .loopback(0), .threads = 2 }, .{ .context = &svc, .handle = Short.handle });
+    try short.start();
+    defer short.stop();
+
+    var corpus: std.ArrayList(u8) = .empty;
+    for (0..90) |i| {
+        const mode = ([_][]const u8{ "auto", "bicycle", "pedestrian" })[i % 3];
+        var places: [3]routing.geo.PointLL = undefined;
+        for (&places) |*place| place.* = dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len)].location;
+        try corpus.print(a, "/route\t{{\"costing\":\"{s}\",\"costing_options\":{{\"{s}\":{{\"shortest\":false}}}},\"locations\":{s}}}\n", .{ mode, mode, try placesJson(a, places[0 .. 2 + i % 2]) });
+    }
+    const lines = try diff.parseCorpus(a, corpus.items, "/route");
+    const targets = [2]routing.cli.bench.Target{
+        try routing.cli.bench.parseTarget(try std.fmt.allocPrint(a, "127.0.0.1:{d}", .{best.port})),
+        try routing.cli.bench.parseTarget(try std.fmt.allocPrint(a, "127.0.0.1:{d}", .{short.port})),
+    };
+    for (targets, [_]bool{ true, false }) |other, equal| {
+        var report = try diff.run(testing.allocator, .{ .a = targets[0], .b = other, .threads = 2, .costs = .both }, lines, &diff.cost_scorers);
+        defer report.deinit(testing.allocator);
+        const optimality = report.tallies[diff.default_scorers.len];
+        const ratio = report.tallies[diff.default_scorers.len + 1];
+        errdefer std.debug.print("optimality {d}/{d}, ratio {d}/{d}, {s}\n", .{
+            optimality.passed, optimality.applied, ratio.passed, ratio.applied, if (optimality.worst.items.len == 0) "" else optimality.worst.items[0].detail,
+        });
+        try testing.expectEqual(0, report.transport_errors);
+        try testing.expect(optimality.passed + optimality.failed > 50);
+        try testing.expectEqual(0, optimality.failed);
+        try testing.expectEqual(equal, ratio.failed == 0);
+    }
+}
+
 test "requests are refused with the errors of Valhalla" {
     const api = routing.api;
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);

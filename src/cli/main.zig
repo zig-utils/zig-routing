@@ -146,6 +146,8 @@ fn createCommands(a: Allocator) !*Command {
         option("edge-keys", "Compare the stable edge keys of two graph bundles", .bool),
         option("corpus", "Request corpus file for HTTP comparison", .string),
         option("endpoint", "Default path for requests (default /route)", .string),
+        option("costs", "Price the routes of B on A, for gates B and C", .bool),
+        option("costs-both", "Also price the routes of A on B where the answers differ", .bool),
         option("timeout", "Per-response timeout (default 60s)", .string),
         option("out", "Write the JSON report to a file", .string),
         option("worst", "Write worst cases to an existing directory", .string),
@@ -670,6 +672,8 @@ fn compareServers(ctx: *Context) !u8 {
     };
     opts.threads = (try workerCount(ctx)) orelse opts.threads;
     opts.worst = (try unsigned(ctx, usize, "keep")) orelse opts.worst;
+    if (std.mem.eql(u8, ctx.getOption("costs") orelse "false", "true")) opts.costs = .ours;
+    if (std.mem.eql(u8, ctx.getOption("costs-both") orelse "false", "true")) opts.costs = .both;
     if (try duration(ctx, "timeout")) |ns| {
         opts.timeout_ms = std.math.cast(u32, ns / std.time.ns_per_ms) orelse return badOption(ctx, "--timeout is out of range");
     }

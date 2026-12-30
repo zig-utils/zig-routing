@@ -2,18 +2,26 @@
 //! responses agree (P0.07). Every parity gate in docs/PLAN.md (Verification)
 //! is evaluated through it.
 //!
-//!   zr diff A_URL B_URL --corpus FILE [--out report.json] [--worst DIR]
+//!   zr diff A_URL B_URL --corpus FILE [--costs|--costs-both] [--out report.json] [--worst DIR]
 //!
 //! Each request goes to A, then to B, over one keep-alive connection per
 //! server per thread. The pair of responses is handed to every scorer that
 //! applies; a scorer returns pass, fail (with a severity and the first
 //! difference it found), skip, or a classification (a difference that is
-//! explained rather than failed, such as a strictly cheaper route, which the
-//! cost gates of P3 add). A gate passes when its pass rate over the requests it
-//! applies to reaches its threshold; the exit status is non-zero otherwise.
+//! explained rather than failed). A gate passes when its pass rate over the
+//! requests it applies to reaches its threshold; the exit status is non-zero
+//! otherwise.
+//!
+//! With `--costs` every route of B is also driven on A: its shape goes to
+//! `/trace_route` as an edge walk with the costing of the request. That tells
+//! what B's route costs by A's prices, for gates B and C.
+//! With `--costs-both` they both drive the route of A if the answers cost
+//! something else, or if only B found no route. When they charge the same for
+//! it, the pair is counted apart. Valhalla 3.9.3 crashes on some of these walks
+//! by car, so this is not the default.
 //!
 //! Scorers are plain entries in `default_scorers`; later phases append matrix
-//! cells (gate E), isochrone IoU (F), trace edges (G) and cost parity (A to C).
+//! cells (gate E), isochrone IoU (F) and trace edges (G).
 //! The worst failures of each scorer are written as one-line corpora with both
 //! responses beside them, so `zr diff A B --corpus worst/x.tsv` reproduces one.
 
@@ -183,10 +191,25 @@ pub const Exchange = struct {
     request: ?Value,
     a: Side,
     b: Side,
+    /// What A says about the route of B, if it was asked.
+    walked: ?Walked = null,
 
     fn bothOk(self: *const Exchange) bool {
         return self.a.status == 200 and self.b.status == 200 and self.a.json != null and self.b.json != null;
     }
+};
+
+/// The route of B as A sees it.
+pub const Walked = struct {
+    /// It is the route of A as well.
+    same: bool = false,
+    /// Null if A does not have these streets, or does not let the vehicle
+    /// use them.
+    cost: ?f64 = null,
+    doubt: f64 = 0,
+    /// Both charge the same for the route of A when they drive it again. Only
+    /// tried if their answers cost something else or B has none.
+    alike: bool = false,
 };
 
 pub const Verdict = union(enum) {
@@ -223,6 +246,17 @@ pub const default_scorers = [_]Scorer{
     .{ .name = "route-shape", .gate = "D", .min_rate = 0.95, .score = scoreRouteShape },
 };
 
+/// Gates that need `Options.costs`.
+pub const cost_scorers = default_scorers ++ [_]Scorer{
+    .{ .name = "optimality", .gate = "B", .min_rate = 1.0, .score = scoreOptimality },
+    .{ .name = "cost-ratio", .gate = "C", .min_rate = 0.999, .score = scoreCostRatio },
+};
+
+/// Gate C (docs/PLAN.md). A shape has six decimals and a cost has three, so
+/// the ends of a route that was walked again may be a few centimetres off.
+pub const cost_tolerance = 1e-4;
+pub const cost_rounding = 0.3;
+
 /// Gate D tolerances (docs/PLAN.md): distance within 0.5%, time within 1%,
 /// shape overlap at least 0.98, overlap measured within 5 m.
 pub const route_length_tolerance = 0.005;
@@ -234,8 +268,15 @@ fn fail(arena: Allocator, severity: f64, comptime fmt: []const u8, args: anytype
     return .{ .fail = .{ .severity = severity, .detail = try std.fmt.allocPrint(arena, fmt, args) } };
 }
 
+const missed = "B finds no route, but charges the same for that of A";
+
+fn missedByB(ex: *const Exchange) bool {
+    return ex.a.status == 200 and ex.b.status != 200 and if (ex.walked) |walked| walked.alike else false;
+}
+
 pub fn scoreStatus(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     if (ex.a.status == ex.b.status) return .pass;
+    if (missedByB(ex)) return .{ .classified = missed };
     return fail(arena, 1, "HTTP {d} vs {d}", .{ ex.a.status, ex.b.status });
 }
 
@@ -299,13 +340,73 @@ fn firstSchemaDiff(arena: Allocator, a: Value, b: Value, path: *std.ArrayList(u8
 fn scoreSchema(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     const a = ex.a.json orelse return if (ex.b.json == null) .skip else fail(arena, 1, "A is not JSON", .{});
     const b = ex.b.json orelse return fail(arena, 1, "B is not JSON", .{});
+    // An error and an answer have nothing in common, which is for the status.
+    if (ex.a.status != ex.b.status) return .skip;
     var path: std.ArrayList(u8) = .empty;
-    if (try firstSchemaDiff(arena, a, b, &path, "")) |d| return .{ .fail = .{ .severity = 1, .detail = d } };
-    return .pass;
+    const other = try withoutSecondPass(arena, a, b);
+    if (try firstSchemaDiff(arena, a, other orelse b, &path, "")) |d| {
+        const plain = try withoutEitherSide(arena, a, other orelse b);
+        path.clearRetainingCapacity();
+        if (plain) |sides| if (try firstSchemaDiff(arena, sides[0], sides[1], &path, "") == null)
+            return .{ .classified = "a route of no length goes either way" };
+        return .{ .fail = .{ .severity = 1, .detail = d } };
+    }
+    return if (other != null) .{ .classified = "B had to search twice" } else .pass;
+}
+
+/// Valhalla leaves streets out at first and warns with 401 if it then finds no
+/// route. An exact search has nothing to warn about, so if that is all B has
+/// to say, return its answer without it.
+fn withoutSecondPass(arena: Allocator, a: Value, b: Value) !?Value {
+    const warnings = json.array(b, "/trip/warnings") orelse return null;
+    if (json.pointer(a, "/trip/warnings") != null) return null;
+    for (warnings) |warning| if (json.get(i64, warning, "/code", 0) != 401) return null;
+    var root = try b.object.clone(arena);
+    var trip = try root.get("trip").?.object.clone(arena);
+    _ = trip.orderedRemove("warnings");
+    try root.put(arena, "trip", .{ .object = trip });
+    return .{ .object = root };
+}
+
+/// Both answers without the side of the street of places that a leg of no
+/// length begins or ends at. Such a leg may lie on either direction of the
+/// street, at the same cost. Null if there is none.
+fn withoutEitherSide(arena: Allocator, a: Value, b: Value) !?[2]Value {
+    var out: [2]Value = undefined;
+    var found = false;
+    for ([_]Value{ a, b }, &out) |answer, *plain| {
+        const locations = json.array(answer, "/trip/locations") orelse return null;
+        const copies = try std.json.Array.initCapacity(arena, locations.len);
+        plain.* = .{ .array = copies };
+        for (locations, 0..) |location, i| {
+            var copy = location;
+            for ([_]usize{ i -| 1, i }) |leg| {
+                if (location != .object or !hasNoLength(a, leg) or !hasNoLength(b, leg)) continue;
+                var object = try location.object.clone(arena);
+                _ = object.orderedRemove("side_of_street");
+                copy = .{ .object = object };
+                found = true;
+                break;
+            }
+            plain.array.appendAssumeCapacity(copy);
+        }
+        var root = try answer.object.clone(arena);
+        var trip = try root.get("trip").?.object.clone(arena);
+        try trip.put(arena, "locations", plain.*);
+        try root.put(arena, "trip", .{ .object = trip });
+        plain.* = .{ .object = root };
+    }
+    return if (found) out else null;
+}
+
+fn hasNoLength(answer: Value, leg: usize) bool {
+    const legs = json.array(answer, "/trip/legs") orelse return false;
+    return leg < legs.len and json.get(f64, legs[leg], "/summary/length", 1) == 0;
 }
 
 fn scoreErrors(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
     if (ex.a.status == 200 and ex.b.status == 200) return .skip;
+    if (missedByB(ex)) return .{ .classified = missed };
     const a = ex.a.json orelse return fail(arena, 1, "A error body is not JSON", .{});
     const b = ex.b.json orelse return fail(arena, 1, "B error body is not JSON", .{});
     inline for (.{ "/error_code", "/status_code", "/status", "/error" }) |p| {
@@ -441,34 +542,40 @@ fn scoreRouteTime(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict
     return scoreSummary(arena, ex, "/trip/summary/time", route_time_tolerance);
 }
 
-/// The whole route as points: every leg's shape decoded per the request's
-/// `shape_format` (polyline6 by default, polyline5, or GeoJSON), joined.
-fn routeShape(arena: Allocator, response: Value, request: ?Value) !?[]PointLL {
+/// The shapes of all legs, decoded per the request's `shape_format`
+/// (polyline6 by default, polyline5, or GeoJSON).
+fn legShapes(arena: Allocator, response: Value, request: ?Value) !?[]const []const PointLL {
     const format = if (request) |r| json.get([]const u8, r, "/shape_format", "polyline6") else "polyline6";
     if (std.mem.eql(u8, format, "no_shape")) return null;
     const legs = json.array(response, "/trip/legs") orelse return null;
-    var pts: std.ArrayList(PointLL) = .empty;
-    for (legs) |leg| {
+    const shapes = try arena.alloc([]const PointLL, legs.len);
+    for (legs, shapes) |leg, *out| {
+        out.* = &.{};
         const shape = json.pointer(leg, "/shape") orelse continue;
         switch (shape) {
-            .string => |s| {
-                const decoded = if (std.mem.eql(u8, format, "polyline5"))
-                    try geo.polyline.decodeAlloc(arena, .polyline, 5, s)
-                else
-                    try geo.polyline.decodeAlloc(arena, .polyline, 6, s);
-                try pts.appendSlice(arena, decoded);
-            },
+            .string => |s| out.* = if (std.mem.eql(u8, format, "polyline5"))
+                try geo.polyline.decodeAlloc(arena, .polyline, 5, s)
+            else
+                try geo.polyline.decodeAlloc(arena, .polyline, 6, s),
             .object => {
                 const coords = json.array(shape, "/coordinates") orelse continue;
+                var pts: std.ArrayList(PointLL) = .empty;
                 for (coords) |c| {
                     if (c != .array or c.array.items.len < 2) continue;
                     try pts.append(arena, PointLL.init(numberOf(c.array.items[0]) orelse 0, numberOf(c.array.items[1]) orelse 0));
                 }
+                out.* = pts.items;
             },
             else => {},
         }
     }
-    return try pts.toOwnedSlice(arena);
+    return shapes;
+}
+
+/// The whole route as points: the shapes of its legs, joined.
+fn routeShape(arena: Allocator, response: Value, request: ?Value) !?[]PointLL {
+    const shapes = try legShapes(arena, response, request) orelse return null;
+    return try std.mem.concat(arena, PointLL, shapes);
 }
 
 /// Spatial hash of a polyline's segments, for "is this point within
@@ -564,6 +671,156 @@ fn scoreRouteShape(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdic
     return fail(arena, 1 - overlap, "shape overlap {d:.4}", .{overlap});
 }
 
+fn summaryCost(response: ?Value) ?f64 {
+    return numberOf(json.pointer(response orelse return null, "/trip/summary/cost") orelse return null);
+}
+
+/// The best route of A may cost no more than the one that B found.
+fn scoreOptimality(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
+    const walked = ex.walked orelse return .skip;
+    if (ex.b.status != 200) return .skip;
+    if (walked.same) return .pass;
+    const theirs = walked.cost orelse return .{ .classified = "A has no such way" };
+    const ours = summaryCost(ex.a.json) orelse return fail(arena, 1, "A has no cost", .{});
+    if (ours <= theirs * (1 + cost_tolerance) + cost_rounding + walked.doubt) return .pass;
+    return fail(arena, relativeDiff(ours, theirs), "A's route costs {d}, B's {d} ({d:.3}% less)", .{ ours, theirs, relativeDiff(ours, theirs) * 100 });
+}
+
+/// Both servers say the same about the cost of their best routes. Only a B
+/// that searches the same graph without pruning can pass.
+fn scoreCostRatio(arena: Allocator, ex: *const Exchange) Allocator.Error!Verdict {
+    const walked = ex.walked orelse return .skip;
+    if (ex.b.status != 200) return .skip;
+    const ours = summaryCost(ex.a.json) orelse return fail(arena, 1, "A has no cost", .{});
+    const theirs = summaryCost(ex.b.json) orelse return fail(arena, 1, "B has no cost", .{});
+    const apart = relativeDiff(ours, theirs);
+    if (sameCost(ours, theirs)) return .pass;
+    if (walked.same) {
+        // Valhalla subtracts large numbers that are almost the same.
+        if (json.get(f64, ex.b.json.?, "/trip/summary/length", 1) == 0) return .{ .classified = "a route of no length" };
+        if (ours < theirs) return .{ .classified = "the same route, but B charges more for its ends" };
+    }
+    // Valhalla may answer another cost than it charges for the same streets,
+    // or miss the best route.
+    if (walked.alike) return .{ .classified = "both charge the same for the route of A" };
+    return fail(arena, apart, "cost {d} vs {d} ({d:.3}%)", .{ ours, theirs, apart * 100 });
+}
+
+/// What a location far from the street adds to the cost of a route.
+const Snapped = struct {
+    cost: f64 = 0,
+    /// A shape has six decimals, so an end may be this much off.
+    doubt: f64 = 0,
+
+    fn at(location: Value, end: PointLL) Snapped {
+        if (!json.get(bool, location, "/rank_candidates", true)) return .{};
+        const place: PointLL = .init(numberOf(json.pointer(location, "/lon") orelse return .{}) orelse 0, numberOf(json.pointer(location, "/lat") orelse return .{}) orelse 0);
+        const metres = place.distance(end);
+        const blur = 0.1;
+        return .{ .cost = 10 * metres * metres, .doubt = 10 * ((metres + blur) * (metres + blur) - metres * metres) };
+    }
+};
+
+/// Price the route that B answered as A would. Legs that A has as well need no
+/// price. The others are driven on A, and the difference to its own is what B
+/// would save or lose. Null if there is no route, or if it depends on the time
+/// of day, which a shape does not tell for every leg.
+fn walk(gpa: Allocator, arena: Allocator, servers: [2]*Client, both: bool, line: Line, answers: [2]Response) !?Walked {
+    if (!std.mem.eql(u8, line.path, "/route") or answers[0].status != 200) return null;
+    if (answers[1].status != 200 and !both) return null;
+    const request = json.parse(arena, line.body) catch return null;
+    if (request != .object or json.pointer(request, "/date_time") != null) return null;
+    var shapes: [2][]const []const PointLL = undefined;
+    if (answers[1].status != 200) {
+        const response = json.parse(arena, answers[0].body) catch return null;
+        const legs = json.array(response, "/trip/legs") orelse return null;
+        const lines = legShapes(arena, response, request) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        } orelse return null;
+        return .{ .alike = try chargeAlike(gpa, arena, servers, line, request, legs, lines) };
+    }
+    var totals: [2]f64 = undefined;
+    var own: []const Value = &.{};
+    for (answers, &shapes, &totals, 0..) |answer, *out, *total, i| {
+        const response = json.parse(arena, answer.body) catch return null;
+        out.* = legShapes(arena, response, request) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        } orelse return null;
+        total.* = summaryCost(response) orelse return null;
+        if (i == 0) own = json.array(response, "/trip/legs") orelse return null;
+    }
+    const locations = json.array(request, "/locations") orelse return null;
+    const alike = both and !sameCost(totals[0], totals[1]) and try chargeAlike(gpa, arena, servers, line, request, own, shapes[0]);
+    if (shapes[0].len != shapes[1].len) return .{ .alike = alike };
+    var walked: Walked = .{ .same = true, .cost = totals[0], .alike = alike };
+    for (shapes[0], shapes[1], 0..) |ours, theirs, i| {
+        if (std.mem.eql(u8, std.mem.sliceAsBytes(ours), std.mem.sliceAsBytes(theirs))) continue;
+        walked.same = false;
+        // Without these it is not known which location an end belongs to.
+        if (locations.len != shapes[0].len + 1) return .{ .alike = alike };
+        // The walk may end on the first inch of the next street and charge
+        // for the turn into it, so A's own price is the one it answered.
+        const costs = [2]f64{
+            numberOf(json.pointer(own[i], "/summary/cost") orelse return null) orelse return null,
+            try drive(gpa, arena, servers[0], line, request, theirs) orelse return .{ .alike = alike },
+        };
+        for ([_][]const PointLL{ ours, theirs }, costs, [_]f64{ -1, 1 }) |shape, cost, sign| {
+            walked.cost.? += sign * cost;
+            for ([_]Snapped{ .at(locations[i], shape[0]), .at(locations[i + 1], shape[shape.len - 1]) }) |end| {
+                walked.cost.? += sign * end.cost;
+                walked.doubt += end.doubt;
+            }
+        }
+    }
+    return walked;
+}
+
+/// Whether both servers charge the same for every leg of the route of A.
+fn chargeAlike(gpa: Allocator, arena: Allocator, servers: [2]*Client, line: Line, request: Value, legs: []const Value, shapes: []const []const PointLL) !bool {
+    var driven: usize = 0;
+    for (legs, shapes) |leg, shape| {
+        // From a place to itself there is nothing to drive.
+        if (json.get(f64, leg, "/summary/length", 0) == 0) continue;
+        var costs: [2]f64 = undefined;
+        for (servers, &costs) |server, *cost| {
+            const answer = drive(gpa, arena, server, line, request, shape) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => return false,
+            };
+            cost.* = answer orelse return false;
+        }
+        if (!sameCost(costs[0], costs[1])) return false;
+        driven += 1;
+    }
+    return driven != 0;
+}
+
+/// The last decimal of a short route is more than the tolerance.
+fn sameCost(a: f64, b: f64) bool {
+    return relativeDiff(a, b) <= cost_tolerance or @abs(a - b) <= 0.0015;
+}
+
+/// The cost of one line on a server, null if it cannot drive it.
+fn drive(gpa: Allocator, arena: Allocator, server: *Client, line: Line, request: Value, shape: []const PointLL) !?f64 {
+    if (shape.len < 2) return null;
+    var body: std.ArrayList(u8) = .empty;
+    var w = JsonWriter.init(arena, &body);
+    try w.beginObject();
+    try w.field("shape_match", "edge_walk");
+    try w.field("directions_type", "none");
+    try w.field("encoded_polyline", try geo.polyline.encodeAlloc(arena, .polyline, 6, shape));
+    inline for (.{ "costing", "costing_options" }) |name| if (json.pointer(request, "/" ++ name)) |value| {
+        try w.key(name);
+        try w.raw(try std.json.Stringify.valueAlloc(arena, value, .{}));
+    };
+    try w.endObject();
+    const answer = try server.exchange(gpa, .{ .path = "/trace_route", .body = body.items, .number = line.number });
+    if (answer.status != 200) return null;
+    return summaryCost(json.parse(arena, answer.body) catch return null);
+}
+
 // ---------------------------------------------------------------------------
 // Running
 // ---------------------------------------------------------------------------
@@ -575,6 +832,8 @@ pub const Options = struct {
     timeout_ms: u32 = 60_000,
     /// Worst failures kept per scorer.
     worst: usize = 10,
+    /// Ask A what the routes of B cost, or also B what those of A cost.
+    costs: enum { no, ours, both } = .no,
 };
 
 pub const Offender = struct {
@@ -678,12 +937,13 @@ pub const Report = struct {
 };
 
 /// Scores one pair of responses into `report` (one thread's report).
-pub fn scorePair(gpa: Allocator, arena: Allocator, report: *Report, keep: usize, line: Line, a: Response, b: Response) !void {
+pub fn scorePair(gpa: Allocator, arena: Allocator, report: *Report, keep: usize, line: Line, a: Response, b: Response, walked: ?Walked) !void {
     const ex: Exchange = .{
         .path = line.path,
         .request = if (line.body.len > 0) json.parse(arena, line.body) catch null else null,
         .a = .{ .status = a.status, .body = a.body, .json = json.parse(arena, a.body) catch null },
         .b = .{ .status = b.status, .body = b.body, .json = json.parse(arena, b.body) catch null },
+        .walked = walked,
     };
     for (report.scorers, report.tallies) |s, *t| {
         switch (try s.score(arena, &ex)) {
@@ -731,6 +991,9 @@ const Worker = struct {
         defer a.deinit(gpa);
         var b = try Client.init(self.shared.opts.b, self.shared.opts.timeout_ms);
         defer b.deinit(gpa);
+        // The answers of the other two stay in their buffers.
+        var again: [2]Client = .{ try .init(self.shared.opts.a, self.shared.opts.timeout_ms), try .init(self.shared.opts.b, self.shared.opts.timeout_ms) };
+        defer for (&again) |*client| client.deinit(gpa);
         var arena_state = std.heap.ArenaAllocator.init(gpa);
         defer arena_state.deinit();
         while (true) {
@@ -747,7 +1010,15 @@ const Worker = struct {
                 self.transport(line);
                 continue;
             };
-            try scorePair(gpa, arena_state.allocator(), &self.report, self.shared.opts.worst, line, ra, rb);
+            const arena = arena_state.allocator();
+            const walked = if (self.shared.opts.costs == .no or ra.status != 200) null else walk(gpa, arena, .{ &again[0], &again[1] }, self.shared.opts.costs == .both, line, .{ ra, rb }) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => {
+                    self.transport(line);
+                    continue;
+                },
+            };
+            try scorePair(gpa, arena, &self.report, self.shared.opts.worst, line, ra, rb, walked);
         }
     }
 
@@ -914,7 +1185,7 @@ pub fn runCommand(gpa: Allocator, opts: Options, input_meta: Meta, endpoint: []c
     const lines = try parseCorpus(arena, text, endpoint);
 
     io.installTerminationHandler();
-    var report = try run(gpa, opts, lines, &default_scorers);
+    var report = try run(gpa, opts, lines, if (opts.costs != .no) &cost_scorers else &default_scorers);
     defer report.deinit(gpa);
 
     var out: std.ArrayList(u8) = .empty;
@@ -947,7 +1218,7 @@ fn scoreBodies(path: []const u8, request: []const u8, a_status: u16, a: []const 
     errdefer report.deinit(testing.allocator);
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
-    try scorePair(testing.allocator, arena_state.allocator(), &report, 3, .{ .path = path, .body = request, .number = 7 }, .{ .status = a_status, .body = a }, .{ .status = b_status, .body = b });
+    try scorePair(testing.allocator, arena_state.allocator(), &report, 3, .{ .path = path, .body = request, .number = 7 }, .{ .status = a_status, .body = a }, .{ .status = b_status, .body = b }, null);
     return report;
 }
 
@@ -1000,6 +1271,21 @@ test "a dropped key and a changed enum fail the schema gate" {
     var r3 = try scoreBodies("/route", "{}", 200, "{\"x\":[1,\"s\"]}", 200, "{\"x\":[2,3]}");
     defer r3.deinit(testing.allocator);
     try testing.expectEqualStrings("/x/1: string vs number", tally(&r3, "json-schema").worst.items[0].detail);
+}
+
+test "a search that B had to repeat is no difference in the schema" {
+    const warned = "{\"trip\":{\"warnings\":[{\"code\":401,\"text\":\"again\"}],\"status\":0}}";
+    var again = try scoreBodies("/route", "{}", 200, "{\"trip\":{\"status\":0}}", 200, warned);
+    defer again.deinit(testing.allocator);
+    try testing.expectEqual(0, tally(&again, "json-schema").failed);
+    try testing.expectEqual(1, tally(&again, "json-schema").classified.get("B had to search twice"));
+    // Whatever else differs still counts, and so does another warning.
+    var more = try scoreBodies("/route", "{}", 200, "{\"trip\":{}}", 200, warned);
+    defer more.deinit(testing.allocator);
+    try testing.expectEqualStrings("/trip/status: only in B", tally(&more, "json-schema").worst.items[0].detail);
+    var other = try scoreBodies("/route", "{}", 200, "{\"trip\":{\"status\":0}}", 200, "{\"trip\":{\"warnings\":[{\"code\":401},{\"code\":208}],\"status\":0}}");
+    defer other.deinit(testing.allocator);
+    try testing.expectEqualStrings("/trip/warnings: only in B", tally(&other, "json-schema").worst.items[0].detail);
 }
 
 test "error responses compare codes and statuses" {
@@ -1059,6 +1345,81 @@ test "route gates: tolerances, leg counts and shape overlap" {
     const half = try shapeOverlap(arena_state.allocator(), &straight, straight[0..2], overlap_tolerance_m);
     try testing.expect(half > 0.49 and half < 0.51);
     try testing.expectEqual(@as(f64, 1), try shapeOverlap(arena_state.allocator(), &straight, &resampled, overlap_tolerance_m));
+}
+
+test "the side of the street means nothing at the end of a leg without length" {
+    const answer = "{{\"trip\":{{\"locations\":[{{\"type\":\"break\"}},{{\"type\":\"break\"}},{{\"type\":\"break\",\"side_of_street\":\"{s}\"}}],\"legs\":[{{\"summary\":{{\"length\":1.5}}}},{{\"summary\":{{\"length\":{s}}}}}]}}}}";
+    inline for (.{ .{ "0.0", 0 }, .{ "0.4", 1 } }) |case| {
+        var report = try Report.init(testing.allocator, &default_scorers);
+        defer report.deinit(testing.allocator);
+        var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena_state.deinit();
+        try scorePair(testing.allocator, arena_state.allocator(), &report, 1, .{ .path = "/route", .body = "{}", .number = 1 }, .{
+            .status = 200,
+            .body = std.fmt.comptimePrint(answer, .{ "left", case[0] }),
+        }, .{
+            .status = 200,
+            .body = std.fmt.comptimePrint(answer, .{ "right", case[0] }),
+        }, null);
+        try testing.expectEqual(case[1], tally(&report, "json-schema").failed);
+        try testing.expectEqual(1 - case[1], tally(&report, "json-schema").classified.get("a route of no length goes either way") orelse 0);
+    }
+}
+
+test "a route that only the other server misses is no failure once it charges the same" {
+    const refused = "{\"error_code\":442,\"error\":\"No path could be found for input\",\"status_code\":400,\"status\":\"Bad Request\"}";
+    for ([_]bool{ true, false }) |alike| {
+        var report = try Report.init(testing.allocator, &cost_scorers);
+        defer report.deinit(testing.allocator);
+        var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena_state.deinit();
+        try scorePair(testing.allocator, arena_state.allocator(), &report, 1, .{ .path = "/route", .body = "{}", .number = 1 }, .{
+            .status = 200,
+            .body = "{\"trip\":{\"summary\":{\"cost\":100}}}",
+        }, .{ .status = 400, .body = refused }, .{ .alike = alike });
+        for ([_][]const u8{ "status", "errors" }) |name| {
+            try testing.expectEqual(@intFromBool(!alike), tally(&report, name).failed);
+            try testing.expectEqual(@intFromBool(alike), tally(&report, name).classified.get(missed) orelse 0);
+        }
+        // There is no second route to compare with.
+        for ([_][]const u8{ "json-schema", "optimality", "cost-ratio" }) |name| try testing.expectEqual(0, tally(&report, name).failed + tally(&report, name).passed);
+    }
+}
+
+test "a route that costs more than the other server's fails" {
+    const Case = struct { ours: []const u8, theirs: []const u8, walked: ?Walked, optimal: [2]u64, equal: [2]u64, unknown: u64 = 0 };
+    for ([_]Case{
+        .{ .ours = "100", .theirs = "100.001", .walked = .{ .cost = 100.2 }, .optimal = .{ 1, 0 }, .equal = .{ 1, 0 } },
+        // Rounding hides no more than a third of a second.
+        .{ .ours = "100", .theirs = "99", .walked = .{ .cost = 99.72 }, .optimal = .{ 1, 0 }, .equal = .{ 0, 1 } },
+        .{ .ours = "100", .theirs = "99", .walked = .{ .cost = 99.6 }, .optimal = .{ 0, 1 }, .equal = .{ 0, 1 } },
+        .{ .ours = "20000", .theirs = "19999", .walked = .{ .cost = 19_997 }, .optimal = .{ 0, 1 }, .equal = .{ 1, 0 } },
+        .{ .ours = "100", .theirs = "100", .walked = .{}, .optimal = .{ 0, 0 }, .equal = .{ 1, 0 }, .unknown = 1 },
+        // An end that may be ten centimetres off.
+        .{ .ours = "100", .theirs = "99", .walked = .{ .cost = 98, .doubt = 2 }, .optimal = .{ 1, 0 }, .equal = .{ 0, 1 } },
+        // The same route is as good, even if B charges more for its ends.
+        .{ .ours = "100", .theirs = "7300", .walked = .{ .same = true, .cost = 100 }, .optimal = .{ 1, 0 }, .equal = .{ 0, 0 } },
+        .{ .ours = "100", .theirs = "99", .walked = .{ .same = true, .cost = 100 }, .optimal = .{ 1, 0 }, .equal = .{ 0, 1 } },
+        // B answers less than it charges for the same streets.
+        .{ .ours = "100", .theirs = "99", .walked = .{ .same = true, .cost = 100, .alike = true }, .optimal = .{ 1, 0 }, .equal = .{ 0, 0 } },
+        .{ .ours = "100", .theirs = "90", .walked = null, .optimal = .{ 0, 0 }, .equal = .{ 0, 0 } },
+    }) |case| {
+        var report = try Report.init(testing.allocator, &cost_scorers);
+        defer report.deinit(testing.allocator);
+        var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const form = "{{\"trip\":{{\"summary\":{{\"cost\":{s}}}}}}}";
+        try scorePair(testing.allocator, arena, &report, 1, .{ .path = "/route", .body = "{}", .number = 1 }, .{
+            .status = 200,
+            .body = try std.fmt.allocPrint(arena, form, .{case.ours}),
+        }, .{ .status = 200, .body = try std.fmt.allocPrint(arena, form, .{case.theirs}) }, case.walked);
+        const optimality = tally(&report, "optimality");
+        const ratio = tally(&report, "cost-ratio");
+        try testing.expectEqual(case.optimal, [2]u64{ optimality.passed, optimality.failed });
+        try testing.expectEqual(case.equal, [2]u64{ ratio.passed, ratio.failed });
+        try testing.expectEqual(case.unknown, optimality.classified.get("A has no such way") orelse 0);
+    }
 }
 
 test "worst offenders keep the largest severities in order" {
