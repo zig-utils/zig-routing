@@ -157,7 +157,8 @@ baseline for it. [E7](../bench/experiments/E7.md)
 Valhalla 3.9.3 tests itself on small maps. 478 of them were built with both
 engines, which then answered the requests of the tests and routed between the
 places on the map. 48,308 of 51,688 answers are equal, and 2,602 are other
-streets at the same cost. The other 778 have a note each.
+streets at the same cost. The list of
+all suites says what the other 778 are.
 [All 136 suites](upstream/gurka-tests.md)
 
 ## Reproduction
