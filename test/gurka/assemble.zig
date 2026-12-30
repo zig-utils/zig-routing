@@ -7422,6 +7422,17 @@ fn withBadSurfaces(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset) !
     return out;
 }
 
+/// Take the hard surface off about one in so many streets.
+fn withUnpaved(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, one_in: u8) !gurka.Dataset {
+    var out = town;
+    const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
+    for (ways) |*way| if (rng.uintLessThan(u8, one_in) == 0) {
+        way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "surface", .value = "compacted" }} });
+    };
+    out.ways = ways;
+    return out;
+}
+
 /// Limits on some of the streets. Most of them exempt destinations.
 fn withLimits(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, plain: bool) !gurka.Dataset {
     var out = town;
@@ -11481,16 +11492,20 @@ test "no way that keeps to the zones is cheaper than the route, also over short 
     var kept: usize = 0;
     var passed: usize = 0;
     var longer: usize = 0;
-    for (0..12) |_| {
+    var arrived: usize = 0;
+    for (0..24) |round| {
         _ = storage.reset(.retain_capacity);
         const a = storage.allocator();
-        var built = try Built.assemble((try withLimits(a, rng, try townDataset(a, rng, 4, 3), false)), 1);
+        const paved = round % 2 != 0;
+        const town = try withLimits(a, rng, try townDataset(a, rng, 4, 3), false);
+        var built = try Built.assemble(if (paved) try withUnpaved(a, rng, town, 3) else town, 1);
         defer built.deinit();
         const linked = try withLinks(a, &built.bundle.view, rng, 4, true);
         const view = &linked;
         const classes = view.classes.?;
         var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
-        const profile = try truck.Model.canonicalize(try truck.parse(a, .null, &warnings, .none));
+        const options = try std.json.parseFromSliceLeaky(std.json.Value, a, if (paved) "{\"exclude_unpaved\":true}" else "{}", .{});
+        const profile = try truck.Model.canonicalize(try truck.parse(a, options, &warnings, .none));
         const tables = try routing.costing.compiled.compileInto(truck.Model, profile, classes, try a.alloc(f32, classes.len), .none);
         const kernel: Cheaper.Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
         var engine = try search.Search(Cheaper.Kernel, routing.search.queue.Heap).init(testing.allocator, view);
@@ -11513,6 +11528,21 @@ test "no way that keeps to the zones is cheaper than the route, also over short 
             const back = try endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .truck, .direction = .reverse }, search.Zero{}, .{});
             try testing.expectApproxEqAbs(path.cost, back.cost, 0.01 + path.cost * 1e-5);
             try testing.expectEqual(legal, try search.keepsToZones(view, kernel, back.segments, .{}));
+            // Both may be driven, from the first street to the last one.
+            for ([_][]const endpoints.Segment{ path.segments, back.segments }) |segments| {
+                _ = try routing.search.legs.Recost.walk(view, kernel, segments, null, .forward, .{ .ignore_access = false });
+                _ = try routing.search.legs.Recost.walk(view, kernel, segments, null, .reverse, .{ .ignore_access = false });
+            }
+            var turns: usize = 0;
+            for (path.segments[1..], path.segments[0 .. path.segments.len - 1]) |next, last| {
+                const here = routing.costing.base.unpaved(try view.class((try view.edge(last.edge)).cls.class_id));
+                const there = routing.costing.base.unpaved(try view.class((try view.edge(next.edge)).cls.class_id));
+                turns += @intFromBool(there and !here);
+            }
+            if (paved) {
+                try testing.expect(turns <= 1);
+                arrived += turns;
+            }
             var cheaper: Cheaper = .{ .view = view, .kernel = kernel, .goal = goal, .bound = if (legal) path.cost * (1 - 1e-5) - 0.01 else std.math.inf(f32) };
             try cheaper.path.append(a, .{ .edge = start, .begin = 0, .end = 1 });
             try cheaper.look(a);
@@ -11527,8 +11557,8 @@ test "no way that keeps to the zones is cheaper than the route, also over short 
             } else longer += @intFromBool(engine.kept_out);
         }
     }
-    errdefer std.debug.print("{d} kept, {d} passed, {d} longer\n", .{ kept, passed, longer });
-    try testing.expect(kept > 60 and passed > 2 and longer > 5);
+    errdefer std.debug.print("{d} kept, {d} passed, {d} longer, {d} came onto unpaved streets\n", .{ kept, passed, longer, arrived });
+    try testing.expect(kept > 100 and passed > 2 and longer > 5 and arrived > 10);
 }
 
 // Ported from test/gurka/test_osrm_serializer.cc (Valhalla 3.9.3).
@@ -13481,6 +13511,55 @@ test "a trip turns round at a through stop only where the street ends" {
         try testing.expectEqual(@as(usize, if (kind[0] == 'b') 2 else 1), (try dig(trip, .{ "trip", "legs" })).array.items.len);
         try testing.expectApproxEqAbs(case.metres, 1000 * number(try dig(trip, .{ "trip", "summary", "length" })), 4);
     };
+}
+
+// Ported from ExcludeUnpavedTest in
+// test/gurka/test_exclude_unpaved_smoothness.cc (Valhalla 3.9.3).
+test "with exclude_unpaved a trip may start and end on unpaved streets" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const loose: gurka.Tags = &.{ road, .{ .key = "surface", .value = "compacted" } };
+    const paved: gurka.Tags = &.{road};
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\E----F----G----H----I----A----J----K----L
+        \\                              |    |
+        \\                              |    |
+        \\                              |    |
+        \\                              |    |
+        \\                              M----N
+    , 100), &.{
+        .{ .label = "EF", .tags = loose }, .{ .label = "FG", .tags = loose }, .{ .label = "GH", .tags = paved },
+        .{ .label = "HI", .tags = loose }, .{ .label = "IA", .tags = loose }, .{ .label = "IJ", .tags = paved },
+        .{ .label = "JK", .tags = loose }, .{ .label = "KL", .tags = paved }, .{ .label = "JM", .tags = paved },
+        .{ .label = "MN", .tags = paved }, .{ .label = "NK", .tags = paved },
+    }, &.{}, &.{});
+    defer town.deinit();
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    for ([_]struct { stops: [2][]const u8, any: f64, kept: ?f64 }{
+        .{ .stops = .{ "I", "L" }, .any = 2000, .kept = 3000 },
+        .{ .stops = .{ "E", "H" }, .any = 1500, .kept = 1500 },
+        .{ .stops = .{ "G", "A" }, .any = 1500, .kept = 1500 },
+        .{ .stops = .{ "E", "A" }, .any = 2500, .kept = 2500 },
+        .{ .stops = .{ "A", "L" }, .any = 2500, .kept = 3500 },
+        // The middle of the only way is unpaved.
+        .{ .stops = .{ "G", "L" }, .any = 3000, .kept = null },
+    }) |case| {
+        for ([_][]const u8{ "auto", "taxi", "bus", "truck" }) |costing| {
+            errdefer std.debug.print("{s} from {s} to {s}\n", .{ costing, case.stops[0], case.stops[1] });
+            try testing.expectApproxEqAbs(case.any, try metresOf(&town, a, &case.stops, costing, "") orelse return error.NoPath, 4);
+            const kept = try metresOf(&town, a, &case.stops, costing, "\"exclude_unpaved\":true");
+            errdefer std.debug.print("{any} metres\n", .{kept});
+            try testing.expectEqual(case.kept == null, kept == null);
+            if (case.kept) |metres| try testing.expectApproxEqAbs(metres, kept.?, 4);
+        }
+        // Others do not have the option.
+        for ([_][]const u8{ "bicycle", "pedestrian" }) |costing| {
+            try testing.expectEqual(try metresOf(&town, a, &case.stops, costing, ""), try metresOf(&town, a, &case.stops, costing, "\"exclude_unpaved\":true"));
+        }
+    }
 }
 
 // The first two are the maps of SmoothnessAccess in
