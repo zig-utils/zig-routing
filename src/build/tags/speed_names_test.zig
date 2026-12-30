@@ -22,7 +22,7 @@ test "limits for lorries can differ by direction" {
             count += 1;
         }
         const way = (try build.transformWay(&scratch, @as([]const osm.Tag, tagged[0..count]), .none)).?;
-        try testing.expectEqual(case[3], way.truck_speed);
+        try testing.expectEqual(case[3], [2]u8{ way.truckSpeed(.forward), way.truckSpeed(.backward) });
     }
 }
 
@@ -48,7 +48,7 @@ test "speed and lane tags retain Valhalla's priority and directional flags" {
     try testing.expectEqual(90, way.speed_limit);
     try testing.expectEqual(48, way.forward_speed);
     try testing.expectEqual(48, way.backward_speed);
-    try testing.expectEqual([2]u8{ 140, 140 }, way.truck_speed);
+    try testing.expectEqual(140, way.truck_speed);
     try testing.expect(way.flags.tagged_speed and way.flags.forward_tagged_speed and way.flags.backward_tagged_speed);
     try testing.expectEqual(.tagged, way.speedType());
     try testing.expectEqual(3, way.lanes);

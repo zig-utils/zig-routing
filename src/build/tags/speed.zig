@@ -120,11 +120,6 @@ pub fn apply(way: *attrs.WayAttrs, tags: *const Scratch, road_class: constants.R
     const advisory = try numeric(tags.text(.@"maxspeed:advisory") orelse "", deadline);
     const forward = try numeric(tags.text(.@"maxspeed:forward") orelse "", deadline);
     const backward = try numeric(tags.text(.@"maxspeed:backward") orelse "", deadline);
-    const truck = try truckSpeed(tags.text(.@"maxspeed:hgv"), deadline);
-    const directed_trucks = [2]u8{
-        try truckSpeed(tags.text(.@"maxspeed:hgv:forward"), deadline),
-        try truckSpeed(tags.text(.@"maxspeed:hgv:backward"), deadline),
-    };
     const ordinary_limit = if (tagged_limit != constants.unlimited_speed_limit) tagged_limit else null;
     const travel = practical orelse advisory orelse ordinary_limit;
     way.flags.tagged_speed = practical != null or advisory != null or tagged_limit != null;
@@ -135,9 +130,11 @@ pub fn apply(way: *attrs.WayAttrs, tags: *const Scratch, road_class: constants.R
         0;
     way.forward_speed = if (forward) |value| clamped(value) else 0;
     way.backward_speed = if (backward) |value| clamped(value) else 0;
-    // The stricter of two limits holds.
-    for (&way.truck_speed, directed_trucks) |*speed, directed|
-        speed.* = if (truck != 0 and directed != 0) @min(truck, directed) else @max(truck, directed);
+    way.truck_speed = try truckSpeed(tags.text(.@"maxspeed:hgv"), deadline);
+    way.directed_truck_speed = .{
+        try truckSpeed(tags.text(.@"maxspeed:hgv:forward"), deadline),
+        try truckSpeed(tags.text(.@"maxspeed:hgv:backward"), deadline),
+    };
     way.flags.forward_tagged_speed = forward != null;
     way.flags.backward_tagged_speed = backward != null;
 
