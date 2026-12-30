@@ -146,6 +146,10 @@ fn statusOf(event: Event) Status {
     return if (event.settled) .settled else .reached;
 }
 
+fn modeOf(event: Event, mode: TravelMode) TravelMode {
+    return if (event.on_foot) .kPedestrian else mode;
+}
+
 fn message(a: Allocator, events: []const Event, options: *const request.Options, mode: TravelMode, shapes: *Shapes) !proto.Expansion.Values {
     const wanted = options.expansion_properties;
     const Property = request.ExpansionProperty;
@@ -165,7 +169,6 @@ fn message(a: Allocator, events: []const Event, options: *const request.Options,
     const sources = try column(a, u32, wanted, .flow_sources, events.len);
     const modes = try column(a, TravelMode, wanted, .travel_mode, events.len);
     const trees = try column(a, u32, wanted, .expansion_index, events.len);
-    @memset(modes, mode);
     for (events, geometries, 0..) |event, *geometry, i| {
         geometry.* = .{ .coords = try a.dupe(i32, try shapes.read(event.edge)) };
         if (costs.len != 0) costs[i] = whole(event.cost);
@@ -176,6 +179,7 @@ fn message(a: Allocator, events: []const Event, options: *const request.Options,
         if (previous.len != 0) previous[i] = idOf(event.previous);
         if (types.len != 0) types[i] = if (event.reverse) .reverse else .forward;
         if (sources.len != 0) sources[i] = @as(u8, @bitCast(event.sources));
+        if (modes.len != 0) modes[i] = modeOf(event, mode);
         if (trees.len != 0) trees[i] = event.tree;
     }
     return .{
@@ -229,7 +233,7 @@ fn json(a: Allocator, out: *std.ArrayList(u8), events: []const Event, options: *
             try w.field("flow_mask_free_flow", event.sources.freeflow);
             try w.field("flow_mask_constrained", event.sources.constrained);
         }
-        if (wanted.contains(.travel_mode)) try w.field("travel_mode", @as([]const u8, switch (mode) {
+        if (wanted.contains(.travel_mode)) try w.field("travel_mode", @as([]const u8, switch (modeOf(event, mode)) {
             .kPedestrian => "pedestrian",
             .kBicycle => "bicycle",
             else => "drive",
@@ -240,7 +244,7 @@ fn json(a: Allocator, out: *std.ArrayList(u8), events: []const Event, options: *
     }
     try w.endArray();
     try w.beginObjectField("properties");
-    try w.field("algorithm", @as([]const u8, if (events.len == 0) "" else if (options.expansion_action == .isochrone) "dijkstras" else "unidirectional_astar"));
+    try w.field("algorithm", @as([]const u8, if (events.len == 0) "" else if (options.expansion_action == .isochrone) "dijkstras" else if (options.costing == .auto_pedestrian) "multimodal_a*" else "unidirectional_astar"));
     try w.endObject();
     try w.endObject();
 }

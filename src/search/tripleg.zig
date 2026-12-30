@@ -24,11 +24,15 @@ pub const Travel = union(enum) {
     bicycle: model.BicycleType,
 };
 
+/// On foot from a street of the leg on, after the car was parked.
+pub const Walk = struct { from: usize, travel: model.PedestrianType };
+
 pub const Input = struct {
     segments: []const Segment,
     geometry: *const legs.Leg,
     attributes: Attributes = .{},
     travel: Travel = .{ .drive = .kCar },
+    walk: ?Walk = null,
     locations: ?Locations = null,
     algorithms: []const []const u8 = &.{},
     trace: bool = false,
@@ -69,7 +73,7 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
     var end_node: format.NodeId = undefined;
     var previous: ?format.EdgeId = null;
     var previous_ride: ?Ride = null;
-    for (input.segments, geometry.edges, nodes[0..input.segments.len]) |segment, edge, *out| {
+    for (input.segments, geometry.edges, nodes[0..input.segments.len], 0..) |segment, edge, *out, index| {
         try control.check();
         if (segment.edge != edge.id or edge.shape_begin > edge.shape_end or edge.shape_end >= geometry.shape.len or
             !(segment.begin >= 0 and segment.end >= segment.begin and segment.end <= 1))
@@ -94,7 +98,11 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
                 const table = view.transit_index orelse return error.MissingTransitSection;
                 platform = (try transit.stops(table, ride)).to;
             }
-            break :blk try buildEdge(a, view, from, try view.node(from), directed, segment, edge, input, control);
+            var here = input;
+            if (input.walk) |walk| if (index >= walk.from) {
+                here.travel = .{ .pedestrian = walk.travel };
+            };
+            break :blk try buildEdge(a, view, from, try view.node(from), directed, segment, edge, here, control);
         };
         const node = try view.node(from);
         if (include_dataset_id and dataset_id == 0) dataset_id = view.nodeDatasetId(from) orelse 0;

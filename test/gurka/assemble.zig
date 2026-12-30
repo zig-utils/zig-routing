@@ -12937,3 +12937,266 @@ test "a leg lists the parts of its line that are closed" {
         try testing.expect((try dig(plain, .{ "routes", 0, "legs", 0 })).object.get("closures") == null);
     }
 }
+
+fn parkingTown(town: *OsrmTown, a: std.mem.Allocator, map: []const u8, ways: []const gurka.Way, parks: []const []const u8) !void {
+    const nodes = try a.alloc(gurka.Node, parks.len);
+    for (parks, nodes) |label, *node| node.* = .{ .label = label, .tags = &.{.{ .key = "amenity", .value = "parking" }} };
+    try town.startWith(a, try gurka.mapToCoordinates(map, 100), ways, nodes, &.{}, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false });
+    town.svc.register(.expansion, routing.api.expansion_action.handle);
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+}
+
+fn parkingBody(town: *OsrmTown, a: std.mem.Allocator, stops: []const []const u8, extra: []const u8) ![]const u8 {
+    const points = try a.alloc(routing.geo.PointLL, stops.len);
+    for (stops, points) |label, *point| point.* = if (town.fixture.findNode(label)) |node| node.location else town.fixture.layout.get(label).?;
+    return std.fmt.allocPrint(a, "{{\"costing\":\"auto_pedestrian\",\"locations\":{s}{s}}}", .{ try placesJson(a, points), extra });
+}
+
+/// The types of the maneuvers, the way that each part is travelled, and the
+/// streets of the whole trip.
+fn checkParked(town: *OsrmTown, a: std.mem.Allocator, stops: []const []const u8, extra: []const u8, types: []const i64, driven: usize, streets: ?[]const []const u8) !std.json.Value {
+    const body = try parkingBody(town, a, stops, extra);
+    const root: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", body, 200) };
+    const maneuvers = (try dig(root, .{ "trip", "legs", 0, "maneuvers" })).array.items;
+    errdefer for (maneuvers) |m| std.debug.print("{d} {s} {s}\n", .{ m.object.get("type").?.integer, m.object.get("travel_mode").?.string, m.object.get("instruction").?.string });
+    try testing.expectEqual(types.len, maneuvers.len);
+    var seen: std.ArrayList([]const u8) = .empty;
+    for (types, maneuvers, 0..) |kind, m, i| {
+        try testing.expectEqual(kind, m.object.get("type").?.integer);
+        try testing.expectEqualStrings(if (i < driven) "drive" else "pedestrian", m.object.get("travel_mode").?.string);
+        if (m.object.get("street_names")) |names| try seen.append(a, names.array.items[0].string);
+    }
+    if (streets) |wanted| {
+        try testing.expectEqual(wanted.len, seen.items.len);
+        for (wanted, seen.items) |street, name| try testing.expectEqualStrings(street, name);
+    }
+    return root;
+}
+
+// Ported from test/gurka/test_multimodal_astar.cc (Valhalla 3.9.3).
+test "drive to a car park and walk on" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    const path: gurka.Tags = &.{.{ .key = "highway", .value = "footway" }};
+    {
+        var town: OsrmTown = undefined;
+        try parkingTown(&town, a, "A--1----2---3---B-----------C-----------D", &.{
+            .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road }, .{ .label = "CD", .tags = road },
+        }, &.{"B"});
+        defer town.deinit();
+        const root = try checkParked(&town, a, &.{ "A", "D" }, "", &.{ 1, 45, 4 }, 1, &.{ "AB", "BC" });
+        // The walk takes as long as one by itself.
+        const maneuvers = (try dig(root, .{ "trip", "legs", 0, "maneuvers" })).array.items;
+        const alone = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"locations\":{s}}}", .{
+            try placesJson(a, &.{ town.fixture.findNode("B").?.location, town.fixture.findNode("D").?.location }),
+        }), 200);
+        const walked = number(try dig(.{ .object = alone }, .{ "trip", "summary", "time" }));
+        try testing.expectApproxEqAbs(walked, number(maneuvers[1].object.get("time").?), 2);
+        const summary = try dig(root, .{ "trip", "summary" });
+        try testing.expectApproxEqAbs(number(summary.object.get("time").?), number(maneuvers[0].object.get("time").?) + number(maneuvers[1].object.get("time").?), 0.01);
+        try testing.expectApproxEqAbs(4, number(summary.object.get("length").?), 0.05);
+
+        // The destination is a street back, so the driver walks back.
+        _ = try checkParked(&town, a, &.{ "3", "1" }, "", &.{ 1, 45, 4 }, 1, &.{ "AB", "AB" });
+        // Nothing to drive, and nothing to walk.
+        _ = try checkParked(&town, a, &.{ "A", "B" }, "", &.{ 1, 45, 4 }, 1, null);
+        // As in Valhalla it goes by the usual speeds, and starts when it is told to.
+        for ([_][]const u8{ "1", "2" }) |kind| {
+            const timed = try checkParked(&town, a, &.{ "A", "D" }, try std.fmt.allocPrint(a, ",\"date_time\":{{\"type\":{s},\"value\":\"2026-12-28T12:00\"}}", .{kind}), &.{ 1, 45, 4 }, 1, &.{ "AB", "BC" });
+            const places = (try dig(timed, .{ "trip", "locations" })).array.items;
+            const known = places[if (kind[0] == '1') 0 else 1].object.get("date_time").?.string;
+            try testing.expectEqualStrings("2026-12-28T12:00", known[0..16]);
+            try testing.expect(!std.mem.eql(u8, places[0].object.get("date_time").?.string, places[1].object.get("date_time").?.string));
+        }
+
+        for ([_]struct { body: []const u8, code: i64, text: []const u8 = "" }{
+            .{ .body = try parkingBody(&town, a, &.{ "A", "D", "B" }, ""), .code = 150 },
+            // The car park is 2.4 km from D.
+            .{ .body = try parkingBody(&town, a, &.{ "A", "D" }, ",\"costing_options\":{\"pedestrian\":{\"transit_start_end_max_distance\":2000}}"), .code = 442 },
+            .{ .body = try parkingBody(&town, a, &.{ "A", "D" }, ",\"costing_options\":{\"pedestrian\":{\"multimodal_start_end_max_distance\":2000}}"), .code = 442 },
+            .{ .body = try parkingBody(&town, a, &.{ "A", "D" }, ",\"costing_options\":{\"pedestrian\":{\"transit_start_end_max_distance\":20000}}"), .code = 155, .text = " Min: 1 Max: 10000 (Meters)" },
+            .{ .body = try parkingBody(&town, a, &.{ "A", "D" }, ",\"costing_options\":{\"pedestrian\":{\"transit_transfer_max_distance\":0}}"), .code = 156, .text = " Min: 1 Max: 10000 (Meters)" },
+        }) |case| {
+            const refused = try town.endpoint.post(a, "/route", case.body, 400);
+            try testing.expectEqual(case.code, refused.get("error_code").?.integer);
+            try testing.expect(std.mem.indexOf(u8, refused.get("error").?.string, case.text) != null);
+        }
+        // Only a route changes from the car to the feet.
+        const place = try placesJson(a, &.{town.fixture.findNode("A").?.location});
+        const table = try town.endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"auto_pedestrian\",\"sources\":{s},\"targets\":{s}}}", .{ place, place }), 400);
+        try testing.expect(table.get("error_code") != null);
+
+        const seen = try town.endpoint.post(a, "/expansion", try parkingBody(&town, a, &.{ "A", "D" }, ",\"action\":\"route\",\"expansion_properties\":[\"travel_mode\",\"edge_status\"]"), 200);
+        try testing.expectEqualStrings("multimodal_a*", (try dig(.{ .object = seen }, .{ "properties", "algorithm" })).string);
+        var modes: [2]usize = @splat(0);
+        for (seen.get("features").?.array.items) |feature| {
+            const mode = (try dig(feature, .{ "properties", "travel_mode" })).string;
+            modes[@intFromBool(std.mem.eql(u8, mode, "pedestrian"))] += 1;
+        }
+        try testing.expect(modes[0] != 0 and modes[1] != 0);
+
+        // It takes no memory from the heap once a server is warm, and stops
+        // when its time is up.
+        const http = routing.server.http;
+        var counting = routing.infra.arena.CountingAllocator.init(testing.allocator);
+        var own = routing.infra.arena.Arena.init(counting.allocator(), .{});
+        defer own.deinit();
+        var workspace = routing.infra.arena.Arena.init(counting.allocator(), .{});
+        defer workspace.deinit();
+        const body = try parkingBody(&town, a, &.{ "A", "D" }, "");
+        for (0..5) |turn| {
+            if (turn == 2) counting.resetCounts();
+            own.reset();
+            workspace.reset();
+            var ctx: http.Ctx = .{ .worker_id = 0, .arena = &own, .scratch = &workspace, .deadline = if (turn == 4) .{ .at_ns = 1 } else .none };
+            const req: http.Request = .{ .method = .POST, .target = "/route", .path = "/route", .query = &.{}, .headers = &.{}, .body = body, .keep_alive = false };
+            var res: http.Response = .{ .gpa = own.allocator() };
+            town.svc.handle(&ctx, &req, &res);
+            try testing.expectEqual(if (turn == 4) 504 else 200, res.status);
+        }
+        try testing.expectEqual(0, counting.calls());
+    }
+    {
+        var town: OsrmTown = undefined;
+        try parkingTown(&town, a,
+            \\A--------------B-----------C-----------D
+            \\               |           |
+            \\               |           |
+            \\               |     Z     |
+            \\               |     |     |
+            \\               E-1---X     |
+            \\                     |     |
+            \\                     Y--2--F
+            \\                     |
+            \\                     U
+        , &.{
+            .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road },     .{ .label = "CD", .tags = road },
+            .{ .label = "BE", .tags = road }, .{ .label = "E1XY2F", .tags = road }, .{ .label = "FC", .tags = road },
+            .{ .label = "XZ", .tags = road }, .{ .label = "YU", .tags = road },
+        }, &.{ "1", "2" });
+        defer town.deinit();
+        // The second car park is nearer to the destination.
+        _ = try checkParked(&town, a, &.{ "A", "D" }, "", &.{ 1, 10, 15, 10, 15, 45, 15, 10, 4 }, 5, &.{ "AB", "BE", "E1XY2F", "E1XY2F", "E1XY2F", "E1XY2F", "FC", "CD" });
+    }
+    {
+        // The start is matched to a street, and the end to a path.
+        var town: OsrmTown = undefined;
+        try parkingTown(&town, a, "A--1----B----C---D---2---E", &.{
+            .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road }, .{ .label = "CD", .tags = path }, .{ .label = "DE", .tags = path },
+        }, &.{"B"});
+        defer town.deinit();
+        const root = try town.endpoint.post(a, "/route", try parkingBody(&town, a, &.{ "1", "2" }, ""), 200);
+        const maneuvers = (try dig(.{ .object = root }, .{ "trip", "legs", 0, "maneuvers" })).array.items;
+        try testing.expectEqualStrings("pedestrian", maneuvers[maneuvers.len - 1].object.get("travel_mode").?.string);
+        try testing.expectApproxEqAbs(1.9, number(try dig(.{ .object = root }, .{ "trip", "summary", "length" })), 0.03);
+    }
+}
+
+/// Every nth crossing becomes a car park.
+fn withCarParks(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, one_in: u8) !gurka.Dataset {
+    var out = town;
+    const nodes = try a.dupe(gurka.OsmNode, town.nodes);
+    for (nodes) |*node| if (rng.uintLessThan(u8, one_in) == 0) {
+        node.tags = &.{.{ .key = "amenity", .value = "parking" }};
+    };
+    out.nodes = nodes;
+    return out;
+}
+
+test "no other car park makes the trip cheaper" {
+    const costing = routing.costing;
+    const kernels = routing.match.kernel;
+    const park = routing.search.park;
+    const endpoints = routing.search.endpoints;
+    const Car = kernels.Motor(costing.auto);
+    const Foot = kernels.Active(costing.pedestrian);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(263);
+    const rng = random.random();
+    var warnings: std.ArrayList(costing.base.Warning) = .empty;
+    const car_profile = try costing.auto.Model.canonicalize(try costing.auto.parse(a, .auto, .null, &warnings, .none));
+    const foot_profile = try costing.pedestrian.Model.canonicalize(try costing.pedestrian.parse(a, .null, &warnings, .none));
+    var compared: usize = 0;
+    var walked_farther: usize = 0;
+    for (0..4) |round| {
+        var built = try Built.assembleWithOptions(try withCarParks(a, rng, try townDataset(a, rng, 12, 12), if (round % 2 == 0) 6 else 30), .{ .scratch_dir = "", .workers = 2 });
+        defer built.deinit();
+        const view = &built.bundle.view;
+        const classes = view.classes.?;
+        const car_tables = try costing.compiled.compileInto(costing.auto.Model, car_profile, classes, try a.alloc(f32, classes.len), .none);
+        const foot_tables = try costing.compiled.compileInto(costing.pedestrian.Model, foot_profile, classes, try a.alloc(f32, classes.len), .none);
+        const car: Car = .{ .profile = &car_profile, .tables = &car_tables, .arena = a, .control = .{} };
+        const foot: Foot = .{ .profile = &foot_profile, .tables = &foot_tables, .mode_factor = 1.5 };
+        var arena: routing.infra.arena.Arena = .init(testing.allocator, .{});
+        defer arena.deinit();
+        var guides: routing.infra.arena.Arena = .init(testing.allocator, .{});
+        defer guides.deinit();
+        var drives = try search.Search(Car, routing.search.queue.Heap).init(testing.allocator, view);
+        defer drives.deinit();
+        var walks = try search.Search(Foot, routing.search.queue.Heap).init(testing.allocator, view);
+        defer walks.deinit();
+        var to_park: routing.accel.guide.Guide(Car) = .init(&guides, null, .{ .view = view, .kernel = car });
+        defer to_park.deinit();
+        var to_door: routing.accel.guide.Guide(Foot) = .init(&guides, null, .{ .view = view, .kernel = foot });
+        defer to_door.deinit();
+        const drive = park.part(&drives, car, &to_park, .{ .costing = .auto });
+        const walk = park.part(&walks, foot, &to_door, .{ .costing = .pedestrian });
+
+        var spots: std.ArrayList(routing.geo.PointLL) = .empty;
+        for (view.nodes, 0..) |*node, i| {
+            if (node.attr.type == @backingInt(routing.graph.constants.NodeType.parking)) try spots.append(a, (try view.coordinate(@fromBackingInt(@as(u32, @intCast(i))))).toPoint());
+        }
+        for (0..40) |_| {
+            // Any place on a street that is open to the one who starts or ends there.
+            var ends: [2]endpoints.Ranked = undefined;
+            for (&ends, 0..) |*end, side| while (true) {
+                const id: routing.graph.format.EdgeId = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len)));
+                const edge = try view.edge(id);
+                const price = if (side == 0)
+                    try search.priceEdge(view, car, id, edge, .forward, .{}, true)
+                else
+                    try search.priceEdge(view, foot, id, edge, .forward, .{}, true);
+                if (price.cost.cost == std.math.inf(f32)) continue;
+                const place: endpoints.Candidate = .{ .edge = id, .fraction = 0.1 + 0.8 * rng.float(f32), .score = rng.float(f32) * 20, .begin_node = false, .end_node = false };
+                end.* = .{ .all = try a.dupe(endpoints.Candidate, &.{place}), .preferred_count = 1, .ignored_filter = false };
+                break;
+            };
+            const center = (try view.coordinate(@fromBackingInt((try view.edge(ends[1].all[0].edge)).head))).toPoint();
+            const metres: f32 = if (rng.boolean()) 800 else 2415;
+            // One car park at a time.
+            var least: f32 = std.math.inf(f32);
+            const near: routing.geo.DistanceApproximator = .init(center);
+            for (spots.items) |spot| {
+                if (near.distanceSquared(spot) > @as(f64, metres) * metres) continue;
+                arena.reset();
+                const only = park.find(&arena, drive, walk, .{ .from = ends[0], .to = ends[1], .center = spot, .metres = 1 }, .{}) catch |err| if (err == error.NoPath) continue else return err;
+                least = @min(least, only.cost);
+            }
+            arena.reset();
+            const found = park.find(&arena, drive, walk, .{ .from = ends[0], .to = ends[1], .center = center, .metres = metres }, .{}) catch |err| {
+                try testing.expectEqual(error.NoPath, err);
+                try testing.expectEqual(std.math.inf(f32), least);
+                continue;
+            };
+            try testing.expectApproxEqRel(least, found.cost, 1e-4);
+            const steps = try park.price(arena.allocator(), view, car, foot, found, .{});
+            try testing.expectApproxEqRel(found.cost, steps[steps.len - 1].elapsed.cost + ends[0].all[0].score + ends[1].all[0].score, 1e-4);
+            const node: routing.graph.format.NodeId = @fromBackingInt((try view.edge(found.segments[found.driven - 1].edge)).head);
+            try testing.expectEqual(@backingInt(routing.graph.constants.NodeType.parking), (try view.node(node)).attr.type);
+            try testing.expectEqual(1, found.segments[found.driven - 1].end);
+            try testing.expectEqual(0, found.segments[found.driven].begin);
+            compared += 1;
+
+            // How often the nearest car park is not the best.
+            var nearest: f64 = std.math.inf(f64);
+            for (spots.items) |spot| nearest = @min(nearest, near.distanceSquared(spot));
+            if (near.distanceSquared((try view.coordinate(node)).toPoint()) > nearest + 1) walked_farther += 1;
+        }
+    }
+    errdefer std.debug.print("{d} trips, {d} to another car park than the nearest\n", .{ compared, walked_farther });
+    try testing.expect(compared > 80 and walked_farther > 10);
+}

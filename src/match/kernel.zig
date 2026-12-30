@@ -319,6 +319,8 @@ pub fn Active(comptime model: type) type {
         profile: *const model.Profile,
         tables: *const costing.compiled.Compiled,
         bikeshare: bool = false,
+        /// How much more a street costs on foot as part of a drive.
+        mode_factor: f32 = 1,
         features: ?*const linear.Table = null,
 
         pub fn linearCosts(self: Self) ?*const linear.Table {
@@ -354,10 +356,10 @@ pub fn Active(comptime model: type) type {
                 const features = self.features orelse return .forbidden;
                 if (!features.allows(id)) return .forbidden;
             }
-            return if (model == costing.pedestrian)
-                model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*), .{})
-            else
-                model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, .{});
+            if (model != costing.pedestrian) return model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, .{});
+            var cost = model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*), .{});
+            cost.cost *= self.mode_factor;
+            return cost;
         }
 
         /// A path that costs no more than this keeps to every limit on the
@@ -368,17 +370,17 @@ pub fn Active(comptime model: type) type {
 
         /// The least price of a metre on any road or ferry.
         pub fn metreLowerBound(self: Self) f32 {
-            return self.profile.l2CostFactor(255);
+            return self.profile.l2CostFactor(255) * self.mode_factor;
         }
 
         /// The least price of an edge in ticks. These modes keep one speed.
         pub fn edgeLowerBound(self: Self, view: *const View, id: EdgeId, _: graph.speed.Ceiling) !costing.compiled.Tick {
             const edge = try view.edge(id);
             const class = try view.class(edge.cls.class_id);
-            return if (model == costing.pedestrian)
-                model.Kernel.edgeLowerBound(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*))
-            else
-                model.Kernel.edgeLowerBound(self.profile, self.tables, class, edge.*);
+            if (model != costing.pedestrian) return model.Kernel.edgeLowerBound(self.profile, self.tables, class, edge.*);
+            const ticks = model.Kernel.edgeLowerBound(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*));
+            if (self.mode_factor == 1 or ticks == costing.compiled.forbidden_tick) return ticks;
+            return costing.compiled.floorTicks(costing.compiled.costUnits(ticks) * self.mode_factor);
         }
 
         pub fn allowedTurn(self: Self, view: *const View, movement: search.Transition, previous: search.Label, _: search.Direction) !bool {

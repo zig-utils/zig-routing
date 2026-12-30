@@ -4,16 +4,19 @@
 //! searches of /route.
 const search = @import("search.zig");
 const centroid = @import("centroid.zig");
+const park = @import("park.zig");
 const record = @import("record.zig");
 
 pub const Watch = union(enum) {
     meeting: *centroid.Finder,
     recording: *record.Recorder,
+    walking: *park.Walks,
 
     pub noinline fn begin(self: Watch, direction: search.Direction) void {
         switch (self) {
             .meeting => {},
             .recording => |recorder| recorder.begin(direction),
+            .walking => |walks| walks.begin(direction),
         }
     }
 
@@ -22,6 +25,7 @@ pub const Watch = union(enum) {
         switch (self) {
             .meeting => |finder| try finder.settle(labels[index], cuts),
             .recording => |recorder| try recorder.settle(labels, index),
+            .walking => |walks| try walks.settle(labels, cuts, index),
         }
     }
 };

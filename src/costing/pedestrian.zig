@@ -22,6 +22,7 @@ const sac_cost = [7]f32{ 0, 0.25, 0.75, 1.25, 2, 2.5, 3 };
 const crossing_costs = [8]f32{ 0, 0, 1, 1, 2, 3, 5, 15 };
 const kmh_seconds: f32 = @as(f32, 3600) * @as(f32, 0.001);
 const inf = std.math.inf(f32);
+const default_walk = 2415;
 
 pub const Options = struct {
     shared: base.Options,
@@ -36,17 +37,23 @@ pub const Options = struct {
     sidewalk_factor: f32 = 1,
     alley_factor: f32 = 2,
     driveway_factor: f32 = 5,
-    transit_start_end_max_distance: u32 = 2415,
+    transit_start_end_max_distance: u32 = default_walk,
     transit_transfer_max_distance: u32 = 805,
     bss_rent_cost: f32 = 120,
     bss_rent_penalty: f32 = 0,
     use_hills: f32 = 0.5,
     elevator_penalty: f32 = 5,
-    multimodal_start_end_max_distance: u32 = 2415,
+    multimodal_start_end_max_distance: u32 = default_walk,
     /// Request-local linear features are checked during relaxation. These
     /// fields describe the maximum change they can make to the static metric.
     may_allow_edges: bool = false,
     min_linear_factor: f32 = 1,
+
+    /// Metres to walk to or from a trip by other means. The option was renamed,
+    /// and Valhalla 3.9.3 reads only the old name.
+    pub fn furthestWalk(self: Options) u32 {
+        return if (self.multimodal_start_end_max_distance != default_walk) self.multimodal_start_end_max_distance else self.transit_start_end_max_distance;
+    }
 };
 
 fn sharedConfig() base.Config {
@@ -83,13 +90,13 @@ pub fn parse(arena: std.mem.Allocator, input: json.Value, warnings: *std.ArrayLi
         .sidewalk_factor = try base.rangedFloat(arena, input, "sidewalk_factor", .factor(1), warnings),
         .alley_factor = try base.rangedFloat(arena, input, "alley_factor", .factor(2), warnings),
         .driveway_factor = try base.rangedFloat(arena, input, "driveway_factor", .factor(5), warnings),
-        .transit_start_end_max_distance = try base.rangedUnsigned(arena, input, "transit_start_end_max_distance", 2415, 100_000, warnings),
+        .transit_start_end_max_distance = try base.rangedUnsigned(arena, input, "transit_start_end_max_distance", default_walk, 100_000, warnings),
         .transit_transfer_max_distance = try base.rangedUnsigned(arena, input, "transit_transfer_max_distance", 805, 50_000, warnings),
         .bss_rent_cost = try base.rangedFloat(arena, input, "bss_rent_cost", .penalty(120), warnings),
         .bss_rent_penalty = try base.rangedFloat(arena, input, "bss_rent_penalty", .penalty(0), warnings),
         .use_hills = try base.rangedFloat(arena, input, "use_hills", .preference(0.5), warnings),
         .elevator_penalty = try base.rangedFloat(arena, input, "elevator_penalty", .penalty(5), warnings),
-        .multimodal_start_end_max_distance = try base.rangedUnsigned(arena, input, "multimodal_start_end_max_distance", 2415, 100_000, warnings),
+        .multimodal_start_end_max_distance = try base.rangedUnsigned(arena, input, "multimodal_start_end_max_distance", default_walk, 100_000, warnings),
     };
 }
 

@@ -529,7 +529,7 @@ fn addScheduledCost(a: Cost, b: Cost) Cost {
     return .{ .cost = std.math.clamp(a.cost + b.cost, -limit, limit), .secs = @min(a.secs + b.secs, limit) };
 }
 
-fn projected(location: snap.PathLocation, edge: EdgeId, fraction: f32, control: search.Control) !geo.PointLL {
+pub fn projected(location: snap.PathLocation, edge: EdgeId, fraction: f32, control: search.Control) !geo.PointLL {
     for ([_][]const snap.PathEdge{ location.edges, location.filtered_edges }) |candidates| {
         for (candidates, 0..) |candidate, i| {
             if (i % 64 == 0) try control.check();

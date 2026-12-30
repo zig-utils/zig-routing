@@ -120,6 +120,18 @@ pub fn single(a: std.mem.Allocator, view: *const graph.reader.View, locations: [
     return assemble(a, view, locations, ranked, .{ .paths = &.{path}, .times = times }, false, clock.invariant, control);
 }
 
+/// The route of a path that was priced without a time. The clock of the
+/// place that has one tells that of the other.
+pub fn untimed(a: std.mem.Allocator, view: *const graph.reader.View, locations: []const api.Location, ranked: []const endpoints.Ranked, path: endpoints.Path, kind: api.DateTimeType, now: i64, control: search.Control) !Route {
+    const first = path.segments[0].edge;
+    const last = path.segments[path.segments.len - 1].edge;
+    if (kind != .arrive_by) return single(a, view, locations, ranked, path, try startTiming(view, first, kind, locations[0].date_time, now, control), control);
+    const arrival = try startTiming(view, last, kind, locations[1].date_time, now, control);
+    if (!arrival.start.valid) return single(a, view, locations, ranked, path, .{}, control);
+    const times = try a.dupe(TimeInfo, &.{ try arrival.at(view, try edgeHead(view, first), @ceil(path.secs - 0.5), .reverse), arrival.start });
+    return assemble(a, view, locations, ranked, .{ .paths = &.{path}, .times = times }, false, false, control);
+}
+
 fn isThrough(kind: api.LocationType) bool {
     return kind == .through or kind == .break_through;
 }
