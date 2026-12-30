@@ -449,6 +449,8 @@ const Job = struct {
             const opposite = try self.view.oppEdge(id);
             // Who came the other way has painted the street already.
             if (first.get(@backingInt(opposite))) |cost| {
+                if (@abs(cost - way.cost) < 0.05 and self.prices.topology.partition.above.len != 0)
+                    std.debug.print("NEAR street {d} {d}: {d} and {d}, cell {d}\n", .{ state.edge, @backingInt(opposite), way.cost, cost, task.cell });
                 if (cost < way.cost or (cost == way.cost and @backingInt(opposite) < state.edge)) continue;
             }
             _ = try painter.paint(.{

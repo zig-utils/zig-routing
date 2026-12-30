@@ -11078,6 +11078,7 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
                 // Rounding decides from which end a street is painted if both
                 // are reached at the same price. That moves its rim.
                 stats.beside += 1;
+                std.debug.print("BESIDE {t} {d} minutes, cell {d}: search {any}, one cell {any}, cells {any}\n", .{ mode, minutes, i, old, one, other });
                 try testing.expect(hasBeside(if (one[0] < other[0]) cells else single, i, @min(one[0], other[0]), 1.5));
             }
             // Only a turn at the end of a path sets the ordinary search apart.
