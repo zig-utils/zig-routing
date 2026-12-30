@@ -1,0 +1,73 @@
+name: Turn gates
+on:
+  push:
+    branches: ['check/turn']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  parity:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: [liechtenstein, utrecht]
+    env:
+      D: ${{ matrix.dataset }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: parity-arm
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+          bash oracle/fetch.sh $D; ls -l oracle/data/$D
+          bun tools/corpus/generate.ts --only $D --out corpora || true
+          wc -l corpora/*.tsv
+      - uses: pantry-pm/pantry/packages/action@main
+        with:
+          install: 'false'
+          packages: protobuf.dev@34.1.0 abseil.io@20250127.2.pantry1 zlib.net lz4.org curl.se sqlite.org gaia-gis.it/libspatialite libgeos.org luajit.org github.com/kevinkreiser/prime_server zeromq.org zeromq.org/czmq python.org gaia-gis.it/spatialite-tools info-zip.org/unzip
+      - run: |
+          set -euo pipefail
+          M=https://registry.pantry.dev/binaries/github.com/valhalla/valhalla
+          read V T H < <(curl -fsSL $M/metadata.json | python3 -I -c "
+          import json,sys
+          d=json.load(sys.stdin)['versions']; v=max(d,key=lambda s:[int(x) for x in s.split('.')]); p=d[v]['platforms']['linux-arm64']
+          print(v, p.get('tarball') or f'binaries/github.com/valhalla/valhalla/{v}/linux-arm64/github.com-valhalla-valhalla-{v}.tar.gz', p['sha256'])")
+          echo "Valhalla $V"; mkdir -p $HOME/valhalla
+          curl -fsSL --retry 3 -o v.tgz https://registry.pantry.dev/${T#https://registry.pantry.dev/}; echo "$H  v.tgz" | sha256sum -c
+          tar xzf v.tgz -C $HOME/valhalla
+          L=$( (find -L $GITHUB_WORKSPACE/pantry -maxdepth 6 -type d -name lib 2>/dev/null || true) | sort -u | paste -sd: -)
+          export PATH="$HOME/valhalla/bin:$PATH"; P="$HOME/valhalla/lib:$L"; pbf=$PWD/oracle/data/$D/extract.osm.pbf
+          mkdir -p d; cd d
+          LD_LIBRARY_PATH=$P valhalla_build_config --mjolnir-tile-dir $PWD/tiles --mjolnir-tile-extract $PWD/tiles.tar --mjolnir-admin $PWD/admin.sqlite --mjolnir-timezone $PWD/tz.sqlite --service-limits-max-distance-disable-hierarchy-culling 5000000 --mjolnir-hierarchy False --mjolnir-shortcuts False > v.json
+          # The driving side, border and clock data that a normal installation has.
+          LD_LIBRARY_PATH=$P valhalla_build_admins -c v.json $pbf > v.log 2>&1 || { tail -30 v.log; exit 1; }
+          LD_LIBRARY_PATH=$P valhalla_build_timezones > tz.sqlite 2> tz.log || { tail -20 tz.log; rm -f tz.sqlite; }
+          ls -l *.sqlite; head -c 16 tz.sqlite; echo
+          LD_LIBRARY_PATH=$P valhalla_build_tiles -c v.json $pbf >> v.log 2>&1 || { tail -30 v.log; exit 1; }
+          LD_LIBRARY_PATH=$P valhalla_build_extract -c v.json --overwrite >> v.log 2>&1
+          # A second one with levels, which is where edges get their density from.
+          python3 -I - <<'PY'
+          s = open('v.json').read().replace('ipc:///tmp/', 'ipc:///tmp/levels_').replace(':8002', ':8001').replace('/tiles', '/levels')
+          import json
+          d = json.loads(s); d['mjolnir']['hierarchy'] = True; json.dump(d, open('levels.json', 'w'))
+          print(d['httpd']['service'], d['mjolnir']['tile_dir'], d['mjolnir']['tile_extract'])
+          PY
+          LD_LIBRARY_PATH=$P valhalla_build_tiles -c levels.json $pbf >> v.log 2>&1 || { tail -30 v.log; exit 1; }
+          LD_LIBRARY_PATH=$P valhalla_build_extract -c levels.json --overwrite >> v.log 2>&1
+          (while true; do LD_LIBRARY_PATH=$P valhalla_service levels.json 2 >> ls.log 2>&1 || true; echo RESTARTED >> ls.log; sleep 0.5; done) &
+          (while true; do LD_LIBRARY_PATH=$P valhalla_service v.json 2 >> vs.log 2>&1 || true; echo RESTARTED >> vs.log; sleep 0.5; done) &
+          zr import-valhalla $PWD/tiles.tar --output same | tail -3
+          zr build $pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
+          for g in same graph; do
+            [ $g = same ] && p=8003 || p=8004
+            echo "{\"httpd\":{\"service\":{\"listen\":\"tcp://127.0.0.1:$p\"}},\"zig_routing\":{\"bundle_path\":\"$g\"}}" > $g.json
+            nohup zr --config $g.json serve > $g.log 2>&1 &
+          done
+          for p in 8001 8002 8003 8004; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
+          cd ..; python3 -I probe/turns.py $D; grep -c RESTARTED d/vs.log d/ls.log || true; tail -3 d/same.log d/graph.log; exit 0
