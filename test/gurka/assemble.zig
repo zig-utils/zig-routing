@@ -10740,6 +10740,28 @@ fn restrictPaths(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
     return out;
 }
 
+/// Make some of the streets short links between the halves of a road.
+fn withLinks(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Random, one_in: u8) !graph.reader.View {
+    var out = view.*;
+    const edges = try a.dupe(format.EdgeHot, view.edges);
+    const classes = try a.alloc(graph.class_table.EdgeClass, edges.len);
+    for (edges, classes, 0..) |*edge, *class, i| {
+        class.* = (try view.class(edge.cls.class_id)).*;
+        edge.cls.class_id = @intCast(i);
+    }
+    for (0..edges.len) |i| {
+        const other = @backingInt(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))));
+        if (other < i or rng.uintLessThan(u8, one_in) != 0) continue;
+        for ([_]usize{ i, other }) |edge| {
+            edges[edge].geom.len_m = 6;
+            classes[edge].flags.internal = true;
+        }
+    }
+    out.edges = edges;
+    out.classes = classes;
+    return out;
+}
+
 const Swept = struct { found: usize = 0, none: usize = 0, direct: usize = 0, painted: usize = 0, apart: usize = 0, beside: usize = 0 };
 
 /// Another request that asks for a thread again and again, so that the
@@ -10976,7 +10998,8 @@ test "a matrix from tables between cells has the same cells as a search per pair
         var built = try Built.assembleWithOptions(town, .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
         defer built.deinit();
         for ([_]usize{ 0, 150 }, [_][]const u32{ &.{ 8, 40 }, &.{ 5, 15, 45 } }) |closed, sizes| {
-            const view = try restrictPaths(a, &built.bundle.view, rng, closed);
+            const restricted = try restrictPaths(a, &built.bundle.view, rng, closed);
+            const view = try withLinks(a, &restricted, rng, 12);
             for ([_]Swept{
                 try compareSwept(costing.auto, kernels.Motor(costing.auto), a, &view, rng, try costing.auto.parse(a, .auto, .null, &warnings, .none), .auto, sizes),
                 try compareSwept(costing.truck, kernels.Motor(costing.truck), a, &view, rng, try costing.truck.parse(a, .null, &warnings, .none), .truck, sizes),
@@ -11072,6 +11095,60 @@ const lorry_limits = [_]struct { tag: []const u8, value: []const u8, option: []c
     .{ .tag = "maxaxles", .value = "3", .option = "\"axle_count\":5" },
     .{ .tag = "hazmat", .value = "no", .option = "\"hazmat\":true" },
 };
+
+// Ported from test/gurka/test_avoid_uturns_on_internals.cc (Valhalla 3.9.3).
+test "cars and lorries do not turn back over the link of a dual carriageway" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var ways: std.ArrayList(gurka.Way) = .empty;
+    for ([_][3][]const u8{
+        .{ "CEJOSW", "tertiary", "Rijkerstreek" }, .{ "XTPKFD", "tertiary", "Rijkerstreek" }, .{ "JK", "tertiary", "" },
+        .{ "OP", "tertiary", "" },                 .{ "ST", "tertiary", "" },                 .{ "FGH", "unclassified", "Toekanweg" },
+        .{ "GI", "unclassified", "Maraboeweg" },   .{ "KLN", "unclassified", "" },            .{ "PQ", "unclassified", "Valkweg" },
+        .{ "TU", "unclassified", "Valkweg" },      .{ "QRVU", "service", "" },                .{ "QU", "unclassified", "" },
+    }) |way| {
+        var tags: std.ArrayList(gurka.Tag) = .empty;
+        try tags.append(a, .{ .key = "highway", .value = way[1] });
+        if (way[2].len != 0) try tags.append(a, .{ .key = "name", .value = way[2] });
+        if (way[0].len == 6) try tags.append(a, .{ .key = "oneway", .value = "yes" });
+        try ways.append(a, .{ .label = way[0], .tags = tags.items });
+    }
+    // A column is 3 metres wide here, as it is upstream so far north.
+    var town: OsrmTown = undefined;
+    try town.startWith(a, try gurka.mapToCoordinates(
+        \\             C D
+        \\             | |
+        \\             | |
+        \\             | |
+        \\             E-F-------G-------H
+        \\            1| |       |
+        \\             | |       |
+        \\             | |2      |3
+        \\             | |       I
+        \\             J-K--L
+        \\             | |  |
+        \\             | |  N
+        \\             | |
+        \\             O-P---Q-------R
+        \\             | |   |       |
+        \\             S-T---U-------V
+        \\             | |
+        \\             | |
+        \\             | |
+        \\             W X
+    , 3), ways.items, &.{}, &.{}, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false });
+    defer town.deinit();
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    for ([_][]const u8{ "auto", "taxi", "bus", "truck", "bicycle", "motor_scooter", "motorcycle", "pedestrian" }) |costing| {
+        errdefer std.debug.print("{s}\n", .{costing});
+        const here = (try metresOf(&town, a, &.{ "C", "H" }, costing, "")).?;
+        const turns = std.mem.startsWith(u8, costing, "motor") or std.mem.eql(u8, costing, "bicycle") or std.mem.eql(u8, costing, "pedestrian");
+        // Down to the link, over it, and back up, or first round by the
+        // Valkweg, where the roads are farther apart.
+        if (turns) try testing.expect(here < 120) else try testing.expect(here > 140);
+    }
+}
 
 // Ported from the DestinationAccessRestriction tests in
 // test/gurka/test_ignore_restrictions.cc (Valhalla 3.9.3).
@@ -11215,7 +11292,7 @@ const Cheaper = struct {
     }
 };
 
-test "no way that keeps to the zones is cheaper than the route" {
+test "no way that keeps to the zones is cheaper than the route, also over short links" {
     const truck = routing.costing.truck;
     const endpoints = routing.search.endpoints;
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
@@ -11230,7 +11307,8 @@ test "no way that keeps to the zones is cheaper than the route" {
         const a = storage.allocator();
         var built = try Built.assemble((try withLimits(a, rng, try townDataset(a, rng, 4, 3), false)), 1);
         defer built.deinit();
-        const view = &built.bundle.view;
+        const linked = try withLinks(a, &built.bundle.view, rng, 4);
+        const view = &linked;
         const classes = view.classes.?;
         var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
         const profile = try truck.Model.canonicalize(try truck.parse(a, .null, &warnings, .none));

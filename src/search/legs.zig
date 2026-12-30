@@ -205,6 +205,7 @@ pub const Recost = struct {
         }
 
         var transition: Cost = .{};
+        var half = false;
         if (previous) |preceding| {
             const incoming = if (direction == .forward) preceding else edge;
             const outgoing = if (direction == .forward) edge else preceding;
@@ -229,6 +230,8 @@ pub const Recost = struct {
             }
             transition = try search.priceTurn(view, kernel, movement, self.previous, direction, time);
             if (transition.cost == std.math.inf(f32)) return error.InvalidRouteCost;
+            if (comptime @hasDecl(@TypeOf(kernel), "halfUTurn"))
+                half = kernel.halfUTurn(try view.node(node), edge, try view.class(edge.cls.class_id), movement.row);
         }
 
         const fraction = segment.end - segment.begin;
@@ -247,6 +250,7 @@ pub const Recost = struct {
             .tcost = transition.cost,
         };
         self.previous.setTraversal(access, traversal);
+        self.previous.setHalfUTurn(half);
         return .{ .length_m = length, .transition = transition, .elapsed = self.elapsed, .full_travel_secs = full.secs, .traversal = alone, .timed = timed };
     }
 };

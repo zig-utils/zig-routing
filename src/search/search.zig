@@ -7,6 +7,7 @@ const io = @import("../infra/io.zig");
 const memory = @import("../infra/arena.zig");
 const costing = @import("../costing/compiled.zig");
 const base = @import("../costing/base.zig");
+const link_length = @import("../costing/motor.zig").link_length;
 const linear = @import("../costing/linear.zig");
 const snap_edge = @import("../snap/edge.zig");
 const DirectedEdge = snap_edge.DirectedEdge;
@@ -54,9 +55,11 @@ pub const Label = extern struct {
     const sources_shift = 19;
     /// The trip has come into the zone that it ends in, and stays there.
     const last_zone: u32 = 1 << 23;
+    /// The turn before this edge, a short link, was half of a U-turn.
+    const half_uturn: u32 = 1 << 24;
     const closure_mask = origin_closure | terminal_closure;
     /// What a street can be reached in besides the turns on the way to it.
-    const phase_mask = closure_mask | last_zone;
+    const phase_mask = closure_mask | last_zone | half_uturn;
 
     pub fn edgeId(self: Label) EdgeId {
         return @fromBackingInt(self.edge);
@@ -82,6 +85,14 @@ pub const Label = extern struct {
 
     pub fn setTraversal(self: *Label, access: base.AccessState, traversal: Traversal) void {
         self.flags = contextFlags(.{}, access) | traversal.flags();
+    }
+
+    pub fn halfUTurn(self: Label) bool {
+        return self.flags & half_uturn != 0;
+    }
+
+    pub fn setHalfUTurn(self: *Label, half: bool) void {
+        if (half) self.flags |= half_uturn;
     }
 
     fn turnContext(self: Label) TurnContext {
@@ -837,6 +848,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
         const Pool = memory.PagePool(16 * 1024);
         const timed_costs = @hasDecl(K, "edgeCostAt") or @hasDecl(K, "turnCostAt") or @hasDecl(K, "endpointCostAt");
         const model_access = @hasDecl(K, "restrictionPermission");
+        const charges_links = @hasDecl(K, "halfUTurn");
 
         view: *const View,
         allocator: std.mem.Allocator,
@@ -1244,7 +1256,9 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         }
                         if (arriving != 0) before.flags |= @as(u32, there) << Label.exception_shift;
                     };
-                    const next_phase = closing | arriving;
+                    const half: u32 = if (!distance_only and charges_links and next.geom.len_m <= link_length and
+                        try self.halfUTurn(kernel, direction, node, exits.count(), previous_edge, next)) Label.half_uturn else 0;
+                    const next_phase = closing | arriving | half;
                     if (profiled) observer.expansionStage(.status);
                     const prior = self.findStatus(tracker, @backingInt(next_id), next_context, next_phase);
                     if (profiled) observer.expansionStage(.labels);
@@ -1657,6 +1671,15 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 }
             }
             return marked;
+        }
+
+        /// Whether the turn between an edge that is known and a short link
+        /// that the search goes on to is half of a U-turn.
+        noinline fn halfUTurn(self: *const Self, kernel: K, comptime direction: Direction, node: *const NodeHot, count: anytype, known: *const EdgeHot, link: *const EdgeHot) !bool {
+            const from, const to = if (direction == .forward) .{ known, link } else .{ link, known };
+            const row = try self.view.turnRowAt(node, count, from.cls.opp_local);
+            if (to.cls.local >= row.len) return error.InvalidLocalEdge;
+            return kernel.halfUTurn(node, link, try self.view.class(link.cls.class_id), row[to.cls.local]);
         }
 
         /// The zones that hold the targets, as far as a search that comes to

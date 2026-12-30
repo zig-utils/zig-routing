@@ -264,12 +264,21 @@ pub fn Motor(comptime model: type) type {
             return null;
         }
 
-        pub fn turnCost(self: Self, view: *const View, movement: search.Transition, _: search.Label, _: search.Direction) !Cost {
+        /// Whether a turn between a road and a short link is half of a U-turn,
+        /// so that the price of the other half depends on it.
+        pub fn halfUTurn(_: Self, node: *const graph.format.NodeHot, link: *const Hot, class: *const Class, row: graph.format.TurnEntry) bool {
+            if (model == costing.motorcycle) return false;
+            return costing.motor.internalTurn(node, class, link.*, .{ .row = row }) != .none;
+        }
+
+        pub fn turnCost(self: Self, view: *const View, movement: search.Transition, beside: search.Label, _: search.Direction) !Cost {
             const from = try movement.incomingClass(view);
             const to = try movement.outgoingClass(view);
             var turn = try model.Turn.fromRange(view, movement.node, try movement.edgeRange(view), movement.incoming_edge.cls.opp_local, movement.outgoing_edge.cls.local, movement.row, self.arena, self.control.deadline);
             turn.measured_speed = movement.measured_speed;
-            return model.Kernel.turnCost(self.profile, try movement.nodeRecord(view), from, to, turn);
+            const node = try movement.nodeRecord(view);
+            if (beside.halfUTurn()) turn.internal_turn = if (node.attr.drive_on_left) .right else .left;
+            return model.Kernel.turnCost(self.profile, node, from, to, turn);
         }
     };
 }
