@@ -233,7 +233,7 @@ pub fn searchWithReach(finder: *Reach.Finder, location: request.Location, defaul
     const point: geo.PointLL = .init(location.lng, location.lat);
     if (!point.inRange()) return error.InvalidCoordinate;
     const indoor = location.search_filter.level != request.max_level;
-    const cutoff: f64 = @floatFromInt(if (indoor) @min(location.search_cutoff orelse 300, 1000) else location.search_cutoff orelse defaults.search_cutoff);
+    const cutoff: f64 = @floatFromInt(if (indoor) @min(location.search_cutoff orelse request.indoor_cutoff, request.max_indoor_cutoff) else location.search_cutoff orelse defaults.search_cutoff);
     const state: Query = .{
         .location = location,
         .defaults = defaults,
