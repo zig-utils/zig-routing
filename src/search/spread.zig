@@ -449,10 +449,13 @@ const Job = struct {
             const opposite = try self.view.oppEdge(id);
             // Who came the other way has painted the street already.
             if (first.get(@backingInt(opposite))) |cost| {
-                if (@abs(cost - way.cost) < 0.05 and self.prices.topology.partition.above.len != 0)
-                    std.debug.print("NEAR street {d} {d}: {d} and {d}, cell {d}\n", .{ state.edge, @backingInt(opposite), way.cost, cost, task.cell });
                 if (cost < way.cost or (cost == way.cost and @backingInt(opposite) < state.edge)) continue;
             }
+            const before_paint = if (watched) |c| worker.grid.?.data[c][0] else 0;
+            defer if (watched) |c| {
+                const now = worker.grid.?.data[c][0];
+                if (now != before_paint) std.debug.print("PAINT street {d} (other {d} {any}) cost {d} secs {d} from {d} in cell {d}: {d} to {d}\n", .{ state.edge, @backingInt(opposite), first.get(@backingInt(opposite)), way.cost, way.secs, states[from].edge, task.cell, before_paint, now });
+            };
             _ = try painter.paint(.{
                 .node = @fromBackingInt(self.view.edges[state.edge].head),
                 .index = 0,
@@ -464,6 +467,8 @@ const Job = struct {
         }
     }
 };
+
+pub var watched: ?usize = null;
 
 fn labelOf(way: Way, edge: u32) core.Label {
     return .{ .cost = way.cost, .secs = way.secs, .edge = edge, .dist_m = @intFromFloat(way.metres + 0.5) };

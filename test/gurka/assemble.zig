@@ -11079,6 +11079,12 @@ fn compareSpread(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.
                 // are reached at the same price. That moves its rim.
                 stats.beside += 1;
                 std.debug.print("BESIDE {t} {d} minutes, cell {d}: search {any}, one cell {any}, cells {any}\n", .{ mode, minutes, i, old, one, other });
+                spread.watched = i;
+                std.debug.print("ONE\n", .{});
+                _ = try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = &whole, .tables = &nothing }, query, .{}, .{});
+                std.debug.print("CELLS\n", .{});
+                _ = try spread.run(testing.allocator, &arena, view, kernel, .{ .topology = topology, .tables = tables }, query, .{}, .{});
+                spread.watched = null;
                 try testing.expect(hasBeside(if (one[0] < other[0]) cells else single, i, @min(one[0], other[0]), 1.5));
             }
             // Only a turn at the end of a path sets the ordinary search apart.
