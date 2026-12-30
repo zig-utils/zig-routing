@@ -13499,6 +13499,7 @@ test "a trip may start and end on a surface that no route leads over" {
             .{ .label = "B1C", .tags = &.{ road, .{ .key = "smoothness", .value = "great" } } },
         }, &.{.{ .label = "1", .tags = &.{ .{ .key = "barrier", .value = "gate" }, impassable } }}, &.{});
         defer town.deinit();
+        town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
         for ([_]struct { stops: [2][]const u8, metres: f64 }{
             .{ .stops = .{ "A", "B" }, .metres = 900 },
             .{ .stops = .{ "B", "A" }, .metres = 900 },
@@ -13519,6 +13520,7 @@ test "a trip may start and end on a surface that no route leads over" {
             .{ .label = "CD", .tags = &.{road} },
         }, &.{}, &.{});
         defer town.deinit();
+        town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
         try testing.expectApproxEqAbs(400, try metresOf(&town, a, &.{ "A", "C" }, "motor_scooter", "") orelse return error.NoPath, 3);
         try testing.expectEqual(null, try metresOf(&town, a, &.{ "A", "D" }, "motor_scooter", ""));
         try testing.expectApproxEqAbs(600, try metresOf(&town, a, &.{ "A", "D" }, "auto", "") orelse return error.NoPath, 3);
@@ -13537,6 +13539,7 @@ test "a trip may start and end on a surface that no route leads over" {
         .{ .label = "EF", .tags = &.{road} },  .{ .label = "FC", .tags = &.{road} },
     }, &.{}, &.{});
     defer town.deinit();
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
     for ([_][]const u8{ "auto", "taxi", "truck", "motor_scooter", "bicycle", "pedestrian" }) |costing| {
         for ([_]struct { stops: [2][]const u8, metres: f64 }{
             .{ .stops = .{ "A", "D" }, .metres = 1100 },
