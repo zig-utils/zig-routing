@@ -109,7 +109,7 @@ pub fn Stepper(comptime K: type) type {
                 .destination_only = self.tracker.access.permission.destinationOnly(incoming_class),
                 .vehicle_exceptions = try self.tracker.access.exceededOn(incoming_id, incoming, limits),
             }, driven);
-            last.setHalfUTurn(state.history & State.half_uturn != 0);
+            if (state.history & State.half_uturn != 0) last.setHalfUTurn(0);
             for (view.edges[exits.first..exits.end], exits.first.., row) |*next, index, turn| {
                 const id: EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
                 const following = try self.tracker.advance(context, last, at, id);
