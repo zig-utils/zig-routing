@@ -6,8 +6,9 @@
 //! connection, which comes back to the worker with the answer.
 //!
 //! Replaces prime_server + ZeroMQ. Every worker owns a SO_REUSEPORT
-//! listener, a readiness poller and a request arena; the kernel spreads
-//! connections across workers. Requests are parsed in place from the
+//! listener, a readiness poller and a request arena. The kernel picks who
+//! accepts a connection, which is uneven for a few of them, so it goes to
+//! the worker with the fewest. Requests are parsed in place from the
 //! connection's read buffer, keep-alive and pipelining are supported, and
 //! responses are written with writev straight from arena buffers. Partial
 //! responses retain their arena until their last byte is sent. A read
@@ -142,6 +143,8 @@ pub const Config = struct {
     /// Time to drain writes at shutdown. Null uses the idle timeout.
     drain_timeout_ms: ?u64 = null,
     arena_cap_bytes: usize = 512 * 1024 * 1024,
+    /// Unused memory that is kept for the threads of later requests.
+    spare_memory_bytes: usize = 128 * 1024 * 1024,
     max_connections_per_worker: usize = 8192,
     /// Threads for heavy requests. With none the workers run them.
     heavy_threads: usize = 0,
@@ -356,8 +359,10 @@ const Conn = struct {
     in: std.ArrayList(u8) = .empty,
     pending: Pending = .{},
     last_active_ns: u64,
-    /// Since when the first request may have waited, zero after it.
-    waiting_ns: u64 = 0,
+    /// Since when the first request may have waited, null after it.
+    waiting: ?Moment = null,
+    /// When everything that had been asked for was answered.
+    answered: Moment = .{ .ns = 0 },
     read_deadline: io.Deadline = .none,
     close_after_flush: bool = false,
     /// The client had closed its side when its requests were read.
@@ -370,16 +375,41 @@ const Conn = struct {
     errand: ?Errand = null,
     /// The next one in a queue.
     next: ?*Conn = null,
+
+    /// The earliest that its next request may have come. A client that waits
+    /// for each answer before it asks again never waits for itself.
+    fn arrival(self: *const Conn, queue: *const Queue) Moment {
+        const came = self.waiting orelse queue.arrived;
+        return if (self.answered.ns >= came.ns) self.answered else came;
+    }
 };
 
 const Errand = struct {
-    home: *Worker,
+    inbox: *Inbox,
     slot: usize,
     head: Head,
     began_ns: u64,
     deadline: io.Deadline,
     /// Its answer could not be made or sent.
     failed: bool = false,
+};
+
+/// What other threads have for a worker.
+const Inbox = struct {
+    pipe: io.Pipe,
+    /// New connections, and those that come back from the heavy threads.
+    first: std.atomic.Value(?*Conn) = .init(null),
+    /// The connections of the worker, with the new ones in here.
+    open: std.atomic.Value(usize) = .init(0),
+
+    fn put(self: *Inbox, conn: *Conn) void {
+        var first = self.first.load(.monotonic);
+        while (true) {
+            conn.next = first;
+            first = self.first.cmpxchgWeak(first, conn, .release, .monotonic) orelse break;
+        }
+        self.pipe.write.writeAll("!") catch {};
+    }
 };
 
 const listener_token: u64 = std.math.maxInt(u64);
@@ -478,10 +508,7 @@ fn heavyMain(server: *Server, id: usize) void {
         heavy.crew.exit();
         heavy.finish(io.monotonicNs() - began);
         conn.pending.foreign = conn.pending.arena != null;
-        // The worker may be gone as soon as it has the connection.
-        const wake = errand.home.wake.?.write;
-        errand.home.giveBack(conn);
-        wake.writeAll("!") catch {};
+        errand.inbox.put(conn);
     }
 }
 
@@ -490,17 +517,19 @@ pub const Server = struct {
     config: Config,
     handler: Handler,
     observer: ?Observer = null,
+    /// Where all memory of requests comes from.
+    stock: arena_mod.Stock,
     stopping: std.atomic.Value(bool) = .init(false),
     threads: std.ArrayList(std.Thread) = .empty,
     heavy: ?Heavy = null,
     heavy_threads: std.ArrayList(std.Thread) = .empty,
-    /// Tell each worker that a connection came back.
-    wakes: std.ArrayList(io.Pipe) = .empty,
+    /// One for each worker.
+    inboxes: std.ArrayList(Inbox) = .empty,
     /// The bound port (useful when listening on port 0).
     port: u16 = 0,
 
     pub fn init(gpa: Allocator, config: Config, handler: Handler) Server {
-        return .{ .gpa = gpa, .config = config, .handler = handler };
+        return .{ .gpa = gpa, .config = config, .handler = handler, .stock = .{ .backing = gpa, .limit = config.spare_memory_bytes } };
     }
 
     /// Starts the workers. Each binds its own SO_REUSEPORT listener.
@@ -510,12 +539,12 @@ pub const Server = struct {
         try self.threads.ensureTotalCapacity(self.gpa, n);
         self.stopping.store(false, .release);
         errdefer self.stop();
+        try self.inboxes.ensureTotalCapacity(self.gpa, n);
+        for (0..n) |_| self.inboxes.appendAssumeCapacity(.{ .pipe = try io.Pipe.open() });
         const heavy = self.config.heavy_threads;
         if (heavy != 0) {
             self.heavy = .{ .crew = .{ .size = heavy }, .depth = self.config.heavy_queue };
             try self.heavy_threads.ensureTotalCapacity(self.gpa, heavy);
-            try self.wakes.ensureTotalCapacity(self.gpa, n);
-            for (0..n) |_| self.wakes.appendAssumeCapacity(try io.Pipe.open());
             for (0..heavy) |i| self.heavy_threads.appendAssumeCapacity(try std.Thread.spawn(.{}, heavyMain, .{ self, n + i }));
         }
         // Bind the first listener here so port 0 resolves to one port for all workers.
@@ -549,13 +578,35 @@ pub const Server = struct {
         for (self.heavy_threads.items) |t| t.join();
         self.heavy_threads.deinit(self.gpa);
         self.heavy_threads = .empty;
-        for (self.wakes.items) |wake| {
-            wake.read.close();
-            wake.write.close();
+        for (self.inboxes.items) |*inbox| {
+            // Its worker had gone when these came.
+            var list = inbox.first.load(.acquire);
+            while (list) |conn| {
+                list = conn.next;
+                conn.stream.close();
+                self.gpa.destroy(conn);
+            }
+            inbox.pipe.read.close();
+            inbox.pipe.write.close();
         }
-        self.wakes.deinit(self.gpa);
-        self.wakes = .empty;
+        self.inboxes.deinit(self.gpa);
+        self.inboxes = .empty;
         self.heavy = null;
+        self.stock.deinit();
+    }
+
+    /// The worker with the fewest connections, `id` if none has fewer.
+    fn leastBusy(self: *const Server, id: usize) usize {
+        var least = id;
+        var fewest = self.inboxes.items[id].open.load(.monotonic);
+        for (self.inboxes.items, 0..) |*inbox, i| {
+            const open = inbox.open.load(.monotonic);
+            if (open < fewest) {
+                least = i;
+                fewest = open;
+            }
+        }
+        return least;
     }
 };
 
@@ -580,7 +631,7 @@ const Desk = struct {
 
     fn init(server: *Server, id: usize, share: ?crew.Share, heavy: ?*Heavy) Desk {
         const memory: arena_mod.ArenaOptions = .{ .cap_bytes = server.config.arena_cap_bytes };
-        return .{ .server = server, .id = id, .share = share, .heavy = heavy, .arena = .init(server.gpa, memory), .scratch = .init(server.gpa, memory) };
+        return .{ .server = server, .id = id, .share = share, .heavy = heavy, .arena = .init(server.stock.allocator(), memory), .scratch = .init(server.stock.allocator(), memory) };
     }
 
     fn deinit(self: *Desk) void {
@@ -690,7 +741,7 @@ const Desk = struct {
         if (from_arena and conn.pending.count != 0) {
             conn.pending.arena = self.arena;
             self.arena = self.spare_arenas.pop() orelse
-                arena_mod.Arena.init(self.server.gpa, .{ .cap_bytes = self.server.config.arena_cap_bytes });
+                arena_mod.Arena.init(self.server.stock.allocator(), .{ .cap_bytes = self.server.config.arena_cap_bytes });
         }
     }
 
@@ -752,29 +803,38 @@ const Pace = struct {
     }
 };
 
+const Moment = struct {
+    ns: u64,
+    /// The requests that the worker had answered by then.
+    done: usize = 0,
+};
+
 /// Since when the requests of a worker may have waited, and whether it keeps
 /// up with them.
 const Queue = struct {
     /// When the poller last had an answer.
-    polled_ns: u64,
+    last_poll: Moment,
     /// Whatever the poller tells of came after this.
-    arrived_ns: u64,
+    arrived: Moment,
     /// When there was nothing to do.
     idle_ns: u64,
     /// Set while requests that waited too long are refused.
     refusing: ?Demand = null,
     more: bool = false,
+    /// Requests that were answered, refused ones included.
+    done: usize = 0,
 
     /// `had_nothing` if the poller had to wait for an answer. How long it
     /// took does not tell: on a busy machine it may be slow without waiting.
     fn polled(self: *Queue, had_nothing: bool, now: u64, is_full: bool) void {
+        const moment: Moment = .{ .ns = now, .done = self.done };
         if (had_nothing) {
             self.idle_ns = now;
-            self.arrived_ns = now;
-        } else if (!self.more) self.arrived_ns = self.polled_ns;
+            self.arrived = moment;
+        } else if (!self.more) self.arrived = self.last_poll;
         // There may be others that the poller did not have room for.
         self.more = is_full;
-        self.polled_ns = now;
+        self.last_poll = moment;
     }
 
     /// The work that was asked for since `began_ns`, refused or not.
@@ -782,9 +842,12 @@ const Queue = struct {
 
     /// Whether a request that may have waited since `since` is refused. It
     /// waited longer than `most_ns`, and the worker has been busy for
-    /// `patience_ns` or was refusing others already.
-    fn refuses(self: *Queue, now: u64, since: u64, most_ns: u64, patience_ns: u64) bool {
-        if (most_ns == 0 or now -| since <= most_ns) return false;
+    /// `patience_ns` or was refusing others already. It also takes three
+    /// requests before it to make a queue. `since` may be a poll too early, so
+    /// one other client can have been answered twice, and two clients that
+    /// take turns only wait for each other.
+    fn refuses(self: *Queue, now: u64, since: Moment, most_ns: u64, patience_ns: u64) bool {
+        if (most_ns == 0 or now -| since.ns <= most_ns or self.done - since.done < 3) return false;
         if (self.refusing == null) {
             if (now -| self.idle_ns <= patience_ns) return false;
             self.refusing = .{ .began_ns = now };
@@ -797,6 +860,7 @@ const Queue = struct {
     /// that is no reason to let the queue grow again. It ends once all that
     /// was asked for would have fitted in the time.
     fn count(self: *Queue, now: u64, work_ns: u64, patience_ns: u64) void {
+        self.done += 1;
         const demand = if (self.refusing) |*demand| demand else return;
         const elapsed = now -| demand.began_ns;
         demand.work_ns +|= work_ns;
@@ -807,7 +871,7 @@ const Queue = struct {
 
     /// Whether requests may have come while the worker did something else.
     fn isBehind(self: *const Queue) bool {
-        return self.arrived_ns != self.polled_ns;
+        return self.arrived.ns != self.last_poll.ns;
     }
 };
 
@@ -816,9 +880,7 @@ const Worker = struct {
     desk: Desk,
     listener: ?io.Listener,
     poller: io.Poller,
-    /// Connections that came back, and what tells of them.
-    returned: std.atomic.Value(?*Conn) = .init(null),
-    wake: ?io.Pipe,
+    inbox: *Inbox,
     conns: std.ArrayList(?*Conn) = .empty,
     free_slots: std.ArrayList(usize) = .empty,
     live: usize = 0,
@@ -833,16 +895,16 @@ const Worker = struct {
         try poller.arm(listener.fd, listener_token, .read);
         const heavy: ?*Heavy = if (server.heavy) |*heavy| heavy else null;
         const now = io.monotonicNs();
-        const wake: ?io.Pipe = if (heavy != null) server.wakes.items[id] else null;
-        if (wake) |pipe| try poller.arm(pipe.read.fd, wake_token, .read);
+        const inbox = &server.inboxes.items[id];
+        try poller.arm(inbox.pipe.read.fd, wake_token, .read);
         return .{
             .server = server,
             // What stays here is short, so it needs no help.
             .desk = .init(server, id, if (heavy != null) .{} else null, heavy),
             .listener = listener,
             .poller = poller,
-            .wake = wake,
-            .queue = .{ .polled_ns = now, .arrived_ns = now, .idle_ns = now },
+            .inbox = inbox,
+            .queue = .{ .last_poll = .{ .ns = now }, .arrived = .{ .ns = now }, .idle_ns = now },
         };
     }
 
@@ -886,7 +948,7 @@ const Worker = struct {
                     continue;
                 }
                 if (ev.token == wake_token) {
-                    self.takeBack();
+                    self.takeIn();
                     continue;
                 }
                 const slot: usize = @intCast(ev.token);
@@ -912,10 +974,6 @@ const Worker = struct {
                 error.WouldBlock => break,
                 else => break,
             };
-            if (self.live >= self.server.config.max_connections_per_worker) {
-                stream.close();
-                continue;
-            }
             stream.setNonblocking() catch {
                 stream.close();
                 continue;
@@ -925,27 +983,40 @@ const Worker = struct {
                 continue;
             };
             conn.* = .{ .stream = stream, .last_active_ns = io.monotonicNs() };
-            const slot = self.free_slots.pop() orelse blk: {
-                self.conns.append(self.server.gpa, null) catch {
-                    self.server.gpa.destroy(conn);
-                    stream.close();
-                    continue;
-                };
-                break :blk self.conns.items.len - 1;
-            };
-            self.conns.items[slot] = conn;
-            self.live += 1;
-            self.noteOpen();
             // Those that are left have waited as long.
             if (n + 1 == accept_most) self.queue.more = true;
-            if (self.queue.isBehind()) {
-                // It may have waited to be accepted with its request sent. If
-                // the poller had to tell of that, it would wait once more.
-                conn.waiting_ns = self.queue.arrived_ns;
-                self.serviceTimed(slot, conn, .{ .token = slot, .readable = true, .writable = false, .hangup = false });
-            } else self.poller.arm(stream.fd, slot, .read) catch self.drop(slot, conn);
+            // It may have waited to be accepted with its request sent.
+            if (self.queue.isBehind()) conn.waiting = self.queue.arrived;
+            const home = self.server.leastBusy(self.desk.id);
+            const inbox = &self.server.inboxes.items[home];
+            _ = inbox.open.fetchAdd(1, .monotonic);
+            if (home == self.desk.id) self.adopt(conn) else inbox.put(conn);
         }
         self.poller.arm(l.fd, listener_token, .read) catch {};
+    }
+
+    /// A new connection stays here until it is closed.
+    fn adopt(self: *Worker, conn: *Conn) void {
+        const stopping = self.server.stopping.load(.acquire);
+        if (stopping or self.live >= self.server.config.max_connections_per_worker) return self.refuse(conn);
+        const slot = self.free_slots.pop() orelse blk: {
+            self.conns.append(self.server.gpa, null) catch return self.refuse(conn);
+            break :blk self.conns.items.len - 1;
+        };
+        self.conns.items[slot] = conn;
+        self.live += 1;
+        self.noteOpen();
+        // If the poller had to tell of its request, it would wait once more.
+        if (conn.waiting) |*since| {
+            // Another worker may have accepted it and counted its own.
+            since.done = self.queue.arrived.done;
+            self.serviceTimed(slot, conn, .{ .token = slot, .readable = true, .writable = false, .hangup = false });
+        } else self.poller.arm(conn.stream.fd, slot, .read) catch self.drop(slot, conn);
+    }
+
+    fn refuse(self: *Worker, conn: *Conn) void {
+        self.closeConn(conn);
+        _ = self.inbox.open.fetchSub(1, .monotonic);
     }
 
     fn drop(self: *Worker, slot: usize, conn: *Conn) void {
@@ -953,6 +1024,7 @@ const Worker = struct {
         self.conns.items[slot] = null;
         self.free_slots.append(self.server.gpa, slot) catch {};
         self.live -= 1;
+        _ = self.inbox.open.fetchSub(1, .monotonic);
         self.noteOpen();
     }
 
@@ -1028,12 +1100,12 @@ const Worker = struct {
             if (!self.readAvailable(conn)) {
                 // Peer closed: still answer what is already buffered, then close.
                 conn.close_after_flush = true;
-            } else if (ev.hangup or (conn.waiting_ns != 0 and conn.stream.peerClosed())) {
+            } else if (ev.hangup or (conn.waiting != null and conn.stream.peerClosed())) {
                 // The poller has told, or was not asked: see `acceptAll`.
                 conn.half_closed = true;
             }
             // It had sent nothing yet, so it has not waited.
-            if (conn.in.items.len == 0) conn.waiting_ns = 0;
+            if (conn.in.items.len == 0) conn.waiting = null;
         }
         self.proceed(slot, conn);
     }
@@ -1053,25 +1125,19 @@ const Worker = struct {
         self.poller.arm(conn.stream.fd, slot, .read) catch self.drop(slot, conn);
     }
 
-    /// Called by a thread that is done with a connection's request.
-    fn giveBack(self: *Worker, conn: *Conn) void {
-        var top = self.returned.load(.monotonic);
-        while (true) {
-            conn.next = top;
-            top = self.returned.cmpxchgWeak(top, conn, .release, .monotonic) orelse return;
-        }
-    }
-
-    noinline fn takeBack(self: *Worker) void {
-        const pipe = self.wake.?.read;
+    noinline fn takeIn(self: *Worker) void {
+        const pipe = self.inbox.pipe.read;
         var bytes: [64]u8 = undefined;
         _ = pipe.read(&bytes) catch {};
         // If that was not all of them, the poller tells of the rest.
         self.poller.arm(pipe.fd, wake_token, .read) catch {};
-        var list = self.returned.swap(null, .acquire);
+        var list = self.inbox.first.swap(null, .acquire);
         while (list) |conn| {
             list = conn.next;
-            const errand = conn.errand.?;
+            const errand = conn.errand orelse {
+                self.adopt(conn);
+                continue;
+            };
             conn.errand = null;
             self.away -= 1;
             conn.last_active_ns = io.monotonicNs();
@@ -1135,9 +1201,9 @@ const Worker = struct {
             }
             conn.sent_continue = false;
             const began = io.monotonicNs();
-            const since = if (conn.waiting_ns != 0) conn.waiting_ns else self.queue.arrived_ns;
-            conn.waiting_ns = 0;
-            const deadline: io.Deadline = if (cfg.request_timeout_ms) |ms| .{ .at_ns = since +| ms *| std.time.ns_per_ms } else .none;
+            const since = conn.arrival(&self.queue);
+            conn.waiting = null;
+            const deadline: io.Deadline = if (cfg.request_timeout_ms) |ms| .{ .at_ns = since.ns +| ms *| std.time.ns_per_ms } else .none;
             const overdue = self.isOverdue(began, since);
             const away = try self.desk.answer(conn, head, began, deadline, overdue);
             if (!away) {
@@ -1146,7 +1212,7 @@ const Worker = struct {
                 self.queue.count(now, if (overdue) self.pace.mean_ns else now - began, self.patienceNs());
             }
             if (away) {
-                conn.errand = .{ .home = self, .slot = slot, .head = head, .began_ns = began, .deadline = deadline };
+                conn.errand = .{ .inbox = self.inbox, .slot = slot, .head = head, .began_ns = began, .deadline = deadline };
                 self.away += 1;
                 self.server.heavy.?.put(conn);
                 return true;
@@ -1156,7 +1222,7 @@ const Worker = struct {
         return false;
     }
 
-    fn isOverdue(self: *Worker, now: u64, since: u64) bool {
+    fn isOverdue(self: *Worker, now: u64, since: Moment) bool {
         const config = self.server.config;
         const most_ns = if (config.max_wait_ms) |ms| @as(u64, ms) * std.time.ns_per_ms else @max(self.pace.slow_ns / 2, 10 * std.time.ns_per_ms);
         return self.queue.refuses(now, since, most_ns, self.patienceNs());
@@ -1177,6 +1243,7 @@ const Worker = struct {
             .none
         else
             .fromNowMs(cfg.read_timeout_ms);
+        if (conn.in.items.len == 0) conn.answered = .{ .ns = io.monotonicNs(), .done = self.queue.done };
         if (head.keep_alive and !self.server.stopping.load(.acquire)) return true;
         conn.close_after_flush = true;
         conn.in.clearRetainingCapacity();
@@ -1403,7 +1470,9 @@ test "a handler that would go on for ever ends at the deadline" {
         const began = io.monotonicNs();
         try stream.writeAll("GET /forever HTTP/1.1\r\n\r\n");
         try testing.expect(std.mem.startsWith(u8, try readResponse(stream, &buf), "HTTP/1.1 504"));
-        try testing.expect(io.monotonicNs() - began >= 100 * std.time.ns_per_ms);
+        // The time counts from when the worker last looked for requests, which
+        // may be shortly before this one was sent.
+        try testing.expect(io.monotonicNs() - began >= 50 * std.time.ns_per_ms);
         // The only worker is there for the next request.
         try stream.writeAll("GET /echo HTTP/1.1\r\n\r\n");
         try testing.expect(std.mem.endsWith(u8, try readResponse(stream, &buf), "GET /echo q=0"));
@@ -1830,40 +1899,122 @@ test "work for a client that left is given up" {
     try testing.expectEqual(4, try left(&counters));
 }
 
+test "a few connections are spread over all workers" {
+    const Named = struct {
+        fn handle(_: *anyopaque, ctx: *Ctx, _: *const Request, res: *Response) void {
+            res.body.append(res.gpa, '0' + @as(u8, @intCast(ctx.worker_id))) catch {};
+        }
+
+        /// The worker that answers.
+        fn ask(stream: io.Stream) !usize {
+            var buf: [512]u8 = undefined;
+            try stream.writeAll("GET / HTTP/1.1\r\n\r\n");
+            const answer = try readResponse(stream, &buf);
+            return answer[answer.len - 1] - '0';
+        }
+    };
+    const workers = 3;
+    var none: u8 = 0;
+    var server: Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = workers }, .{ .context = &none, .handle = Named.handle });
+    try server.start();
+    defer server.stop();
+    const address: io.Address = .loopback(server.port);
+    var streams: [2 * workers]?io.Stream = @splat(null);
+    defer for (streams) |stream| if (stream) |open| open.close();
+    var homes: [2 * workers]usize = undefined;
+    var counts: [workers]usize = @splat(0);
+    for (&streams, &homes) |*stream, *home| {
+        stream.* = try .connect(address);
+        home.* = try Named.ask(stream.*.?);
+        counts[home.*] += 1;
+    }
+    for (counts) |count| try testing.expectEqual(2, count);
+    // They stay where they are.
+    for (streams, homes) |stream, home| try testing.expectEqual(home, try Named.ask(stream.?));
+
+    // The next two go where two have left.
+    const gone = homes[0];
+    for (&streams, homes) |*stream, home| if (home == gone) {
+        stream.*.?.close();
+        stream.* = null;
+    };
+    for (0..500) |_| {
+        if (server.inboxes.items[gone].open.load(.monotonic) == 0) break;
+        io.sleepMs(10);
+    }
+    for (&streams) |*stream| if (stream.* == null) {
+        stream.* = try .connect(address);
+        try testing.expectEqual(gone, try Named.ask(stream.*.?));
+    };
+}
+
+test "a connection that comes as the server stops is closed" {
+    var none: u8 = 0;
+    var server: Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = 1 }, .{ .context = &none, .handle = Echo.handle });
+    try server.start();
+    const listener = try io.Listener.listen(.loopback_any_port, .{ .reuse_port = false, .nonblocking = false });
+    defer listener.close();
+    const client = try io.Stream.connect(.loopback(try listener.port()));
+    defer client.close();
+    const conn = try testing.allocator.create(Conn);
+    conn.* = .{ .stream = try listener.accept(), .last_active_ns = io.monotonicNs() };
+    // Whichever comes first, nobody keeps it.
+    server.stopping.store(true, .release);
+    _ = server.inboxes.items[0].open.fetchAdd(1, .monotonic);
+    server.inboxes.items[0].put(conn);
+    server.stop();
+    var byte: [1]u8 = undefined;
+    try testing.expectEqual(0, try client.read(&byte));
+}
+
+test "a request has not waited since before the last answer to its client" {
+    const queue: Queue = .{ .last_poll = .{ .ns = 30 }, .arrived = .{ .ns = 20, .done = 2 }, .idle_ns = 10 };
+    var conn: Conn = .{ .stream = undefined, .last_active_ns = 0 };
+    try testing.expectEqual(Moment{ .ns = 20, .done = 2 }, conn.arrival(&queue));
+    conn.waiting = .{ .ns = 15, .done = 1 };
+    try testing.expectEqual(Moment{ .ns = 15, .done = 1 }, conn.arrival(&queue));
+    conn.answered = .{ .ns = 25, .done = 3 };
+    try testing.expectEqual(conn.answered, conn.arrival(&queue));
+    conn.waiting = null;
+    try testing.expectEqual(conn.answered, conn.arrival(&queue));
+}
+
 test "what waited too long is refused only while there is too much to do" {
-    var queue: Queue = .{ .polled_ns = 1_000_000, .arrived_ns = 1_000_000, .idle_ns = 1_000_000 };
+    var queue: Queue = .{ .last_poll = .{ .ns = 1_000_000 }, .arrived = .{ .ns = 1_000_000 }, .idle_ns = 1_000_000 };
     // It waited for this one, which came just now.
     queue.polled(true, 9_000_000, false);
     try testing.expect(!queue.isBehind());
-    try testing.expectEqual(9_000_000, queue.arrived_ns);
+    try testing.expectEqual(9_000_000, queue.arrived.ns);
     // These were there already, and may have come since the last time.
     queue.polled(false, 20_001_000, true);
     try testing.expect(queue.isBehind());
-    try testing.expectEqual(9_000_000, queue.arrived_ns);
+    try testing.expectEqual(9_000_000, queue.arrived.ns);
     try testing.expectEqual(9_000_000, queue.idle_ns);
     // The poller had no room for all of them, so the rest is as old.
     queue.polled(false, 40_001_000, false);
-    try testing.expectEqual(9_000_000, queue.arrived_ns);
+    try testing.expectEqual(9_000_000, queue.arrived.ns);
     queue.polled(false, 41_001_000, false);
-    try testing.expectEqual(40_001_000, queue.arrived_ns);
+    try testing.expectEqual(40_001_000, queue.arrived.ns);
 
     // Too long, but the worker has been busy for less than its patience.
     const ms = std.time.ns_per_ms;
-    var full: Queue = .{ .polled_ns = 100 * ms, .arrived_ns = 100 * ms, .idle_ns = 100 * ms };
-    try testing.expect(!full.refuses(900 * ms, 800 * ms, 50 * ms, 1000 * ms));
-    try testing.expect(!full.refuses(1200 * ms, 1180 * ms, 50 * ms, 1000 * ms));
-    try testing.expect(full.refuses(1200 * ms, 1100 * ms, 50 * ms, 1000 * ms));
+    var full: Queue = .{ .last_poll = .{ .ns = 100 * ms }, .arrived = .{ .ns = 100 * ms }, .idle_ns = 100 * ms, .done = 3 };
+    try testing.expect(!full.refuses(900 * ms, .{ .ns = 800 * ms }, 50 * ms, 1000 * ms));
+    try testing.expect(!full.refuses(1200 * ms, .{ .ns = 1180 * ms }, 50 * ms, 1000 * ms));
+    // It only waited for one other.
+    try testing.expect(!full.refuses(1200 * ms, .{ .ns = 1100 * ms, .done = 1 }, 50 * ms, 1000 * ms));
+    try testing.expect(full.refuses(1200 * ms, .{ .ns = 1100 * ms }, 50 * ms, 1000 * ms));
     // Nothing to do for a moment, since the others were refused as well.
     full.polled(true, 1210 * ms, false);
-    try testing.expect(!full.refuses(1240 * ms, 1210 * ms, 50 * ms, 1000 * ms));
-    try testing.expect(full.refuses(1300 * ms, 1210 * ms, 50 * ms, 1000 * ms));
+    try testing.expect(!full.refuses(1240 * ms, .{ .ns = 1210 * ms }, 50 * ms, 1000 * ms));
+    try testing.expect(full.refuses(1300 * ms, .{ .ns = 1210 * ms }, 50 * ms, 1000 * ms));
     // More was asked for than fits in a second, and then less.
     full.count(1400 * ms, 1500 * ms, 1000 * ms);
     full.count(2200 * ms, 10 * ms, 1000 * ms);
-    try testing.expect(full.refuses(2300 * ms, 2200 * ms, 50 * ms, 1000 * ms));
+    try testing.expect(full.refuses(2300 * ms, .{ .ns = 2200 * ms }, 50 * ms, 1000 * ms));
     full.count(3200 * ms, 700 * ms, 1000 * ms);
-    try testing.expect(!full.refuses(3300 * ms, 3200 * ms, 50 * ms, 1000 * ms));
-    try testing.expect(!full.refuses(2600 * ms, 2400 * ms, 0, 0));
+    try testing.expect(!full.refuses(3300 * ms, .{ .ns = 3200 * ms }, 50 * ms, 1000 * ms));
+    try testing.expect(!full.refuses(2600 * ms, .{ .ns = 2400 * ms }, 0, 0));
 
     var pace: Pace = .{};
     var random = std.Random.DefaultPrng.init(114);
@@ -1898,17 +2049,19 @@ test "what waited too long is refused only while there is too much to do" {
         }
     };
     // Eight at a time wait 70 ms each: within the worker's patience, and until
-    // it is over. How long that takes is up to the machine.
-    for ([_]u32{ 600_000, 300 }) |patience_ms| {
+    // it is over. How long that takes is up to the machine. Two of them wait
+    // longer than they may, but only for each other.
+    for ([_]struct { u32, u32, usize }{ .{ 600_000, 25, 8 }, .{ 300, 25, 8 }, .{ 100, 5, 2 } }) |given| {
+        const patience_ms, const max_wait_ms, const clients = given;
         var none: u8 = 0;
-        var server: Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = 1, .max_wait_ms = 25, .patience_ms = patience_ms }, .{ .context = &none, .handle = Slow.handle });
+        var server: Server = .init(testing.allocator, .{ .address = .loopback_any_port, .threads = 1, .max_wait_ms = max_wait_ms, .patience_ms = patience_ms }, .{ .context = &none, .handle = Slow.handle });
         try server.start();
         defer server.stop();
-        const is_patient = patience_ms > 300;
+        const is_patient = patience_ms > 300 or clients == 2;
         var counts: [2]std.atomic.Value(usize) = @splat(.init(0));
         var threads: [8]std.Thread = undefined;
-        for (&threads) |*thread| thread.* = try std.Thread.spawn(.{}, Slow.ask, .{ io.Address.loopback(server.port), !is_patient, &counts });
-        for (threads) |thread| thread.join();
+        for (threads[0..clients]) |*thread| thread.* = try std.Thread.spawn(.{}, Slow.ask, .{ io.Address.loopback(server.port), !is_patient, &counts });
+        for (threads[0..clients]) |thread| thread.join();
         try testing.expect(counts[0].load(.monotonic) != 0);
         try testing.expectEqual(!is_patient, counts[1].load(.monotonic) != 0);
     }

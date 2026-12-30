@@ -34,7 +34,7 @@ pub const Mode = enum {
 const assumed_speed = motor.assumed_speed;
 const highest_speed = base.fixed_speed_max;
 const alley_range: base.Range = .factor(1);
-const auto_config: base.Config = blk: {
+pub const auto_config: base.Config = blk: {
     var config: base.Config = .{};
     config.ranges.set(.service_penalty, .penalty(75));
     config.ranges.set(.use_tracks, .preference(0));

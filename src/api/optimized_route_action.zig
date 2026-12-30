@@ -67,7 +67,7 @@ fn validate(a: Allocator, options: *request.Options, limits: service.Limits, con
         options.date_time_type = .no_time;
         if (limits.max_timedep_distance_matrix != 0) try options.warnings.append(a, 200);
     }
-    street_route.openEnds(locations);
+    street_route.openEnds(locations, limits.places);
     return null;
 }
 

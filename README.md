@@ -80,6 +80,28 @@ Resume uses the completed checkpoints in the same work directory. The last
 stage publishes the verified bundle atomically. A repeat can reuse an identical
 published bundle, and an existing different bundle is preserved.
 
+### Choose which streets a graph holds
+
+The build reads Valhalla's options from the file that `--config` names:
+
+| Option | Default | What it does |
+|---|---|---|
+| `mjolnir.include_driveways` | `true` | Without it, private driveways are left out |
+| `mjolnir.include_construction` | `false` | Keep streets that are being built |
+| `mjolnir.include_platforms` | `false` | Keep the platforms of stations |
+| `mjolnir.include_driving` | `true` | Keep streets for motor vehicles |
+| `mjolnir.include_bicycle` | `true` | Keep streets for bicycles |
+| `mjolnir.include_pedestrian` | `true` | Keep streets for pedestrians |
+| `mjolnir.data_processing.use_rest_area` | `false` | Tell rest areas and service areas from other service roads |
+| `mjolnir.data_processing.use_urban_tag` | `false` | Take towns from the tag `urban` of the nodes instead of the density of streets |
+
+A street stays if one of the included ways to travel may use it. Other options than the defaults
+make another dataset, so a build does not resume from checkpoints that were made with other ones.
+
+Valhalla takes the streets for the excluded ways to travel out of a finished graph. Here they are
+left out from the start, by the access that their tags give. What is worked out from the streets
+nearby, such as density and whether a street leads anywhere, therefore counts only those that stay.
+
 `zr inspect BUNDLE` reports a graph bundle's sections, counts and sizes. Add `--verify` to
 check every payload checksum, `--edge ID` or `--node ID` to print a record, and `--json` for
 machine-readable output.
@@ -101,7 +123,8 @@ URI form. `timeout_seconds` sets the processing deadline (`-1` disables it), and
 
 `zig_routing.threads` defaults to one worker per CPU when set to zero.
 `request_memory_bytes`, `max_header_bytes` and `max_body_bytes` set the corresponding
-server limits. `bundle_path` names the graph.
+server limits. `spare_memory_bytes` (128 MiB) is how much unused memory the server keeps for the threads
+of later matrices and isochrones. `bundle_path` names the graph.
 
 A bundle built with `--order nested_dissection` has a hierarchy that guides the search. A set of
 costing options needs a metric for it, which is built in the background once the options repeat
@@ -124,8 +147,8 @@ are among them. Matrices of more than `heavy.matrix_pairs` pairs (100) and trace
 `heavy.trace_points` points (1000) are heavy, as are all isochrones, centroids and expansions. Up to
 `heavy_queue` of them (64) wait for a thread. Others, and those that would wait past their deadline,
 get status 503 with error 198 and `Retry-After`. Light requests are refused the same way once their
-worker has been busy for a second without a break and they waited half as long as the slowest
-hundredth of the requests takes. That ends once all requests of a second, refused ones included,
+worker has been busy for a second without a break, and they waited for at least three others and
+half as long as the slowest hundredth of the requests takes. That ends once all requests of a second, refused ones included,
 would have fitted in it. `max_wait_ms` sets a fixed limit instead, and zero lets them wait.
 Work for a client that closed its connection is given up. With `heavy_threads` at zero every worker runs what
 it gets.
@@ -135,6 +158,11 @@ answer is kept with its request and is sent again only if the path, the query, t
 traffic are the same, so it has the very bytes that were computed for it. Requests for the current
 time are never answered that way.
 
+A destination that is asked for again gets a guide that later routes to it share, whichever worker
+they come to. The search then starts with what the others learned about the way there.
+`guide_cache_bytes` is the memory for these guides (256 MB by default, zero keeps none). Routes and
+costs stay the same.
+
 A running server changes to a newer bundle on SIGHUP, or on `POST /reload` to the listener that
 `zig_routing.admin_listen` names (off by default, in the form of `httpd.service.listen`; keep it
 away from the public). `GET /status` there tells which dataset is served. The new bundle is checked
@@ -142,8 +170,8 @@ and its `metric_preload` metrics are built beside the old one, then new requests
 the old one is closed after its last request. If the new bundle is refused, the old one goes on
 serving and the reason is logged and returned. Put the new bundle in a directory of its own and make
 `bundle_path` a symbolic link that you replace: files that are being served must never be written
-to. During a change both bundles are open, and each has its own `metric_cache_bytes`
-and `response_cache_bytes`.
+to. During a change both bundles are open, and each has its own `metric_cache_bytes`,
+`response_cache_bytes` and `guide_cache_bytes`.
 
 `zr refresh` does all of that with newer map data: it downloads the extracts, builds and checks the
 bundle, replaces the link and has the server reload. `zr refresh --rollback` goes back.

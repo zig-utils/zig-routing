@@ -517,6 +517,30 @@ zig-out/bin/zr diff "$native_url" "$valhalla_url" --corpus oracle/corpora/date-t
 
 All 24 requests match the stock service's status, JSON schema and error code.
 
+### What the answers look like
+
+`oracle/corpora/shapes.liechtenstein.txt` has a request for every form that an answer can
+take: each endpoint and format, with dates, shapes, units and what else changes the keys.
+
+```bash
+zig-out/bin/zr diff "$native_url" "$valhalla_url" --corpus oracle/corpora/shapes.liechtenstein.txt
+```
+
+Both servers need `service_limits.status.allow_verbose`. All 180 answers have the same
+status. These differ in their keys or error codes, for known reasons:
+
+- Matrices on foot with a `shape_format` have the shapes. Valhalla leaves them out and
+  warns with 207 (4 requests).
+- A matrix with a place outside the map fails with 171. Valhalla says 170
+  (4 requests, see `docs/api/matrix.md`).
+- Alternates are not always the same roads (2 requests, and 2 more on a graph built here).
+- The verbose status names the authors of the time zones, or has no ID in its box
+  (2 requests, see `docs/api/status.md`).
+
+The test importer does not carry over the names of countries, so on an imported graph the
+OSRM format has no country codes (12 requests). A graph built without time zones has no
+`time_zone_name` for timed routes (4 requests).
+
 ### Requests that are refused
 
 `oracle/corpora/refused.txt` has requests for all actions that are malformed,
@@ -525,6 +549,9 @@ incomplete or past the default limits.
 ```bash
 zig-out/bin/zr diff "$native_url" "$valhalla_url" --corpus oracle/corpora/refused.txt
 ```
+
+Both servers need elevation data. `oracle/corpora/refused.codes` has the error codes
+that Valhalla gave, and a test compares ours with them.
 
 Two kinds of requests are not in it because the answers differ on purpose. JSON
 that is not an object is error 100 with status 400 here, where Valhalla fails with

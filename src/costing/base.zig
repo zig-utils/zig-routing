@@ -685,14 +685,12 @@ pub const Permission = struct {
         var result: AccessEvaluation = .{};
         var time_allowed = false;
         var time_in_range = false;
-        var index: usize = 0;
         for (limits, 0..) |limit, i| {
             if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
             if (!limit.applies(forward) or limit.modes() & modes == 0) continue;
-            defer index += 1;
             const kind = limit.attr.kind;
             if (kind.timed() and !time_in_range and check_time) {
-                result.restriction_index = @truncate(index);
+                result.timed = kind;
                 if (local) |now| {
                     time_allowed = time_allowed or kind == .timed_allowed;
                     const domain: graph.time_domain.TimeDomain = @bitCast(limit.value);
@@ -744,8 +742,12 @@ pub const AccessState = struct {
 
 pub const AccessEvaluation = struct {
     allowed: bool = true,
+    /// Refused as the street belongs to a zone that the vehicle may only
+    /// drive to.
+    outside: bool = false,
     state: AccessState = .{},
-    restriction_index: ?u8 = null,
+    /// The last rule with opening hours that was looked at.
+    timed: ?graph.cold.access_restriction.Kind = null,
 
     fn deny(self: AccessEvaluation) AccessEvaluation {
         var denied = self;

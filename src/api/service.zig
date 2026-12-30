@@ -40,6 +40,8 @@ pub const Limits = struct {
     /// the time of day. Upstream's default turns timed matrices off.
     max_timedep_distance_matrix: u32 = 0,
     allow_hard_exclusions: bool = false,
+    /// How to find the streets of a place that does not say.
+    places: @import("../snap/search.zig").Defaults = .{},
 };
 
 pub const CostingLimits = struct { max_distance: f32, max_locations: usize, max_matrix_distance: f32 = 0, max_matrix_location_pairs: usize = 0 };
@@ -183,6 +185,8 @@ pub const Service = struct {
     graph: ?*const @import("../graph/reader.zig").View = null,
     /// Metrics that guide searches, for graphs with a hierarchy.
     metrics: ?*@import("../accel/cache.zig").Cache = null,
+    /// Guides to places that many routes go to.
+    guides: ?*@import("../accel/kept.zig").Cache = null,
     blocks: ?*@import("../graph/blocks.zig").Blocks = null,
     transit_coverage: ?*const @import("../graph/transit_coverage.zig").Index = null,
     tileset_last_modified: u32 = 0,
@@ -205,14 +209,20 @@ pub const Service = struct {
         return .{ .target = req.target, .body = req.body, .encoded = isEncoded(req), .traffic = self.trafficState() orelse return null };
     }
 
-    /// A number for the observations that searches use now, zero for none.
-    /// Null while they are being changed.
+    /// A number for the observations that searches use now and for the
+    /// incidents, zero without any. Null while they are being changed.
     fn trafficState(self: *const Service) ?u64 {
         const view = self.graph orelse return 0;
         const live = view.live_traffic orelse return 0;
         const state = live.metadata() orelse return null;
-        const overlays = view.speedOverlays(@intCast(@max(0, io.wallSeconds())), traffic_live.default_max_age_seconds);
-        return if (overlays.view == null) 0 else state.epoch *| 2 | 1;
+        // Old speeds count no more, but the incidents do.
+        return state.epoch *| 2 | @intFromBool(self.liveSpeeds() != null);
+    }
+
+    /// The live speeds that are new enough to count.
+    pub fn liveSpeeds(self: *const Service) ?traffic_live.View {
+        const view = self.graph orelse return null;
+        return view.speedOverlays(@intCast(@max(0, io.wallSeconds())), traffic_live.default_max_age_seconds).view;
     }
 
     /// Whether the answer stays the same while the traffic does. It does not
@@ -226,7 +236,7 @@ pub const Service = struct {
             timed = true;
         };
         // Live speeds count less the further away the departure is.
-        return !timed or (self.trafficState() orelse 1) == 0;
+        return !timed or (self.trafficState() != null and self.liveSpeeds() == null);
     }
 
     /// The threads for a matrix or an isochrone of this request.

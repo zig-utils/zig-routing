@@ -46,6 +46,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoCandidates => .{ .code = 171 },
         else => blk: {
             std.log.err("/sources_to_targets failed ({t})", .{err});
@@ -123,6 +124,7 @@ pub fn compute(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
         .metrics = svc.metrics,
         .control = control,
+        .defaults = svc.limits.places,
         .record = &ctx.record,
         .recorder = recorder,
         .matrix = .{ .share = svc.share(ctx), .correlated = &correlated },
@@ -139,7 +141,7 @@ pub fn compute(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
 pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: guide.Settings, prices: ?sweep.Prices, metric: ?guide.Weights) !street_route.Outcome {
     const a = call.arena.allocator();
     const options = call.options;
-    const defaults: candidates.Defaults = .{};
+    const defaults = call.defaults;
     const all = try std.mem.concat(a, request.Location, &.{ options.sources, options.targets });
     const correlated = switch (try snap.location.each(call.view, a, all, defaults, kernel, call.control.deadline)) {
         .ok => |found| found,
@@ -199,12 +201,12 @@ fn validate(a: Allocator, options: *request.Options, limits: service.Limits, con
     try settleTime(a, options, limits, furthest);
     // As in /route nothing has to reach a source or to leave a target.
     for (options.sources) |*source| {
-        source.minimum_outbound_reachability = candidates.thresholds(source.*, .{}).outbound;
+        source.minimum_outbound_reachability = candidates.thresholds(source.*, limits.places).outbound;
         source.minimum_inbound_reachability = 0;
         source.minimum_reachability = null;
     }
     for (options.targets) |*target| {
-        target.minimum_inbound_reachability = candidates.thresholds(target.*, .{}).inbound;
+        target.minimum_inbound_reachability = candidates.thresholds(target.*, limits.places).inbound;
         target.minimum_outbound_reachability = 0;
         target.minimum_reachability = null;
     }

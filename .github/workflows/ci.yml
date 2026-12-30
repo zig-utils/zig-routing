@@ -29,6 +29,8 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # A run takes a quarter of an hour. More means that a test waits forever.
+    timeout-minutes: 60
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -149,6 +151,8 @@ jobs:
   cpu:
     name: CPU release (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+    # The slowest machine takes an hour.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -196,8 +200,8 @@ jobs:
           import sys
           from pathlib import Path
 
-          baseline, v3 = [json.loads(Path(file).read_text()) for file in sys.argv[1:]]
-          for kernel in ("snap_projection", "polyline_encode"):
+          baseline, v3 = [json.loads(Path(file).read_text())["kernels"] for file in sys.argv[1:]]
+          for kernel in baseline:
               assert baseline[kernel]["digest"] == v3[kernel]["digest"], kernel
               base_ns = baseline[kernel]["ns_per_item"]
               v3_ns = v3[kernel]["ns_per_item"]

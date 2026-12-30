@@ -16,6 +16,8 @@ const traffic_live = @import("../traffic/live.zig");
 const search = @import("../search/search.zig");
 const endpoints = @import("../search/endpoints.zig");
 const legs = @import("../search/legs.zig");
+const live_cuts = @import("../search/live_cuts.zig");
+const live = @import("../traffic/live.zig");
 const tripleg = @import("../search/tripleg.zig");
 const service = @import("service.zig");
 const model = @import("trip.zig");
@@ -39,6 +41,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoEdgeWalk => .{ .code = 443, .extra = "edge_walk algorithm failed to find exact route match.  Try using shape_match:'walk_or_snap' to fallback to map-matching algorithm" },
         error.NoMatch, error.InvalidTraceRoute, error.InvalidTracePath, error.DisconnectedPath, error.TransitionMemoryLimit => .{ .code = 444, .extra = switch (options.trace.shape_match) {
             .map_snap => "map_snap algorithm failed to snap the shape points to the correct shape.",
@@ -60,6 +63,7 @@ pub const Matched = union(enum) {
 const Extras = struct {
     vehicles: []const recosts.Vehicle,
     elevation: ?@import("../elevation/root.zig").Source,
+    speeds: ?live.View,
 };
 
 const Matching = struct {
@@ -88,7 +92,7 @@ pub fn matched(svc: *const service.Service, view: *const View, ctx: *http.Ctx, o
         }
     };
     const features: ?*const linear.Table = if (options.linear_cost_factors.len == 0) null else &resolved.costs;
-    const attrs = try options.tripAttributes(true, control.deadline);
+    const attrs = try options.tripAttributes(options.action == .trace_attributes, control.deadline);
     const values = options.costing_options orelse .null;
     const object = if (values == .object) values.object.get(@tagName(options.costing)) orelse .null else .null;
     var warnings: std.ArrayList(costing.base.Warning) = .empty;
@@ -298,6 +302,7 @@ fn matchTrip(view: *const View, ctx: *http.Ctx, options: *const request.Options,
     const extras: Extras = .{
         .vehicles = try recosts.prepare(a, view, options.recostings, &recost_warnings, control),
         .elevation = svc.elevation(),
+        .speeds = live_cuts.priced(kernel),
     };
     if (options.action == .trace_route) return .{
         .warnings = recost_warnings.items,
@@ -390,10 +395,12 @@ fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attr
                 cut.end = result.matches[found].point;
             };
         }
-        const geometry = try legs.buildTrace(a, view, leg.segments, leg.steps, cuts, leg.first_match, leg.last_match, control);
+        var geometry = try legs.buildTrace(a, view, leg.segments, leg.steps, cuts, leg.first_match, leg.last_match, control);
+        const notes = try live_cuts.annotate(a, view, leg.segments, &geometry, attrs, extras.speeds, control);
         out.* = try tripleg.build(a, view, .{
             .segments = leg.segments,
             .geometry = &geometry,
+            .notes = notes,
             .attributes = attrs,
             .travel = travel,
             .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
@@ -401,7 +408,8 @@ fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attr
             .recosts = try recosts.price(a, view, extras.vehicles, .{ .segments = leg.segments, .timing = leg.timing }, control),
             .elevation = extras.elevation,
         }, control);
-        out.location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance, control);
+        const stop: u32 = @intCast(index - first_leg);
+        out.location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance, .{ .route = @intCast(routes.items.len), .origin = stop, .destination = stop + 1 }, control);
         if (walked or segments[n - 1].discontinuity or index + 1 == result.legs.len) {
             try routes.append(a, .{ .legs = built[first_leg .. index + 1] });
             first_leg = index + 1;
@@ -462,11 +470,13 @@ fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: A
     if (offset != n) return error.InvalidTraceRoute;
     const first = result.legs[0].first_match;
     const last = result.legs[result.legs.len - 1].last_match;
-    const geometry = try legs.buildTrace(a, view, path, steps, cuts, first, last, control);
+    var geometry = try legs.buildTrace(a, view, path, steps, cuts, first, last, control);
+    const notes = try live_cuts.annotate(a, view, path, &geometry, attrs, extras.speeds, control);
     const built = try a.alloc(model.TripLeg, 1);
     built[0] = try tripleg.build(a, view, .{
         .segments = path,
         .geometry = &geometry,
+        .notes = notes,
         .attributes = attrs,
         .travel = travel,
         .trace = true,
@@ -474,7 +484,7 @@ fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: A
         .elevation = extras.elevation,
         .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
     }, control);
-    built[0].location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance, control);
+    built[0].location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance, .{}, control);
     return .{
         .legs = built,
         .matched_points = points,

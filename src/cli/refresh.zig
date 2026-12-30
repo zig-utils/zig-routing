@@ -231,6 +231,7 @@ const Task = struct {
         var settings = self.settings.graph;
         settings.path = try self.target(name);
         settings.response_bytes = 0;
+        settings.guide_bytes = 0;
         return dataset.Dataset.open(self.gpa, settings, null);
     }
 
@@ -265,7 +266,7 @@ const Task = struct {
         defer scratch.deinit();
         for (lines) |line| {
             _ = scratch.reset(.retain_capacity);
-            try diff.scorePair(self.gpa, scratch.allocator(), &report, 0, line, before.ask(line), after.ask(line));
+            try diff.scorePair(self.gpa, scratch.allocator(), &report, 0, line, before.ask(line), after.ask(line), null, null);
         }
         var least: f64 = 1;
         for (scorers, &tallies) |scorer, *tally| {

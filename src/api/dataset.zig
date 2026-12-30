@@ -10,9 +10,11 @@ const reader = @import("../graph/reader.zig");
 const Blocks = @import("../graph/blocks.zig").Blocks;
 const transit_coverage = @import("../graph/transit_coverage.zig");
 const cache = @import("../accel/cache.zig");
+const kept_guides = @import("../accel/kept.zig");
 const service = @import("service.zig");
 const street_route = @import("street_route.zig");
 const responses = @import("responses.zig");
+const ArenaOptions = @import("../infra/arena.zig").ArenaOptions;
 const Allocator = std.mem.Allocator;
 const Flag = std.atomic.Value(bool);
 
@@ -32,6 +34,10 @@ pub const Settings = struct {
     lock_hot: bool = false,
     /// Memory for answers to requests that come again. Zero keeps none.
     response_bytes: usize = 0,
+    /// Memory for guides to places that many routes go to. Zero keeps none.
+    guide_bytes: usize = 0,
+    /// The most that the search of one route may use.
+    search_bytes: usize = (ArenaOptions{}).cap_bytes,
 };
 
 /// A graph with everything that is derived from it. It does not move,
@@ -42,6 +48,7 @@ pub const Dataset = struct {
     coverage: ?*transit_coverage.Index = null,
     metrics: ?*cache.Cache = null,
     responses: ?*responses.Cache = null,
+    guides: ?*kept_guides.Cache = null,
     blocks: *Blocks,
     last_modified: u32,
 
@@ -68,6 +75,13 @@ pub const Dataset = struct {
             self.responses = kept;
         }
         errdefer if (self.responses) |kept| gpa.destroy(kept);
+        // They need the metrics.
+        if (settings.guide_bytes != 0 and settings.metric_bytes != 0 and self.bundle.view.contraction != null) {
+            const guides = try gpa.create(kept_guides.Cache);
+            guides.* = .init(gpa, settings.guide_bytes, .{ .cap_bytes = settings.search_bytes });
+            self.guides = guides;
+        }
+        errdefer if (self.guides) |guides| gpa.destroy(guides);
         try self.openMetrics(settings);
         return self;
     }
@@ -99,6 +113,10 @@ pub const Dataset = struct {
             kept.deinit();
             self.gpa.destroy(kept);
         }
+        if (self.guides) |guides| {
+            guides.deinit();
+            self.gpa.destroy(guides);
+        }
         if (self.coverage) |coverage| self.gpa.destroy(coverage);
         self.blocks.deinit();
         self.gpa.destroy(self.blocks);
@@ -110,6 +128,7 @@ pub const Dataset = struct {
         svc.graph = &self.bundle.view;
         svc.metrics = self.metrics;
         svc.responses = self.responses;
+        svc.guides = self.guides;
         svc.blocks = self.blocks;
         svc.transit_coverage = self.coverage;
         svc.tileset_last_modified = self.last_modified;

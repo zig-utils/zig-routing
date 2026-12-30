@@ -15,6 +15,7 @@ const transit_import = @import("import_valhalla_transit.zig");
 const ColdBuilder = cold_builder.Builder;
 const StringTable = @import("../build/tags/names.zig").StringTable;
 pub const tile_format = @import("valhalla_tile.zig");
+const predicted_ingest = @import("../traffic/predicted_ingest.zig");
 const format = graph.format;
 const Allocator = std.mem.Allocator;
 const no_edge = std.math.maxInt(u32);
@@ -27,6 +28,9 @@ pub const Stats = struct {
     source_edges: u32 = 0,
     skipped_shortcuts: u32 = 0,
     version_mismatches: usize = 0,
+    /// Edges with weekly speeds, and how many different ones there are.
+    predicted_edges: usize = 0,
+    predicted_profiles: usize = 0,
 };
 
 const SourceTile = struct {
@@ -366,6 +370,8 @@ const Layout = struct {
         defer levels.deinit(a);
         var limits: std.ArrayList(graph.cold.access_restriction.Entry) = .empty;
         defer limits.deinit(a);
+        var speed_limits: std.ArrayList(graph.cold.SpeedLimit) = .empty;
+        defer speed_limits.deinit(a);
         var pairs: std.ArrayList(graph.spatial.Pair) = .empty;
         defer pairs.deinit(a);
         const indices = try a.alloc(u32, self.edges.len);
@@ -410,6 +416,7 @@ const Layout = struct {
             const reverse = try nameRefs(reverse_info, &strings, &cold, &reverse_names);
             const indoor = try info.indoor(a, &levels, writer.deadline);
             const different_names = if (std.mem.eql(u32, names, reverse)) null else reverse;
+            try info.speedLimits(a, &speed_limits);
             limits.clearRetainingCapacity();
             try appendAccessLimits(a, &limits, tile, ref.index, forward, writer.deadline);
             try appendAccessLimits(a, &limits, opposite_tile, opposite_ref.index, !forward, writer.deadline);
@@ -417,6 +424,7 @@ const Layout = struct {
                 .reverse_refs = different_names,
                 .indoor = indoor,
                 .access_limits = limits.items,
+                .speed_limits = speed_limits.items,
             });
             indices[i] = graph.cold.directedIndex(record, !forward);
             indices[ref.opposite] = graph.cold.directedIndex(record, forward);
@@ -442,6 +450,16 @@ const Layout = struct {
         const scratch = try a.alloc(graph.spatial.Pair, pairs.items.len);
         defer a.free(scratch);
         _ = try graph.spatial.write(a, pairs.items, scratch, scratch_dir, writer, writer.deadline);
+    }
+
+    /// The other traffic speeds are fields of the edges themselves.
+    fn collectProfiles(self: *const Layout, a: Allocator, tiles: []const SourceTile, out: *predicted_ingest.Collector, deadline: io.Deadline) !void {
+        for (self.sources, 0..) |ref, i| {
+            if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            const tile = &tiles[ref.tile].tile;
+            if (!tile.edges[ref.index].speed.predicted) continue;
+            try out.add(a, @fromBackingInt(@as(u32, @intCast(i))), &try tile.profile(ref.index));
+        }
     }
 
     fn appendAccessLimits(a: Allocator, limits: *std.ArrayList(graph.cold.access_restriction.Entry), tile: tile_format.Tile, index: u21, forward: bool, deadline: io.Deadline) !void {
@@ -643,7 +661,17 @@ pub fn run(gpa: Allocator, inputs: []const []const u8, output: []const u8, deadl
     try components.label(labels, layout.first, layout.edges, deadline);
     try writer.write(.components, labels);
     try layout.writeCold(gpa, tiles, &writer, scratch_dir);
+    var profiles: predicted_ingest.Collector = .{};
+    defer profiles.deinit(gpa);
+    try layout.collectProfiles(gpa, tiles, &profiles, deadline);
     try writer.commit();
+    if (profiles.count() != 0) {
+        const dir = try io.Directory.open(output);
+        defer dir.close();
+        const report = try profiles.publish(gpa, dir, digest[0..16].*, stats.edges, deadline);
+        stats.predicted_edges = report.edges_with_profiles;
+        stats.predicted_profiles = report.unique_profiles;
+    }
     return stats;
 }
 

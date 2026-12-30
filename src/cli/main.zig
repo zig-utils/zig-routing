@@ -146,6 +146,8 @@ fn createCommands(a: Allocator) !*Command {
         option("edge-keys", "Compare the stable edge keys of two graph bundles", .bool),
         option("corpus", "Request corpus file for HTTP comparison", .string),
         option("endpoint", "Default path for requests (default /route)", .string),
+        option("costs", "Price the routes of B on A, for gates B and C", .bool),
+        option("costs-both", "Also price the routes of A on B where the answers differ", .bool),
         option("timeout", "Per-response timeout (default 60s)", .string),
         option("out", "Write the JSON report to a file", .string),
         option("worst", "Write worst cases to an existing directory", .string),
@@ -165,6 +167,9 @@ fn createCommands(a: Allocator) !*Command {
         option("format", "Input format (csv or jsonl)", .string),
         option("max-age", "Maximum observation age in seconds (default 300)", .int),
     }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Traffic update file") });
+    _ = try command(traffic_cmd, "incidents", "Replace the incidents by those of a JSON lines file", setIncidents, &.{
+        option("max-age", "Maximum observation age in seconds (default 300)", .int),
+    }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Incidents with the stable keys of their edges") });
     _ = try command(traffic_cmd, "serve", "Run the loopback traffic update endpoint", serveTraffic, &.{
         option("port", "Loopback TCP port (default 8003)", .int),
         option("max-age", "Maximum observation age in seconds (default 300)", .int),
@@ -379,6 +384,7 @@ const Runtime = struct {
         if (!with_metrics) {
             opened.metric_bytes = 0;
             opened.response_bytes = 0;
+            opened.guide_bytes = 0;
         }
         self.datasets = routing.api.dataset.Current.init(std.heap.c_allocator, opened, workers, &io.termination_requested, null) catch |err| {
             switch (err) {
@@ -452,6 +458,8 @@ fn graphSettings(settings: config.Config.ZigRouting) routing.api.dataset.Setting
         .path = "",
         .metric_bytes = settings.metric_cache_bytes orelse defaults.max_bytes,
         .response_bytes = settings.response_cache_bytes,
+        .guide_bytes = settings.guide_cache_bytes,
+        .search_bytes = settings.request_memory_bytes,
         .metric_file_bytes = settings.metric_disk_bytes orelse defaults.max_file_bytes,
         .metric_dir = settings.metric_dir,
         .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, (std.Thread.getCpuCount() catch 2) / 2),
@@ -670,6 +678,8 @@ fn compareServers(ctx: *Context) !u8 {
     };
     opts.threads = (try workerCount(ctx)) orelse opts.threads;
     opts.worst = (try unsigned(ctx, usize, "keep")) orelse opts.worst;
+    if (std.mem.eql(u8, ctx.getOption("costs") orelse "false", "true")) opts.costs = .ours;
+    if (std.mem.eql(u8, ctx.getOption("costs-both") orelse "false", "true")) opts.costs = .both;
     if (try duration(ctx, "timeout")) |ns| {
         opts.timeout_ms = std.math.cast(u32, ns / std.time.ns_per_ms) orelse return badOption(ctx, "--timeout is out of range");
     }
@@ -757,6 +767,16 @@ fn buildSettings(loaded: config.Config) routing.build.driver.Options {
         .use_admin_db = processing.use_admin_db,
         .allow_alt_name = processing.allow_alt_name,
         .use_direction_on_ways = processing.use_direction_on_ways,
+        .content = .{
+            .include_driveways = loaded.mjolnir.include_driveways,
+            .include_construction = loaded.mjolnir.include_construction,
+            .include_platforms = loaded.mjolnir.include_platforms,
+            .include_driving = loaded.mjolnir.include_driving,
+            .include_bicycle = loaded.mjolnir.include_bicycle,
+            .include_pedestrian = loaded.mjolnir.include_pedestrian,
+            .use_rest_area = processing.use_rest_area,
+            .use_urban_tag = processing.use_urban_tag,
+        },
         .order = settings.order,
         .workers = settings.threads orelse configured.threads,
         .pbf_buffer_bytes = settings.pbf_buffer_bytes orelse routing.build.driver.default_pbf_buffer_bytes,
@@ -1000,9 +1020,19 @@ fn missingEdgeKeys(ctx: *Context) error{MissingEdgeKeys} {
 }
 
 fn setTraffic(ctx: *Context) !u8 {
+    return feedTraffic(ctx, false);
+}
+
+fn setIncidents(ctx: *Context) !u8 {
+    return feedTraffic(ctx, true);
+}
+
+fn feedTraffic(ctx: *Context, comptime incidents: bool) !u8 {
     const input = ctx.getArgument(1).?;
     const FeedFormat = routing.traffic.feed.Format;
-    const kind: FeedFormat = if (ctx.getOption("format")) |name|
+    const kind: FeedFormat = if (incidents)
+        .jsonl
+    else if (ctx.getOption("format")) |name|
         std.meta.stringToEnum(FeedFormat, name) orelse return badOption(ctx, "--format expects csv or jsonl")
     else if (std.mem.endsWith(u8, input, ".jsonl") or std.mem.endsWith(u8, input, ".ndjson"))
         .jsonl
@@ -1018,7 +1048,10 @@ fn setTraffic(ctx: *Context) !u8 {
     };
     defer owned.close();
     const now = std.math.cast(u64, io.wallSeconds()) orelse return error.InvalidLiveTrafficTime;
-    const report = try owned.feeder.apply(a, map.bytes, kind, now, .none);
+    const report = if (incidents)
+        try owned.feeder.setIncidents(a, map.bytes, now, .none)
+    else
+        try owned.feeder.apply(a, map.bytes, kind, now, .none);
     defer report.deinit(a);
     try ctx.writeJson(report);
     return 0;

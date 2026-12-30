@@ -417,7 +417,7 @@ each with a pass line and a consequence:
 | # | Experiment | Pass | If it fails |
 |---|---|---|---|
 | E1 | Edge-based Dijkstra on Germany, pedestrian + auto kernels | at most 150 ns per settled label, at least 5x upstream label throughput | revisit record layout |
-| E2 | Exact-key potentials with real costing, turn-cost folding on/off | pedestrian 10 km p95 under 1 ms; auto 500 km p95 under 15 ms | stronger folding or an edge-based bound for motor |
+| E2 | Exact-key potentials with real costing, turn-cost folding on/off | pedestrian 10 km p95 under 1 ms; auto 500 km p95 under 15 ms | stronger folding or an edge-based bound for motor. Folding got stronger ([#328](https://github.com/zig-utils/zig-routing/issues/328)): bicycle routes over 100 km settle a third of the labels, 500 km by car take 37 instead of 52 ms, 10 km on foot 2.7 instead of 3.2 ms. Decided: no edge-based bound for now, see [E2](../bench/experiments/E2.md#decision) |
 | E3 | L1 scaling at `walkway_factor: 0.6` | p95 no worse than upstream | two-metric max or factor-grid snapping |
 | E4 | Ordering + customisation on US+DACH | order under 30 min and customisation under 10 s on 8 threads; metric under 1.5 GB | better partitioner first |
 | E5 | Full bundle, mixed load, three metrics | RSS under 13 GB | two metrics or per-mode hierarchy |
@@ -472,6 +472,9 @@ narrative.
 
 Live speed overlay (separate mmap, updated in place by a feeder), predicted speeds with deduplicated
 weekly profiles, incidents, ingestion from feeds, traffic-aware ETAs on the same accelerated search.
+
+[E7](../bench/experiments/E7.md) failed its limit for congested routes. Its fallback applies:
+time-dependent potentials (P10.06) are the next task of this phase, before incidents and feeds.
 
 ### Phase 11: Vector map tiles
 
