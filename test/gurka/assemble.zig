@@ -13218,3 +13218,175 @@ test "no other car park makes the trip cheaper" {
     errdefer std.debug.print("{d} trips, {d} to another car park than the nearest\n", .{ compared, walked_farther });
     try testing.expect(compared > 80 and walked_farther > 10);
 }
+
+const station_tags: gurka.Tags = &.{
+    .{ .key = "amenity", .value = "bicycle_rental" },
+    .{ .key = "name", .value = "Central" },
+    .{ .key = "ref", .value = "7" },
+    .{ .key = "capacity", .value = "12 docks" },
+    .{ .key = "network", .value = "City" },
+    .{ .key = "operator", .value = "Ops" },
+};
+
+/// The station's message with its fields in the order of their numbers.
+const station_message = "\x0a\x07Central\x12\x017\x18\x0c\x22\x04City\x2a\x03Ops";
+
+fn stationNode(view: *const graph.reader.View) !format.NodeId {
+    for (0..view.coordinates.?.len) |i| {
+        const id: format.NodeId = @fromBackingInt(@as(u32, @intCast(i)));
+        if ((try view.node(id)).attr.type == @backingInt(graph.constants.NodeType.bike_share)) return id;
+    }
+    return error.TestStationNotFound;
+}
+
+// The connections of src/mjolnir/bssbuilder.cc (Valhalla 3.9.3).
+test "a bike share station is connected to a street for walking and one for cycling" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const a = memory.allocator();
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const scratch = try parent.temporaryChild();
+    defer parent.deleteDir(&scratch.name) catch {};
+    defer scratch.dir.close();
+    defer {
+        for ([_][:0]const u8{ "plain", "full", "resumed" }) |name| deleteNamedBundle(scratch.dir, name);
+        for ([_][:0]const u8{ "work-plain", "work-full", "work-resumed" }) |name| deleteStagedWork(scratch.dir, name);
+        scratch.dir.deleteFile("town.osm.pbf") catch {};
+    }
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\A----B----C
+        \\     |
+        \\     |  S
+        \\     |
+        \\D----E----F
+    , 20), &.{
+        .{ .label = "AB", .tags = &.{road} },
+        .{ .label = "BC", .tags = &.{road} },
+        .{ .label = "DE", .tags = &.{road} },
+        .{ .label = "BE", .tags = &.{ .{ .key = "highway", .value = "footway" }, .{ .key = "bicycle", .value = "no" } } },
+        .{ .label = "EF", .tags = &.{ .{ .key = "highway", .value = "cycleway" }, .{ .key = "foot", .value = "no" }, .{ .key = "layer", .value = "1" } } },
+    }, &.{.{ .label = "S", .tags = station_tags }}, &.{});
+    const input = try std.fs.path.join(a, &.{ &scratch.name, "town.osm.pbf" });
+    try fixture.osm.writePbf(a, input);
+    const child = struct {
+        fn path(alloc: std.mem.Allocator, dir: []const u8, name: []const u8) ![]const u8 {
+            return std.fs.path.join(alloc, &.{ dir, name });
+        }
+    }.path;
+    const with: build.edges.Content.Choice = .{ .import_bike_share_stations = true };
+    var diagnostic: build.driver.Diagnostic = .{};
+    for ([_]build.driver.Options{
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-plain"), .output = try child(a, &scratch.name, "plain"), .workers = 1 },
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-full"), .output = try child(a, &scratch.name, "full"), .workers = 2, .content = with },
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 1, .content = with, .to = .edges },
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 2, .from = .assemble },
+    }) |options| {
+        const stats = try build.driver.run(testing.allocator, options, null, &diagnostic);
+        stats.deinit(testing.allocator);
+    }
+    var plain = try graph.reader.Bundle.openVerified(try child(a, &scratch.name, "plain"), .none, null);
+    defer plain.close();
+    try testing.expectError(error.TestStationNotFound, stationNode(&plain.view));
+    var full = try graph.reader.Bundle.openVerified(try child(a, &scratch.name, "full"), .none, null);
+    defer full.close();
+    var resumed = try graph.reader.Bundle.openVerified(try child(a, &scratch.name, "resumed"), .none, null);
+    defer resumed.close();
+    for (std.enums.values(format.SectionKind)) |kind| {
+        const one = full.view.header(kind);
+        const two = resumed.view.header(kind);
+        try testing.expectEqual(one == null, two == null);
+        if (one) |header| try testing.expectEqual(header.payload_hash, two.?.payload_hash);
+    }
+
+    const view = &full.view;
+    const station = try stationNode(view);
+    const spot = fixture.layout.get("S").?;
+    try testing.expectEqual(spot.toFixed(), try view.coordinate(station));
+    const exits = try view.outEdgeRange(station);
+    try testing.expectEqual(4, exits.count());
+    const Leg = struct { to: []const u8, metres: u24, walk: bool, way: []const u8 };
+    for ([_]Leg{
+        .{ .to = "B", .metres = 100, .walk = true, .way = "BE" },
+        .{ .to = "E", .metres = 100, .walk = true, .way = "BE" },
+        .{ .to = "E", .metres = 100, .walk = false, .way = "EF" },
+        .{ .to = "F", .metres = 80, .walk = false, .way = "EF" },
+    }) |leg| {
+        const target = try at(view, fixture.findNode(leg.to).?.location.toFixed());
+        const id = for (exits.first..exits.end) |i| {
+            const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+            const edge = try view.edge(id);
+            if (edge.head == @backingInt(target) and (try view.class(edge.cls.class_id)).forwardAccess().pedestrian == leg.walk) break id;
+        } else return error.TestEdgeNotFound;
+        const street = if (std.mem.eql(u8, leg.way, "BE")) try directedBetween(view, &fixture, "B", "E") else try directedBetween(view, &fixture, "E", "F");
+        for ([_]format.EdgeId{ id, try view.oppEdge(id) }) |direction| {
+            const edge = try view.edge(direction);
+            const class = try view.class(edge.cls.class_id);
+            try testing.expect(class.flags.bike_share_connection);
+            const access = class.forwardAccess();
+            try testing.expectEqual(leg.walk, access.pedestrian);
+            try testing.expectEqual(!leg.walk, access.bicycle);
+            try testing.expect(!access.auto and !access.truck);
+            try testing.expectApproxEqAbs(@as(f64, @floatFromInt(leg.metres)), @as(f64, @floatFromInt(edge.geom.len_m)), 1.5);
+            const beside = try view.edge(street);
+            try testing.expectEqual((try view.class(beside.cls.class_id)).category.use, class.category.use);
+            try testing.expectEqual(beside.speed[0], edge.speed[0]);
+            try testing.expectEqual(try view.wayId(street), try view.wayId(direction));
+            // The name of the street, what else is known of it, and the station.
+            const names = try view.namesWithOptions(direction, .{ .include_tagged = true });
+            const own = try view.namesWithOptions(street, .{ .include_tagged = true });
+            try testing.expectEqual(own.count() + 1, names.count());
+            for (0..own.count()) |i| try testing.expectEqualStrings((try own.at(i)).text, (try names.at(i)).text);
+            const last = try names.at(own.count());
+            try testing.expectEqual(graph.linguistics.Tag.bike_share_station, last.tagged.?);
+            try testing.expectEqualStrings(station_message, last.text);
+        }
+    }
+
+    // The crossings and streets are as they are without the station.
+    const pairs = [_][2][]const u8{ .{ "A", "B" }, .{ "B", "C" }, .{ "B", "E" }, .{ "D", "E" }, .{ "E", "F" } };
+    for (pairs) |pair| for ([_][2][]const u8{ pair, .{ pair[1], pair[0] } }) |one| {
+        const before = try plain.view.edge(try directedBetween(&plain.view, &fixture, one[0], one[1]));
+        const after = try view.edge(try directedBetween(view, &fixture, one[0], one[1]));
+        try testing.expectEqual(before.geom, after.geom);
+        try testing.expectEqual(before.speed, after.speed);
+        try testing.expectEqual((try plain.view.class(before.cls.class_id)).*, (try view.class(after.cls.class_id)).*);
+        for (pairs) |next| for ([_][2][]const u8{ next, .{ next[1], next[0] } }) |two| {
+            if (!std.mem.eql(u8, one[1], two[0])) continue;
+            const exit = try plain.view.edge(try directedBetween(&plain.view, &fixture, two[0], two[1]));
+            const same = try view.edge(try directedBetween(view, &fixture, two[0], two[1]));
+            const row = try plain.view.turnRow(@fromBackingInt(before.head), before.cls.opp_local);
+            const other = try view.turnRow(@fromBackingInt(after.head), after.cls.opp_local);
+            try testing.expectEqual(row[exit.cls.local], other[same.cls.local]);
+        };
+    };
+}
+
+test "a bike share station needs a street for each part close by" {
+    var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer memory.deinit();
+    const a = memory.allocator();
+    const station: gurka.Tags = &.{.{ .key = "amenity", .value = "bicycle_rental" }};
+    const only_feet: gurka.Tags = &.{ .{ .key = "highway", .value = "footway" }, .{ .key = "bicycle", .value = "no" } };
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    const Case = struct { map: []const u8, ways: []const gurka.Way, metres: f64, connected: u64, edges: u64 };
+    for ([_]Case{
+        // One street for both needs two connections.
+        .{ .map = "A-1-B", .ways = &.{.{ .label = "AB", .tags = road }}, .metres = 50, .connected = 1, .edges = 3 },
+        // Nobody may cycle here.
+        .{ .map = "A-1-B", .ways = &.{.{ .label = "AB", .tags = only_feet }}, .metres = 50, .connected = 0, .edges = 1 },
+        // The street for cycling is 600 m away.
+        .{ .map = "A-1-B  C-D", .ways = &.{ .{ .label = "AB", .tags = only_feet }, .{ .label = "CD", .tags = road } }, .metres = 120, .connected = 0, .edges = 2 },
+        // The station is a crossing itself.
+        .{ .map = "A-1-B", .ways = &.{ .{ .label = "A1", .tags = road }, .{ .label = "1B", .tags = road } }, .metres = 50, .connected = 1, .edges = 4 },
+    }) |case| {
+        const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(case.map, case.metres), case.ways, &.{.{ .label = "1", .tags = station }}, &.{});
+        var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .content = .{ .import_bike_share_stations = true } });
+        defer built.deinit();
+        try testing.expectEqual(case.connected, built.stats.source.bike_share_stations);
+        try testing.expectEqual(1 - case.connected, built.stats.source.unconnected_bike_share_stations);
+        try testing.expectEqual(case.edges, built.stats.source.edges);
+        if (case.connected != 0) _ = try stationNode(&built.bundle.view) else try testing.expectError(error.TestStationNotFound, stationNode(&built.bundle.view));
+    }
+}

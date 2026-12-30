@@ -120,11 +120,11 @@ fn leadingNumber(text: []const u8) u32 {
     return std.fmt.parseInt(u32, start[0..end], 10) catch 0;
 }
 
-/// One end of a street next to a station, with the way that leads from there
-/// to the station.
+/// The way from one end of a street to a station next to it.
 pub const Connection = struct {
     station: u32,
     street: u32,
+    projection: snap.Projection,
     end: transit_connections.Endpoint,
 };
 
@@ -190,7 +190,7 @@ pub fn match(gpa: Allocator, stations: []const Station, road: anytype, deadline:
         coordinates.clearRetainingCapacity();
         const bounds = reach(shape);
         if (bounds[0].count() * bounds[1].count() > stations.len) {
-            for (0..sites.len) |at| try consider(gpa, sites, @intCast(at), stations, street, shape, road, &coordinates, deadline);
+            for (0..sites.len) |at| try consider(gpa, sites, @intCast(at), street, shape, road, &coordinates, deadline);
             continue;
         }
         var lat = bounds[1].min;
@@ -198,7 +198,7 @@ pub fn match(gpa: Allocator, stations: []const Station, road: anytype, deadline:
             var lng = bounds[0].min;
             while (lng <= bounds[0].max) : (lng += 1) {
                 var at = cells.get(cellKey(lng, lat));
-                while (at) |index| : (at = sites[index].next) try consider(gpa, sites, index, stations, street, shape, road, &coordinates, deadline);
+                while (at) |index| : (at = sites[index].next) try consider(gpa, sites, index, street, shape, road, &coordinates, deadline);
             }
         }
     }
@@ -207,15 +207,17 @@ pub fn match(gpa: Allocator, stations: []const Station, road: anytype, deadline:
         if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
         const foot = site.foot.street orelse continue;
         const bicycle = site.bicycle.street orelse continue;
-        for ([_]u32{ foot, bicycle }, 0..) |street, turn| {
+        for ([_]Nearest{ site.foot, site.bicycle }, [_]u32{ foot, bicycle }, 0..) |near, street, turn| {
+            // One street for both needs its two ways only once.
             if (turn == 1 and street == foot) break;
-            for ([_]transit_connections.Endpoint{ .from, .to }) |end| try result.append(gpa, .{ .station = @intCast(i), .street = street, .end = end });
+            for ([_]transit_connections.Endpoint{ .from, .to }) |end|
+                try result.append(gpa, .{ .station = @intCast(i), .street = street, .projection = near.projection, .end = end });
         }
     }
     return result;
 }
 
-fn consider(gpa: Allocator, sites: []Site, index: u32, stations: []const Station, street: u32, shape: []const geo.FixedLL, road: anytype, coordinates: *std.ArrayList(geo.PointLL), deadline: io.Deadline) !void {
+fn consider(gpa: Allocator, sites: []Site, index: u32, street: u32, shape: []const geo.FixedLL, road: anytype, coordinates: *std.ArrayList(geo.PointLL), deadline: io.Deadline) !void {
     const access: [2]Access = try road.access(street, index) orelse return;
     const foot = access[0].pedestrian or access[1].pedestrian;
     const bicycle = access[0].bicycle or access[1].bicycle;
@@ -224,7 +226,6 @@ fn consider(gpa: Allocator, sites: []Site, index: u32, stations: []const Station
         try coordinates.ensureTotalCapacity(gpa, shape.len);
         for (shape) |point| coordinates.appendAssumeCapacity(point.toPoint());
     }
-    _ = stations;
     const site = &sites[index];
     const projection = try snap.project(site.approx, coordinates.items, deadline);
     // Streets come in one order, so the first of two at one distance stays.
