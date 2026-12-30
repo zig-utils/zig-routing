@@ -105,6 +105,10 @@ fn classifiedSpeed(tags: *const Scratch, road_class: constants.RoadClass) u8 {
     return if (tags.id(.service) == .driveway) base / 2 else base;
 }
 
+fn truckSpeed(text: ?[]const u8, deadline: io.Deadline) DeadlineError!u8 {
+    return if (try numeric(text orelse "", deadline)) |value| clamped(value) else 0;
+}
+
 pub fn apply(way: *attrs.WayAttrs, tags: *const Scratch, road_class: constants.RoadClass, deadline: io.Deadline) DeadlineError!void {
     if (way.flags.ferry) {
         if (tags.text(.duration)) |text| way.ferry_duration_s = try ferryDuration(text, deadline);
@@ -125,7 +129,11 @@ pub fn apply(way: *attrs.WayAttrs, tags: *const Scratch, road_class: constants.R
     const advisory = try numeric(tags.text(.@"maxspeed:advisory") orelse "", deadline);
     const forward = try numeric(tags.text(.@"maxspeed:forward") orelse "", deadline);
     const backward = try numeric(tags.text(.@"maxspeed:backward") orelse "", deadline);
-    const truck = try numeric(tags.text(.@"maxspeed:hgv") orelse "", deadline);
+    const truck = try truckSpeed(tags.text(.@"maxspeed:hgv"), deadline);
+    const directed_trucks = [2]u8{
+        try truckSpeed(tags.text(.@"maxspeed:hgv:forward"), deadline),
+        try truckSpeed(tags.text(.@"maxspeed:hgv:backward"), deadline),
+    };
     const ordinary_limit = if (tagged_limit != constants.unlimited_speed_limit) tagged_limit else null;
     const travel = practical orelse advisory orelse ordinary_limit;
     way.flags.tagged_speed = practical != null or advisory != null or tagged_limit != null;
@@ -136,7 +144,9 @@ pub fn apply(way: *attrs.WayAttrs, tags: *const Scratch, road_class: constants.R
         0;
     way.forward_speed = if (forward) |value| clamped(value) else 0;
     way.backward_speed = if (backward) |value| clamped(value) else 0;
-    way.truck_speed = if (truck) |value| clamped(value) else 0;
+    // The stricter of two limits holds.
+    for (&way.truck_speed, directed_trucks) |*speed, directed|
+        speed.* = if (truck != 0 and directed != 0) @min(truck, directed) else @max(truck, directed);
     way.flags.forward_tagged_speed = forward != null;
     way.flags.backward_tagged_speed = backward != null;
 

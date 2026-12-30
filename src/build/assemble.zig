@@ -663,7 +663,7 @@ const Way = extern struct {
     speeds: packed struct(u32) {
         forward: u8,
         backward: u8,
-        truck: u8,
+        truck_forward: u8,
         limit: u8,
     },
     attr: packed struct(u32) {
@@ -686,7 +686,8 @@ const Way = extern struct {
         count: u8,
         ref_start: u8,
         ref_count: u8,
-        reserved: u8 = 0,
+        /// There is no room left beside the other speeds.
+        truck_backward: u8 = 0,
     },
     name_tags: name_details.Range,
 
@@ -919,7 +920,7 @@ pub const Metadata = struct {
             try checkDeadline(self.deadline, i);
             const attrs = entry.way;
             const end = @as(usize, attrs.name_start) + attrs.names.count;
-            if (attrs.names.reserved != 0 or end > self.name_ids.items.len or
+            if (end > self.name_ids.items.len or
                 @as(u16, attrs.names.ref_start) + attrs.names.ref_count > attrs.names.count or
                 (attrs.attr.primary_name and attrs.primaryNameOffset() >= end) or
                 attrs.name_tags.first > attrs.name_tags.end or attrs.name_tags.end > self.name_tags.rows.items.len or
@@ -1004,7 +1005,7 @@ pub const Metadata = struct {
             const service: u3 = @backingInt(graph.constants.RoadClass.service_other);
             var imported: Way = .{
                 .by_direction = undefined,
-                .speeds = .{ .forward = 5, .backward = 5, .truck = 0, .limit = 0 },
+                .speeds = .{ .forward = 5, .backward = 5, .truck_forward = 0, .limit = 0 },
                 .attr = .{
                     .oneway = row.access.forward.pedestrian != row.access.backward.pedestrian,
                     .importance = service,
@@ -1128,7 +1129,7 @@ pub const Metadata = struct {
             .speeds = .{
                 .forward = attrs.ferry_speed orelse if (attrs.flags.forward_tagged_speed) attrs.forward_speed else attrs.speed,
                 .backward = attrs.ferry_speed orelse if (attrs.flags.backward_tagged_speed) attrs.backward_speed else attrs.speed,
-                .truck = attrs.truck_speed,
+                .truck_forward = attrs.truck_speed[0],
                 .limit = attrs.speed_limit,
             },
             .attr = .{
@@ -1146,7 +1147,7 @@ pub const Metadata = struct {
             .level_start = level_start,
             .level_count = std.math.cast(u32, self.levels.items.len - level_start) orelse return error.TooManyLevels,
             .name_start = name_start,
-            .names = .{ .count = name_count, .ref_start = ref_offset, .ref_count = ref_count },
+            .names = .{ .count = name_count, .ref_start = ref_offset, .ref_count = ref_count, .truck_backward = attrs.truck_speed[1] },
             .name_tags = name_tags,
         };
     }
@@ -2038,7 +2039,7 @@ const Job = struct {
                         .cold_checks = @intFromBool(class.detail.access_restriction != 0),
                         .pred_speed = 0,
                     },
-                    .speed = .{ if (direction == 0) way.speeds.forward else way.speeds.backward, 0, 0, way.speeds.truck },
+                    .speed = .{ if (direction == 0) way.speeds.forward else way.speeds.backward, 0, 0, if (direction == 0) way.speeds.truck_forward else way.names.truck_backward },
                 };
             }
             if (!group.has_left and !group.has_right) continue;
