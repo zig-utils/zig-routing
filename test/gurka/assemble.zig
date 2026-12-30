@@ -11593,7 +11593,16 @@ test "routes and traces as GPX and protobuf" {
         const chosen = try Api.decode((try town.endpoint.send(path, protobuf_header, body, 200)).body.items, none);
         try testing.expect(try chosen.get("directions", none) == null);
         var trips = try (try chosen.get("trip", none)).?.get("routes", none);
-        try testing.expect(try trips.next(none) != null);
+        // The ends of a matched leg say which stops of the trace they are.
+        var parts = try (try trips.next(none)).?.get("legs", none);
+        for (0..legs.len) |i| {
+            var ends = try (try parts.next(none)).?.get("location", none);
+            for ([_]usize{ i, i + 1 }) |stop| {
+                const place = (try (try ends.next(none)).?.get("correlation", none)).?;
+                try testing.expectEqual(if (extra.len == 0) 0 else stop, try place.get("waypoint_index", none));
+            }
+        }
+        try testing.expect(try parts.next(none) == null);
         const own = (try chosen.get("options", none)).?;
         try testing.expectEqual(.auto_, try own.get("costing_type", none));
         var stops = try own.get(field, none);
