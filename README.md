@@ -80,6 +80,28 @@ Resume uses the completed checkpoints in the same work directory. The last
 stage publishes the verified bundle atomically. A repeat can reuse an identical
 published bundle, and an existing different bundle is preserved.
 
+### Choose which streets a graph holds
+
+The build reads Valhalla's options from the file that `--config` names:
+
+| Option | Default | What it does |
+|---|---|---|
+| `mjolnir.include_driveways` | `true` | Without it, private driveways are left out |
+| `mjolnir.include_construction` | `false` | Keep streets that are being built |
+| `mjolnir.include_platforms` | `false` | Keep the platforms of stations |
+| `mjolnir.include_driving` | `true` | Keep streets for motor vehicles |
+| `mjolnir.include_bicycle` | `true` | Keep streets for bicycles |
+| `mjolnir.include_pedestrian` | `true` | Keep streets for pedestrians |
+| `mjolnir.data_processing.use_rest_area` | `false` | Tell rest areas and service areas from other service roads |
+| `mjolnir.data_processing.use_urban_tag` | `false` | Take towns from the tag `urban` of the nodes instead of the density of streets |
+
+A street stays if one of the included ways to travel may use it. Other options than the defaults
+make another dataset, so a build does not resume from checkpoints that were made with other ones.
+
+Valhalla takes the streets for the excluded ways to travel out of a finished graph. Here they are
+left out from the start, by the access that their tags give. What is worked out from the streets
+nearby, such as density and whether a street leads anywhere, therefore counts only those that stay.
+
 `zr inspect BUNDLE` reports a graph bundle's sections, counts and sizes. Add `--verify` to
 check every payload checksum, `--edge ID` or `--node ID` to print a record, and `--json` for
 machine-readable output.
