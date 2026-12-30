@@ -358,6 +358,8 @@ pub fn build(b: *std.Build) void {
         example.root_module.addCSourceFile(.{ .file = b.path("examples/c/route.c"), .flags = &.{ "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic" } });
         example.root_module.addIncludePath(b.path("include"));
         example.root_module.linkLibrary(library);
+        // Compiling both next to the tests takes more than the 16 GB of a CI machine.
+        gurka_tests.step.dependOn(&library.step);
         const example_run = b.addRunArtifact(example);
         example_run.addFileArg(capi_fixture.path(b, "config.json"));
         example_run.addFileArg(capi_fixture.path(b, "request.json"));
