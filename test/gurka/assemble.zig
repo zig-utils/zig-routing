@@ -13431,6 +13431,43 @@ fn partsOf(a: std.mem.Allocator, leg: std.json.Value) ![]const Part {
     return out.items;
 }
 
+// Ported from TruckRegression in test/gurka/test_route.cc (Valhalla 3.9.3).
+test "a trip turns round at a through stop only where the street ends" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const service: gurka.Tags = &.{.{ .key = "highway", .value = "service" }};
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A---1---m-------B--------2
+        \\
+        \\
+        \\
+        \\C---3-------G-------D
+    , 10), &.{ .{ .label = "AB", .tags = service }, .{ .label = "CGD", .tags = service } }, &.{
+        .{ .label = "G", .tags = &.{ .{ .key = "barrier", .value = "gate" }, .{ .key = "access", .value = "no" } } },
+    }, &.{});
+    defer town.deinit();
+    const Case = struct { from: []const u8, stop: []const u8, metres: f64 };
+    for ([_]Case{
+        .{ .from = "1", .stop = "2", .metres = 240 },
+        // It goes on to the end of the street first.
+        .{ .from = "1", .stop = "m", .metres = 240 },
+        .{ .from = "3", .stop = "G", .metres = 160 },
+    }) |case| for ([_][]const u8{ "auto", "truck", "bicycle", "pedestrian" }) |costing| for ([_][]const u8{ "through", "break_through" }) |kind| for ([_]bool{ false, true }) |arrive| {
+        errdefer std.debug.print("{s} from {s} by {s} {s}, arriving {}\n", .{ kind, case.from, case.stop, costing, arrive });
+        const start = town.fixture.layout.get(case.from).?;
+        const stop = town.fixture.layout.get(case.stop).?;
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\"{s},\"locations\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d},\"type\":\"{s}\"}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{
+            costing, if (arrive) ",\"date_time\":{\"type\":2,\"value\":\"2026-12-01T12:00\"}" else "", start.lat, start.lng, stop.lat, stop.lng, kind, start.lat, start.lng,
+        });
+        const root = try town.endpoint.post(a, "/route", body, 200);
+        const trip: std.json.Value = .{ .object = root };
+        try testing.expectEqual(@as(usize, if (kind[0] == 'b') 2 else 1), (try dig(trip, .{ "trip", "legs" })).array.items.len);
+        try testing.expectApproxEqAbs(case.metres, 1000 * number(try dig(trip, .{ "trip", "summary", "length" })), 4);
+    };
+}
+
 // The cases of test/multimodal_astar.cc (Valhalla 3.9.3) on a map of our own.
 test "walk to a station, ride to another one and walk on" {
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
