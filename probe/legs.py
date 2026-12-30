@@ -39,7 +39,13 @@ def even(o):
     # Valhalla forgets mode_factor for the pieces of street at both ends
     o = json.loads(json.dumps(o or {})); o.setdefault('pedestrian', {})['mode_factor'] = 1; return o
 
-cases = [9, 75, 91, 119, 163, 171, 199, 219, 293]
+def costs(i):
+    a, b, o = asked[i]; body = {'locations': [a, b], 'costing': 'bikeshare', 'costing_options': even(o)}
+    r = [ask(port, '/route', body) for port in (L, G)]
+    return [z[1]['trip']['summary']['cost'] if z[0] == 200 else None for z in r]
+# Ours (G) costs more than Valhalla's (L).
+cases = [i for i in range(len(asked)) if (c := costs(i))[0] is not None and c[1] is not None and c[1] > c[0] + 0.5]
+print('DEARER', len(cases), cases)
 def plain(answer, more=()):
     leg = answer['trip']['legs'][0]
     return [(m['type'], ' '.join(m.get('street_names', [])), m['cost'], m['time'], round(m['length'] * 1000), m.get('travel_mode')) for m in leg['maneuvers']]
@@ -47,8 +53,10 @@ walk = {'pedestrian': {'mode_factor': 1, 'bss_rent_cost': 0, 'bss_rent_penalty':
 for i in cases:
     a, b, o = asked[i]; o = even(o); body = {'locations': [a, b], 'costing': 'bikeshare', 'costing_options': o}
     x, y = ask(L, '/route', body), ask(G, '/route', body); p, q = trip(x[1]), trip(y[1])
-    print('TRIP', i, p['cost'], q['cost'], json.dumps(body))
+    print('TRIP', i, 'theirs', p['cost'], 'ours', q['cost'], json.dumps(body))
     print('  theirs', plain(x[1])); print('  ours  ', plain(y[1]))
+    foot = [ask(port, '/route', {'locations': [a, b], 'costing': 'pedestrian', 'costing_options': walk}) for port in (L, G)]
+    print('  WALK', i, 'theirs', foot[0][1].get('trip', {}).get('summary', {}).get('cost'), 'ours', foot[1][1].get('trip', {}).get('summary', {}).get('cost'), 'rides', len(p['stops']) // 2, len(q['stops']) // 2)
     stops = []
     for s in p['stops'] + q['stops']:
         if not any(metres(s[1], t) < 15 for t in stops): stops.append(s[1])
