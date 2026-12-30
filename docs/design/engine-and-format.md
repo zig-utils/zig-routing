@@ -58,6 +58,10 @@ Per-request customisation is infeasible above metro scale. Top-level CCH arcs de
 
 **Time dependence and traffic.** Phase 1 uses the free-flow bound. Expect the published 10-16x-over-Dijkstra regime in the worst case: 127-210 ms Germany-wide, 90 ms on TDEur17. Berlin to Prague should take about 100-150k labels (est.) against upstream's 3M. Phase 3 adds time-dependent potentials after Werner and Zeitz, who report up to an order of magnitude over static potentials with live updates in a fraction of a minute.
 
+A timed search first keeps the cheapest label per state, as an untimed one does. Arriving later can still pay where a gate or a turn has opening hours, so if they closed anything on the way, a second search keeps the cheapest label of each minute. It may settle twice as many labels as the first one and 10,000 more, up to 200,000. If that is not enough, the first answer stands. Speeds change with the time too, but entering a road later to be priced at the next five minutes' speed is no real gain.
+
+A search from an arrival time runs backwards and prices each street at the moment one leaves it. The response reports those prices, so that the departure plus the duration is the arrival that was asked for.
+
 **Expected p2p cost, exact key cached, one thread (est.).**
 
 | Route | Labels | Latency |
