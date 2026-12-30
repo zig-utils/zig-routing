@@ -10779,14 +10779,17 @@ fn withLinks(a: std.mem.Allocator, view: *const graph.reader.View, rng: std.Rand
         const metres = coordinates[edges[other].head].toPoint().distance(coordinates[edges[i].head].toPoint());
         edges[i].geom.len_m = @max(edges[i].geom.len_m, @as(u24, @intFromFloat(metres)) + 1);
     };
-    // Lengths of their own, so that hardly any two ways round a block cost
-    // the same.
+    // Lengths of their own, so that few ways round a block cost the same.
+    // With speeds of their own none do for a vehicle that goes at them.
     for (0..edges.len) |i| {
         const other = @backingInt(try view.oppEdge(@fromBackingInt(@as(u32, @intCast(i)))));
         if (i > other or classes[i].flags.internal) continue;
         const extra = rng.uintLessThan(u24, 64);
         edges[i].geom.len_m += extra;
         if (other != i) edges[other].geom.len_m += extra;
+        if (!chains) for ([_]usize{ i, other }) |edge| {
+            edges[edge].speed[0] = rng.intRangeAtMost(u8, 15, 90);
+        };
     }
     out.coordinates = coordinates;
     out.edges = edges;
@@ -11040,15 +11043,17 @@ test "a matrix from tables between cells has the same cells as a search per pair
                 try compareSwept(costing.motorcycle, kernels.Motor(costing.motorcycle), a, &view, rng, try costing.motorcycle.parse(a, .motor_scooter, .null, &warnings, .none), .motor_scooter, sizes),
                 try compareSwept(costing.bicycle, kernels.Active(costing.bicycle), a, &view, rng, try costing.bicycle.parse(a, .null, &warnings, .none), .bicycle, sizes),
                 try compareSwept(costing.pedestrian, kernels.Active(costing.pedestrian), a, &view, rng, try costing.pedestrian.parse(a, .null, &warnings, .none), .pedestrian, sizes),
-            }) |stats| {
-                errdefer std.debug.print("{any}\n", .{stats});
+            }, 0..) |stats, mode| {
+                errdefer std.debug.print("{d}: {any}\n", .{ mode, stats });
+                // Bicycles and people keep one speed, so whole metres can tie.
+                const ties = mode > 2;
                 try testing.expect(stats.found > 100);
                 // A tie on a stretch that many routes share is in all their cells.
-                try testing.expect(stats.tied * 25 <= stats.found);
+                try testing.expect(if (ties) stats.tied * 25 <= stats.found else stats.tied == 0);
                 try testing.expect(stats.painted > 50);
                 try testing.expect(stats.apart * 50 < stats.painted);
                 // One tie moves a cell or two, which is much of a small area.
-                try testing.expect(stats.beside <= 3 + stats.painted / 500);
+                try testing.expect(if (ties) stats.beside <= 3 + stats.painted / 500 else stats.beside == 0);
             }
         }
     }
