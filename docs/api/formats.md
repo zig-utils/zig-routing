@@ -39,7 +39,18 @@ format: `options`, `trip`, `directions`, `matrix` or `isochrone`. Without it,
   costs fails with status 400 and error 197, since driving to and fro would
   make any route cheaper.
 - `info` has no `is_service` flag and no timings.
-- `/locate` and `/status` do not answer with a message yet.
+- The places of a leg are the ones that were sent as well, without the
+  defaults that Valhalla adds. They have no `time`, which Valhalla fills with
+  -1, and no `bounding_circle`.
+- `leg_id` and `leg_count` are filled in, which Valhalla leaves empty. So is
+  the `waypoint_index` at the ends of a leg that was walked exactly.
+- Only a place that a leg passes has a `leg_shape_index` and a
+  `distance_from_leg_origin`. Valhalla also gives them to the last place of a
+  leg, but with the values for the end of its first street.
+- `trip` has a `summary` in `/trace_attributes` as well.
+- A matrix with a `shape_format` answers with shapes on foot and by bicycle
+  as well. Valhalla does too, and warns (207) that it would not.
+- `/locate` does not answer with a message yet.
 
 ## Recostings
 
