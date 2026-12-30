@@ -228,11 +228,12 @@ pub fn Motor(comptime model: type) type {
             const from = try movement.incomingClass(view);
             const to = try movement.outgoingClass(view);
             const turn: costing.base.Turn = .{ .row = movement.row };
-            const check: model.PathCheck = .{
+            var check: model.PathCheck = .{
                 .backtrack = backtrack,
                 .previous_dead_end = closed or try movement.predecessorAtDeadEnd(view, from),
                 .previous_access = previous.accessState(),
             };
+            if (model == costing.truck) check.limits = false;
             const access = if (model == costing.truck)
                 try model.Kernel.allowed(self.profile, view, movement.outgoing, from, to, turn, check, self.control.deadline)
             else

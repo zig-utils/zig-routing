@@ -440,7 +440,10 @@ pub const PathAccess = struct {
 
     pub const Notes = struct { refused: bool = false, settled: usize = 0 };
 
-    pub const Position = enum { start, middle, end };
+    /// Trips start and end on streets whose limits the vehicle exceeds, as
+    /// their places have no other street. `end_node` is the last edge of a
+    /// path between two nodes, which has to keep the limits.
+    pub const Position = enum { start, middle, end, end_node };
 
     pub inline fn evaluate(self: PathAccess, id: EdgeId, edge: *const EdgeHot, node: NodeId, previous: Label, position: Position) !base.AccessEvaluation {
         return self.evaluateWith(id, edge, node, previous, position, null);
@@ -478,8 +481,11 @@ pub const PathAccess = struct {
             prior.destination_only = self.permission.destinationOnly(previous_class);
         }
         var permission = self.permission;
-        permission.allow_destination_only = permission.allow_destination_only or position == .end;
-        const evaluation = try permission.evaluateRestrictions(record.access_limits, !record.reverse, local, prior, limits, self.control.deadline);
+        permission.allow_destination_only = permission.allow_destination_only or position == .end or position == .end_node;
+        const evaluation = if (position == .end)
+            try permission.evaluateRestrictions(record.access_limits, !record.reverse, local, prior, null, self.control.deadline)
+        else
+            try permission.evaluateRestrictions(record.access_limits, !record.reverse, local, prior, limits, self.control.deadline);
         if (!evaluation.allowed and local != null and evaluation.timed != null) if (self.notes) |notes| {
             notes.refused = true;
         };
@@ -1155,11 +1161,11 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     const access = if (allowed)
                         base.AccessEvaluation{ .state = last.accessState() }
                     else if (needs_access)
-                        try tracker.access.evaluateClass(next_id, next, next_class.?, at, last, if (target != null and head == target.?) .end else .middle, limits)
+                        try tracker.access.evaluateClass(next_id, next, next_class.?, at, last, if (target != null and head == target.?) .end_node else .middle, limits)
                     else
                         base.AccessEvaluation{};
                     if (!access.allowed) {
-                        if (!partial or targets.index == 0 or permission.allow_destination_only) continue;
+                        if (!partial or targets.index == 0) continue;
                         const endpoint_access = if (with_restrictions)
                             try tracker.access.evaluateClass(next_id, next, next_class.?, at, last, .end, limits)
                         else
