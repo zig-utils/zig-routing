@@ -3563,6 +3563,9 @@ test "a route tells of opening hours, calls a sidewalk a walkway and passes over
         .{ .label = "EF", .tags = &.{road} },
     }, &.{}, &.{});
     defer town.deinit();
+    var blocks: graph.blocks.Blocks = .{ .gpa = testing.allocator };
+    defer blocks.deinit();
+    town.svc.blocks = &blocks;
     const Case = struct { from: []const u8, to: []const u8, costing: []const u8, minimum: u32 = 50, timed: bool = false, instruction: []const u8 = "", status: u16 = 200 };
     for ([_]Case{
         .{ .from = "A", .to = "C", .costing = "auto", .timed = true },
