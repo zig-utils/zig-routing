@@ -22,6 +22,7 @@ const speeds = @import("speeds.zig");
 const components = @import("components.zig");
 const checkpoint = @import("checkpoint.zig");
 const node_order = @import("order.zig");
+const admin_boundaries = @import("admin_boundaries.zig");
 const admin_index = @import("admin_index.zig");
 const country_access = @import("country_access.zig");
 const timezones = @import("timezones.zig");
@@ -32,8 +33,10 @@ const automaton_builder = @import("restriction_automaton.zig");
 const conditional_access = @import("conditional_access.zig");
 const sign_build = @import("signs.zig");
 const lane_build = @import("lanes.zig");
+const bike_routes = @import("bike_routes.zig");
 const name_details = @import("name_details.zig");
 const link_classification = @import("link_classification.zig");
+const ferry_connections = @import("ferry_connections.zig");
 const grid = @import("../geo/grid.zig");
 const transit_stage = @import("transit_stage.zig");
 const transit_connections = @import("transit_connections.zig");
@@ -52,8 +55,7 @@ pub const Options = struct {
     scratch_dir: []const u8,
     drive_side: ?edge_class.DriveSide = null,
     workers: usize = 0,
-    include_construction: bool = false,
-    include_platforms: bool = false,
+    content: edges.Content = .{},
     dem_source: ?elevation.Source = null,
     admin_drive_side: ?enhance.AdminDriveSide = null,
     admin_index: ?graph.admin.View = null,
@@ -154,7 +156,7 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     var metadata = Metadata.init(gpa, options);
     defer metadata.deinit();
     var relation_changeset: u64 = 0;
-    var compiled_admins = try admin_index.build(gpa, source, options.deadline, options.use_admin_db and options.admin_index == null, &restrictions, &metadata.lanes, &relation_changeset);
+    var compiled_admins = try admin_index.build(gpa, source, options.deadline, options.use_admin_db and options.admin_index == null, metadata.relations(&restrictions), &relation_changeset);
     defer if (compiled_admins) |*index| index.deinit();
     if (compiled_admins) |index| options.admin_index = index.view;
     try metadata.lanes.prepare();
@@ -166,8 +168,7 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     var source_stats = try edges.buildWithGeometry(gpa, source, .{ .edges = edge_file, .shapes = shape_file }, .{
         .scratch_dir = options.scratch_dir,
         .workers = options.workers,
-        .include_construction = options.include_construction,
-        .include_platforms = options.include_platforms,
+        .content = options.content,
         .deadline = options.deadline,
     }, &metadata, Metadata.way, Metadata.node, Metadata.culdesac);
     source_stats.dataset_ids.?.max_changeset = @max(source_stats.dataset_ids.?.max_changeset, relation_changeset);
@@ -207,11 +208,13 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     defer restriction_program.deinit(gpa);
     var lane_output: lane_build.Output = .{ .a = gpa };
     defer lane_output.deinit();
+    const marks = try Scratch(turns.Before).init(topology.output.data.len, options.scratch_dir);
+    defer marks.deinit();
     var table = blk: {
         var base = try populate(gpa, &shared, &plan, options);
         defer base.deinit();
         try validate(topology.first_edge, topology.output.data, topology.coordinates, base.classes, options.deadline);
-        break :blk try enhanceGraph(gpa, &shared, &plan, base.classes, options, restrictions.source(), &restriction_program, &lane_output);
+        break :blk try enhanceGraph(gpa, &shared, &plan, base.classes, options, restrictions.source(), &restriction_program, &lane_output, marks.data);
     };
     defer table.deinit();
     var terrain = if (options.dem_source) |source_dem|
@@ -225,7 +228,7 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     defer resolved.deinit(gpa);
     const headings = try Scratch(u8).init(topology.output.data.len, options.scratch_dir);
     defer headings.deinit();
-    const turn_sides = try buildTurns(&shared, table.classes, &metadata, resolved.hard.items, &turn_pool, headings.data, gpa);
+    const turn_sides = try buildTurns(&shared, table.classes, marks.data, &metadata, resolved.hard.items, &turn_pool, headings.data, gpa);
     defer gpa.free(turn_sides);
 
     try writeTopology(writer, options.scratch_dir, &topology, table.classes, turn_pool.bytes.items, if (terrain) |present| present.slopes.data else null);
@@ -371,11 +374,14 @@ pub fn buildStaged(
         defer restriction_program.deinit(gpa);
         var lane_output: lane_build.Output = .{ .a = gpa };
         defer lane_output.deinit();
-        const enhanced = try enhanceGraph(gpa, &shared, &plan, edge_classes.?, options, restrictions, &restriction_program, &lane_output);
+        const marks = try Scratch(turns.Before).init(topology.output.data.len, options.scratch_dir);
+        defer marks.deinit();
+        const enhanced = try enhanceGraph(gpa, &shared, &plan, edge_classes.?, options, restrictions, &restriction_program, &lane_output, marks.data);
         gpa.free(enhanced.remap);
         gpa.free(edge_classes.?);
         edge_classes = enhanced.classes;
         try saveAttributes(&topology, enhanced.classes, &tx);
+        try tx.writeArray(marks.data, .turn_marks);
         if (restriction_program.states.len != 0) try tx.writeArray(restriction_program.states, .restriction_states);
         if (restriction_program.conditions.len != 0) try tx.writeArray(restriction_program.conditions, .restriction_conditions);
         if (lane_output.entries.items.len != 0 or lane_output.connections.items.len != 0) {
@@ -416,7 +422,13 @@ pub fn buildStaged(
         defer resolved.deinit(gpa);
         const headings = try Scratch(u8).init(topology.output.data.len, options.scratch_dir);
         defer headings.deinit();
-        const turn_sides = try buildTurns(&shared, edge_classes.?, metadata, resolved.hard.items, &turn_pool, headings.data, gpa);
+        const enhanced = try session.open(.enhance);
+        defer enhanced.close();
+        const saved_marks = try enhanced.map(.turn_marks, options.deadline);
+        defer saved_marks.unmap();
+        const marks = try checkpoint.array(turns.Before, saved_marks);
+        if (marks.len != topology.output.data.len) return error.InvalidCheckpoint;
+        const turn_sides = try buildTurns(&shared, edge_classes.?, marks, metadata, resolved.hard.items, &turn_pool, headings.data, gpa);
         defer gpa.free(turn_sides);
         try tx.writeArray(topology.nodes, .nodes);
         try tx.writeArray(turn_pool.bytes.items, .turn_pool);
@@ -651,7 +663,7 @@ const Way = extern struct {
     speeds: packed struct(u32) {
         forward: u8,
         backward: u8,
-        truck: u8,
+        truck_forward: u8,
         limit: u8,
     },
     attr: packed struct(u32) {
@@ -674,7 +686,8 @@ const Way = extern struct {
         count: u8,
         ref_start: u8,
         ref_count: u8,
-        reserved: u8 = 0,
+        /// There is no room left beside the other speeds.
+        truck_backward: u8 = 0,
     },
     name_tags: name_details.Range,
 
@@ -698,6 +711,11 @@ const NodeEntry = extern struct {
 };
 
 const access_restriction = graph.cold.access_restriction;
+const SpeedEntry = extern struct {
+    way_id: i64,
+    limit: graph.cold.SpeedLimit,
+};
+
 const LimitEntry = extern struct {
     way_id: i64,
     limit: access_restriction.Entry,
@@ -718,6 +736,7 @@ pub const Metadata = struct {
     gpa: Allocator,
     drive_side: ?edge_class.DriveSide,
     use_admin_db: bool,
+    use_urban_tag: bool,
     deadline: io.Deadline,
     strings: tags.names.StringTable,
     name_ids: std.ArrayList(tags.names.Id) = .empty,
@@ -730,11 +749,13 @@ pub const Metadata = struct {
     transit_names: std.ArrayList(tags.names.Id) = .empty,
     access_limits: std.AutoHashMapUnmanaged(i64, std.ArrayList(access_restriction.Entry)) = .empty,
     access_scratch: std.ArrayList(access_restriction.Entry) = .empty,
+    speed_limits: std.AutoHashMapUnmanaged(i64, std.ArrayList(graph.cold.SpeedLimit)) = .empty,
     conditional: conditional_access.Parser,
     infer_turn_channels: bool,
     infer_internal_intersections: bool,
     signs: sign_build.Catalog,
     lanes: lane_build.Catalog,
+    bike_routes: bike_routes.Catalog,
     name_tags: name_details.Catalog,
     name_options: tags.names.Options,
 
@@ -743,6 +764,7 @@ pub const Metadata = struct {
             .gpa = gpa,
             .drive_side = options.drive_side,
             .use_admin_db = options.use_admin_db,
+            .use_urban_tag = options.content.use_urban_tag,
             .deadline = options.deadline,
             .strings = .init(gpa),
             .conditional = .init(gpa, options.deadline),
@@ -750,6 +772,7 @@ pub const Metadata = struct {
             .infer_internal_intersections = options.infer_internal_intersections,
             .signs = .{ .arena = .init(gpa) },
             .lanes = .{ .a = gpa, .deadline = options.deadline },
+            .bike_routes = .{ .a = gpa, .deadline = options.deadline },
             .name_tags = .{ .a = gpa, .deadline = options.deadline },
             .name_options = .{
                 .use_admin_db = options.use_admin_db,
@@ -758,6 +781,11 @@ pub const Metadata = struct {
                 .capture_details = true,
             },
         };
+    }
+
+    /// What the pass over the relations collects besides boundaries.
+    pub fn relations(self: *Metadata, restrictions: *turn_restrictions.Catalog) admin_boundaries.Others {
+        return .{ .restrictions = restrictions, .connections = &self.lanes, .bike_routes = &self.bike_routes };
     }
 
     pub fn saveNodes(self: *const Metadata, tx: *checkpoint.Transaction) !void {
@@ -833,6 +861,16 @@ pub const Metadata = struct {
         try tx.writeArray(self.name_ids.items, .name_refs);
         try tx.writeArray(self.levels.items, .levels);
         if (self.access_limits.count() != 0) try self.saveAccessLimits(tx);
+        if (self.speed_limits.count() != 0) {
+            var limits: std.ArrayList(SpeedEntry) = .empty;
+            defer limits.deinit(self.gpa);
+            var timed = self.speed_limits.iterator();
+            while (timed.next()) |entry| for (entry.value_ptr.items, 0..) |limit, i| {
+                try checkDeadline(self.deadline, i);
+                try limits.append(self.gpa, .{ .way_id = entry.key_ptr.*, .limit = limit });
+            };
+            try tx.writeArray(limits.items, .way_speed_limits);
+        }
     }
 
     fn saveAccessLimits(self: *const Metadata, tx: *checkpoint.Transaction) !void {
@@ -882,7 +920,7 @@ pub const Metadata = struct {
             try checkDeadline(self.deadline, i);
             const attrs = entry.way;
             const end = @as(usize, attrs.name_start) + attrs.names.count;
-            if (attrs.names.reserved != 0 or end > self.name_ids.items.len or
+            if (end > self.name_ids.items.len or
                 @as(u16, attrs.names.ref_start) + attrs.names.ref_count > attrs.names.count or
                 (attrs.attr.primary_name and attrs.primaryNameOffset() >= end) or
                 attrs.name_tags.first > attrs.name_tags.end or attrs.name_tags.end > self.name_tags.rows.items.len or
@@ -897,6 +935,16 @@ pub const Metadata = struct {
                 try checkDeadline(self.deadline, i);
                 if (!entry.limit.valid() or !self.ways.contains(entry.way_id)) return error.InvalidCheckpoint;
                 const set = try self.access_limits.getOrPutValue(self.gpa, entry.way_id, .empty);
+                try set.value_ptr.append(self.gpa, entry.limit);
+            }
+        }
+        if (saved.manifest.files.get(.way_speed_limits) != null) {
+            const limits = try saved.map(.way_speed_limits, self.deadline);
+            defer limits.unmap();
+            for (try checkpoint.array(SpeedEntry, limits), 0..) |entry, i| {
+                try checkDeadline(self.deadline, i);
+                if (!entry.limit.valid() or !self.ways.contains(entry.way_id)) return error.InvalidCheckpoint;
+                const set = try self.speed_limits.getOrPutValue(self.gpa, entry.way_id, .empty);
                 try set.value_ptr.append(self.gpa, entry.limit);
             }
         }
@@ -922,10 +970,14 @@ pub const Metadata = struct {
         var sets = self.access_limits.valueIterator();
         while (sets.next()) |set| set.deinit(self.gpa);
         self.access_limits.deinit(self.gpa);
+        var timed = self.speed_limits.valueIterator();
+        while (timed.next()) |set| set.deinit(self.gpa);
+        self.speed_limits.deinit(self.gpa);
         self.access_scratch.deinit(self.gpa);
         self.conditional.deinit();
         self.signs.deinit(self.gpa);
         self.lanes.deinit();
+        self.bike_routes.deinit();
         self.name_tags.deinit();
         self.name_ids.deinit(self.gpa);
         self.levels.deinit(self.gpa);
@@ -953,7 +1005,7 @@ pub const Metadata = struct {
             const service: u3 = @backingInt(graph.constants.RoadClass.service_other);
             var imported: Way = .{
                 .by_direction = undefined,
-                .speeds = .{ .forward = 5, .backward = 5, .truck = 0, .limit = 0 },
+                .speeds = .{ .forward = 5, .backward = 5, .truck_forward = 0, .limit = 0 },
                 .attr = .{
                     .oneway = row.access.forward.pedestrian != row.access.backward.pedestrian,
                     .importance = service,
@@ -1002,7 +1054,7 @@ pub const Metadata = struct {
             .attr = .{
                 .access = @bitCast(attrs.access),
                 .type = @backingInt(attrs.type),
-                .density = 0,
+                .density = if (self.use_urban_tag and attrs.urban) enhance.max_density else 0,
                 .signal = @intFromBool(attrs.flags.traffic_signal),
                 .tagged_access = attrs.flags.tagged_access,
                 .private_access = attrs.flags.private_access,
@@ -1035,8 +1087,10 @@ pub const Metadata = struct {
             try edge_class.fromWay(attrs, false, .right),
         };
         const raw_flags = try self.rawWayFlags(raw_tags);
+        const routes = self.bike_routes.of(id);
         for (&pair) |*class| {
             class.category.use = @intCast(@backingInt(directed_use));
+            class.category.bike_network = @truncate(@as(u8, @bitCast(attrs.bicycle.network.merge(routes))));
             class.flags.internal = directed_use != .ramp and directed_use != .turn_channel and
                 (class.flags.internal or raw_flags.internal);
         }
@@ -1044,6 +1098,10 @@ pub const Metadata = struct {
         if (entry.found_existing) return error.DuplicateWay;
         const access_masks = try self.wayAccess(id, &attrs.motor_limits, raw_tags);
         for (&pair, access_masks) |*class, modes| class.detail.access_restriction = modes;
+        var timed: std.ArrayList(graph.cold.SpeedLimit) = .empty;
+        errdefer timed.deinit(self.gpa);
+        try self.conditional.speeds(raw_tags, &timed);
+        if (timed.items.len != 0) try self.speed_limits.put(self.gpa, id, timed);
         const indexed = try self.strings.indexWay(attrs, raw_tags, self.name_options, self.deadline);
         try self.signs.addWay(self.gpa, id, indexed);
         try self.lanes.addWay(id, indexed.turn_lanes_forward, indexed.turn_lanes_backward);
@@ -1071,7 +1129,7 @@ pub const Metadata = struct {
             .speeds = .{
                 .forward = attrs.ferry_speed orelse if (attrs.flags.forward_tagged_speed) attrs.forward_speed else attrs.speed,
                 .backward = attrs.ferry_speed orelse if (attrs.flags.backward_tagged_speed) attrs.backward_speed else attrs.speed,
-                .truck = attrs.truck_speed,
+                .truck_forward = attrs.truckSpeed(.forward),
                 .limit = attrs.speed_limit,
             },
             .attr = .{
@@ -1089,7 +1147,7 @@ pub const Metadata = struct {
             .level_start = level_start,
             .level_count = std.math.cast(u32, self.levels.items.len - level_start) orelse return error.TooManyLevels,
             .name_start = name_start,
-            .names = .{ .count = name_count, .ref_start = ref_offset, .ref_count = ref_count },
+            .names = .{ .count = name_count, .ref_start = ref_offset, .ref_count = ref_count, .truck_backward = attrs.truckSpeed(.backward) },
             .name_tags = name_tags,
         };
     }
@@ -1270,12 +1328,14 @@ const Layout = struct {
         const workers = if (options.workers == 0) std.Thread.getCpuCount() catch 1 else options.workers;
         const order = try partition.buildInput(gpa, .{ .offsets = offsets, .arcs = arcs, .coordinates = coordinates }, .{
             .leaf_edges = options.ordering.leaf_edges,
+            .fine_edges = options.ordering.fine_edges,
             .max_side_percent = options.ordering.max_side_percent,
             .max_link_gap = options.ordering.max_link_gap,
             .threads = @max(1, @min(workers, max_workers)),
             .deadline = deadline,
         });
         defer gpa.free(order.nodes);
+        defer gpa.free(order.ranges);
         errdefer gpa.free(order.cells);
 
         const second: []const u32 = @ptrCast(order.nodes);
@@ -1815,6 +1875,79 @@ const LinkSource = struct {
         };
     }
 
+    pub fn nodeAccess(self: LinkSource, id: u32) u16 {
+        return self.plan.nodes.items[id].hot.attr.access;
+    }
+
+    pub fn ferryArcs(self: LinkSource, id: u32, out: *std.ArrayList(ferry_connections.Arc), a: Allocator) !void {
+        const Use = graph.constants.Use;
+        const topo = self.shared.topology;
+        const node = self.plan.nodes.items[id];
+        try out.ensureUnusedCapacity(a, node.degree);
+        for (node.first_alias..node.first_alias + aliasCount(node.degree)) |alias| {
+            try checkDeadline(self.shared.deadline, alias);
+            const first_edge = topo.first_edge[alias];
+            for (topo.slot_refs.data[first_edge..][0..topo.groups[alias].real_degree]) |ref| {
+                const road_arc = try self.arc(ref);
+                const segment = self.shared.segments[ref / 2];
+                const way = self.shared.ways.get(segment.way_id) orelse return error.MissingWayAttributes;
+                const class = way.by_direction[ref & 1];
+                const outbound = @as(u16, @bitCast(class.forwardAccess())) & ferry_connections.vehicular;
+                const inbound = @as(u16, @bitCast(class.reverseAccess())) & ferry_connections.vehicular;
+                const use: Use = @fromBackingInt(class.category.use);
+                out.appendAssumeCapacity(.{
+                    .ref = ref,
+                    .head = road_arc.head,
+                    .way = segment.way_id,
+                    .road_class = road_arc.road_class,
+                    .ferry = (use == .ferry or use == .rail_ferry) and (outbound | inbound) != 0,
+                    .link = class.flags.link,
+                    .road = switch (use) {
+                        .road, .ramp, .turn_channel, .service_road, .other => true,
+                        else => false,
+                    },
+                    .private = class.flags.destination_only,
+                    .outbound = outbound,
+                    .inbound = inbound,
+                    .kph = way.speeds.forward,
+                    .metres = segment.length_m,
+                });
+            }
+        }
+    }
+
+    /// The junctions with a ferry, each once, in the order of their ids.
+    fn landings(self: LinkSource, a: Allocator) !std.ArrayList(u32) {
+        const Use = graph.constants.Use;
+        const shared = self.shared;
+        var ferries: std.AutoHashMapUnmanaged(i64, void) = .empty;
+        defer ferries.deinit(a);
+        var ends: std.ArrayList(u32) = .empty;
+        errdefer ends.deinit(a);
+        var ways = shared.ways.iterator();
+        var i: usize = 0;
+        while (ways.next()) |entry| : (i += 1) {
+            try checkDeadline(shared.deadline, i);
+            const use = entry.value_ptr.by_direction[0].category.use;
+            if (use == @backingInt(Use.ferry) or use == @backingInt(Use.rail_ferry)) try ferries.put(a, entry.key_ptr.*, {});
+        }
+        if (ferries.count() == 0) return ends;
+        for (shared.segments, 0..) |segment, n| {
+            try checkDeadline(shared.deadline, n);
+            if (!ferries.contains(segment.way_id)) continue;
+            for ([_]i64{ segment.from, segment.to }) |id| try ends.append(a, self.plan.by_id.get(id) orelse return error.MissingLinkNode);
+        }
+        std.mem.sortUnstable(u32, ends.items, {}, std.sort.asc(u32));
+        var kept: usize = 0;
+        for (ends.items) |node| {
+            if (kept != 0 and ends.items[kept - 1] == node) continue;
+            ends.items[kept] = node;
+            kept += 1;
+        }
+        ends.shrinkRetainingCapacity(kept);
+        return ends;
+    }
+
     pub fn length(self: LinkSource, ref: u32) f64 {
         return self.shared.segments[ref / 2].length_m;
     }
@@ -1834,6 +1967,7 @@ const Job = struct {
     end: usize,
     interner: classes.Interner,
     link_results: []const link_classification.Result,
+    ferry_streets: *const ferry_connections.Streets,
     result: anyerror!void = {},
 
     fn run(self: *Job) void {
@@ -1875,6 +2009,7 @@ const Job = struct {
                         }
                     }
                 }
+                if (self.ferry_streets.count() != 0 and self.ferry_streets.contains(ref / 2)) class.flags.destination_only = false;
                 if (shared.metadata.signs.ways.count() != 0 or shared.metadata.signs.nodes.count() != 0)
                     class.flags.sign = (try selectEdgeSigns(shared, @intCast(node), segment, ref, class)) != null;
                 edge_class.applySegmentControls(&class, segment.flags, direction == 0, way.attr.oneway);
@@ -1888,6 +2023,9 @@ const Job = struct {
                     const motorroad = way.attr.motorroad and (!is_ferry or way.attr.ferry_duration);
                     country_access.apply(&class, from_country.rules, access_tags, motorroad);
                 }
+                // As upstream's enhancer: past the country rules, a pedestrian street is a footway.
+                if (class.category.use == @backingInt(graph.constants.Use.pedestrian))
+                    class.category.use = @backingInt(graph.constants.Use.footway);
                 if (class.access.forward == 0) class.detail.access_restriction = 0;
                 const encoded_len = try encodeLength(segment.length_m);
                 const curvature = try computeCurvature(try segmentShape(shared.shape_points, segment), shared.deadline);
@@ -1901,7 +2039,7 @@ const Job = struct {
                         .cold_checks = @intFromBool(class.detail.access_restriction != 0),
                         .pred_speed = 0,
                     },
-                    .speed = .{ if (direction == 0) way.speeds.forward else way.speeds.backward, 0, 0, way.speeds.truck },
+                    .speed = .{ if (direction == 0) way.speeds.forward else way.speeds.backward, 0, 0, if (direction == 0) way.speeds.truck_forward else way.names.truck_backward },
                 };
             }
             if (!group.has_left and !group.has_right) continue;
@@ -1943,7 +2081,12 @@ fn populate(gpa: Allocator, shared: *const Shared, plan: *const Layout, options:
     const run_links = options.reclassify_links or options.infer_turn_channels;
     const classified = try Scratch(link_classification.Result).init(if (run_links) shared.segments.len else 0, options.scratch_dir);
     defer classified.deinit();
-    try link_classification.classify(gpa, LinkSource{ .shared = shared, .plan = plan }, classified.data, .{
+    const source: LinkSource = .{ .shared = shared, .plan = plan };
+    var landings = try source.landings(gpa);
+    defer landings.deinit(gpa);
+    var ferry_streets = try ferry_connections.open(gpa, source, landings.items, options.deadline);
+    defer ferry_streets.deinit(gpa);
+    try link_classification.classify(gpa, source, classified.data, .{
         .reclassify = options.reclassify_links,
         .infer_turn_channels = options.infer_turn_channels,
         .deadline = options.deadline,
@@ -1957,7 +2100,7 @@ fn populate(gpa: Allocator, shared: *const Shared, plan: *const Layout, options:
     for (active, 0..) |*job, i| {
         const start = (nodes * i) / count;
         const end = (nodes * (i + 1)) / count;
-        job.* = .{ .shared = shared, .options = &options, .start = start, .end = end, .interner = .init(gpa), .link_results = classified.data };
+        job.* = .{ .shared = shared, .options = &options, .start = start, .end = end, .interner = .init(gpa), .link_results = classified.data, .ferry_streets = &ferry_streets };
     }
     defer for (active) |*job| job.interner.deinit();
 
@@ -2033,7 +2176,7 @@ const NodeEnhanceJob = struct {
         const deadline = self.options.deadline;
         for (self.active, 0..) |tile, i| {
             try checkDeadline(deadline, i);
-            try density.apply(self.gpa, self.network, self.tiles, tile, self.nodes, deadline);
+            if (!self.options.content.use_urban_tag) try density.apply(self.gpa, self.network, self.tiles, tile, self.nodes, deadline);
             for (self.tiles.nodes(tile), 0..) |id, j| {
                 try checkDeadline(deadline, j);
                 const node = &self.nodes[id];
@@ -2148,7 +2291,7 @@ const EdgeEnhanceJob = struct {
     }
 };
 
-noinline fn enhanceGraph(gpa: Allocator, shared: *const Shared, plan: *const Layout, base: []const classes.EdgeClass, options: Options, restrictions: turn_restrictions.Source, program: *automaton_builder.Program, lane_output: *lane_build.Output) !classes.Table {
+noinline fn enhanceGraph(gpa: Allocator, shared: *const Shared, plan: *const Layout, base: []const classes.EdgeClass, options: Options, restrictions: turn_restrictions.Source, program: *automaton_builder.Program, lane_output: *lane_build.Output, marks: []turns.Before) !classes.Table {
     const topo = shared.topology;
     const deadline = options.deadline;
     const aliases = try Scratch(u32).init(if (plan.split_nodes == 0) 0 else topo.nodes.len, options.scratch_dir);
@@ -2175,6 +2318,16 @@ noinline fn enhanceGraph(gpa: Allocator, shared: *const Shared, plan: *const Lay
     const derived = try Scratch(u16).init(topo.output.data.len, options.scratch_dir);
     defer derived.deinit();
     try orderWalks(shared, plan, base, order.data, derived.data);
+    for (plan.nodes.items, 0..) |node, i| {
+        try checkDeadline(deadline, i);
+        const first = topo.first_edge[node.first_alias];
+        const end = topo.first_edge[node.first_alias + aliasCount(node.degree)];
+        for (order.data[first..end], 0..) |slot, rank| {
+            try checkDeadline(deadline, rank);
+            const class = &base[topo.output.data[slot].cls.class_id];
+            marks[slot] = if (class.flags.node_connector) .{} else .init(rank, class);
+        }
+    }
     const network: enhance.Network = .{
         .nodes = topo.nodes,
         .coordinates = topo.coordinates,
@@ -2247,7 +2400,11 @@ noinline fn enhanceGraph(gpa: Allocator, shared: *const Shared, plan: *const Lay
             class.category.density = @intCast((@as(u8, node.attr.density) + target.attr.density) / 2);
             if (!class.flags.node_connector) {
                 class.flags.not_thru = result & not_thru_flag != 0;
-                class.flags.internal = class.flags.internal or result & internal_flag != 0;
+                // The validator makes an edge internal if its opposite is.
+                // Turn prices come earlier and only know this direction.
+                const opposite = derived.data[topo.first_edge[edge.head] + edge.cls.opp_local];
+                class.flags.internal = class.flags.internal or (result | opposite) & internal_flag != 0;
+                marks[slot].inferred = result & internal_flag != 0;
                 class.flags.stop_sign = result & stop_flag != 0;
                 class.flags.yield_sign = result & yield_flag != 0;
                 class.flags.traffic_signal = result & signal_flag != 0;
@@ -2863,7 +3020,7 @@ noinline fn resolveTurns(a: Allocator, shared: *const Shared, plan: *const Layou
     return result;
 }
 
-fn buildTurns(shared: *const Shared, edge_classes: []const classes.EdgeClass, metadata: *Metadata, restrictions: []const TurnMask, pool: *turns.Pool, headings: []u8, gpa: Allocator) ![]u32 {
+fn buildTurns(shared: *const Shared, edge_classes: []const classes.EdgeClass, marks: []const turns.Before, metadata: *Metadata, restrictions: []const TurnMask, pool: *turns.Pool, headings: []u8, gpa: Allocator) ![]u32 {
     const topo = shared.topology;
     var side_pool = try turns.SidePool.init(gpa, topo.nodes.len);
     defer side_pool.deinit();
@@ -2880,7 +3037,7 @@ fn buildTurns(shared: *const Shared, edge_classes: []const classes.EdgeClass, me
         const use_us_names = shared.country(@intCast(i)).iso == std.mem.readInt(u16, "US", .little);
         for (approaches[0..degree], topo.output.data[first..][0..degree], headings[first..][0..degree], 0..) |*approach, edge, *code, local| {
             const class = &edge_classes[edge.cls.class_id];
-            approach.* = .{ .bearing = 0, .length = edge.geom.len_m, .class = class, .names = &.{} };
+            approach.* = .{ .bearing = 0, .length = edge.geom.len_m, .class = class, .names = &.{}, .before = marks[first + local] };
             code.* = 0;
             if (class.flags.node_connector) continue;
             const ref = topo.slot_refs.data[first + local];
@@ -2992,6 +3149,7 @@ noinline fn buildCold(gpa: Allocator, shared: *const Shared, metadata: *Metadata
                     topo.output.data[if (reverse) opposite else slot].cls.cold_checks != 0,
                     topo.output.data[if (reverse) slot else opposite].cls.cold_checks != 0,
                 }, shared.deadline) else &.{};
+                const speed_limits = if (metadata.speed_limits.get(seg.way_id)) |set| set.items else &.{};
                 const raw_names = metadata.name_tags.tags(way.name_tags);
                 if (raw_names.len != 0 or indoor.layer != 0 or (shared.admin_index != null and active.len != 0)) {
                     const ref_first = way.attr.importance <= @backingInt(graph.constants.RoadClass.trunk);
@@ -3013,11 +3171,13 @@ noinline fn buildCold(gpa: Allocator, shared: *const Shared, metadata: *Metadata
                         .reverse_name_details = if (fore.detailsEqual(aft)) null else aft.details(),
                         .indoor = indoor,
                         .access_limits = access_limits,
+                        .speed_limits = speed_limits,
                     });
                 }
                 break :blk try builder.appendFull(way_id, way.speeds.limit, mean, shape, active, .{
                     .indoor = indoor,
                     .access_limits = access_limits,
+                    .speed_limits = speed_limits,
                 });
             } else try builder.append(0, 0, graph.cold.no_elevation, &.{ topo.coordinates[node], topo.coordinates[edge.head] }, &.{}, .{});
             index.data[slot] = graph.cold.directedIndex(record, reverse);

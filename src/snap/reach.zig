@@ -26,19 +26,33 @@ pub const Finder = struct {
     limit: u32,
     deadline: Deadline,
     cache: paged.Array(?Counts, null) = .{},
+    /// The place that asked for the reach of an edge last.
+    asked: paged.Array(u32, 0) = .{},
+    place: u32 = 0,
     seen_arcs: paged.Array(u32, 0) = .{},
     seen_nodes: paged.Array(u32, 0) = .{},
     generation: u32 = 0,
     frontier: std.ArrayList(Arc) = .empty,
+    steps: u8 = 0,
 
-    pub fn cached(self: *const Finder, id: EdgeId) ?Counts {
+    /// Begin the search for another place. What the others measured is kept.
+    pub fn next(self: *Finder) void {
+        self.place += 1;
+    }
+
+    /// The reach of an edge if this place has asked for it before. Other
+    /// places do not count, or the match would depend on them.
+    pub fn known(self: *const Finder, id: EdgeId) ?Counts {
+        if (self.asked.get(@backingInt(id)) != self.place) return null;
         return self.cache.get(@backingInt(id));
     }
 
     pub fn counts(self: *Finder, id: EdgeId, costing: anytype) !Counts {
         if (self.limit == 0) return .{};
+        self.steps = 0;
         try self.check();
-        if (self.cached(id)) |value| return value;
+        (try self.asked.at(self.arena, @backingInt(id))).* = self.place;
+        if (self.cache.get(@backingInt(id))) |value| return value;
         const seed = try Arc.read(self.view, id);
         var result: Counts = .{};
         if (costing.allowed(seed)) {
@@ -53,8 +67,11 @@ pub const Finder = struct {
         return result;
     }
 
-    fn check(self: *const Finder) error{DeadlineExceeded}!void {
-        if (self.deadline.expired()) return error.DeadlineExceeded;
+    /// Called for every edge, and reading the clock takes longer than looking
+    /// at one, so it is read now and then only.
+    fn check(self: *Finder) error{DeadlineExceeded}!void {
+        defer self.steps +%= 1;
+        if (self.steps == 0 and self.deadline.expired()) return error.DeadlineExceeded;
     }
 
     fn nextGeneration(self: *Finder) void {
@@ -147,4 +164,23 @@ fn nodeAllowed(costing: anytype, node: *const graph.format.NodeHot) bool {
 fn isClosed(costing: anytype, arc: Arc) bool {
     if (comptime @import("edge.zig").hasPolicy(@TypeOf(costing), "closed")) return costing.closed(arc);
     return false;
+}
+
+test "what one place measured is unknown to the next" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const view: graph.reader.View = undefined;
+    const any: @import("search.zig").NoCost = .{};
+    var finder: Finder = .{ .view = &view, .arena = arena.allocator(), .limit = 50, .deadline = .none };
+    const edge: EdgeId = @fromBackingInt(@as(u32, 7));
+    const island: Counts = .{ .inbound = 3, .outbound = 3 };
+    finder.next();
+    (try finder.cache.at(finder.arena, 7)).* = island;
+    try std.testing.expectEqual(island, try finder.counts(edge, any));
+    try std.testing.expectEqual(island, finder.known(edge).?);
+    finder.next();
+    try std.testing.expectEqual(null, finder.known(edge));
+    // It is still not walked twice: this view has no edges.
+    try std.testing.expectEqual(island, try finder.counts(edge, any));
+    try std.testing.expectEqual(island, finder.known(edge).?);
 }

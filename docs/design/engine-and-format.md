@@ -39,7 +39,7 @@ Per-request customisation is infeasible above metro scale. Top-level CCH arcs de
 **Fallback ladder.**
 
 - **L0, exact key cached.** The potential is loose only by turn costs above the folded minimum, restrictions, traffic and excludes.
-- **L1, key miss.** Pick the cached metric M of the same mode that maximises `sigma = min over classes of f_req(c) / f_M(c)`. This is a loop over the class table, not over edges. Use `h = sigma * h_M`, optionally the max over two cached metrics, which stays consistent. Enqueue background customisation once the key has been seen twice in 60 s. This is your scalar idea, demoted to a transient.
+- **L1, key miss.** Pick the cached metric M of the same mode that maximises `sigma`, the least ratio between any price of the request and the same price of M, and use `h = sigma * h_M`. The class factors alone are not enough: the weights hold the cheapest turn, the pace and the time and distance shares too, so `sigma` also covers every charge of a transition. The comparison loops over the class table and small option tables, not over edges. M is no bound at all if it leaves out a class or a node that the request may use, or if a charge that M has is free for the request. Below a share of 0.25 the straight line is used instead. Scaling also shrinks the slack that covers rounding, so the bound ends at a path cost half as high for each halving of `sigma`. Enqueue background customisation once the key has been seen twice in 60 s. This is your scalar idea, demoted to a transient.
 - **L2, no CCH mapped.** Haversine times minimum seconds per metre, which matches upstream behaviour.
 - **Slider-style clients with unbounded keys.** The admission filter plus LRU bound memory. Optionally snap class factors down to a geometric grid so the key count is finite, at a tightness cost.
 
@@ -49,14 +49,18 @@ Per-request customisation is infeasible above metro scale. Top-level CCH arcs de
 
 - **I1.** `edgeLB(class, len, lb_speed) <= EdgeCost(e, t, traffic)` for every time and traffic state. `lb_speed` is a build-time per-edge maximum over speed limit, free-flow, constrained and every predicted bucket.
 - **I2.** `0 <= turnLB(e_out) <= TransitionCost(pred, e_out)` for every legal predecessor.
-- **I3.** Costs are non-negative and either finite or infinite. Infinite means forbidden.
+- **I3.** Costs are non-negative and either finite or infinite. Infinite means forbidden. Truck options can take a class factor below zero (`low_class_factor` 0.1 gives 0.85 - 0.9 on a residential road). With a negative cost, driving to and fro makes every route cheaper, so there is no cheapest one: such options are refused with error 197.
 - **I4.** Request features declare themselves monotone (they only remove edges or add cost) or else supply a scalar floor `rho <= 1`. Avoid polygons, excludes, closures, conditional access and restrictions are monotone. Per-edge user cost factors (`EdgeFactor`) and live speeds above `lb_speed` need the floor; traffic ingest maintains the global live-to-bound ratio, normally 1.
 - **I5.** Lower-bound weights are floor-rounded to integer ticks and potentials are multiplied by `(1 - 2^-20)` to absorb f32 rounding.
 - **Enforcement.** A comptime-enabled relax-time assertion `h(u) <= c(u,v) + h(v)`, plus a property fuzzer over the full legal option ranges.
 
-**Turn costs and restrictions.** Upstream's transition costs are large in cities, so fold the minimum incoming turn cost and entry penalties (steps, gates, toll booths) into the lower-bound edge weight. Simple restrictions live in the turn table. Complex multi-via restrictions become a restriction-automaton state in the label, materialised as virtual edge ids for via edges (under 0.1% of edges, est.). This is exact, unlike walking the predecessor chain under label dominance. Restrictions only increase cost, so potentials are unaffected.
+**Turn costs and restrictions.** Upstream's transition costs are large in cities, so fold the minimum incoming turn cost and entry penalties (steps, gates, toll booths) into the lower-bound edge weight, and what the cheapest turn off the edge costs beyond that. Simple restrictions live in the turn table. Complex multi-via restrictions become a restriction-automaton state in the label, materialised as virtual edge ids for via edges (under 0.1% of edges, est.). This is exact, unlike walking the predecessor chain under label dominance. Restrictions only increase cost, so potentials are unaffected.
 
 **Time dependence and traffic.** Phase 1 uses the free-flow bound. Expect the published 10-16x-over-Dijkstra regime in the worst case: 127-210 ms Germany-wide, 90 ms on TDEur17. Berlin to Prague should take about 100-150k labels (est.) against upstream's 3M. Phase 3 adds time-dependent potentials after Werner and Zeitz, who report up to an order of magnitude over static potentials with live updates in a fraction of a minute.
+
+A timed search first keeps the cheapest label per state, as an untimed one does. Arriving later can still pay where a gate or a turn has opening hours, so if they closed anything on the way, a second search keeps the cheapest label of each minute. It may settle twice as many labels as the first one and 10,000 more, up to 200,000. If that is not enough, the first answer stands. Speeds change with the time too, but entering a road later to be priced at the next five minutes' speed is no real gain.
+
+A search from an arrival time runs backwards and prices each street at the moment one leaves it. The response reports those prices, so that the departure plus the duration is the arrival that was asked for.
 
 **Expected p2p cost, exact key cached, one thread (est.).**
 
@@ -74,8 +78,8 @@ Potential setup is about 0.2 ms: an elimination-tree climb of roughly 1,000-1,30
 ### Other query types
 
 - **Matrix.** This is the weakest part of the primary architecture. Version 1 shares one potential context per target across all sources, runs exact A* per pair in parallel over targets, and gets a free lower-bound matrix for pruning. Urban pairs cost 0.2-1.5 ms because residual turn-cost looseness widens the corridor, so 50x50 is about 60-450 ms on 8 cores (est.). That is better than upstream but not OSRM-class. Pedestrian and bicycle matrices use bounded exact bidirectional many-to-many.
-- **Matrix, planned phase 2.** Build a turn-aware multilevel cell overlay (CRP-style cliques over cut arcs) on the same separator tree, customised per metric key. One-to-many is about 2-5 ms per source, so 1000x1000 is about 1 s wall on 8 cores (est.). Experiment E6 decides whether this moves ahead of other work.
-- **Isochrones.** Use bounded Dijkstra on the same core with a bucket queue; no potentials are needed. A 60-minute auto isochrone is 1-3M labels, or 150-450 ms (est.). A 15-minute pedestrian one is under 2 ms. The phase-2 overlay enables isoCRP-style sweeps.
+- **Matrix, phase 2.** Tables between the borders of nested cells, priced per costing with every turn. Built ahead of the other matrix work because version 1 failed experiment E6. Design and numbers are in [matrix-cells.md](matrix-cells.md).
+- **Isochrones.** Use bounded Dijkstra on the same core with a bucket queue; no potentials are needed. A 60-minute auto isochrone is 1-3M labels, or 150-450 ms (est.). A 15-minute pedestrian one is under 2 ms. With tables between cells and several threads the search only looks at streets inside the lowest cells ([measurements](../experiments/isochrone.md#tables-between-cells)).
 - **Map matching.** Run one bounded one-to-many search per candidate per Viterbi column on the same core. Distance and elapsed time determine the bounds, and the Meili geographic estimate orders the queue. A time bound preserves nondominated distance and elapsed-time pairs for each directed turn state. The snap index and decoded shapes are shared in the request arena. Independent trace segments can use separate persistent workers.
 - **Alternates.** Use the penalty method: re-run with path edges penalised, which keeps potentials admissible. Filter by stretch, sharing and local optimality. Each alternate costs about 1-2x the base query.
 
@@ -108,6 +112,7 @@ const NodeHot = extern struct {            // 8 B (+ first_edge: u32 in its own 
 - **Turn model.** Per-node turn tables, deduplicated globally (0.796 B/node on the pinned Luxembourg extract, see [measurements](../../oracle/README.md#turn-tables)). The edge-expanded graph is never materialised; labels are per edge. Simple restrictions sit in the turn entry. Complex, timed and per-mode restrictions go in `restr.bin`, keyed by first edge with automaton states. Truck dimensions and hazmat go in a side table reached only when `cold_checks` is set.
 - **Cold data.** `cold_idx: u32` names the shared undirected record and its travel direction. That record contains the u64 way ID, an E7 delta zigzag varint shape with a u32 length, shared string references, speed limit and mean elevation. Signs, lanes and elevation samples are later sections. Node coordinates (2 x i32), timezone and admin (u16) are separate warm arrays. See the [cold section layout and measurements](../../oracle/README.md#cold-graph-data).
 - **Node ordering.** The builder applies the node permutation before emitting any ID-keyed sections: Hilbert by default, or Hilbert followed by nested dissection of the junction graph. The metadata records the kind and hash of the permutation from encounter order; for nested dissection the hash also covers the cell tree. See the [locality measurements](../../oracle/README.md#node-ordering).
+- **Speed limits by time.** A street with `maxspeed:conditional` has them behind its names in `cold.bin`: a bit in the header for the reverse names, a `u32` count and one `u64` per limit, which is a time domain with the limit in bits 54 to 61, as in `valhalla/baldr/conditional_speed_limit.h`. Bundles without them read as before.
 - **OSM dataset ID.** The optional `dataset_id.bin` warm section holds one `u64` ID for native builds. It comes from `mjolnir.dataset_id`, the maximum retained source changeset, or the maximum node ID in the last extract when changeset metadata is absent. Imports with differing tile IDs store a representative ID first, followed by each node's original tile ID in CSR order. Older bundles without this section supply the default zero trip-leg ID.
 - **Build identity.** The dataset UUID includes ordered OSM input fingerprints, an explicit OSM dataset ID override, drive side, node ordering (with the partition settings for nested dissection) and the selected DEM tiles' bytes. The tile catalog chooses duplicates by encoding and then byte order, and hashes tiles in geographic index order. Paths and worker counts stay outside the identity. Checkpoint reports carry run timings outside the bundle. The builder uses portable trigonometry with a fixed rounding order for stored lengths, curvature, turn headings, density and elevation resampling.
 - **Lifted limits.** 21-bit per-tile ids to dense u32. 7-bit opposing index removed. 8 local edges with turn data to 32 (the build splits rarer cases). 15 names to 255. 65535-byte shapes to u32. 12-bit access masks to 16.
@@ -292,6 +297,37 @@ validation and publication path as the one-shot command.
 zig build bench-traffic-feed -Doptimize=ReleaseFast
 ```
 
+### Incidents
+
+`zr traffic incidents BUNDLE FILE` replaces all incidents by those of a JSON
+lines file, and `POST /incidents` on `zr traffic serve` does the same with an
+`application/x-ndjson` body. An empty file removes them all. Every line is one
+incident with the streets it is on:
+
+```json
+{"id":1234,"type":"construction","impact":"major","description":"Bridge works","end_time":1798761600,"road_closed":true,"locations":[{"edge_key":"88293320,1025569552,1025568991,reverse","begin":0.25,"end":0.75}]}
+```
+
+`id`, `type` and `locations` are required. `begin` and `end` are fractions of
+the directed street and default to its ends. The other fields are those of
+Valhalla's incident metadata: `impact`, `description`, `long_description`,
+`sub_type`, `sub_type_description`, `creation_time`, `start_time`, `end_time`,
+`road_closed`, `lanes_blocked`, `num_lanes_blocked`, `clear_lanes`, `length`,
+`alertc_codes`, `congestion` and `display_ll` with `lat` and `lon`.
+`type` and `impact` take the names that the OSRM format writes. Times are Unix
+seconds, and an incident whose `end_time` has passed is left out. The report
+counts the incidents, their streets, unknown keys and invalid lines.
+
+The feeder writes `traffic-incidents.bin` atomically and then sets the incident
+bit in the live record of each street. Setting or expiring a speed leaves that
+bit alone. A request opens the file only when a street of its answer has the
+bit, so a graph without incidents pays nothing. A missing or damaged file costs
+the incidents and not the route. Incidents describe the road. They do not
+change speeds or close streets: send a speed of zero for that.
+
+Routes and traces list them with the filter attribute `incidents`, verbose
+`/locate` with each street, and `/tile` as the layer `incidents`.
+
 ### Predicted traffic profiles
 
 `zr traffic add-predicted BUNDLE FILE` reads a CSV with a quoted stable edge
@@ -318,6 +354,10 @@ The codec evaluates the Valhalla DCT with SIMD. A checked per-profile lane
 bound allows a Q15 basis for ordinary profiles. Its projection error stays
 under 0.253 kph relative to the floating-point basis before final rounding.
 Profiles above the bound use the floating-point projection.
+
+`zr import-valhalla` reads the profiles of Valhalla's tiles into the same
+file. The coefficients are copied as they are, so both engines expand the same
+curve.
 
 ```sh
 zig build bench-predicted-speed -Doptimize=ReleaseFast

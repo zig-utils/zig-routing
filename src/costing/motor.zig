@@ -1,6 +1,7 @@
 // Ported from src/sif/autocost.cc, src/sif/truckcost.cc and valhalla/sif/osrm_car_duration.h (Valhalla 3.9.3).
 const std = @import("std");
 const base = @import("base.zig");
+const Least = @import("share.zig").Least;
 const Cost = @import("compiled.zig").Cost;
 const graph = @import("../graph/root.zig");
 const Deadline = @import("../infra/io.zig").Deadline;
@@ -168,9 +169,13 @@ pub const Turn = struct {
 const right_turn_cost = [8]f32{ 0.5, 0.75, 1, 1.5, 9.5, 3.5, 2.5, 0.75 };
 const left_turn_cost = [8]f32{ 0.5, 0.75, 2.5, 3.5, 9.5, 1.5, 1, 0.75 };
 
+/// How long the link between the two halves of a road may be, in metres, for
+/// two turns over it to count as one U-turn.
+pub const link_length = 8;
+
 /// Retain a turn onto a short internal edge for the next transition.
 pub fn internalTurn(node: *const NodeHot, class: *const EdgeClass, edge: EdgeHot, turn: base.Turn) InternalTurn {
-    if (!class.flags.internal or edge.geom.len_m > 8) return .none;
+    if (!class.flags.internal or edge.geom.len_m > link_length) return .none;
     const kind = turn.kind();
     if (node.attr.drive_on_left) return if (kind == 2 or kind == 3) .right else .none;
     return if (kind == 5 or kind == 6) .left else .none;
@@ -244,4 +249,32 @@ pub fn turnCost(shared: *const base.Shared, node: *const NodeHot, from: *const E
     if (!shared.shortest) result.cost += turnPenalty(node, from, to, turn);
     result.cost *= shared.time_weight;
     return result;
+}
+
+/// Whether the bounds of two profiles read the same speed of an edge.
+pub fn sameSpeeds(asked: anytype, known: @TypeOf(asked)) bool {
+    return asked.fixed_speed == known.fixed_speed and std.meta.eql(asked.permission.flow, known.permission.flow);
+}
+
+/// The price of a metre at a pace, before the factors of its road.
+pub fn metrePrice(shared: *const base.Shared, seconds: f64) f64 {
+    return seconds * shared.time_weight + shared.distance_weight;
+}
+
+/// The least ratio between the prices of a metre at any speed.
+pub fn paceShare(asked: *const base.Shared, known: *const base.Shared, paces: [2]*const [256]f32) f64 {
+    var least: Least = .{};
+    least.note(metrePrice(asked, speed_factors[0]), metrePrice(known, speed_factors[0]));
+    for (paces[0][1..], paces[1][1..]) |first, second| least.note(metrePrice(asked, first), metrePrice(known, second));
+    return least.value;
+}
+
+/// The least ratio between the prices of a turn.
+pub fn turnShare(asked: *const base.Shared, known: *const base.Shared) Least {
+    var least: Least = .{};
+    if (known.shortest) return least;
+    // The turn itself takes as long with any options.
+    least.note(asked.time_weight, known.time_weight);
+    for (asked.charges(), known.charges()) |first, second| least.note(first * asked.time_weight, second * known.time_weight);
+    return least;
 }

@@ -233,7 +233,7 @@ pub fn searchWithReach(finder: *Reach.Finder, location: request.Location, defaul
     const point: geo.PointLL = .init(location.lng, location.lat);
     if (!point.inRange()) return error.InvalidCoordinate;
     const indoor = location.search_filter.level != request.max_level;
-    const cutoff: f64 = @floatFromInt(if (indoor) @min(location.search_cutoff orelse 300, 1000) else location.search_cutoff orelse defaults.search_cutoff);
+    const cutoff: f64 = @floatFromInt(if (indoor) @min(location.search_cutoff orelse request.indoor_cutoff, request.max_indoor_cutoff) else location.search_cutoff orelse defaults.search_cutoff);
     const state: Query = .{
         .location = location,
         .defaults = defaults,
@@ -245,6 +245,7 @@ pub fn searchWithReach(finder: *Reach.Finder, location: request.Location, defaul
         .radius = @floatFromInt(@min(location.radius orelse defaults.radius, defaults.max_radius)),
         .required = thresholds(location, defaults),
     };
+    finder.next();
     var work: Work = .{ .query = state, .finder = finder };
     defer work.deinit();
     try work.find(index, view, costing);
@@ -541,9 +542,9 @@ const Work = struct {
     fn candidateReachable(self: *Work, costing: anytype, hit: Hit) !bool {
         const required = self.query.required;
         if (hit.order == .tile) {
-            if (self.finder.cached(hit.edge.id)) |reach| return reach.satisfies(required);
+            if (self.finder.known(hit.edge.id)) |reach| return reach.satisfies(required);
             if (self.eligible.nearest) |nearest| {
-                // The tile search only expands uncached reach when a hit can
+                // The tile search only expands unknown reach when a hit can
                 // replace the closest reachable one. The exterior cutoff uses
                 // this provisional classification. Emitted edges get measured
                 // counts in append.

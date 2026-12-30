@@ -1,6 +1,7 @@
 // Ported from src/sif/pedestriancost.cc (Valhalla 3.9.3).
 const std = @import("std");
 const base = @import("base.zig");
+const Least = @import("share.zig").Least;
 const compiled = @import("compiled.zig");
 const graph = @import("../graph/root.zig");
 const json = @import("../api/json.zig");
@@ -237,7 +238,11 @@ pub const Model = struct {
         }
         var key: compiled.MetricKey = undefined;
         hash.final(&key);
-        return .{ .floors = .{ .edge_factor = profile.min_linear_factor }, .model_metric_key = key };
+        return .{
+            .floors = .{ .edge_factor = profile.min_linear_factor },
+            .node_access_mask = if (profile.permission.flags.contains(.ignore_access)) 0 else @bitCast(profile.permission.access_mask),
+            .model_metric_key = key,
+        };
     }
 
     pub fn classFactor(profile: Profile, edge: EdgeClass) !f32 {
@@ -318,6 +323,8 @@ pub const RowTurn = struct {
     from: u5,
     to: u5,
     row: graph.format.TurnEntry,
+    next_destination_only: bool = false,
+    previous_destination_only: bool = false,
     /// Sides already known to the caller, such as a compact movement's.
     sides: ?graph.turn_sides.Sides = null,
 
@@ -408,6 +415,36 @@ pub const Kernel = struct {
         return compiled.floorTicks(cost.cost);
     }
 
+    /// The least ratio between the bounds of two option sets for any edge and
+    /// the turn into it. Zero if one of the bounds says nothing of the other.
+    /// The known options must allow every class that the asked ones allow.
+    pub fn boundShare(asked: *const Profile, known: *const Profile, tables: [2]*const compiled.Compiled, classes: []const EdgeClass, turns: bool) f64 {
+        const shortest = asked.shared.shortest;
+        if (shortest != known.shared.shortest or !std.meta.eql(asked.permission.flow, known.permission.flow)) return 0;
+        var slope: Least = .{};
+        for (asked.hills, known.hills) |first, second| for (sac_cost) |sac| slope.note(1 + sac + first, 1 + sac + second);
+        const walk = slope.value * asked.walking_seconds_per_metre * asked.min_linear_factor;
+        const known_walk = @as(f64, known.walking_seconds_per_metre) * known.min_linear_factor;
+        var least: Least = .{};
+        for (classes, tables[0].class_factor, tables[1].class_factor) |*class, first, second| {
+            if (first == inf) continue;
+            if (isUse(class, .ferry)) {
+                least.note(first, second);
+            } else if (shortest) {
+                least.note(1, 1);
+            } else least.note(walk * first, known_walk * second);
+        }
+        if (!turns) return least.value;
+        // Steps and lifts cost as much on the shortest route.
+        least.note(asked.step_penalty, known.step_penalty);
+        least.note(asked.elevator_penalty, known.elevator_penalty);
+        if (!shortest) {
+            least.note(1, 1);
+            for (asked.shared.charges(), known.shared.charges()) |first, second| least.note(first, second);
+        }
+        return least.value;
+    }
+
     pub fn turnLowerBound() compiled.Tick {
         // A name-consistent transition with no crossing, or crossing with
         // zero stop impact, has zero cost for every pedestrian profile.
@@ -424,7 +461,11 @@ pub const Kernel = struct {
     /// turnCost for a turn read from the node's row. The crossing sides and
     /// elevator levels are read only when the cost depends on them.
     pub fn turnCostRow(profile: *const Profile, node: *const NodeHot, incoming: *const EdgeClass, outgoing: *const EdgeClass, turn: RowTurn) !Cost {
-        return turnCostFrom(profile, node, incoming, outgoing, .{ .row = turn.row }, turn);
+        return turnCostFrom(profile, node, incoming, outgoing, .{
+            .row = turn.row,
+            .next_destination_only = turn.next_destination_only,
+            .previous_destination_only = turn.previous_destination_only,
+        }, turn);
     }
 
     /// `source` supplies levelCount() and crossingSides() on demand.

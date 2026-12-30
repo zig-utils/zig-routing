@@ -1,5 +1,6 @@
-// Ported from src/loki/matrix_action.cc, src/thor/matrix_action.cc and
-// src/tyr/matrix_serializer.cc (Valhalla 3.9.3).
+// Ported from src/loki/matrix_action.cc, src/thor/matrix_action.cc,
+// src/tyr/matrix_serializer.cc and valhalla/thor/matrixalgorithm.h
+// (Valhalla 3.9.3).
 //! The /sources_to_targets endpoint for the street costings.
 const std = @import("std");
 const costing = @import("../costing/root.zig");
@@ -13,31 +14,39 @@ const http = @import("../server/http.zig");
 const io = @import("../infra/io.zig");
 const Arena = @import("../infra/arena.zig").Arena;
 const search = @import("../search/search.zig");
+const Recorder = @import("../search/record.zig").Recorder;
 const matrix = @import("../search/matrix.zig");
+const sweep = @import("../search/sweep.zig");
 const service = @import("service.zig");
 const request = @import("request.zig");
 const errors = @import("errors.zig");
+const shape = @import("shape.zig");
+const osrm = @import("osrm.zig");
+const pbf = @import("pbf.zig");
+const proto = @import("proto/matrix.zig");
 const street_route = @import("street_route.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
+const Share = @import("../infra/crew.zig").Share;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
 
 pub const Query = struct {
-    threads: usize,
+    share: Share,
     /// Every source, then every target. Filled by the search.
     correlated: *[]const candidates.PathLocation,
 };
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, res: *http.Response) Allocator.Error!?errors.Failure {
     const view = svc.graph orelse return .{ .code = 171 };
-    return run(svc, view, ctx, options, res) catch |err| switch (err) {
+    return run(svc, view, ctx, options, res, null) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Cancelled, error.DeadlineExceeded => blk: {
             res.body.clearRetainingCapacity();
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoCandidates => .{ .code = 171 },
         else => blk: {
             std.log.err("/sources_to_targets failed ({t})", .{err});
@@ -46,38 +55,22 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
     };
 }
 
-fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
     const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     if (try validate(a, options, svc.limits, control)) |failure| return failure;
     if (!street_route.served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
-    if (options.format != .json) return .{ .code = 107, .extra = @tagName(options.format) };
+    switch (options.format) {
+        .json, .osrm, .pbf => {},
+        else => return .{ .code = 107, .extra = @tagName(options.format) },
+    }
 
-    var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
-    defer local_scratch.deinit();
-    const scratch = ctx.scratch orelse &local_scratch;
-    const resolved: linear_snap.Resolved = if (options.linear_cost_factors.len == 0)
-        .{}
-    else switch (try linear_snap.resolve(view, a, scratch, options.linear_cost_factors, svc.limits.linear_costs, control)) {
-        .ok => |features| features,
+    var found = switch (try compute(svc, view, ctx, options, recorder, control)) {
+        .ok => |found| found,
         .failure => |failure| return failure,
     };
-    var clamped: std.ArrayList(costing.base.Warning) = .empty;
-    var correlated: []const candidates.PathLocation = &.{};
-    var result = switch (try street_route.dispatch(.{
-        .view = view,
-        .arena = ctx.arena,
-        .scratch = scratch,
-        .options = options,
-        .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
-        .metrics = svc.metrics,
-        .control = control,
-        .matrix = .{ .threads = svc.matrix_threads, .correlated = &correlated },
-    }, &clamped)) {
-        .matrix => |found| found,
-        .failure => |failure| return failure,
-        .routes, .reach, .prepared => unreachable,
-    };
+    const correlated = found.correlated;
+    const result = &found.matrix;
     defer result.deinit();
 
     const algorithm = Algorithm.of(options);
@@ -87,15 +80,68 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         } else try nearest(a, result.cells, count);
     }
     if (!svc.limits.allow_hard_exclusions and street_route.hardExclusion(options.costing_options orelse .null)) try options.warnings.append(a, 208);
-    try json(a, &res.body, options, result.cells, correlated, algorithm, try street_route.responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control), control);
+    const warnings = try street_route.responseWarnings(a, options.warnings.items, found.clamped, found.failed_lines, control);
+    switch (options.format) {
+        .osrm => {
+            const from = try places(a, view, options.sources, correlated[0..options.sources.len], control);
+            const to = try places(a, view, options.targets, correlated[options.sources.len..], control);
+            try osrm.table(a, &res.body, from, to, result.cells, @tagName(algorithm), control.deadline);
+        },
+        .pbf => try pbf.respond(a, res, options, .{ .matrix = try message(a, options, result.cells, correlated, algorithm, control), .warnings = warnings }, control.deadline),
+        else => try json(a, &res.body, options, result.cells, correlated, algorithm, warnings, control),
+    }
     return null;
 }
 
+pub const Computed = struct {
+    /// The caller frees it.
+    matrix: matrix.Matrix,
+    /// Every source, then every target.
+    correlated: []const candidates.PathLocation,
+    clamped: []const costing.base.Warning,
+    failed_lines: []const u8,
+};
+
+/// Fill the matrix of a request that keeps to its limits.
+pub fn compute(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, recorder: ?*Recorder, control: search.Control) !union(enum) { ok: Computed, failure: errors.Failure } {
+    const a = ctx.arena.allocator();
+    var local_scratch = Arena.init(ctx.arena.backing, ctx.arena.options);
+    defer local_scratch.deinit();
+    const scratch = ctx.scratch orelse &local_scratch;
+    const resolved: linear_snap.Resolved = if (options.linear_cost_factors.len == 0)
+        .{}
+    else switch (try linear_snap.resolve(view, a, scratch, options.linear_cost_factors, svc.limits.linear_costs, control)) {
+        .ok => |features| features,
+        .failure => |failure| return .{ .failure = failure },
+    };
+    var clamped: std.ArrayList(costing.base.Warning) = .empty;
+    var correlated: []const candidates.PathLocation = &.{};
+    const result = switch (try street_route.dispatch(.{
+        .view = view,
+        .arena = ctx.arena,
+        .scratch = scratch,
+        .options = options,
+        .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
+        .metrics = svc.metrics,
+        .control = control,
+        .defaults = svc.limits.places,
+        .record = &ctx.record,
+        .recorder = recorder,
+        .matrix = .{ .share = svc.share(ctx), .correlated = &correlated },
+    }, &clamped)) {
+        .matrix => |found| found,
+        .failure => |failure| return .{ .failure = failure },
+        .routes, .reach, .prepared => unreachable,
+    };
+    ctx.record.mark(.search);
+    return .{ .ok = .{ .matrix = result, .correlated = correlated, .clamped = clamped.items, .failed_lines = resolved.failed } };
+}
+
 /// Called with the kernel of the request's costing.
-pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: guide.Settings, metric: ?guide.Weights) !street_route.Outcome {
+pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: guide.Settings, prices: ?sweep.Prices, metric: ?guide.Weights) !street_route.Outcome {
     const a = call.arena.allocator();
     const options = call.options;
-    const defaults: candidates.Defaults = .{};
+    const defaults = call.defaults;
     const all = try std.mem.concat(a, request.Location, &.{ options.sources, options.targets });
     const correlated = switch (try snap.location.each(call.view, a, all, defaults, kernel, call.control.deadline)) {
         .ok => |found| found,
@@ -105,6 +151,9 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
     try street_route.noteIgnoredFilters(a, options, correlated);
     const from = correlated[0..options.sources.len];
     const to = correlated[options.sources.len..];
+    const excluded = try snap.exclusions.resolve(call.view, a, options, &.{}, defaults, kernel, call.control.deadline);
+    const apart = try snap.location.apart(call.view, a, from, to, call.control.deadline);
+    call.mark(.locate);
     return .{
         .matrix = try matrix.fill(call.arena.backing, call.arena.options, call.view, kernel, .{
             .sources = options.sources,
@@ -114,7 +163,7 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             .settings = .{
                 .search = .{
                     .costing = options.costing,
-                    .excluded = try snap.exclusions.resolve(call.view, a, options, &.{}, defaults, kernel, call.control.deadline),
+                    .excluded = excluded,
                 },
                 .defaults = defaults,
                 .date_time_type = options.date_time_type,
@@ -123,21 +172,22 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
             },
             .guidance = settings,
             .metric = metric,
-            .apart = try snap.location.apart(call.view, a, from, to, call.control.deadline),
-            .threads = query.threads,
+            .prices = prices,
+            .apart = apart,
+            .share = if (call.recorder == null) query.share else .{},
+            .recorder = call.recorder,
             .shapes = options.shape_format != .no_shape,
         }, call.control),
     };
 }
 
 fn validate(a: Allocator, options: *request.Options, limits: service.Limits, control: search.Control) !?errors.Failure {
-    if (options.sources.len == 0) return .{ .code = 121 };
-    if (options.targets.len == 0) return .{ .code = 122 };
+    if (options.sources.len == 0 or options.targets.len == 0) return .{ .code = 112 };
     if (options.costing == .none) return .{ .code = 124 };
     if (options.costing == .multimodal) return .{ .code = 140, .extra = @tagName(options.action) };
     const limit = limits.route.of(options.costing);
     if (try std.math.mul(usize, options.sources.len, options.targets.len) > limit.max_matrix_location_pairs)
-        return .{ .code = 150, .extra = try std.fmt.allocPrint(a, "{d}", .{limit.max_matrix_location_pairs}) };
+        return .{ .code = 150, .extra = try std.fmt.allocPrint(a, "{d}.000000", .{limit.max_matrix_location_pairs}) };
     var furthest: f64 = 0;
     for (options.sources) |source| {
         try control.check();
@@ -151,12 +201,12 @@ fn validate(a: Allocator, options: *request.Options, limits: service.Limits, con
     try settleTime(a, options, limits, furthest);
     // As in /route nothing has to reach a source or to leave a target.
     for (options.sources) |*source| {
-        source.minimum_outbound_reachability = candidates.thresholds(source.*, .{}).outbound;
+        source.minimum_outbound_reachability = candidates.thresholds(source.*, limits.places).outbound;
         source.minimum_inbound_reachability = 0;
         source.minimum_reachability = null;
     }
     for (options.targets) |*target| {
-        target.minimum_inbound_reachability = candidates.thresholds(target.*, .{}).inbound;
+        target.minimum_inbound_reachability = candidates.thresholds(target.*, limits.places).inbound;
         target.minimum_outbound_reachability = 0;
         target.minimum_reachability = null;
     }
@@ -259,7 +309,7 @@ fn json(a: Allocator, out: *std.ArrayList(u8), options: *const request.Options, 
                     }
                     if (shapes) {
                         try w.key("shape");
-                        try writeShape(a, w, cell.shape, options.shape_format, control);
+                        try shape.write(a, w, cell.shape, options.shape_format, control.deadline);
                         w.setPrecision(default_precision);
                     }
                 } else {
@@ -291,7 +341,7 @@ fn json(a: Allocator, out: *std.ArrayList(u8), options: *const request.Options, 
                         try w.uint(@intFromFloat(cell.secs));
                     } else if (comptime std.mem.eql(u8, part, "distances")) {
                         try w.float(@as(f64, @floatFromInt(cell.metres)) * scale);
-                    } else try writeShape(a, w, cell.shape, options.shape_format, control);
+                    } else try shape.write(a, w, cell.shape, options.shape_format, control.deadline);
                 }
                 try w.endArray();
             }
@@ -315,6 +365,102 @@ fn json(a: Allocator, out: *std.ArrayList(u8), options: *const request.Options, 
     try w.endObject();
 }
 
+fn places(a: Allocator, view: *const View, asked: []const request.Location, found: []const candidates.PathLocation, control: search.Control) ![]const osrm.Place {
+    const out = try a.alloc(osrm.Place, asked.len);
+    for (asked, found, out) |location, correlation, *place| {
+        try control.check();
+        const edge = nearestEdge(correlation);
+        const names = try view.namesWithOptions(edge.id, .{ .deadline = control.deadline });
+        place.* = .{
+            .asked = .init(location.lng, location.lat),
+            .snapped = edge.projected,
+            .name = if (names.count() != 0) (try names.valueAt(0)).text else "",
+        };
+    }
+    return out;
+}
+
+/// What a protobuf matrix has for a pair that no street connects.
+const no_cost: f32 = 99999999.9999;
+
+fn message(a: Allocator, options: *const request.Options, cells: []const matrix.Cell, correlated: []const candidates.PathLocation, algorithm: Algorithm, control: search.Control) !proto.Matrix.Values {
+    const Numbers = struct { distances: []u32, times: []f32, costs: []f32, from_indices: []u32, to_indices: []u32, second_pass: []bool };
+    const Texts = struct { date_times: [][]const u8, time_zone_offsets: [][]const u8, time_zone_names: [][]const u8, shapes: [][]const u8 };
+    const Ends = struct { begin_heading: []f32, end_heading: []f32, begin_lat: []f64, begin_lon: []f64, end_lat: []f64, end_lon: []f64 };
+    const numbers = try columnsOf(Numbers, a, cells.len);
+    const texts = try columnsOf(Texts, a, cells.len);
+    // Only a verbose request gets where the cells start and end.
+    const ends = try columnsOf(Ends, a, if (options.verbose) cells.len else 0);
+    const columns = options.targets.len;
+    for (cells, 0..) |cell, i| {
+        if (i % 1024 == 0) try control.check();
+        const source = i / columns;
+        const target = i % columns;
+        numbers.from_indices[i] = @intCast(source);
+        numbers.to_indices[i] = @intCast(target);
+        numbers.distances[i] = if (cell.found) cell.metres else @intFromFloat(no_cost);
+        numbers.times[i] = if (cell.found) cell.secs else no_cost;
+        numbers.costs[i] = if (cell.found) cell.cost else no_cost;
+        numbers.second_pass[i] = !cell.found and algorithm == .costmatrix;
+        texts.date_times[i] = cell.date_time orelse "";
+        texts.time_zone_offsets[i] = cell.time_zone_offset orelse "";
+        texts.time_zone_names[i] = cell.time_zone_name orelse "";
+        texts.shapes[i] = if (algorithm != .costmatrix) "" else if (options.shape_format == .polyline5) try shape.polyline5(a, cell.shape, control.deadline) else cell.shape;
+        if (!options.verbose) continue;
+        ends.begin_heading[i] = std.math.floatMax(f32);
+        ends.end_heading[i] = std.math.floatMax(f32);
+        var begin: geo.PointLL = .invalid;
+        var end: geo.PointLL = .invalid;
+        if (cell.found and algorithm == .costmatrix) {
+            const first = try snapped(correlated[source], cell.begin);
+            const last = try snapped(correlated[options.sources.len + target], cell.end);
+            ends.begin_heading[i] = first.heading;
+            ends.end_heading[i] = last.heading;
+            begin = first.projected;
+            end = last.projected;
+        }
+        ends.begin_lat[i] = begin.lat;
+        ends.begin_lon[i] = begin.lng;
+        ends.end_lat[i] = end.lat;
+        ends.end_lon[i] = end.lng;
+    }
+    return .{
+        .algorithm = switch (algorithm) {
+            .costmatrix => .CostMatrix,
+            .timedistancematrix => .TimeDistanceMatrix,
+        },
+        .distances = numbers.distances,
+        .times = numbers.times,
+        .costs = numbers.costs,
+        .from_indices = numbers.from_indices,
+        .to_indices = numbers.to_indices,
+        .second_pass = numbers.second_pass,
+        .date_times = texts.date_times,
+        .time_zone_offsets = texts.time_zone_offsets,
+        .time_zone_names = texts.time_zone_names,
+        .shapes = texts.shapes,
+        .begin_heading = ends.begin_heading,
+        .end_heading = ends.end_heading,
+        .begin_lat = ends.begin_lat,
+        .begin_lon = ends.begin_lon,
+        .end_lat = ends.end_lat,
+        .end_lon = ends.end_lon,
+    };
+}
+
+fn columnsOf(comptime Columns: type, a: Allocator, count: usize) !Columns {
+    var out: Columns = undefined;
+    inline for (@typeInfo(Columns).@"struct".field_names) |name| {
+        const column = &@field(out, name);
+        column.* = try a.alloc(std.meta.Elem(@TypeOf(column.*)), count);
+    }
+    return out;
+}
+
+fn nearestEdge(correlation: candidates.PathLocation) candidates.PathEdge {
+    return (if (correlation.edges.len != 0) correlation.edges else correlation.filtered_edges)[0];
+}
+
 fn snapped(location: candidates.PathLocation, edge: graph.format.EdgeId) !candidates.PathEdge {
     for ([_][]const candidates.PathEdge{ location.edges, location.filtered_edges }) |edges| {
         for (edges) |candidate| if (candidate.id == edge) return candidate;
@@ -325,40 +471,12 @@ fn snapped(location: candidates.PathLocation, edge: graph.format.EdgeId) !candid
 fn locations(w: *Writer, comptime name: []const u8, asked: []const request.Location, found: []const candidates.PathLocation) !void {
     try w.beginArrayField(name);
     for (asked, found) |location, correlation| {
-        const edges = if (correlation.edges.len != 0) correlation.edges else correlation.filtered_edges;
+        const point = nearestEdge(correlation).projected;
         try w.beginObject();
-        try w.field("lat", edges[0].projected.lat);
-        try w.field("lon", edges[0].projected.lng);
+        try w.field("lat", point.lat);
+        try w.field("lon", point.lng);
         if (location.name) |text| if (text.len != 0) try w.field("name", text);
         try w.endObject();
     }
     try w.endArray();
-}
-
-fn writeShape(a: Allocator, w: *Writer, shape: []const u8, format: request.ShapeFormat, control: search.Control) !void {
-    if (format == .polyline6 or format == .no_shape) return w.value(shape);
-    var points: std.ArrayList(geo.PointLL) = .empty;
-    defer points.deinit(a);
-    var decoder = geo.polyline.Decoder(.polyline).initPrecision(shape, 6);
-    while (try decoder.next()) |point| {
-        if (points.items.len % 1024 == 0) try control.check();
-        try points.append(a, .init(point.lng, point.lat));
-    }
-    if (format == .polyline5) {
-        const text = try a.alloc(u8, geo.polyline.maxEncodedLen(.polyline, points.items.len));
-        defer a.free(text);
-        return w.value(text[0..try geo.polyline.encodeWithDeadline(.polyline, 5, points.items, text, control.deadline)]);
-    }
-    w.setPrecision(coordinate_precision);
-    try w.beginObject();
-    try w.field("type", "LineString");
-    try w.beginArrayField("coordinates");
-    for (points.items) |point| {
-        try w.beginArray();
-        try w.float(point.lng);
-        try w.float(point.lat);
-        try w.endArray();
-    }
-    try w.endArray();
-    try w.endObject();
 }

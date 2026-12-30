@@ -4,6 +4,7 @@ const std = @import("std");
 
 pub const coverage = @import("coverage.zig");
 pub const admin = @import("admin.zig");
+pub const blocks = @import("blocks.zig");
 pub const timezone = @import("timezone.zig");
 pub const datetime = @import("datetime.zig");
 pub const time_info = @import("time_info.zig");

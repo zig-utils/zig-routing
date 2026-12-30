@@ -7,24 +7,37 @@
 const std = @import("std");
 const io = @import("../infra/io.zig");
 const reader = @import("../graph/reader.zig");
+const Blocks = @import("../graph/blocks.zig").Blocks;
 const transit_coverage = @import("../graph/transit_coverage.zig");
 const cache = @import("../accel/cache.zig");
+const kept_guides = @import("../accel/kept.zig");
 const service = @import("service.zig");
 const street_route = @import("street_route.zig");
+const responses = @import("responses.zig");
+const ArenaOptions = @import("../infra/arena.zig").ArenaOptions;
 const Allocator = std.mem.Allocator;
 const Flag = std.atomic.Value(bool);
 
 pub const Settings = struct {
     /// The bundle directory, looked up again at each reload.
     path: []const u8,
-    /// Memory for metrics. Zero serves without them.
+    /// Memory for metrics that are in no file and for building one. Zero
+    /// serves without them.
     metric_bytes: u64 = 0,
+    /// Disk space for metrics and tables.
+    metric_file_bytes: u64 = (cache.Settings{}).max_file_bytes,
     /// Where metrics are kept. The default is the bundle.
     metric_dir: ?[]const u8 = null,
     metric_threads: usize = 1,
     /// Costing options to have metrics for before the dataset is served.
     metric_preload: []const []const u8 = &.{},
     lock_hot: bool = false,
+    /// Memory for answers to requests that come again. Zero keeps none.
+    response_bytes: usize = 0,
+    /// Memory for guides to places that many routes go to. Zero keeps none.
+    guide_bytes: usize = 0,
+    /// The most that the search of one route may use.
+    search_bytes: usize = (ArenaOptions{}).cap_bytes,
 };
 
 /// A graph with everything that is derived from it. It does not move,
@@ -34,13 +47,20 @@ pub const Dataset = struct {
     bundle: reader.Bundle,
     coverage: ?*transit_coverage.Index = null,
     metrics: ?*cache.Cache = null,
+    responses: ?*responses.Cache = null,
+    guides: ?*kept_guides.Cache = null,
+    blocks: *Blocks,
     last_modified: u32,
 
     pub fn open(gpa: Allocator, settings: Settings, diagnostic: ?*reader.Diagnostic) !*Dataset {
         const self = try gpa.create(Dataset);
         errdefer gpa.destroy(self);
+        const blocks = try gpa.create(Blocks);
+        errdefer gpa.destroy(blocks);
+        blocks.* = .{ .gpa = gpa };
         self.* = .{
             .gpa = gpa,
+            .blocks = blocks,
             .bundle = try reader.Bundle.openDescribed(settings.path, diagnostic),
             .last_modified = io.lastModifiedSeconds(settings.path),
         };
@@ -49,6 +69,19 @@ pub const Dataset = struct {
         if (diagnostic) |d| d.section = null;
         self.coverage = try transit_coverage.Index.init(gpa, self.bundle.view.transit_index, .none);
         errdefer if (self.coverage) |coverage| gpa.destroy(coverage);
+        if (settings.response_bytes != 0) {
+            const kept = try gpa.create(responses.Cache);
+            kept.* = .{ .gpa = gpa, .max_bytes = settings.response_bytes };
+            self.responses = kept;
+        }
+        errdefer if (self.responses) |kept| gpa.destroy(kept);
+        // They need the metrics.
+        if (settings.guide_bytes != 0 and settings.metric_bytes != 0 and self.bundle.view.contraction != null) {
+            const guides = try gpa.create(kept_guides.Cache);
+            guides.* = .init(gpa, settings.guide_bytes, .{ .cap_bytes = settings.search_bytes });
+            self.guides = guides;
+        }
+        errdefer if (self.guides) |guides| gpa.destroy(guides);
         try self.openMetrics(settings);
         return self;
     }
@@ -61,7 +94,8 @@ pub const Dataset = struct {
         metrics.* = .{
             .gpa = self.gpa,
             .topology = topology,
-            .settings = .{ .max_bytes = settings.metric_bytes, .threads = settings.metric_threads },
+            .settings = .{ .max_bytes = settings.metric_bytes, .max_file_bytes = settings.metric_file_bytes, .threads = settings.metric_threads },
+            .graph_hash = self.bundle.view.contentHash(),
             .directory = try io.Directory.open(settings.metric_dir orelse settings.path),
         };
         errdefer metrics.directory.?.close();
@@ -75,7 +109,17 @@ pub const Dataset = struct {
             metrics.deinit();
             self.gpa.destroy(metrics);
         }
+        if (self.responses) |kept| {
+            kept.deinit();
+            self.gpa.destroy(kept);
+        }
+        if (self.guides) |guides| {
+            guides.deinit();
+            self.gpa.destroy(guides);
+        }
         if (self.coverage) |coverage| self.gpa.destroy(coverage);
+        self.blocks.deinit();
+        self.gpa.destroy(self.blocks);
         self.bundle.close();
         self.gpa.destroy(self);
     }
@@ -83,12 +127,15 @@ pub const Dataset = struct {
     pub fn apply(self: *const Dataset, svc: *service.Service) void {
         svc.graph = &self.bundle.view;
         svc.metrics = self.metrics;
+        svc.responses = self.responses;
+        svc.guides = self.guides;
+        svc.blocks = self.blocks;
         svc.transit_coverage = self.coverage;
         svc.tileset_last_modified = self.last_modified;
     }
 
     /// Have the metrics of all preloaded options, or give up on `stopping`.
-    fn prepare(self: *const Dataset, base: *const service.Service, preload: []const []const u8, stopping: *const Flag) !void {
+    pub fn prepare(self: *const Dataset, base: *const service.Service, preload: []const []const u8, stopping: *const Flag) !void {
         const metrics = self.metrics orelse return;
         var svc = base.*;
         self.apply(&svc);

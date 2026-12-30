@@ -22,6 +22,9 @@ pub const Edge = struct {
     elapsed: Cost,
     transition: Cost,
     full_travel_secs: f32 = 0,
+    /// The kind of the last rule with opening hours on this street that
+    /// counts for the traveller.
+    timed: ?graph.cold.access_restriction.Kind = null,
     shape_begin: usize,
     shape_end: usize,
 };
@@ -35,7 +38,6 @@ pub const Summary = struct {
     has_toll: bool = false,
     has_highway: bool = false,
     has_ferry: bool = false,
-    // Populated when timed access restrictions participate in search (P5.15).
     has_time_restrictions: bool = false,
 };
 
@@ -88,11 +90,13 @@ pub fn buildTrace(a: std.mem.Allocator, view: *const View, path: []const Segment
             .elapsed = step.elapsed,
             .transition = step.transition,
             .full_travel_secs = step.full_travel_secs,
+            .timed = step.timed,
             .shape_begin = shape_begin,
             .shape_end = shape.items.len - 1,
         };
         summary.length_m += step.length_m;
         summary.has_toll = summary.has_toll or class.flags.toll;
+        summary.has_time_restrictions = summary.has_time_restrictions or step.timed != null;
         summary.has_highway = summary.has_highway or class.category.road_class == @backingInt(graph.constants.RoadClass.motorway);
         summary.has_ferry = summary.has_ferry or class.category.use == @backingInt(graph.constants.Use.ferry);
     }
@@ -121,6 +125,10 @@ pub const Recost = struct {
         transition: Cost,
         elapsed: Cost,
         full_travel_secs: f32 = 0,
+        /// The edge alone, without the turn.
+        traversal: Cost = .{},
+        /// See `Edge.timed`.
+        timed: ?graph.cold.access_restriction.Kind = null,
     };
 
     pub const Options = struct {
@@ -143,7 +151,7 @@ pub const Recost = struct {
         if (steps) |out| if (out.len != path.len) return error.InvalidRoute;
         var recost: Recost = .{};
         for (0..path.len) |i| {
-            try options.control.check();
+            if (i % 64 == 0) try options.control.check();
             const index = if (direction == .forward) i else path.len - 1 - i;
             const segment = path[index];
             const step = try recost.addDirected(view, kernel, segment, try view.edge(segment.edge), false, i + 1 == path.len, direction, options);
@@ -177,6 +185,7 @@ pub const Recost = struct {
                 if (segment.begin <= avoid and avoid <= segment.end) return error.InvalidRouteAccess;
             };
         }
+        var timed: ?graph.cold.access_restriction.Kind = null;
         var access: base.AccessState = if (allowed) self.previous.accessState() else .{};
         if (@hasDecl(@TypeOf(kernel), "restrictionPermission") and !allowed) {
             const permission = kernel.restrictionPermission();
@@ -192,9 +201,11 @@ pub const Recost = struct {
             const class = try view.class(edge.cls.class_id);
             if (!options.ignore_access and (!evaluation.allowed or !permission.allowedClass(class))) return error.InvalidRouteAccess;
             access = evaluation.state;
+            timed = evaluation.timed;
         }
 
         var transition: Cost = .{};
+        var half: ?u5 = null;
         if (previous) |preceding| {
             const incoming = if (direction == .forward) preceding else edge;
             const outgoing = if (direction == .forward) edge else preceding;
@@ -219,12 +230,17 @@ pub const Recost = struct {
             }
             transition = try search.priceTurn(view, kernel, movement, self.previous, direction, time);
             if (transition.cost == std.math.inf(f32)) return error.InvalidRouteCost;
+            if (comptime @hasDecl(@TypeOf(kernel), "halfUTurn")) {
+                if (kernel.halfUTurn(try view.node(node), edge, try view.class(edge.cls.class_id), movement.row))
+                    half = if (direction == .forward) 0 else outgoing.cls.local;
+            }
         }
 
         const fraction = segment.end - segment.begin;
         const scale = @max(fraction, std.math.floatEps(f32));
         const full = traversal.cost;
-        const step = transition.add(try search.priceCut(full, feature, .{ .begin = segment.begin, .end = segment.end }, scale, false, options.control));
+        const alone = try search.priceCut(full, feature, .{ .begin = segment.begin, .end = segment.end }, scale, false, options.control);
+        const step = transition.add(alone);
         self.elapsed = self.elapsed.add(step);
         const pair = (Cost{ .cost = self.previous.cost, .secs = self.previous.secs }).add(step);
         const length = @as(f32, @floatFromInt(edge.geom.len_m)) * fraction;
@@ -236,7 +252,8 @@ pub const Recost = struct {
             .tcost = transition.cost,
         };
         self.previous.setTraversal(access, traversal);
-        return .{ .length_m = length, .transition = transition, .elapsed = self.elapsed, .full_travel_secs = full.secs };
+        if (half) |exit| self.previous.setHalfUTurn(exit);
+        return .{ .length_m = length, .transition = transition, .elapsed = self.elapsed, .full_travel_secs = full.secs, .traversal = alone, .timed = timed };
     }
 };
 
@@ -277,13 +294,16 @@ fn buildLeg(a: std.mem.Allocator, view: *const View, kernel: anytype, leg: multi
     var summary: Summary = .{ .bounds = undefined };
     var recost: Recost = .{};
     var timing: search.Timing = .{ .invariant = route.invariant_time };
+    for (leg.segment_contexts) |context| {
+        if (context.pair < leg.origin or context.pair >= leg.destination) return error.InvalidRoute;
+    }
+    const arriving = if (route.arrive_by) try arrivingSteps(a, view, kernel, leg, route.waypoints, control) else null;
     for (leg.segments, leg.segment_contexts, edges, 0..) |segment, context, *output, i| {
         try control.check();
-        if (context.pair < leg.origin or context.pair >= leg.destination) return error.InvalidRoute;
         const edge = try view.edge(segment.edge);
         const class = try view.class(edge.cls.class_id);
         if (i == 0 or context.starts_pair) timing.start = route.waypoints[context.pair].clock;
-        const step = try recost.addDirected(view, kernel, segment, edge, context.starts_pair, i + 1 == edges.len, .forward, .{
+        const step = if (arriving) |steps| steps[i] else try recost.addDirected(view, kernel, segment, edge, context.starts_pair, i + 1 == edges.len, .forward, .{
             .timing = timing,
             .control = control,
         });
@@ -311,16 +331,19 @@ fn buildLeg(a: std.mem.Allocator, view: *const View, kernel: anytype, leg: multi
             .elapsed = step.elapsed,
             .transition = step.transition,
             .full_travel_secs = step.full_travel_secs,
+            .timed = step.timed,
             .shape_begin = shape_begin,
             .shape_end = shape.items.len - 1,
         };
         summary.has_toll = summary.has_toll or class.flags.toll;
+        summary.has_time_restrictions = summary.has_time_restrictions or step.timed != null;
         summary.has_highway = summary.has_highway or class.category.road_class == @backingInt(graph.constants.RoadClass.motorway);
         summary.has_ferry = summary.has_ferry or class.category.use == @backingInt(graph.constants.Use.ferry);
     }
     summary.length_m = @as(f64, leg.length_km) * 1000;
-    summary.time = recost.elapsed.secs;
-    summary.cost = recost.elapsed.cost;
+    const elapsed = edges[edges.len - 1].elapsed;
+    summary.time = elapsed.secs;
+    summary.cost = elapsed.cost;
     const encoded = try a.alloc(u8, geo.polyline.maxEncodedLen(.polyline, shape.items.len));
     const size = try geo.polyline.encodeWithDeadline(.polyline, 6, shape.items, encoded, control.deadline);
     try control.check();
@@ -332,6 +355,40 @@ fn buildLeg(a: std.mem.Allocator, view: *const View, kernel: anytype, leg: multi
         .encoded_shape = encoded[0..size],
         .summary = summary,
     };
+}
+
+/// A search from the arrival prices each street at the moment one leaves it.
+/// The departure comes from those times, so the leg has to report the same
+/// ones. In travel order, a step begins with the turn onto its street, as in
+/// UnidirectionalAStar<reverse>::FormPath.
+fn arrivingSteps(a: std.mem.Allocator, view: *const View, kernel: anytype, leg: multi.Leg, waypoints: []const multi.Waypoint, control: search.Control) ![]const Recost.Step {
+    const steps = try a.alloc(Recost.Step, leg.segments.len);
+    var recost: Recost = .{};
+    var timing: search.Timing = .{};
+    var i = steps.len;
+    while (i > 0) {
+        i -= 1;
+        try control.check();
+        const segment = leg.segments[i];
+        const edge = try view.edge(segment.edge);
+        const ends_pair = i + 1 == steps.len or leg.segment_contexts[i + 1].starts_pair;
+        if (ends_pair) {
+            // The clock of a stop is its departure, after any wait.
+            const stop = waypoints[leg.segment_contexts[i].pair + 1];
+            timing.start = stop.clock;
+            if (stop.waiting_secs != 0)
+                timing.start = try timing.at(view, @fromBackingInt(edge.head), @ceil(stop.waiting_secs - 0.5), .reverse);
+        }
+        steps[i] = try recost.addDirected(view, kernel, segment, edge, ends_pair, i == 0, .reverse, .{ .timing = timing, .control = control });
+    }
+    var elapsed: Cost = .{};
+    var turn: Cost = .{};
+    for (steps) |*step| {
+        elapsed = elapsed.add(turn).add(step.traversal);
+        step.elapsed = elapsed;
+        std.mem.swap(Cost, &step.transition, &turn);
+    }
+    return steps;
 }
 
 fn streetShape(a: std.mem.Allocator, view: *const View, id: EdgeId, fixed: *std.ArrayList(geo.FixedLL), vertices: *std.ArrayList(geo.PointLL), control: search.Control) !void {

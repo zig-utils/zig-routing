@@ -12,22 +12,26 @@ const http = @import("../server/http.zig");
 const io = @import("../infra/io.zig");
 const Arena = @import("../infra/arena.zig").Arena;
 const search = @import("../search/search.zig");
+const Recorder = @import("../search/record.zig").Recorder;
 const endpoints = @import("../search/endpoints.zig");
 const multi = @import("../search/multi.zig");
 const isochrone = @import("../search/isochrone.zig");
+const spread = @import("../search/spread.zig");
+const sweep = @import("../search/sweep.zig");
 const service = @import("service.zig");
 const request = @import("request.zig");
 const errors = @import("errors.zig");
 const street_route = @import("street_route.zig");
 const proto = @import("proto/isochrone.zig");
-const Api = @import("proto/api.zig").Api;
+const pbf = @import("pbf.zig");
 const Writer = @import("json_writer.zig").Writer;
 const Warning = @import("proto/info.zig").CodedDescription.Values;
+const Share = @import("../infra/crew.zig").Share;
 const Allocator = std.mem.Allocator;
 const View = graph.reader.View;
 const Interval = isochrone.Interval;
 
-pub const Query = struct { intervals: []const Interval };
+pub const Query = struct { intervals: []const Interval, share: Share = .{} };
 
 /// When and how far every cell around the locations is reached.
 pub const Reach = struct {
@@ -37,13 +41,14 @@ pub const Reach = struct {
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, res: *http.Response) Allocator.Error!?errors.Failure {
     const view = svc.graph orelse return .{ .code = 171 };
-    return run(svc, view, ctx, options, res) catch |err| switch (err) {
+    return run(svc, view, ctx, options, res, null) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
         error.Cancelled, error.DeadlineExceeded => blk: {
             res.body.clearRetainingCapacity();
             res.status = 504;
             break :blk null;
         },
+        error.InvalidClassFactor => errors.negative_cost,
         error.NoCandidates => .{ .code = 171 },
         else => blk: {
             std.log.err("/isochrone failed ({t})", .{err});
@@ -52,9 +57,9 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
     };
 }
 
-fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response) !?errors.Failure {
+pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
     const a = ctx.arena.allocator();
-    const control: search.Control = .{ .deadline = ctx.deadline };
+    const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     if (try validate(a, options, svc.limits.isochrone, control)) |failure| return failure;
     if (!street_route.served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
     switch (options.format) {
@@ -80,15 +85,19 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
         .scratch = scratch,
         .options = options,
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
-        .metrics = null,
+        .metrics = svc.metrics,
         .control = control,
-        .reach = .{ .intervals = intervals },
+        .defaults = svc.limits.places,
+        .record = &ctx.record,
+        .recorder = recorder,
+        .reach = .{ .intervals = intervals, .share = svc.share(ctx) },
     }, &clamped)) {
         .reach => |found| found,
         .failure => |failure| return failure,
         .routes, .matrix, .prepared => unreachable,
     };
 
+    ctx.record.mark(.search);
     // Contours come back by metric and then by value, the largest first.
     const contours = try reach.grid.generateContours(a, intervals, .{
         .rings_only = options.polygons,
@@ -98,13 +107,7 @@ fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: 
     if (!svc.limits.allow_hard_exclusions and street_route.hardExclusion(options.costing_options orelse .null)) try options.warnings.append(a, 208);
     const warnings = try street_route.responseWarnings(a, options.warnings.items, clamped.items, resolved.failed, control);
     if (options.format == .pbf) {
-        const message: Api.Values = .{
-            .isochrone = try encode(a, contours.items, control),
-            .info = if (warnings.len != 0) .{ .warnings = warnings } else null,
-        };
-        const body = try a.alloc(u8, try Api.encodedSize(message, control.deadline));
-        res.body = .fromOwnedSlice(try Api.encode(body, message, control.deadline));
-        res.content_type = "application/x-protobuf";
+        try pbf.respond(a, res, options, .{ .isochrone = try encode(a, contours.items, control), .warnings = warnings }, control.deadline);
     } else try json(a, &res.body, options, contours.items, reach.correlated, warnings, control);
     return null;
 }
@@ -115,7 +118,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     const view = call.view;
     const options = call.options;
     const control = call.control;
-    const defaults: candidates.Defaults = .{};
+    const defaults = call.defaults;
     const correlated = switch (try snap.location.each(view, a, options.locations, defaults, kernel, control.deadline)) {
         .ok => |found| found,
         .failure => |failure| return .{ .failure = failure },
@@ -126,24 +129,13 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     var timing: search.Timing = .{};
     for (options.locations, correlated, origins) |location, found, *origin| {
         try control.check();
-        const usable = if (found.edges.len != 0) found.edges else found.filtered_edges;
-        const seeds = try a.alloc(endpoints.Candidate, usable.len);
-        for (usable, seeds) |edge, *seed| seed.* = .{
-            .edge = edge.id,
-            .fraction = edge.percent_along,
-            .score = @floatCast(edge.distance),
-            .begin_node = edge.node == .begin,
-            .end_node = edge.node == .end,
-            .reach = edge.reach,
-            .exclude_closures = found.exclude_closures,
-        };
+        const ranked = try endpoints.rank(a, found, options.costing, control);
+        const seeds = ranked.candidates(false);
         origin.* = .{ .location = .init(location.lng, location.lat), .seed = .{ .edges = seeds } };
         if (!timing.start.valid and location.date_time != null)
-            timing = try multi.startTiming(view, usable[0].id, options.date_time_type, location.date_time, io.wallSeconds(), control);
+            timing = try multi.startTiming(view, seeds[0].edge, options.date_time_type, location.date_time, io.wallSeconds(), control);
     }
-    var engine = try isochrone.Isochrone(@TypeOf(kernel)).init(call.scratch.allocator(), view);
-    defer engine.deinit();
-    const result = try engine.run(call.arena, kernel, .{
+    const wanted: isochrone.Request = .{
         .origins = origins,
         .contours = query.intervals,
         .mode = switch (options.costing) {
@@ -154,12 +146,29 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
         .direction = direction,
         .timing = timing,
         .excluded = try snap.exclusions.resolve(view, a, options, &.{}, defaults, kernel, control.deadline),
-    }, control);
+    };
+    call.mark(.locate);
+    // On one thread the tables save nothing, and short trips take longer.
+    // They also do not lead a large vehicle into the zones that it may only
+    // drive to, which belong to the area all the same.
+    const large = @hasDecl(@TypeOf(kernel), "large") and kernel.large();
+    if (call.recorder == null and query.share.most > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null and !large) {
+        if (street_route.holdTables(call, kernel)) |held| {
+            defer held.release();
+            const prices: sweep.Prices = .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() };
+            if (try spread.run(call.arena.backing, call.arena, view, kernel, prices, wanted, query.share, control)) |result|
+                return .{ .reach = .{ .grid = result.grid, .correlated = correlated } };
+        }
+    }
+    var engine = try isochrone.Isochrone(@TypeOf(kernel)).init(call.scratch.allocator(), view);
+    defer engine.deinit();
+    if (call.recorder) |recorder| engine.engine.search.watch = .{ .recording = recorder };
+    const result = try engine.run(call.arena, kernel, wanted, control);
     return .{ .reach = .{ .grid = result.grid, .correlated = correlated } };
 }
 
 fn validate(a: Allocator, options: *request.Options, limits: service.IsochroneLimits, control: search.Control) !?errors.Failure {
-    if (options.locations.len == 0) return .{ .code = 120 };
+    if (options.locations.len == 0) return .{ .code = 110 };
     for (options.locations) |*location| location.heading = null;
     if (options.contours.len == 0) return .{ .code = 113 };
     if (options.contours.len > limits.max_contours) return over(a, 152, limits.max_contours);

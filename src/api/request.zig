@@ -68,11 +68,16 @@ pub const LocationType = enum { @"break", through, via, break_through };
 pub const PreferredSide = enum { either, same, opposite };
 pub const RoadClass = enum { motorway, trunk, primary, secondary, tertiary, unclassified, residential, service_other };
 
+const pbf = @import("pbf.zig");
 const dictionary = @import("../narrative/dictionary.zig");
 pub const locales = dictionary.canonical_tags;
 
 /// baldr::kMaxLevel.
 pub const max_level: f32 = std.math.floatMax(f32);
+/// How far a place on a level of a building is looked for, in metres: without
+/// a `search_cutoff`, and at most.
+pub const indoor_cutoff = 300;
+pub const max_indoor_cutoff = 1000;
 pub const max_height_precision = 2;
 
 pub const SearchFilter = struct {
@@ -139,6 +144,8 @@ pub const Tile = struct {
     z: u5,
     exclude_edges: bool = false,
     exclude_nodes: bool = false,
+    exclude_restrictions: bool = false,
+    exclude_incidents: bool = false,
 };
 
 pub const Options = struct {
@@ -149,6 +156,12 @@ pub const Options = struct {
     language: []const u8 = "en-US",
     directions_type: DirectionsType = .instructions,
     roundabout_exits: bool = true,
+    /// What the OSRM format shows and says besides the steps.
+    banner_instructions: bool = false,
+    voice_instructions: bool = false,
+    guidance_views: bool = false,
+    /// Describe every edge of a route in OpenLR too.
+    linear_references: bool = false,
     costing: Costing = .none,
     /// The whole `costing_options` object, parsed later by the costing model.
     costing_options: ?json.Value = null,
@@ -191,6 +204,15 @@ pub const Options = struct {
     height_precision: u32 = 0,
     resample_distance: ?f64 = null,
     warnings: std.ArrayList(u16) = .empty,
+    /// Only a protobuf request can choose the parts of its response and
+    /// have its own options, in their wire form, sent back.
+    pbf_fields: ?pbf.Fields = null,
+    /// What /expansion watches.
+    expansion_action: Action = .no_action,
+    expansion_properties: std.EnumSet(ExpansionProperty) = .empty,
+    skip_opposites: bool = false,
+    dedupe: bool = false,
+    pbf_options: []const u8 = "",
 
     pub fn tripAttributes(self: *const Options, strict: bool, deadline: Deadline) error{DeadlineExceeded}!attributes.Controller {
         return attributes.Controller.init(self.filters, strict, self.elevation_interval, deadline);
@@ -275,10 +297,7 @@ fn parseHttpWith(arena: Allocator, path: []const u8, query: []const QueryParam, 
         if (!gop.found_existing) gop.value_ptr.* = .{ .string = q.value };
     }
     var result = try fromJsonWithin(arena, doc, action, deadline);
-    if (action == .trace_attributes and result == .failure) {
-        const format = json.get([]const u8, doc, "/format", "json");
-        result.failure.trace_format = std.meta.stringToEnum(@TypeOf(result.failure.trace_format), format) orelse .json;
-    }
+    if (result == .failure) result.failure.format = failureFormat(action, doc);
     if (fast) |f| switch (result) {
         .ok => |*o| if (o.encoded_polyline == null) {
             if (o.locations.len == 0 and o.sources.len == 0 and o.targets.len == 0 and o.exclude_locations.len == 0) {
@@ -302,6 +321,36 @@ fn parseHttpWith(arena: Allocator, path: []const u8, query: []const QueryParam, 
         .failure => {},
     };
     return result;
+}
+
+/// Parse a request whose body is an `Api` protobuf message. Its options
+/// become the JSON document that says the same, so that both kinds of
+/// request pass the same checks and get the same defaults.
+pub fn parseProtobuf(arena: Allocator, path: []const u8, body: []const u8, deadline: Deadline) ParseError!Result {
+    const message = pbf.read(arena, Action.fromPath(path), body, deadline) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.DeadlineExceeded => return error.DeadlineExceeded,
+        else => return .{ .failure = .{ .code = 103 } },
+    };
+    var result = try fromJsonWithin(arena, message.document, message.action, deadline);
+    switch (result) {
+        .ok => |*options| {
+            options.pbf_fields = message.fields;
+            options.pbf_options = message.options;
+        },
+        .failure => |*failure| failure.format = failureFormat(message.action, message.document),
+    }
+    return result;
+}
+
+fn failureFormat(action: Action, doc: json.Value) @FieldType(errors.Failure, "format") {
+    const format = parseEnum(Format, json.get([]const u8, doc, "/format", "json")) orelse return .json;
+    if (!formatSupported(action, format)) return .json;
+    return switch (format) {
+        .osrm => .osrm,
+        .pbf => .pbf,
+        .json, .gpx, .geotiff, .mvt => .json,
+    };
 }
 
 const FastShape = struct {
@@ -604,6 +653,9 @@ fn parsePlainShape(arena: Allocator, t: []const u8, start: usize, points: *std.A
     }
 }
 
+/// The properties that the edges of /expansion can have.
+pub const ExpansionProperty = enum { cost, duration, distance, edge_status, edge_id, pred_edge_id, expansion_type, flow_sources, travel_mode, expansion_index };
+
 pub const QueryParam = struct { key: []const u8, value: []const u8 };
 
 fn fail(code: u16) Result {
@@ -684,6 +736,8 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
                 if (layer != .string) continue;
                 tile.exclude_edges = tile.exclude_edges or std.mem.eql(u8, layer.string, "edges");
                 tile.exclude_nodes = tile.exclude_nodes or std.mem.eql(u8, layer.string, "nodes");
+                tile.exclude_restrictions = tile.exclude_restrictions or std.mem.eql(u8, layer.string, "access_restrictions");
+                tile.exclude_incidents = tile.exclude_incidents or std.mem.eql(u8, layer.string, "incidents");
             }
         }
         o.tile = tile;
@@ -717,6 +771,7 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
         if (std.mem.eql(u8, u, "miles") or std.mem.eql(u8, u, "mi")) o.units = .miles;
     }
     o.reverse = json.get(bool, root, "/reverse", false);
+    if (try parseExpansion(root, &o)) |failure| return failure;
     if (try parseContours(arena, root, &o)) |failure| return failure;
     if (json.getOptional([]const u8, root, "/language")) |lang| {
         if (dictionary.isSupported(lang)) o.language = lang;
@@ -728,6 +783,10 @@ fn fromJsonWithin(arena: Allocator, doc: json.Value, action: Action, deadline: D
         o.directions_type = dt;
     };
     o.roundabout_exits = json.get(bool, root, "/roundabout_exits", true);
+    o.banner_instructions = json.get(bool, root, "/banner_instructions", false);
+    o.voice_instructions = json.get(bool, root, "/voice_instructions", false);
+    o.guidance_views = json.get(bool, root, "/guidance_views", false);
+    o.linear_references = json.get(bool, root, "/linear_references", false);
     o.turn_lanes = json.get(bool, root, "/turn_lanes", false);
     o.admin_crossings = json.get(bool, root, "/admin_crossings", false);
 
@@ -898,6 +957,25 @@ fn parseLocationField(arena: Allocator, doc: json.Value, o: *Options, path: []co
     return null;
 }
 
+fn parseExpansion(root: json.Value, o: *Options) Allocator.Error!?Result {
+    if (json.getOptional([]const u8, root, "/action")) |name| {
+        const action = parseEnum(Action, name) orelse return failExtra(144, name);
+        switch (action) {
+            .route, .isochrone, .sources_to_targets => o.expansion_action = action,
+            else => return failExtra(144, name),
+        }
+    } else if (o.action == .expansion) return failExtra(115, "action");
+    if (json.array(root, "/expansion_properties")) |properties| {
+        for (properties) |property| {
+            if (property != .string) return fail(168);
+            o.expansion_properties.insert(parseEnum(ExpansionProperty, property.string) orelse return failExtra(168, property.string));
+        }
+    }
+    o.skip_opposites = json.get(bool, root, "/skip_opposites", false);
+    o.dedupe = json.get(bool, root, "/dedupe", false);
+    return null;
+}
+
 fn parseContours(arena: Allocator, root: json.Value, o: *Options) Allocator.Error!?Result {
     if (json.pointer(root, "/contours")) |values| if (values == .array) {
         const contours = try arena.alloc(Contour, values.array.items.len);
@@ -978,6 +1056,7 @@ noinline fn parseLocations(arena: Allocator, doc: json.Value, path: []const u8, 
         } } };
         filter_closures = filter_closures and locs[i].search_filter.exclude_closures;
         locs[i].original_index = @intCast(i);
+        try settlePlace(arena, o, &locs[i], i == 0 or i + 1 == items.len);
         if (o.action == .sources_to_targets) continue;
         switch (o.date_time_type) {
             .no_time => {},
@@ -996,6 +1075,24 @@ noinline fn parseLocations(arena: Allocator, doc: json.Value, path: []const u8, 
         locs[locs.len - 1].type = .@"break";
     }
     return .{ .ok = locs };
+}
+
+/// Drops what cannot be done as a place asks for it, and warns once.
+fn settlePlace(arena: Allocator, o: *Options, place: *Location, at_end: bool) Allocator.Error!void {
+    // A trip waits only where it stops on its way.
+    const stops = switch (place.type) {
+        .@"break", .break_through => true,
+        .via, .through => false,
+    };
+    if (!stops and !at_end and place.waiting_secs != 0) try warnOnce(arena, o, 203);
+    if (!stops or at_end) place.waiting_secs = 0;
+    if (place.search_filter.level == max_level) return;
+    const cutoff = place.search_cutoff orelse return warnOnce(arena, o, 302);
+    if (cutoff > max_indoor_cutoff) try warnOnce(arena, o, 303);
+}
+
+fn warnOnce(arena: Allocator, o: *Options, code: u16) Allocator.Error!void {
+    if (std.mem.indexOfScalar(u16, o.warnings.items, code) == null) try o.warnings.append(arena, code);
 }
 
 /// Location defaults that depend on the request, as the full parser sets them.
@@ -1232,6 +1329,37 @@ test "language parsing preserves a supported alias and defaults unknown spelling
     try testing.expectEqualStrings("en-US", fallback.language);
 }
 
+test "places warn once about a waiting time or a search distance that is not used" {
+    var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const end = "{\"lat\":52,\"lon\":5,\"type\":\"via\",\"waiting\":60}";
+    const cases = [_]struct { []const u8, []const u16 }{
+        .{ "\"type\":\"via\",\"waiting\":60", &.{203} },
+        .{ "\"type\":\"through\",\"waiting\":60", &.{203} },
+        .{ "\"type\":\"via\",\"waiting\":0", &.{} },
+        .{ "\"type\":\"break\",\"waiting\":60", &.{} },
+        .{ "\"type\":\"break_through\",\"waiting\":60", &.{} },
+        .{ "\"search_filter\":{\"level\":1}", &.{302} },
+        .{ "\"search_filter\":{\"level\":1},\"search_cutoff\":1000", &.{} },
+        .{ "\"search_filter\":{\"level\":1},\"search_cutoff\":1001", &.{303} },
+        .{ "\"search_cutoff\":1001", &.{} },
+        .{ "\"type\":\"via\",\"waiting\":60,\"search_filter\":{\"level\":1}", &.{ 203, 302 } },
+    };
+    for (cases) |case| {
+        const place = try std.fmt.allocPrint(a, "{{\"lat\":52,\"lon\":5,{s}}}", .{case[0]});
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":[{s},{s},{s},{s}]}}", .{ end, place, place, end });
+        const options = (try parseText(a, .route, body)).ok;
+        try testing.expectEqualSlices(u16, case[1], options.warnings.items);
+        const waits: f32 = if (std.mem.startsWith(u8, case[0], "\"type\":\"break") and case[1].len == 0) 60 else 0;
+        for ([_]f32{ 0, waits, waits, 0 }, options.locations) |expected, location| try testing.expectEqual(expected, location.waiting_secs);
+    }
+    const matrix = (try parseText(a, .sources_to_targets,
+        \\{"costing":"auto","sources":[{"lat":52,"lon":5,"search_filter":{"level":1}}],"targets":[{"lat":52,"lon":5,"search_filter":{"level":1}}]}
+    )).ok;
+    try testing.expectEqualSlices(u16, &.{302}, matrix.warnings.items);
+}
+
 test "defaults, unknown language and unsupported format" {
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
@@ -1357,7 +1485,7 @@ test "deprecated motor types normalize their flags and copy the alias options" {
 /// Whether two parse results are the same in every field a handler reads.
 pub fn resultsEqual(x: Result, y: Result) bool {
     switch (x) {
-        .failure => |f| return y == .failure and y.failure.code == f.code and y.failure.trace_format == f.trace_format,
+        .failure => |f| return y == .failure and y.failure.code == f.code and y.failure.format == f.format,
         .ok => |a| {
             if (y != .ok) return false;
             const b = y.ok;

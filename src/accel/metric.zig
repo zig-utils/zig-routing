@@ -29,6 +29,19 @@ pub const exact_cost: f32 = 0x1p18;
 /// The search adds a turn and an edge per step.
 pub const slack_ticks = 2 * addition_ticks;
 
+/// Beyond `exact_cost` an addition can lose more than the slack. It never
+/// loses more than a share of 2^-24 of the sum though, so this share covers
+/// 2^18 additions, or a path of 131,072 more edges.
+pub const rounding_share = 0x1p-6;
+
+/// What a label that has cost `cost` still pays at least, if the prices ahead
+/// add up to `units` without rounding. `exact` is where the slack of these
+/// prices ends.
+pub fn remaining(units: f64, cost: f64, exact: f64) f64 {
+    const far = units - (cost + units) * rounding_share;
+    return @min(units, @max(0, exact - cost, far));
+}
+
 comptime {
     // Below 2^18 an f32 has a spacing of at most 2^-6.
     std.debug.assert(addition_ticks >= 0x1p-7 * @as(comptime_float, compiled.ticks_per_cost));
@@ -50,7 +63,8 @@ pub const Metric = struct {
 };
 
 /// `bounds.lowerBound(edge index)` returns the least cost of a directed edge
-/// in ticks, or `compiled.forbidden_tick`. It is called from every thread.
+/// in ticks, or `compiled.forbidden_tick`. It is called from every thread. If
+/// there is a `lowerBoundNear`, that is called with a `guide.Recent` for each.
 pub fn customise(gpa: std.mem.Allocator, topology: *const cch.View, first_edge: []const u32, edges: anytype, bounds: anytype, threads: usize, control: Control) !Metric {
     const nodes: usize = topology.header.node_count;
     if (first_edge.len != nodes + 1 or edges.len != topology.header.edge_count) return error.ContractionMismatch;
@@ -132,6 +146,7 @@ fn Job(comptime Edges: type, comptime Bounds: type) type {
     return struct {
         const Self = @This();
         const batch = 1024;
+        const Recent = if (@hasDecl(Bounds, "lowerBoundNear")) @import("guide.zig").Recent else void;
 
         topology: *const cch.View,
         first_edge: []const u32,
@@ -155,8 +170,9 @@ fn Job(comptime Edges: type, comptime Bounds: type) type {
             const levels: usize = self.topology.header.level_count;
             const position = self.positions[index * levels ..][0..levels];
             const nodes: usize = self.topology.header.node_count;
+            var recent: Recent = if (Recent == void) {} else .{};
             while (self.take(nodes, batch)) |range| {
-                for (range[0]..range[1]) |node| self.weigh(node);
+                for (range[0]..range[1]) |node| self.weigh(node, &recent);
             }
             self.team.sync(size);
 
@@ -190,11 +206,12 @@ fn Job(comptime Edges: type, comptime Bounds: type) type {
 
         /// Only this node writes the upward weights of its own arcs and the
         /// downward weights of the arcs that lead to it.
-        fn weigh(self: *Self, node: usize) void {
+        fn weigh(self: *Self, node: usize, recent: *Recent) void {
             for (self.first_edge[node]..self.first_edge[node + 1]) |i| {
                 const arc = self.topology.edge_arcs[i];
                 if (arc == cch.no_arc) continue;
-                const ticks = self.bounds.lowerBound(@as(u32, @intCast(i)));
+                const edge: u32 = @intCast(i);
+                const ticks = if (Recent == void) self.bounds.lowerBound(edge) else self.bounds.lowerBoundNear(recent, edge);
                 if (ticks == compiled.forbidden_tick) continue;
                 const weight: Weight = @intCast(@min(ticks -| slack_ticks, greatest));
                 const slot = if (self.edges[i].head > node) &self.up[arc] else &self.down[arc];

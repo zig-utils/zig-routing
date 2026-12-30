@@ -30,7 +30,7 @@ pub const ticks_per_cost = 1000;
 pub const forbidden_tick = std.math.maxInt(Tick);
 const round_guard: f64 = 1 - 0x1p-20;
 pub const MetricKey = [16]u8;
-pub const abi_version: u32 = 1;
+pub const abi_version: u32 = 2;
 
 /// I4. A feature that can reduce weighted cost supplies floors in [0, 1].
 /// Exclusions and additive penalties leave the floors at one.
@@ -156,6 +156,7 @@ pub fn compileInto(comptime Model: type, options: Model.Canonical, classes: []co
     hash.update(std.mem.asBytes(&rules.floors.edge_factor));
     hash.update(std.mem.asBytes(&rules.floors.speed_ratio));
     hash.update(std.mem.asBytes(&rules.floors.turn_factor));
+    hash.update(std.mem.asBytes(&rules.node_access_mask));
     hash.update(&rules.model_metric_key);
     var key: MetricKey = undefined;
     hash.final(&key);

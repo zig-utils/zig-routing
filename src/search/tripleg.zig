@@ -11,6 +11,8 @@ const Control = @import("search.zig").Control;
 const Segment = @import("endpoints.zig").Segment;
 const multi = @import("multi.zig");
 const legs = @import("legs.zig");
+const heights = @import("heights.zig");
+const live_cuts = @import("live_cuts.zig");
 const transit = @import("transit_leg.zig");
 const Ride = @import("multimodal.zig").Ride;
 const Cost = @import("../costing/compiled.zig").Cost;
@@ -31,7 +33,13 @@ pub const Input = struct {
     algorithms: []const []const u8 = &.{},
     trace: bool = false,
     leg_id: u32 = 0,
+    /// What other vehicles need up to every node.
+    recosts: []const []const model.PathCost = &.{},
+    /// Where the heights along the edges come from.
+    elevation: ?@import("../elevation/root.zig").Source = null,
     leg_count: u32 = 1,
+    /// The traffic on `geometry`, which has the points for it.
+    notes: live_cuts.Notes = .{},
 };
 
 pub const Locations = struct {
@@ -49,6 +57,7 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
     const geometry = input.geometry;
     if (input.segments.len == 0 or input.segments.len != geometry.edges.len or geometry.shape.len == 0)
         return error.InvalidRoute;
+    if (input.recosts.len != 0 and input.recosts.len != input.segments.len + 1) return error.InvalidRoute;
 
     const attrs = input.attributes;
     const include_dataset_id = attrs.has(.osm_changeset) and view.dataset_id != null;
@@ -130,11 +139,16 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
     last.* = .{ .cost = nodeCost(attrs, elapsed, .{}) };
     if (attrs.has(.@"node.admin_index"))
         last.admin_index = try adminIndex(a, &admins, try view.nodeAdmin(end_node), control);
+    if (attrs.has(.@"edge.elevation")) try heights.annotate(a, view, input.elevation, input.segments, geometry, nodes, control);
+    if (input.recosts.len != 0) for (nodes, input.recosts, 0..) |*node, costs, i| {
+        if (i % 256 == 0) try control.check();
+        node.recosts = costs;
+    };
     const bbox: model.BoundingBox = .{
         .min_ll = latLng(geometry.summary.bounds.minpt()),
         .max_ll = latLng(geometry.summary.bounds.maxpt()),
     };
-    const locations = if (input.locations) |source| try projectLocations(a, input, source, control) else &.{};
+    const locations = if (input.locations) |source| try projectLocations(a, view, input, source, control) else &.{};
     return .{
         .osm_changeset = dataset_id,
         .leg_id = input.leg_id,
@@ -147,6 +161,8 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
         .shape_attributes = try shapeAttributes(a, view, input, control),
         .level_changes = if (attrs.has(.@"edge.levels")) try levelChanges(a, geometry.edges, nodes, locations, control) else &.{},
         .algorithms = input.algorithms,
+        .closures = input.notes.closures,
+        .incidents = input.notes.incidents,
         .summary = .{
             .length = @floatCast(geometry.summary.length_m / 1000),
             .time = geometry.summary.time,
@@ -184,7 +200,10 @@ fn latLng(point: geo.PointLL) model.LatLng {
     return .{ .lat = point.lat, .lng = point.lng };
 }
 
-pub fn traceEndpoints(a: std.mem.Allocator, geometry: *const legs.Leg, requested: []const request.Location, path: []const Segment, origin_distance: f32, destination_distance: f32) ![]const model.Location {
+/// Where the ends of a leg are among the routes and stops of a matched trace.
+pub const TracePlace = struct { route: u32 = 0, origin: u32 = 0, destination: u32 = 0 };
+
+pub fn traceEndpoints(a: std.mem.Allocator, view: *const View, geometry: *const legs.Leg, requested: []const request.Location, path: []const Segment, origin_distance: f32, destination_distance: f32, place: TracePlace, control: Control) ![]const model.Location {
     const locations = try a.alloc(model.Location, 2);
     const chosen = try a.alloc(model.PathEdge, 2);
     const last = path.len - 1;
@@ -194,18 +213,29 @@ pub fn traceEndpoints(a: std.mem.Allocator, geometry: *const legs.Leg, requested
             .percent_along = fraction,
             .ll = latLng(point),
             .distance = distance,
+            .names = try plainNames(a, view, path[part].edge, control),
         };
         out.* = copyLocation(requested[index]);
         out.correlation = .{
             .edges = @as(*[1]model.PathEdge, @ptrCast(edge)),
             .projected_ll = edge.ll,
             .original_index = requested[index].original_index,
+            .route_index = place.route,
+            .waypoint_index = if (index == geometry.origin) place.origin else place.destination,
         };
     }
     return locations;
 }
 
-fn projectLocations(a: std.mem.Allocator, input: Input, source: Locations, control: Control) ![]const model.Location {
+/// The names of a road without anything else that is known about them.
+fn plainNames(a: std.mem.Allocator, view: *const View, id: format.EdgeId, control: Control) ![]const []const u8 {
+    const names = try view.namesWithOptions(id, .{ .deadline = control.deadline });
+    const out = try a.alloc([]const u8, names.count());
+    for (out, 0..) |*name, i| name.* = (try names.valueAt(i)).text;
+    return out;
+}
+
+fn projectLocations(a: std.mem.Allocator, view: *const View, input: Input, source: Locations, control: Control) ![]const model.Location {
     const origin = input.geometry.origin;
     const dest = input.geometry.destination;
     if (origin >= dest or dest >= source.requested.len or dest >= source.correlations.len or dest >= source.waypoints.len or
@@ -244,6 +274,7 @@ fn projectLocations(a: std.mem.Allocator, input: Input, source: Locations, contr
             .outbound_reach = @intCast(@min(candidate.reach.outbound, std.math.maxInt(i32))),
             .inbound_reach = @intCast(@min(candidate.reach.inbound, std.math.maxInt(i32))),
             .heading = candidate.heading,
+            .names = if (input.attributes.has(.@"edge.names")) try plainNames(a, view, segment.edge, control) else &.{},
         };
         const waypoint = source.waypoints[location];
         out.* = copyLocation(source.requested[location]);
@@ -367,7 +398,7 @@ fn shapeAttributes(a: std.mem.Allocator, view: *const View, input: Input, contro
             if (with_length) length[written] = try roundedAttribute(distance * 10);
             if (with_speed) speed[written] = try roundedAttribute(if (seconds == 0) 0 else distance * 10 / seconds);
             if (with_limit) limit[written] = speed_limit;
-            if (with_congestion) congestion[written] = 0;
+            if (with_congestion) congestion[written] = if (written < input.notes.congestion.len) input.notes.congestion[written] else 0;
             written += 1;
         }
     }
@@ -452,6 +483,13 @@ fn projectAdmins(a: std.mem.Allocator, attrs: Attributes, admins: []const graph.
     return result;
 }
 
+/// GetTripLegUse of valhalla/proto_conversions.h: sidewalks are walkways, and
+/// a use without a counterpart, such as a platform, is a street.
+fn useOf(class: *const graph.class_table.EdgeClass) model.Use {
+    if (class.category.use == @backingInt(graph.constants.Use.sidewalk)) return .kFootwayUse;
+    return std.enums.fromInt(model.Use, class.category.use) orelse .kRoadUse;
+}
+
 fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node: *const format.NodeHot, directed: *const format.EdgeHot, segment: Segment, edge: legs.Edge, input: Input, control: Control) !model.Edge {
     const attrs = input.attributes;
     const class = try view.class(directed.cls.class_id);
@@ -463,7 +501,9 @@ fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node:
         result.speed = @floatCast(@as(f64, metres_per_second) * 3.6);
     }
     if (attrs.has(.@"edge.road_class")) result.road_class = @fromBackingInt(class.category.road_class);
-    if (attrs.has(.@"edge.use")) result.use = std.enums.fromInt(model.Use, class.category.use) orelse .kOtherUse;
+    if (attrs.has(.@"edge.use")) result.use = useOf(class);
+    result.has_time_restrictions = edge.timed != null;
+    if (edge.timed) |kind| result.restriction = .{ .type = @backingInt(kind) };
     if (attrs.has(.@"edge.surface")) result.surface = @fromBackingInt(class.category.surface);
     if (attrs.has(.@"edge.toll")) result.toll = class.flags.toll;
     if (attrs.has(.@"edge.unpaved")) result.unpaved = class.category.surface >= @backingInt(graph.constants.Surface.compacted);
@@ -538,13 +578,15 @@ fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node:
     if (attrs.has(.@"edge.travel_mode")) result.travel_mode = mode;
 
     if (attrs.has(.@"edge.way_id") or attrs.has(.@"edge.forward") or attrs.has(.@"edge.traversability") or
-        attrs.has(.@"edge.speed_limit") or attrs.has(.@"edge.mean_elevation") or attrs.has(.@"edge.names") or
+        attrs.has(.@"edge.speed_limit") or attrs.has(.@"edge.conditional_speed_limits") or attrs.has(.@"edge.mean_elevation") or attrs.has(.@"edge.names") or
         attrs.has(.@"edge.tagged_values") or attrs.has(.@"edge.levels"))
     {
         const record = try view.coldRecordWithDeadline(edge.id, control.deadline);
         if (attrs.has(.@"edge.way_id")) result.way_id = record.wayId();
         if (attrs.has(.@"edge.forward")) result.forward = !record.reverse;
         if (attrs.has(.@"edge.speed_limit")) result.speed_limit = record.speedLimit();
+        if (attrs.has(.@"edge.conditional_speed_limits") and record.speed_limits.len != 0)
+            result.conditional_speed_limits = try conditionalSpeeds(a, record.speed_limits, control);
         if (attrs.has(.@"edge.mean_elevation")) result.mean_elevation = record.meanElevation();
         if (attrs.has(.@"edge.traversability")) {
             const forward = class.forwardAccess();
@@ -594,6 +636,29 @@ fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node:
         result.lane_connectivity = out;
     }
     return result;
+}
+
+fn conditionalSpeeds(a: std.mem.Allocator, limits: []align(1) const graph.cold.SpeedLimit, control: Control) ![]const model.ConditionalSpeedLimit {
+    const out = try a.alloc(model.ConditionalSpeedLimit, limits.len);
+    for (limits, out, 0..) |limit, *speed, i| {
+        if (i % 64 == 0) try control.check();
+        const when = limit.condition();
+        speed.* = .{ .speed_limit = limit.kph, .condition = .{
+            .day_dow_type = if (when.nth_weekday) .kNthDayOfWeek else .kDayOfMonth,
+            .dow_mask = when.dow,
+            .begin_hrs = when.begin_hour,
+            .begin_mins = when.begin_minute,
+            .begin_month = when.begin_month,
+            .begin_day_dow = when.begin_day,
+            .begin_week = when.begin_week,
+            .end_hrs = when.end_hour,
+            .end_mins = when.end_minute,
+            .end_month = when.end_month,
+            .end_day_dow = when.end_day,
+            .end_week = when.end_week,
+        } };
+    }
+    return out;
 }
 
 fn traversal(along: bool, against: bool) model.Traversability {
@@ -775,7 +840,7 @@ fn intersections(a: std.mem.Allocator, view: *const View, from: format.NodeId, c
             if (attrs.has(.@"node.intersecting_edge.cyclability")) value.cyclability = traversal(forward.bicycle, reverse.bicycle);
             if (attrs.has(.@"node.intersecting_edge.walkability")) value.walkability = traversal(forward.pedestrian, reverse.pedestrian);
             if (attrs.has(.@"node.intersecting_edge.use"))
-                value.use = std.enums.fromInt(model.Use, class.category.use) orelse .kOtherUse;
+                value.use = useOf(class);
             if (attrs.has(.@"node.intersecting_edge.road_class")) value.road_class = @fromBackingInt(class.category.road_class);
             if (attrs.has(.@"node.intersecting_edge.lane_count")) value.lane_count = class.category.lanes;
             if (attrs.has(.@"node.intersecting_edge.sign_info") and attrs.hasAny("edge.sign.") and class.flags.sign) {

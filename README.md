@@ -80,6 +80,28 @@ Resume uses the completed checkpoints in the same work directory. The last
 stage publishes the verified bundle atomically. A repeat can reuse an identical
 published bundle, and an existing different bundle is preserved.
 
+### Choose which streets a graph holds
+
+The build reads Valhalla's options from the file that `--config` names:
+
+| Option | Default | What it does |
+|---|---|---|
+| `mjolnir.include_driveways` | `true` | Without it, private driveways are left out |
+| `mjolnir.include_construction` | `false` | Keep streets that are being built |
+| `mjolnir.include_platforms` | `false` | Keep the platforms of stations |
+| `mjolnir.include_driving` | `true` | Keep streets for motor vehicles |
+| `mjolnir.include_bicycle` | `true` | Keep streets for bicycles |
+| `mjolnir.include_pedestrian` | `true` | Keep streets for pedestrians |
+| `mjolnir.data_processing.use_rest_area` | `false` | Tell rest areas and service areas from other service roads |
+| `mjolnir.data_processing.use_urban_tag` | `false` | Take towns from the tag `urban` of the nodes instead of the density of streets |
+
+A street stays if one of the included ways to travel may use it. Other options than the defaults
+make another dataset, so a build does not resume from checkpoints that were made with other ones.
+
+Valhalla takes the streets for the excluded ways to travel out of a finished graph. Here they are
+left out from the start, by the access that their tags give. What is worked out from the streets
+nearby, such as density and whether a street leads anywhere, therefore counts only those that stay.
+
 `zr inspect BUNDLE` reports a graph bundle's sections, counts and sizes. Add `--verify` to
 check every payload checksum, `--edge ID` or `--node ID` to print a record, and `--json` for
 machine-readable output.
@@ -101,15 +123,45 @@ URI form. `timeout_seconds` sets the processing deadline (`-1` disables it), and
 
 `zig_routing.threads` defaults to one worker per CPU when set to zero.
 `request_memory_bytes`, `max_header_bytes` and `max_body_bytes` set the corresponding
-server limits. `bundle_path` names the graph.
+server limits. `spare_memory_bytes` (128 MiB) is how much unused memory the server keeps for the threads
+of later matrices and isochrones. `bundle_path` names the graph.
 
 A bundle built with `--order nested_dissection` has a hierarchy that guides the search. A set of
 costing options needs a metric for it, which is built in the background once the options repeat
 within a minute and is kept in `metric_dir` (the bundle by default). `metric_preload` lists request
 JSON without locations, such as `{"costing":"auto"}`, to have metrics for from the start.
-`metric_cache_bytes` bounds their memory (8 GiB by default, zero turns them off) and
+They come with tables that fill matrices and isochrones. The files are mapped, so the kernel keeps in
+memory what is used. `metric_disk_bytes` bounds the files (64 GiB by default) and the ones that were
+not used for longest are deleted. `metric_cache_bytes` bounds the memory for building one, and for
+those that no file can be written for (8 GiB by default, zero turns metrics off). A server that has
+too little of it to build uses only the files that are there: `zr metrics build BUNDLE
+'{"costing":"auto"}'` makes them on another machine, for instance the one that builds the bundle.
 `metric_threads` sets how many threads build one. Routes cost the same with and without a metric.
+Until then the metric of similar options leads the search, scaled down to what the new options pay
+at least, or else the straight line to the destination.
 `matrix_threads` bounds the threads of one matrix (half of the CPUs by default).
+
+Heavy requests have threads of their own, so that a large matrix keeps no route waiting.
+`heavy_threads` sets how many (three quarters of the CPUs by default), and the helpers of a matrix
+are among them. Matrices of more than `heavy.matrix_pairs` pairs (100) and traces of more than
+`heavy.trace_points` points (1000) are heavy, as are all isochrones, centroids and expansions. Up to
+`heavy_queue` of them (64) wait for a thread. Others, and those that would wait past their deadline,
+get status 503 with error 198 and `Retry-After`. Light requests are refused the same way once their
+worker has been busy for a second without a break, and they waited for at least three others and
+half as long as the slowest hundredth of the requests takes. That ends once all requests of a second, refused ones included,
+would have fitted in it. `max_wait_ms` sets a fixed limit instead, and zero lets them wait.
+Work for a client that closed its connection is given up. With `heavy_threads` at zero every worker runs what
+it gets.
+
+`response_cache_bytes` is memory for answers to requests that come again (none by default). An
+answer is kept with its request and is sent again only if the path, the query, the body and the live
+traffic are the same, so it has the very bytes that were computed for it. Requests for the current
+time are never answered that way.
+
+A destination that is asked for again gets a guide that later routes to it share, whichever worker
+they come to. The search then starts with what the others learned about the way there.
+`guide_cache_bytes` is the memory for these guides (256 MB by default, zero keeps none). Routes and
+costs stay the same.
 
 A running server changes to a newer bundle on SIGHUP, or on `POST /reload` to the listener that
 `zig_routing.admin_listen` names (off by default, in the form of `httpd.service.listen`; keep it
@@ -118,15 +170,29 @@ and its `metric_preload` metrics are built beside the old one, then new requests
 the old one is closed after its last request. If the new bundle is refused, the old one goes on
 serving and the reason is logged and returned. Put the new bundle in a directory of its own and make
 `bundle_path` a symbolic link that you replace: files that are being served must never be written
-to. During a change both bundles are open, and each has its own `metric_cache_bytes`.
+to. During a change both bundles are open, and each has its own `metric_cache_bytes`,
+`response_cache_bytes` and `guide_cache_bytes`.
 
-`zr metrics list BUNDLE` shows the metric files of a bundle, `zr metrics verify BUNDLE` checks
+`zr refresh` does all of that with newer map data: it downloads the extracts, builds and checks the
+bundle, replaces the link and has the server reload. `zr refresh --rollback` goes back.
+[Keeping the map data fresh](docs/runbooks/data-refresh.md)
+
+`GET /metrics` on that listener has the server's counters for Prometheus, and
+`zig_routing.log_requests` turns on a log of requests. [Monitoring](docs/runbooks/monitoring.md)
+
+`zr metrics list BUNDLE` shows the files of metrics and tables of a bundle, `zr metrics verify BUNDLE` checks
 their contents, and `zr metrics delete BUNDLE --unusable` removes those of an earlier graph or release.
 
 In a build configuration, `zig_routing.build` accepts `inputs`, `dem_dir`,
-`work_dir`, `bundle_path` and `threads`. Command-line values override configuration.
+`work_dir`, `bundle_path`, `order` and `threads`. Command-line values override configuration.
 
 ## Profiling
+
+`zr bench URL --corpus FILE --budgets BUDGETS` exits with status 1 when the server takes longer than
+the budget file allows. The file sets the median and the 99th percentile in microseconds for an action
+and for each phase of it: `wait`, `parse`, `locate`, `search` and `answer`. The server has to run with
+`zig_routing.server_timing`, so the times are its own and leave the network out.
+[bench/budgets/refused.json](bench/budgets/refused.json) is the budget for requests that are refused.
 
 `zr bench --counters` records cycles, instructions, cache misses and branch misses for the Linux
 load-generator threads after warm-up. Its JSON includes totals and counts per completed request.
@@ -171,6 +237,11 @@ optional median miss limit in nanoseconds. CI uses a 100 µs limit on Utrecht.
 These ReleaseFast timings were measured on an Apple M3 Pro. Cache storage is
 reserved at startup. Equal compiled tables share a 128-bit key, and the
 integer lower bounds account for declared cost and speed floors.
+
+### Soak test
+
+`bun bench/soak.ts` loads a server for a day and checks that its memory stays
+flat. See [docs/runbooks/soak.md](docs/runbooks/soak.md).
 
 ### HTTP echo benchmark
 

@@ -1,21 +1,48 @@
-name: Reload check
+name: Reload
 on:
   push:
     branches: ['check/reload']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  reload:
+  stress:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: safe, mode: ReleaseSafe, changed: 0.05 }
+          - { name: safeplain, mode: ReleaseSafe, changed: 0 }
+          - { name: fast, mode: ReleaseFast, changed: 0.05 }
+          - { name: fastmany, mode: ReleaseFast, changed: 0.3 }
+    env:
+      D: utrecht
     steps:
       - uses: actions/checkout@v6
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0-dev.1857+3c46da14d
-          cache-key: regions
+          cache-key: reload-${{ matrix.mode }}
+      - uses: oven-sh/setup-bun@v2
       - run: |
-          set -euo pipefail
-          zig build -Doptimize=ReleaseFast
-          curl -sfL --retry 20 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o r.osm.pbf https://download.geofabrik.de/europe/liechtenstein-latest.osm.pbf
-          zig-out/bin/zr build r.osm.pbf --output one --work-dir work1 --threads 4 --order nested_dissection > /dev/null
-          zig-out/bin/zr build r.osm.pbf --output two --work-dir work2 --threads 4 > /dev/null
-          python3 probe/reload.py
+          zig build -Doptimize=${{ matrix.mode }}
+          bash oracle/fetch.sh $D
+          sudo apt-get install -qq -y gdb > /dev/null
+          echo '/tmp/cores/%e.%p' | sudo tee /proc/sys/kernel/core_pattern; mkdir -p /tmp/cores
+      - run: |
+          set -uo pipefail
+          ulimit -c unlimited
+          bun tools/corpus/generate.ts --out corpora --only .utrecht. || bun tools/corpus/generate.ts --out corpora --only utrecht
+          zig-out/bin/zr build oracle/data/$D/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -1
+          mkdir -p elev/N52; head -c 25934402 /dev/zero > elev/N52/N52E005.hgt
+          args=(); for f in corpora/*.tsv; do args+=(--corpus $f); done
+          # A "minute" takes two seconds here.
+          sed -i 's/60_000/2_000/g; s/kind < 0.05/kind < ${{ matrix.changed }}/' bench/soak.ts
+          for round in 1 2; do
+            timeout 2700 bun bench/soak.ts --zr zig-out/bin/zr --bundle graph "${args[@]}" --elevation $PWD/elev --hours 20 --settle 1 --reload-minutes 1 --connections 4 --seed $round --out soak/r$round 2>&1 | sed 's/^/STRESS ${{ matrix.name }} /'
+            grep -v 'was reloaded\|priced in' soak/r$round.log | tail -60 | cut -c1-400 | sed 's/^/LOG /'
+            echo "RELOADS $(grep -c 'was reloaded' soak/r$round.log)"
+          done
+          for core in /tmp/cores/*; do [ -f "$core" ] || continue; echo "CORE $core"; gdb -batch -ex 'info threads' -ex 'thread apply all bt 14' zig-out/bin/zr "$core" 2>&1 | cut -c1-260 | sed 's/^/GDB /' | head -230; done

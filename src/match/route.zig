@@ -51,6 +51,8 @@ pub const Match = struct {
     epoch_time: f64,
     state: viterbi.StateId = .{},
     kind: enum { matched, interpolated, unmatched } = .unmatched,
+    /// How many directed edges the point could have been on.
+    choices: u32 = 0,
     break_point: bool,
     begins_discontinuity: bool = false,
     ends_discontinuity: bool = false,
@@ -76,6 +78,8 @@ pub const Segment = struct {
 pub const Leg = struct {
     segments: []const endpoints.Segment,
     steps: []const route_legs.Recost.Step,
+    /// When the leg starts, for those who price it again.
+    timing: core.Timing = .{},
     first_match: u32,
     last_match: u32,
 };
@@ -420,6 +424,7 @@ fn stitch(arena: *memory.Arena, view: *const View, trace: []const Measurement, c
         match.distance = @floatCast(@sqrt(candidate.squared_distance));
         match.edge = direction.edge;
         match.fraction = direction.percent_along;
+        match.choices = @intCast(candidate.arcs().len);
         match.kind = .matched;
         match.begins_discontinuity = t < pair_paths.len and !path.states[t + 1].valid();
         match.ends_discontinuity = t != 0 and !path.states[t - 1].valid();
@@ -644,6 +649,7 @@ fn formPaths(a: Allocator, view: *const View, kernel: anytype, matches: []const 
         try legs.append(a, .{
             .segments = edges[first..end],
             .steps = steps[first..end],
+            .timing = timing,
             .first_match = start_match,
             .last_match = end_match,
         });

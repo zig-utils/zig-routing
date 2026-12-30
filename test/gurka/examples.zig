@@ -9,6 +9,7 @@ test {
     _ = @import("pbf.zig");
     _ = @import("edges.zig");
     _ = @import("assemble.zig");
+    _ = @import("goldens.zig");
     _ = @import("transit.zig");
     _ = @import("geocode.zig");
 }
