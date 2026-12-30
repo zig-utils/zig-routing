@@ -260,11 +260,12 @@ const Layout = struct {
         return tiles[ref.tile].tile.edges[ref.index];
     }
 
-    /// Whether Valhalla takes two station connections between the same nodes
-    /// for the same one, or for each other's other side.
+    /// Whether two station connections between the same nodes look the same, or
+    /// like each other's other side. Only one side follows the stored shape.
     fn alike(a: tile_format.Edge, b: tile_format.Edge, reversed: bool) bool {
         const forward, const reverse = if (reversed) .{ b.access.reverse, b.access.forward } else .{ b.access.forward, b.access.reverse };
         return a.access.bike_share_connection and a.geometry.length == b.geometry.length and
+            (a.endpoint.forward == b.endpoint.forward) != reversed and
             a.access.forward == forward and a.access.reverse == reverse;
     }
 
