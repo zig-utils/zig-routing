@@ -3,6 +3,29 @@ const osm = @import("../osm.zig");
 const build = @import("root.zig");
 const CountingAllocator = @import("../../infra/arena.zig").CountingAllocator;
 
+test "limits for lorries can differ by direction" {
+    const testing = std.testing;
+    var scratch: build.Scratch = .{};
+    // General, forward, backward, and what holds each way.
+    for ([_]struct { ?[]const u8, ?[]const u8, ?[]const u8, [2]u8 }{
+        .{ null, null, null, .{ 0, 0 } },
+        .{ "60", null, null, .{ 60, 60 } },
+        .{ null, "15", null, .{ 15, 0 } },
+        .{ null, null, "10 mph", .{ 0, 16 } },
+        .{ "20", "15", "30", .{ 15, 20 } },
+    }) |case| {
+        var tagged: [4]osm.Tag = undefined;
+        tagged[0] = .{ .key = "highway", .value = "residential" };
+        var count: usize = 1;
+        for ([_]?[]const u8{ case[0], case[1], case[2] }, [_][]const u8{ "maxspeed:hgv", "maxspeed:hgv:forward", "maxspeed:hgv:backward" }) |value, key| {
+            tagged[count] = .{ .key = key, .value = value orelse continue };
+            count += 1;
+        }
+        const way = (try build.transformWay(&scratch, @as([]const osm.Tag, tagged[0..count]), .none)).?;
+        try testing.expectEqual(case[3], [2]u8{ way.truckSpeed(.forward), way.truckSpeed(.backward) });
+    }
+}
+
 test "speed and lane tags retain Valhalla's priority and directional flags" {
     const testing = std.testing;
     var scratch: build.Scratch = .{};

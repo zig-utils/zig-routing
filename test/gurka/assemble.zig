@@ -201,6 +201,7 @@ test "assemble directs speed and access and preserves node attributes and coordi
             .{ .key = "maxspeed:forward", .value = "45" },
             .{ .key = "maxspeed:backward", .value = "25" },
             .{ .key = "maxspeed:hgv", .value = "20" },
+            .{ .key = "maxspeed:hgv:backward", .value = "15" },
             .{ .key = "oneway", .value = "yes" },
         } },
         .{ .label = "BC", .tags = road },
@@ -230,7 +231,7 @@ test "assemble directs speed and access and preserves node attributes and coordi
     try testing.expectEqual(@backingInt(b), edge.head);
     try testing.expectEqual(@backingInt(a), reverse.head);
     try testing.expectEqualSlices(u8, &.{ 45, 0, 0, 20 }, &edge.speed);
-    try testing.expectEqualSlices(u8, &.{ 25, 0, 0, 20 }, &reverse.speed);
+    try testing.expectEqualSlices(u8, &.{ 25, 0, 0, 15 }, &reverse.speed);
     try testing.expect((try view.class(edge.cls.class_id)).forwardAccess().auto);
     try testing.expect(!(try view.class(reverse.cls.class_id)).forwardAccess().auto);
 }
@@ -3663,7 +3664,7 @@ test "streets for customers on the way to a ferry are open to all" {
         .{ .key = "taxi", .value = "yes" },          .{ .key = "motorcycle", .value = "yes" }, .{ .key = "route", .value = "ferry" },
     };
     // The street at the ferry decides: only one that is for customers opens
-    // the streets behind it. A crossing of 1.6 km opens none.
+    // the streets behind it. A crossing of 1.4 km opens none.
     for ([_]f64{ 500, 200 }) |grid| {
         var storage: std.heap.ArenaAllocator = .init(testing.allocator);
         defer storage.deinit();
