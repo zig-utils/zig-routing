@@ -858,6 +858,84 @@ test "hilbert round-trips for every order up to 16" {
     }
 }
 
+test "the curve starts at one corner and visits each cell once (upstream Hilbert)" {
+    try testing.expectEqual(0, hilbertIndex(1, 0, 0));
+    try testing.expectEqual(1, hilbertIndex(1, 0, 1));
+    try testing.expectEqual(2, hilbertIndex(1, 1, 1));
+    try testing.expectEqual(3, hilbertIndex(1, 1, 0));
+    // 16 bits per axis fill a u32.
+    const last = std.math.maxInt(u16);
+    try testing.expectEqual(0, hilbertIndex(16, 0, 0));
+    try testing.expectEqual(std.math.maxInt(u32), hilbertIndex(16, last, 0));
+    try testing.expectEqual(1431655765, hilbertIndex(16, 0, last));
+    try testing.expectEqual(2863311530, hilbertIndex(16, last, last));
+    for ([_]u5{ 1, 2, 3, 6 }) |order| {
+        const side = @as(u32, 1) << order;
+        var seen: std.StaticBitSet(1 << 12) = .initEmpty();
+        for (0..side) |x| for (0..side) |y| seen.set(@intCast(hilbertIndex(order, @intCast(x), @intCast(y))));
+        try testing.expectEqual(@as(usize, side) * side, seen.count());
+    }
+    // Places beyond the world count as on its border.
+    try testing.expectEqual(0, hilbertOfPoint(16, P(-181, -91)));
+    try testing.expectEqual(hilbertIndex(16, last, 0), hilbertOfPoint(16, P(181, -90)));
+}
+
+test "closest first goes on across the antimeridian (upstream test_closest_first)" {
+    // Tiles of 90 degrees with two bins each way: 8 by 4 bins.
+    const t = Tiles.init(world, 90, 2, true);
+    for ([_]f64{ 179.99, -179.99 }, [_][3]i32{ .{ 15, 8, 23 }, .{ 8, 15, 16 } }) |lng, expected| {
+        var bins = try ClosestFirst.init(testing.allocator, t, P(lng, -16.825));
+        defer bins.deinit();
+        for (expected) |sub| {
+            const item = (try bins.next()).?;
+            try testing.expectEqual(sub, t.subdivision(.{ .tile = @intCast(item.tile), .bin = item.bin }));
+        }
+    }
+    const fine = Tiles.init(world, 0.25, 5, true);
+    const place = P(179.99, -16.825);
+    var bins = try ClosestFirst.init(testing.allocator, fine, place);
+    defer bins.deinit();
+    const columns = fine.ncolumns * fine.nsubdivisions;
+    const row_index: i32 = @intFromFloat((place.lat + 90) / 180 * @as(f64, @floatFromInt(fine.nrows * fine.nsubdivisions)));
+    const first = (try bins.next()).?;
+    try testing.expectEqual(row_index * columns + columns - 1, fine.subdivision(.{ .tile = @intCast(first.tile), .bin = first.bin }));
+    try testing.expectEqual(0, first.distance);
+    const second = (try bins.next()).?;
+    try testing.expectEqual(row_index * columns, fine.subdivision(.{ .tile = @intCast(second.tile), .bin = second.bin }));
+    try testing.expectApproxEqAbs(place.distance(P(-180, place.lat)), second.distance, 1e-6);
+}
+
+test "a place next to a border stays in its tile (upstream float_roundoff_issue)" {
+    const t = Tiles.init(world, 0.25, 5, true);
+    const id = t.tileIdOf(P(179.999978, -16.805363));
+    try testing.expectEqual(421919, id);
+    try testing.expect(t.base(id).eql(P(179.75, -17)));
+    try testing.expectEqual(595685, Tiles.maxTileId(world, 0.33));
+}
+
+test "a box over the antimeridian lists the tiles on both sides (upstream TileList)" {
+    var list: std.ArrayList(i32) = .empty;
+    defer list.deinit(testing.allocator);
+    const t = Tiles.init(world, 1, 1, true);
+    for ([_]AABB{ .init(-183.5, 30.5, -176.5, 34.5), .init(176.5, 30.5, 183.5, 34.5) }) |box| {
+        list.clearRetainingCapacity();
+        try t.tileList(testing.allocator, box, &list);
+        try testing.expectEqual(40, list.items.len);
+    }
+    list.clearRetainingCapacity();
+    const quarter = Tiles.init(world, 0.25, 1, true);
+    try quarter.tileList(testing.allocator, .init(-76.489998, 40.509998, -76.480003, 40.520000), &list);
+    try testing.expectEqual(1, list.items.len);
+}
+
+test "a small box at a bin's corner is in that bin alone (upstream test_intersect_bbox_rounding)" {
+    var cells: std.ArrayList(Cell) = .empty;
+    defer cells.deinit(testing.allocator);
+    try Tiles.init(world, 0.25, 5, true).intersectBox(testing.allocator, .init(0.5, 0.5, 0.501, 0.501), &cells);
+    try testing.expectEqual(1, cells.items.len);
+    try testing.expectEqual(0, cells.items[0].bin);
+}
+
 test "web mercator tiles" {
     const t = mercatorTile(0, P(10, 10));
     try testing.expectEqual(TileXYZ{ .z = 0, .x = 0, .y = 0 }, t);
