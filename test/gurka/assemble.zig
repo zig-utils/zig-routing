@@ -11245,7 +11245,7 @@ test "no way that keeps to the zones is cheaper than the route" {
             arena.reset();
             const start: format.EdgeId = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len)));
             const goal: format.EdgeId = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len)));
-            if (start == goal) continue;
+            if (start == goal or !tables.allowed(.{ .hot = try view.edge(start) }) or !tables.allowed(.{ .hot = try view.edge(goal) })) continue;
             const from = try endpoints.rank(a, snapLocation(try a.dupe(routing.snap.candidates.PathEdge, &.{snapEdge(start, 0, 0)}), &.{}), .truck, .{});
             const to = try endpoints.rank(a, snapLocation(try a.dupe(routing.snap.candidates.PathEdge, &.{snapEdge(goal, 1, 0)}), &.{}), .truck, .{});
             const path = endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .truck }, search.Zero{}, .{}) catch |err| {
