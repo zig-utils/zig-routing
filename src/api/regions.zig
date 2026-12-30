@@ -32,8 +32,9 @@ pub const Choice = union(enum) {
     failure: errors.Failure,
 };
 
-/// The first graph that has all places of the request.
-pub fn choose(regions: []const Region, worker: usize, arena: *Arena, options: *const request.Options, deadline: Deadline) !Choice {
+/// The first graph that has all places of the request. A place is matched to
+/// streets up to `reach` metres away if it does not say how far.
+pub fn choose(regions: []const Region, worker: usize, arena: *Arena, options: *const request.Options, reach: u32, deadline: Deadline) !Choice {
     var pins: [most]Current.Pinned = undefined;
     const held = pins[0..regions.len];
     for (regions, held) |region, *pinned| pinned.* = region.datasets.pin(worker);
@@ -45,7 +46,7 @@ pub fn choose(regions: []const Region, worker: usize, arena: *Arena, options: *c
     var it: Places = .{ .options = options };
     while (it.next()) |place| {
         if (deadline.expired()) return error.DeadlineExceeded;
-        const home = try homes(held, arena, .init(place.lng, place.lat), it.sampled(), deadline);
+        const home = try homes(held, arena, place.*, reach, it.sampled(), deadline);
         known = known and home != 0;
         common &= home;
     }
@@ -58,36 +59,59 @@ fn every(count: usize) Set {
     return if (count >= most) std.math.maxInt(Set) else (@as(Set, 1) << @intCast(count)) - 1;
 }
 
-/// The graphs that have the streets around a point. Their bounds often
-/// overlap, and then those count that have the street next to it.
-fn homes(held: []const Current.Pinned, arena: *Arena, point: PointLL, exact: bool, deadline: Deadline) !Set {
+/// The graphs with a street that a place can be matched to. If those of
+/// several are near enough, the ones count that have the closest.
+fn homes(held: []const Current.Pinned, arena: *Arena, place: request.Location, reach: u32, exact: bool, deadline: Deadline) !Set {
+    const point: PointLL = .init(place.lng, place.lat);
     if (!point.inRange()) return 0;
-    var covering: Set = 0;
-    for (held, 0..) |pinned, i| {
-        const bounds = pinned.dataset.bounds orelse continue;
-        if (bounds.contains(point.toFixed())) covering |= @as(Set, 1) << @intCast(i);
+    const cutoff: f64 = @floatFromInt(place.search_cutoff orelse reach);
+    var away: [most]f64 = undefined;
+    var near: Set = 0;
+    for (held, away[0..held.len], 0..) |pinned, *metres, i| {
+        metres.* = distanceTo(pinned.dataset.bounds orelse continue, point);
+        if (metres.* <= cutoff) near |= @as(Set, 1) << @intCast(i);
     }
-    if (!exact or @popCount(covering) < 2) return covering;
+    if (!exact or @popCount(near) < 2) return near;
 
+    // The streets of a graph are no closer than its bounds, so most graphs
+    // next to the right one need no look.
     var distances: [most]f64 = @splat(std.math.inf(f64));
     var least = std.math.inf(f64);
-    for (held, distances[0..held.len], 0..) |pinned, *distance, i| {
-        if (covering >> @intCast(i) & 1 == 0) continue;
-        distance.* = try toStreet(&pinned.dataset.bundle.view, arena, point, deadline);
-        least = @min(least, distance.*);
+    var left = near;
+    while (left != 0) {
+        var next: usize = @ctz(left);
+        var others = left;
+        while (others != 0) : (others &= others - 1) {
+            const i = @ctz(others);
+            if (away[i] < away[next]) next = i;
+        }
+        if (away[next] > least + tolerance) break;
+        left &= ~(@as(Set, 1) << @intCast(next));
+        distances[next] = try toStreet(&held[next].dataset.bundle.view, arena, point, @intFromFloat(cutoff), deadline);
+        least = @min(least, distances[next]);
     }
     var home: Set = 0;
-    for (distances, 0..) |distance, i| {
+    for (distances[0..held.len], 0..) |distance, i| {
         if (distance <= least + tolerance and distance != std.math.inf(f64)) home |= @as(Set, 1) << @intCast(i);
     }
     // Far from all streets, which the action has its own error for.
-    return if (home != 0) home else covering;
+    return if (home != 0) home else near;
 }
 
-fn toStreet(view: *const View, arena: *Arena, point: PointLL, deadline: Deadline) !f64 {
+/// How far a point is from the box around a graph.
+fn distanceTo(bounds: Bounds, point: PointLL) f64 {
+    const fixed = point.toFixed();
+    const lat = std.math.clamp(fixed.lat, bounds.south, bounds.north);
+    if (bounds.contains(.{ .lng = fixed.lng, .lat = lat })) return point.distance((@TypeOf(fixed){ .lng = fixed.lng, .lat = lat }).toPoint());
+    var least = std.math.inf(f64);
+    for ([_]i32{ bounds.west, bounds.east }) |lng| least = @min(least, point.distance((@TypeOf(fixed){ .lng = lng, .lat = lat }).toPoint()));
+    return least;
+}
+
+fn toStreet(view: *const View, arena: *Arena, point: PointLL, cutoff: u32, deadline: Deadline) !f64 {
     const mark = arena.mark();
     defer arena.rewind(mark);
-    const found = try candidates.search(view, arena.allocator(), .{ .lat = point.lat, .lng = point.lng }, .{ .minimum_reachability = 0 }, candidates.NoCost{}, deadline);
+    const found = try candidates.search(view, arena.allocator(), .{ .lat = point.lat, .lng = point.lng, .search_cutoff = cutoff }, .{ .minimum_reachability = 0 }, candidates.NoCost{}, deadline);
     var least = std.math.inf(f64);
     for (found.edges) |edge| least = @min(least, edge.distance);
     return least;
@@ -147,16 +171,31 @@ pub fn isName(text: []const u8) bool {
     return true;
 }
 
+test "how far a point is from a graph" {
+    const testing = std.testing;
+    const box: Bounds = .{ .west = 100_000_000, .south = 500_000_000, .east = 110_000_000, .north = 510_000_000 };
+    try testing.expectEqual(0, distanceTo(box, .init(10.5, 50.5)));
+    try testing.expectApproxEqAbs(1112, distanceTo(box, .init(10.5, 49.99)), 3);
+    try testing.expectApproxEqAbs(708, distanceTo(box, .init(11.01, 50.5)), 3);
+    // Across the line where longitudes begin again.
+    const pacific: Bounds = .{ .west = 1_799_000_000, .south = 0, .east = -1_799_000_000, .north = 10_000_000 };
+    try testing.expectEqual(0, distanceTo(pacific, .init(180, 0.5)));
+    try testing.expectApproxEqAbs(1113, distanceTo(pacific, .init(-179.89, 0.5)), 3);
+}
+
 test "places of a request" {
     const testing = std.testing;
     const place: request.Location = .{ .lat = 1, .lng = 2 };
-    var options: request.Options = .{ .sources = &@as([2]request.Location, @splat(place)), .targets = &@as([3]request.Location, @splat(place)) };
+    var sources: [2]request.Location = @splat(place);
+    var targets: [3]request.Location = @splat(place);
+    var options: request.Options = .{ .sources = &sources, .targets = &targets };
     var it: Places = .{ .options = &options };
     var count: usize = 0;
     while (it.next()) |_| count += 1;
     try testing.expectEqual(5, count);
 
-    options = .{ .shape = &@as([1000]request.Location, @splat(place)) };
+    var trace: [1000]request.Location = @splat(place);
+    options = .{ .shape = &trace };
     it = .{ .options = &options };
     var looked: usize = 0;
     count = 0;

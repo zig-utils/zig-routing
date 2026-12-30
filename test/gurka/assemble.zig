@@ -5387,6 +5387,15 @@ test "several graphs behind one server" {
         try testing.expectEqual(4, current.active.raw.responses.?.counters.hits.load(.monotonic));
     }
 
+    // A place a kilometre outside of all graphs still has a street in reach.
+    for ([_]gurka.Map{ ring, east, west }, endpoints[1..], [_]f64{ 0.015, -0.0001, -0.01 }) |map, *alone, aside| {
+        const node = Place.of(map, "A");
+        const places = try placesJson(a, &.{ .init(node.lng, node.lat + aside), Place.of(map, "B") });
+        const body = try std.fmt.allocPrint(a, "{{\"locations\":{s},\"costing\":\"auto\"}}", .{places});
+        const expected = try a.dupe(u8, (try alone.send("/route", &.{}, body, 200)).body.items);
+        try testing.expectEqualStrings(expected, (try all.send("/route", &.{}, body, 200)).body.items);
+    }
+
     // Places of two graphs, and one far from all of them.
     const far: Point = .init(100, -20);
     for ([_]struct { places: [2]Point, code: f64 }{
@@ -5425,10 +5434,10 @@ test "several graphs behind one server" {
 
     const status = try all.post(a, "/status", "{\"verbose\":true}", 200);
     try testing.expectEqual(true, status.get("has_tiles").?.bool);
-    try testing.expectEqual(3, dig(status.get("bbox").?, .{"features"}).array.items.len);
+    try testing.expectEqual(3, (try dig(status.get("bbox").?, .{"features"})).array.items.len);
     for (names, status.get("bundles").?.array.items) |name, bundle| {
         try testing.expectEqualStrings(name, bundle.object.get("name").?.string);
-        try testing.expectEqual(1, dig(bundle, .{ "bbox", "features" }).array.items.len);
+        try testing.expectEqual(1, (try dig(bundle, .{ "bbox", "features" })).array.items.len);
     }
 
     // One graph is replaced again and again while another answers.
