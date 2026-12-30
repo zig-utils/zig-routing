@@ -1317,7 +1317,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                     };
                     var unpaved: Unpaved = .{ .last = last.flags & Label.last_unpaved != 0 };
                     const stays_unpaved = if (keeps_paved)
-                        unpaved.step(direction, base.unpaved(previous_class.?), base.unpaved(try self.view.class(next.cls.class_id))) orelse continue
+                        unpaved.step(direction, try unpavedAt(self.view, previous_id), try unpavedAt(self.view, next_id)) orelse continue
                     else
                         false;
                     const half: u32 = if (!distance_only and charges_links and next.geom.len_m <= link_length)
