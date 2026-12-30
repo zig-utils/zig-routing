@@ -1,0 +1,92 @@
+name: Search quality
+on:
+  push:
+    branches: ['check/quality']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  quality:
+    strategy:
+      fail-fast: false
+      matrix:
+        region: [liechtenstein, luxembourg, bremen, utrecht, district-of-columbia]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      R: ${{ matrix.region }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: quality
+      - uses: oven-sh/setup-bun@v2
+      - name: Data and queries
+        run: |
+          set -euo pipefail
+          case $R in
+            liechtenstein|utrecht) oracle/fetch.sh $R; ln -s oracle/data/$R/extract.osm.pbf region.osm.pbf;;
+            luxembourg) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf;;
+            bremen) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/europe/germany/bremen-260101.osm.pbf;;
+            *) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/north-america/us/$R-260101.osm.pbf;;
+          esac
+          echo "SHA $R $(sha256sum < region.osm.pbf | cut -c1-64) $(stat -Lc %s region.osm.pbf)"
+          time bun tools/corpus/geocode.ts $R=region.osm.pbf || echo "HARD some hard queries have no place"
+      - name: Ours
+        run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast
+          zr=$PWD/zig-out/bin/zr
+          $zr geocode build region.osm.pbf places | tail -3
+          $zr geocode index places | tail -2
+          $zr geocode eval places --corpus bench/geocode/$R.jsonl --out ours.json --misses ours.misses.jsonl
+          echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"zig_routing":{"geocode_path":"places"}}' > c.json
+          $zr --config c.json serve > serve.log 2>&1 &
+          for i in $(seq 60); do curl -sf localhost:8002/photon/status > /dev/null && break; sleep 1; done
+          $zr geocode eval http://127.0.0.1:8002/nominatim --api nominatim --corpus bench/geocode/$R.jsonl --out ours-nominatim.json
+          python3 -I probe/compare.py $R
+      - uses: actions/upload-artifact@v4
+        with:
+          name: corpus-${{ matrix.region }}
+          path: bench/geocode
+      - name: Nominatim
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osm2pgsql postgresql-16 postgresql-16-postgis-3 postgresql-16-postgis-3-scripts pkg-config libicu-dev > apt.log 2>&1 || tail -5 apt.log
+          sudo systemctl start postgresql
+          sudo -u postgres createuser -s "$USER"
+          sudo -u postgres createuser www-data
+          sudo -u postgres psql -qc "ALTER SYSTEM SET fsync = off" -c "ALTER SYSTEM SET shared_buffers = '2GB'" -c "ALTER SYSTEM SET autovacuum = off"
+          sudo systemctl restart postgresql
+          python3 -m venv venv
+          venv/bin/pip install -q 'psycopg[binary]' nominatim-db nominatim-api falcon uvicorn
+          mkdir -p project; cd project
+          time ../venv/bin/nominatim import --osm-file "$(readlink -f ../region.osm.pbf)" --no-updates > import.log 2>&1 || { tail -40 import.log; exit 1; }
+          ../venv/bin/nominatim admin --check-database 2>&1 | tail -5
+          ../venv/bin/nominatim serve --help | grep -i "server\|port" || true
+          (../venv/bin/nominatim serve --server 127.0.0.1:8088 > serve.log 2>&1 &)
+          for i in $(seq 60); do curl -sf localhost:8088/status > /dev/null && break; sleep 1; done
+          cd ..
+          zig-out/bin/zr geocode eval http://127.0.0.1:8088 --api nominatim --corpus bench/geocode/$R.jsonl --out nominatim.json --misses nominatim.misses.jsonl || { tail -20 project/serve.log; curl -si 'localhost:8088/search?q=a&format=jsonv2' | head -20; }
+      - name: Photon
+        run: |
+          set -euo pipefail
+          curl -sfL --retry 5 -o photon.jar https://github.com/komoot/photon/releases/download/1.3.0/photon-1.3.0.jar
+          java=$JAVA_HOME_21_X64/bin/java
+          psql -d nominatim -qc 'CREATE INDEX ON placex(country_code)' -c "ALTER USER $USER WITH PASSWORD 'runner'"
+          time $java -jar photon.jar import -user $USER -password runner -languages en,de,fr > photon-import.log 2>&1 || { tail -30 photon-import.log; exit 1; }
+          tail -3 photon-import.log
+          ($java -jar photon.jar serve > photon.log 2>&1 &)
+          for i in $(seq 120); do curl -sf localhost:2322/status > /dev/null && break; sleep 1; done
+          zig-out/bin/zr geocode eval http://127.0.0.1:2322 --api photon --corpus bench/geocode/$R.jsonl --out photon.json --misses photon.misses.jsonl || { tail -20 photon.log; curl -si 'localhost:2322/api?q=a' | head -20; }
+      - if: always()
+        run: python3 -I probe/compare.py $R; ls -la *.json *.jsonl
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: answers-${{ matrix.region }}
+          path: |
+            *.json
+            *.jsonl
