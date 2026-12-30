@@ -1,0 +1,54 @@
+name: Gurka maps
+on:
+  push:
+    branches: ['check/explain']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  parity:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: [all]
+    env:
+      D: ${{ matrix.dataset }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: parity-arm
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+      - uses: pantry-pm/pantry/packages/action@main
+        with:
+          install: 'false'
+          packages: protobuf.dev@34.1.0 abseil.io@20250127.2.pantry1 zlib.net lz4.org curl.se sqlite.org gaia-gis.it/libspatialite libgeos.org luajit.org github.com/kevinkreiser/prime_server zeromq.org zeromq.org/czmq python.org gaia-gis.it/spatialite-tools info-zip.org/unzip
+      - run: |
+          set -euo pipefail
+          M=https://registry.pantry.dev/binaries/github.com/valhalla/valhalla
+          read V T H < <(curl -fsSL $M/metadata.json | python3 -I -c "
+          import json,sys
+          d=json.load(sys.stdin)['versions']; v=max(d,key=lambda s:[int(x) for x in s.split('.')]); p=d[v]['platforms']['linux-arm64']
+          print(v, p.get('tarball') or f'binaries/github.com/valhalla/valhalla/{v}/linux-arm64/github.com-valhalla-valhalla-{v}.tar.gz', p['sha256'])")
+          echo "Valhalla $V"; mkdir -p $HOME/valhalla
+          curl -fsSL --retry 3 -o v.tgz https://registry.pantry.dev/${T#https://registry.pantry.dev/}; echo "$H  v.tgz" | sha256sum -c
+          tar xzf v.tgz -C $HOME/valhalla
+          L=$( (find -L $GITHUB_WORKSPACE/pantry -maxdepth 6 -type d -name lib 2>/dev/null || true) | sort -u | paste -sd: -)
+          export PATH="$HOME/valhalla/bin:$PATH"; P="$HOME/valhalla/lib:$L"
+          LD_LIBRARY_PATH=$P valhalla_build_config --mjolnir-tile-dir /tmp/none --mjolnir-tile-extract "" > base.json
+          git clone -q --depth 1 --branch 3.9.3 --filter=blob:none --sparse https://github.com/valhalla/valhalla.git up 2>&1 | tail -1; git -C up sparse-checkout set test/gurka
+          python3 -I probe/extract.py up/test/gurka maps.json
+          mkdir bin; for t in valhalla_build_tiles valhalla_build_admins valhalla_build_timezones valhalla_service; do printf '#!/bin/sh\nLD_LIBRARY_PATH=%s exec %s "$@"\n' "$P" "$HOME/valhalla/bin/$t" > bin/$t; done; s=$( (find -L $GITHUB_WORKSPACE/pantry -maxdepth 6 -type f -name spatialite 2>/dev/null || true) | head -1); [ -n "$s" ]; printf '#!/bin/sh\nLD_LIBRARY_PATH=%s exec %s "$@"\n' "$P" "$s" > bin/spatialite; chmod +x bin/*; export PATH=$PWD/bin:$PATH
+          valhalla_build_timezones > tz.sqlite 2> tz.log || { tail -20 tz.log; exit 1; }
+          spatialite $PWD/tz.sqlite "SELECT count(*), (SELECT TZID FROM tz_world WHERE ST_Contains(geom, MakePoint(0.01, 0.01, 4326)) LIMIT 1) FROM tz_world;"
+          python3 -I probe/compare.py maps.json base.json results.json --jobs 4 --only access,alternates,area_routing,avoid_uturns_on_internals,bicycle_steps,conditional_restrictions,config_speed,construction,costing_type_blind,destination_only,exclude_unpaved_smoothness,expansion,ferry_connections,filter,graphfilter,ignore_restrictions,indoor,instructions_collapse_merge,instructions_collapse_merge_toward,instructions_is_straightest,instructions_obvious_maneuver,languages,linear_feature_factors,multimodal_astar,not_thru_pruning,only_restrictions,osrm_serializer,parse_osm,permissible_dimensions,recost,restricted_area,route_summary,route_with_pronunciations,shortest,speeds,stopimpact,use,vector_tiles --timezones $PWD/tz.sqlite --rules $PWD/src/graph/timezones/iana-2026f.ztz | sed 's/^/GURKA /'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: explain
+          path: results.json
