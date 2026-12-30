@@ -14,6 +14,7 @@ const errors = @import("errors.zig");
 const json_writer = @import("json_writer.zig");
 const mvt = @import("../tiles/mvt.zig");
 const pbf = @import("pbf.zig");
+const candidates = @import("../snap/candidates.zig");
 const regions = @import("regions.zig");
 const responses_mod = @import("responses.zig");
 const traffic_live = @import("../traffic/live.zig");
@@ -389,7 +390,7 @@ pub const Service = struct {
             },
         }
         if (self.graphs.len > 1 and isOnOneGraph(options.action)) {
-            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, self.limits.places.search_cutoff, ctx.deadline) catch |err| switch (err) {
+            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, (candidates.Defaults{}).search_cutoff, ctx.deadline) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.DeadlineExceeded => {
                     res.status = 504;
