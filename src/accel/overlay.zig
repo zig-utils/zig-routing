@@ -333,6 +333,7 @@ pub const Explorer = struct {
     partition: *const cells.Partition,
     kernel: *const anyopaque,
     call: *const fn (self: *const Explorer, a: std.mem.Allocator, scratch: std.mem.Allocator, inside: *Inside, cell: u32, roots: []const State, control: core.Control) anyerror!void,
+    price_edge: *const fn (self: *const Explorer, scratch: std.mem.Allocator, edge: graph.format.EdgeId, control: core.Control) anyerror!Cost,
 
     /// `kernel` points to the kernel, which has to outlive the explorer.
     pub fn init(view: *const View, partition: *const cells.Partition, kernel: anytype) Explorer {
@@ -350,6 +351,14 @@ pub const Explorer = struct {
                     return inside.explore(a, &stepper, self.partition, cell, roots, control);
                 }
             }.call,
+            .price_edge = struct {
+                fn priceEdge(self: *const Explorer, scratch: std.mem.Allocator, edge: graph.format.EdgeId, control: core.Control) anyerror!Cost {
+                    var own: K = @as(*const K, @ptrCast(@alignCast(self.kernel))).*;
+                    if (@hasField(K, "arena")) own.arena = scratch;
+                    if (@hasField(K, "control")) own.control = control;
+                    return (try core.priceEdge(self.view, own, edge, try self.view.edge(edge), .forward, .{}, false)).cost;
+                }
+            }.priceEdge,
         };
     }
 
