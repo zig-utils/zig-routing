@@ -1,6 +1,7 @@
 //! Static street costing for candidate search, transitions and trace recosting.
 const std = @import("std");
 const costing = @import("../costing/root.zig");
+const motor = @import("../costing/motor.zig");
 const graph = @import("../graph/root.zig");
 const search = @import("../search/search.zig");
 const linear = @import("../costing/linear.zig");
@@ -87,7 +88,6 @@ pub fn Motor(comptime model: type) type {
         fn prepareAllowedTurns(self: Self, view: *const View, incoming: EdgeId, edge: *const Hot, class: *const Class, control: search.Control) !u30 {
             const at: graph.format.NodeId = @fromBackingInt(edge.head);
             const node = try view.node(at);
-            if (!self.allowedNode(node)) return 0;
             const range = try view.outEdgeRange(at);
             const row = try view.turnRowAt(node, range.count(), edge.cls.opp_local);
             var mask: u30 = 0;
@@ -128,6 +128,17 @@ pub fn Motor(comptime model: type) type {
 
         fn truckDimensions(self: Self) costing.truck.Vehicle {
             return self.profile.vehicle;
+        }
+
+        /// Whether the vehicle is larger than an ordinary car, so that streets
+        /// may be closed to it.
+        pub fn large(self: Self) bool {
+            if (model == costing.motorcycle) return false;
+            if (model == costing.truck) return true;
+            const size = self.profile.dimensions;
+            const ranges = costing.auto.auto_config.ranges;
+            return size.height > ranges.get(.height).default or size.width > ranges.get(.width).default or
+                size.length > ranges.get(.length).default or size.weight > ranges.get(.weight).default;
         }
 
         const NoVehicleLimits = struct {
@@ -222,15 +233,19 @@ pub fn Motor(comptime model: type) type {
         }
 
         pub fn allowedTurn(self: Self, view: *const View, movement: search.Transition, previous: search.Label, _: search.Direction) !bool {
-            if (!self.allowedNode(try movement.nodeRecord(view))) return false;
+            const backtrack = movement.incoming_edge.cls.opp_local == movement.outgoing_edge.cls.local;
+            // A closed gate is the end of the street for whoever may not pass.
+            const closed = !self.allowedNode(try movement.nodeRecord(view));
+            if (closed and !backtrack) return false;
             const from = try movement.incomingClass(view);
             const to = try movement.outgoingClass(view);
             const turn: costing.base.Turn = .{ .row = movement.row };
-            const check: model.PathCheck = .{
-                .backtrack = movement.incoming_edge.cls.opp_local == movement.outgoing_edge.cls.local,
-                .previous_dead_end = try movement.predecessorAtDeadEnd(view, from),
+            var check: model.PathCheck = .{
+                .backtrack = backtrack,
+                .previous_dead_end = closed or try movement.predecessorAtDeadEnd(view, from),
                 .previous_access = previous.accessState(),
             };
+            if (model == costing.truck) check.limits = false;
             const access = if (model == costing.truck)
                 try model.Kernel.allowed(self.profile, view, movement.outgoing, from, to, turn, check, self.control.deadline)
             else
@@ -250,12 +265,21 @@ pub fn Motor(comptime model: type) type {
             return null;
         }
 
-        pub fn turnCost(self: Self, view: *const View, movement: search.Transition, _: search.Label, _: search.Direction) !Cost {
+        /// Whether a turn between a road and a short link is half of a U-turn,
+        /// so that the price of the other half depends on it.
+        pub fn halfUTurn(_: Self, node: *const graph.format.NodeHot, link: *const Hot, class: *const Class, row: graph.format.TurnEntry) bool {
+            if (model == costing.motorcycle) return false;
+            return motor.internalTurn(node, class, link.*, .{ .row = row }) != .none;
+        }
+
+        pub fn turnCost(self: Self, view: *const View, movement: search.Transition, beside: search.Label, _: search.Direction) !Cost {
             const from = try movement.incomingClass(view);
             const to = try movement.outgoingClass(view);
             var turn = try model.Turn.fromRange(view, movement.node, try movement.edgeRange(view), movement.incoming_edge.cls.opp_local, movement.outgoing_edge.cls.local, movement.row, self.arena, self.control.deadline);
             turn.measured_speed = movement.measured_speed;
-            return model.Kernel.turnCost(self.profile, try movement.nodeRecord(view), from, to, turn);
+            const node = try movement.nodeRecord(view);
+            if (beside.halfUTurn()) turn.internal_turn = if (node.attr.drive_on_left) .right else .left;
+            return model.Kernel.turnCost(self.profile, node, from, to, turn);
         }
     };
 }
@@ -330,11 +354,12 @@ pub fn Active(comptime model: type) type {
         }
 
         pub fn allowedTurn(self: Self, view: *const View, movement: search.Transition, previous: search.Label, _: search.Direction) !bool {
-            if (!self.allowedNode(try movement.nodeRecord(view))) return false;
+            const backtrack = movement.incoming_edge.cls.opp_local == movement.outgoing_edge.cls.local;
+            const closed = !self.allowedNode(try movement.nodeRecord(view));
+            if (closed and !backtrack) return false;
             const from = try movement.incomingClass(view);
             const to = try movement.outgoingClass(view);
-            const backtrack = movement.incoming_edge.cls.opp_local == movement.outgoing_edge.cls.local;
-            const deadend = try movement.predecessorAtDeadEnd(view, from);
+            const deadend = closed or try movement.predecessorAtDeadEnd(view, from);
             return if (model == costing.pedestrian)
                 model.Kernel.allowed(self.profile, from, to, movement.outgoing_edge.*, .{
                     .previous_distance = @intFromFloat(@min(@max(@as(f64, previous.cost), 0), @as(f64, std.math.maxInt(u32)))),

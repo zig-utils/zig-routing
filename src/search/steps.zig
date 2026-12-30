@@ -1,8 +1,10 @@
 //! One step of the search at a time, without a departure time.
 //!
 //! What can follow a label then depends only on its edge and on the
-//! restrictions that are under way there. The tables of the cells are built
-//! from these steps, so they price and forbid what the search does.
+//! restrictions that are under way there. A trip can start in a zone that the
+//! vehicle may only drive to, but the steps do not lead into one. The tables
+//! of the cells are built from these steps, so apart from the ends of a trip
+//! they price and forbid what the search does.
 const std = @import("std");
 const graph = @import("../graph/root.zig");
 const compiled = @import("../costing/compiled.zig");
@@ -15,18 +17,20 @@ const View = graph.reader.View;
 /// A directed edge that has been driven to its end.
 pub const State = extern struct {
     edge: u32,
-    /// The restriction context, and in the top bit whether it is an alias.
+    /// The restriction context, in the top bit whether it is an alias, and in
+    /// the next one whether the edge is a link after half of a U-turn.
     history: u32 = 0,
 
     const alias: u32 = 1 << 31;
+    const half_uturn: u32 = 1 << 30;
 
-    fn of(edge: u32, turns: core.TurnContext) State {
-        std.debug.assert(turns.value < alias);
-        return .{ .edge = edge, .history = turns.value | if (turns.alias) alias else 0 };
+    fn of(edge: u32, turns: core.TurnContext, half: bool) State {
+        std.debug.assert(turns.value < half_uturn);
+        return .{ .edge = edge, .history = turns.value | (if (turns.alias) alias else 0) | if (half) half_uturn else 0 };
     }
 
     fn context(self: State) core.TurnContext {
-        return .{ .value = self.history & ~alias, .alias = self.history & alias != 0 };
+        return .{ .value = self.history & (half_uturn - 1), .alias = self.history & alias != 0 };
     }
 
     pub fn key(self: State) u64 {
@@ -55,8 +59,8 @@ pub fn Stepper(comptime K: type) type {
         tracker: core.Restrictions,
 
         pub fn init(view: *const View, kernel: K, control: core.Control) !Self {
-            // An edge and an alias share a word with the top bit.
-            if (view.edges.len >= State.alias) return error.GraphTooLarge;
+            // An edge and an alias share a word with the top bits.
+            if (view.edges.len >= State.half_uturn) return error.GraphTooLarge;
             const permission = kernel.restrictionPermission();
             // A label then carries the exemptions of its earlier edges.
             if (!permission.allow_destination_only) return error.UnsupportedCosting;
@@ -71,6 +75,7 @@ pub fn Stepper(comptime K: type) type {
                         .timing = .{},
                         .control = control,
                         .check_access = !permission.flags.contains(.ignore_restrictions),
+                        .zones = true,
                     },
                     .states = view.restriction_automaton orelse &.{},
                     .modes = permission.restrictionModes(),
@@ -83,7 +88,7 @@ pub fn Stepper(comptime K: type) type {
         /// The state of a path that starts on an edge.
         pub fn start(self: *const Self, id: EdgeId) !State {
             const head: NodeId = @fromBackingInt((try self.view.edge(id)).head);
-            return .of(@backingInt(id), try self.tracker.advance(.{}, .{}, head, id));
+            return .of(@backingInt(id), try self.tracker.advance(.{}, .{}, head, id), false);
         }
 
         /// Append every step that may follow a state.
@@ -100,7 +105,11 @@ pub fn Stepper(comptime K: type) type {
             const context = state.context();
             var last: core.Label = .{ .edge = state.edge };
             const driven = try core.priceEdge(view, self.kernel, incoming_id, incoming, .forward, .{}, false);
-            last.setTraversal(.{ .destination_only = self.tracker.access.permission.destinationOnly(incoming_class) }, driven);
+            last.setTraversal(.{
+                .destination_only = self.tracker.access.permission.destinationOnly(incoming_class),
+                .vehicle_exceptions = try self.tracker.access.exceededOn(incoming_id, incoming, limits),
+            }, driven);
+            last.setHalfUTurn(state.history & State.half_uturn != 0);
             for (view.edges[exits.first..exits.end], exits.first.., row) |*next, index, turn| {
                 const id: EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
                 const following = try self.tracker.advance(context, last, at, id);
@@ -128,7 +137,8 @@ pub fn Stepper(comptime K: type) type {
                 if (edge.cost == std.math.inf(f32)) continue;
                 const delay = try core.priceTurn(view, self.kernel, movement, last, .forward, .{});
                 if (delay.cost == std.math.inf(f32)) continue;
-                try out.append(a, .{ .to = .of(@backingInt(id), following), .turn = delay, .edge = edge, .metres = next.geom.len_m });
+                const half = if (comptime @hasDecl(K, "halfUTurn")) self.kernel.halfUTurn(node, next, movement.outgoing_class.?, turn) else false;
+                try out.append(a, .{ .to = .of(@backingInt(id), following, half), .turn = delay, .edge = edge, .metres = next.geom.len_m });
             }
         }
     };

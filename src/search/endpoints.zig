@@ -270,7 +270,7 @@ fn attempt(engine: anytype, arena: *Arena, kernel: anytype, start: Ranked, goal:
     const a = arena.allocator();
     const targets = try Targets.init(a, goal.candidates(filtered), options.direction, control);
     const seeds = try starts(a, start.candidates(filtered), &targets, options.direction, control);
-    return engine.runPartial(arena, kernel, .{
+    var asked: core.PartialRequest = .{
         .starts = seeds,
         .targets = &targets,
         .direction = options.direction,
@@ -278,7 +278,15 @@ fn attempt(engine: anytype, arena: *Arena, kernel: anytype, start: Ranked, goal:
         .timing = options.timing,
         .excluded = options.excluded,
         .penalties = options.penalties,
-    }, potential, control);
+    };
+    const point = arena.mark();
+    return engine.runPartial(arena, kernel, asked, potential, control) catch |err| {
+        if (err != error.NoPath or !engine.kept_out) return err;
+        // As upstream's second pass: if there is no other way, take this one.
+        arena.rewind(point);
+        asked.through_zones = true;
+        return engine.runPartial(arena, kernel, asked, potential, control);
+    };
 }
 
 fn unpack(arena: std.mem.Allocator, result: core.Result, direction: core.Direction, control: core.Control) ![]Segment {

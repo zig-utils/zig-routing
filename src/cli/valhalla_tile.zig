@@ -626,6 +626,21 @@ pub const EdgeInfo = struct {
         if (points.items.len < 2) return error.IncompleteTileShape;
     }
 
+    pub fn speedLimits(self: EdgeInfo, a: std.mem.Allocator, limits: *std.ArrayList(graph.cold.SpeedLimit)) !void {
+        limits.clearRetainingCapacity();
+        for (self.names) |record| {
+            const name_info = record.data;
+            if (!name_info.tagged) continue;
+            if (name_info.offset >= self.text.len) return error.InvalidNameOffset;
+            const tag = self.text[name_info.offset..];
+            if (tag[0] != 7) continue;
+            if (tag.len < 1 + @sizeOf(graph.cold.SpeedLimit)) return error.InvalidTileSpeedLimit;
+            const limit = std.mem.bytesToValue(graph.cold.SpeedLimit, tag[1..][0..@sizeOf(graph.cold.SpeedLimit)]);
+            if (!limit.valid()) return error.InvalidTileSpeedLimit;
+            try limits.append(a, limit);
+        }
+    }
+
     pub fn indoor(self: EdgeInfo, a: std.mem.Allocator, levels: *std.ArrayList(graph.cold.LevelRange), deadline: io.Deadline) !graph.cold.Indoor {
         levels.clearRetainingCapacity();
         var layer: i8 = 0;
