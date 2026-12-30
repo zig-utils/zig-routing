@@ -1,0 +1,32 @@
+name: Branch check
+on:
+  push:
+    branches: ['check/capi']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: check-${{ matrix.os }}
+      - run: zig build
+      - run: zig build test --summary all
+      - if: always()
+        run: zig build c-header && git diff --exit-code include
+      - if: always()
+        run: |
+          zig build lib -Doptimize=ReleaseFast; ls -l zig-out/lib zig-out/include
+          cc -std=c99 -Izig-out/include examples/c/route.c -Lzig-out/lib -lzig_routing -Wl,-rpath,$PWD/zig-out/lib -o shared
+          cc -std=c99 -Izig-out/include examples/c/route.c zig-out/lib/libzig_routing.a -lm -o static && ls -l shared static
+          ./shared /dev/null /dev/null; ./static /dev/null /dev/null; nm -D --defined-only zig-out/lib/libzig_routing.so | wc -l; nm -D --defined-only zig-out/lib/libzig_routing.so | grep -v " zr_" | head
+      - if: always()
+        run: time zig build soak-capi -Doptimize=ReleaseFast
