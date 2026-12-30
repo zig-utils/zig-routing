@@ -2611,6 +2611,155 @@ test "assembled admin assignments follow stitched boundaries, holes and islands"
     try testing.expectEqualStrings("", (try view.adminAt(.init(4, 45.1), .none)).country_iso);
 }
 
+// Ported from test/gurka/test_build_admin.cc (Valhalla 3.9.3).
+test "borders with states, enclaves, rings that cross and rings that do not close" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const primary: gurka.Tags = &.{.{ .key = "highway", .value = "primary" }};
+    const Border = struct { name: []const u8, level: []const u8 = "2", outer: []const []const u8, inner: []const []const u8 = &.{} };
+    const borders = [_]Border{
+        .{ .name = "Colorado", .level = "4", .outer = &.{ "AB", "EB", "EF", "AF" } },
+        .{ .name = "Utah", .level = "4", .outer = &.{ "BCDE", "EB" } },
+        .{ .name = "USA", .outer = &.{ "AB", "BCDE", "EF", "AF" } },
+        .{ .name = "Hyogo", .level = "4", .outer = &.{"CILDC"} },
+        .{ .name = "Kyoto", .level = "4", .outer = &.{"IJKLI"} },
+        .{ .name = "Japan", .outer = &.{"CIJKLDC"} },
+        // The hole is wound the wrong way.
+        .{ .name = "Germany", .outer = &.{"MNOPRQM"}, .inner = &.{"STVUS"} },
+        .{ .name = "Austria", .outer = &.{"STVUS"} },
+        .{ .name = "Mexico", .outer = &.{ "de", "ef" } },
+        .{ .name = "Madagasgar", .outer = &.{ "gh", "hi", "ij" } },
+        .{ .name = "Netherlands", .outer = &.{"klmnk"}, .inner = &.{"opqrpso"} },
+        .{ .name = "Belgium", .outer = &.{"opso"} },
+    };
+    const relations = try a.alloc(gurka.Relation, borders.len);
+    for (borders, relations) |border, *relation| {
+        var members: std.ArrayList(gurka.Member) = .empty;
+        for (border.outer) |way| try members.append(a, .{ .kind = .way, .ref = way, .role = "outer" });
+        for (border.inner) |way| try members.append(a, .{ .kind = .way, .ref = way, .role = "inner" });
+        relation.* = .{ .members = members.items, .tags = try a.dupe(gurka.Tag, &.{
+            .{ .key = "type", .value = "boundary" },
+            .{ .key = "boundary", .value = "administrative" },
+            .{ .key = "admin_level", .value = border.level },
+            .{ .key = "name", .value = border.name },
+        }) };
+    }
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\A-------B-------C-------I-------J
+        \\|       |       |   W   |       |
+        \\|       |       |   |   |       |
+        \\|   G---|---H---|---X---|---Y   |
+        \\|       |       |   |   |       |
+        \\|       |       |   Z   |       |
+        \\F-------E-------D-------L-------K
+        \\
+        \\
+        \\
+        \\M-------N-------O           d
+        \\|    S-----T    |           |
+        \\|    |     |    |           |
+        \\|  a-|--b--|-c  |           |
+        \\|    |     |    |           |
+        \\|    U-----V    |           |
+        \\Q-------R-------P           e-----f
+        \\
+        \\g----h----i
+        \\ \       /
+        \\  \     /
+        \\   \   /
+        \\    \ /
+        \\     j
+        \\
+        \\
+        \\k-------------l
+        \\|             |
+        \\|   o     q   |
+        \\|   |\   /|   |
+        \\|   |0\ /1|   |
+        \\|   || p ||   |
+        \\|   |2/ \3|   |
+        \\|   |/   \|   |
+        \\|   s     r   |
+        \\|             |
+        \\n-------------m
+    , 100_000), &.{
+        .{ .label = "AB" },                  .{ .label = "AF" },                  .{ .label = "EF" },
+        .{ .label = "EB" },                  .{ .label = "BCDE" },                .{ .label = "CIJKLDC" },
+        .{ .label = "CILDC" },               .{ .label = "IJKLI" },               .{ .label = "MNOPRQM" },
+        .{ .label = "STVUS" },               .{ .label = "de" },                  .{ .label = "ef" },
+        .{ .label = "gh" },                  .{ .label = "hi" },                  .{ .label = "ij" },
+        .{ .label = "klmnk" },               .{ .label = "opqrpso" },             .{ .label = "opso" },
+        .{ .label = "GH", .tags = primary }, .{ .label = "HX", .tags = primary }, .{ .label = "XY", .tags = primary },
+        .{ .label = "WX", .tags = primary }, .{ .label = "XZ", .tags = primary }, .{ .label = "ab", .tags = primary },
+        .{ .label = "bc", .tags = primary }, .{ .label = "02", .tags = primary }, .{ .label = "13", .tags = primary },
+    }, &.{
+        .{ .label = "X", .tags = &.{ .{ .key = "junction", .value = "named" }, .{ .key = "name", .value = "namae wa nan desu ka" } } },
+        .{ .label = "Y", .tags = &.{ .{ .key = "junction", .value = "yes" }, .{ .key = "name", .value = "" } } },
+    }, relations);
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const cases = [_]struct { label: []const u8, country: []const u8, state: []const u8 = "", left: bool = false }{
+        .{ .label = "H", .country = "USA", .state = "Utah" },
+        .{ .label = "G", .country = "USA", .state = "Colorado" },
+        .{ .label = "Y", .country = "Japan", .state = "Kyoto", .left = true },
+        .{ .label = "X", .country = "Japan", .state = "Hyogo", .left = true },
+        .{ .label = "a", .country = "Germany" },
+        .{ .label = "c", .country = "Germany" },
+        .{ .label = "b", .country = "Austria" },
+        .{ .label = "0", .country = "Belgium" },
+        // In a hole of the Netherlands that nobody claims.
+        .{ .label = "1", .country = "", .left = true },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("at {s}\n", .{case.label});
+        const id = try at(view, fixture.layout.get(case.label).?.toFixed());
+        const area = try view.nodeAdmin(id);
+        try testing.expectEqualStrings(case.country, area.country);
+        try testing.expectEqualStrings(case.state, area.state);
+        try testing.expectEqual(case.left, (try view.node(id)).attr.drive_on_left);
+        // Crossings have names in Japan.
+        const signs = try graph.signs.signsForNode(view, id);
+        try testing.expectEqual(@as(usize, @intFromBool(case.label[0] == 'X')), signs.len);
+        if (signs.len != 0) try testing.expectEqualStrings("namae wa nan desu ka", try signs[0].text(view.cold_data.?));
+    }
+}
+
+// Ported from test/gurka/test_admin_sidewalk_crossing_override.cc (Valhalla 3.9.3).
+test "a country's rules for footways hold for sidewalks and crossings" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const fixture = try gurka.Map.init(arena.allocator(), try gurka.mapToCoordinates(
+        \\A-------B-------C
+        \\|               |
+        \\|  G--------H   |
+        \\|               |
+        \\|  I--------J   |
+        \\|               |
+        \\|  K--------L   |
+        \\|               |
+        \\F-------E-------D
+    , 10), &.{
+        .{ .label = "ABCDEFA" },
+        .{ .label = "GH", .tags = &.{.{ .key = "highway", .value = "footway" }} },
+        .{ .label = "IJ", .tags = &.{ .{ .key = "highway", .value = "footway" }, .{ .key = "footway", .value = "sidewalk" } } },
+        .{ .label = "KL", .tags = &.{ .{ .key = "highway", .value = "footway" }, .{ .key = "crossing", .value = "zebra" }, .{ .key = "footway", .value = "crossing" } } },
+    }, &.{}, &.{.{ .members = &.{.{ .kind = .way, .ref = "ABCDEFA", .role = "outer" }}, .tags = &.{
+        .{ .key = "type", .value = "boundary" }, .{ .key = "boundary", .value = "administrative" },
+        .{ .key = "admin_level", .value = "2" }, .{ .key = "name", .value = "Belarus" },
+    } }});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const allowed: u16 = @bitCast(graph.constants.AccessMask{ .pedestrian = true, .wheelchair = true, .bicycle = true });
+    for ([_][2][]const u8{ .{ "G", "H" }, .{ "I", "J" }, .{ "K", "L" } }) |ends| {
+        const class = try view.class((try view.edge(try directedBetween(view, &fixture, ends[0], ends[1]))).cls.class_id);
+        try testing.expectEqual(allowed, class.access.forward);
+        try testing.expectEqual(allowed, class.access.reverse);
+    }
+}
+
 test "driving side follows admin mode, tagged ways and the configured fallback" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
