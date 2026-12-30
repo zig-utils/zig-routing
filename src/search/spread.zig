@@ -442,6 +442,12 @@ const Job = struct {
             const slot = first.getOrPutAssumeCapacity(state.edge);
             slot.value_ptr.* = if (slot.found_existing) @min(slot.value_ptr.*, way.cost) else way.cost;
         }
+        // A street at the edge of the cell can have an origin that leads into
+        // the next one, and is painted from there.
+        for (self.starts) |start| {
+            const slot = try first.getOrPut(a, start.state.edge);
+            slot.value_ptr.* = if (slot.found_existing) @min(slot.value_ptr.*, start.way.cost) else start.way.cost;
+        }
         var painter: isochrone.Rasterizer = .plain(self.view, a, &worker.grid.?, self.bounds, control);
         for (states, ways, before) |state, way, from| {
             if (from == none) continue;
@@ -451,11 +457,6 @@ const Job = struct {
             if (first.get(@backingInt(opposite))) |cost| {
                 if (cost < way.cost or (cost == way.cost and @backingInt(opposite) < state.edge)) continue;
             }
-            const before_paint = if (watched) |c| worker.grid.?.data[c][0] else 0;
-            defer if (watched) |c| {
-                const now = worker.grid.?.data[c][0];
-                if (now != before_paint) std.debug.print("PAINT street {d} (other {d} {any}) cost {d} secs {d} from {d} in cell {d}: {d} to {d}\n", .{ state.edge, @backingInt(opposite), first.get(@backingInt(opposite)), way.cost, way.secs, states[from].edge, task.cell, before_paint, now });
-            };
             _ = try painter.paint(.{
                 .node = @fromBackingInt(self.view.edges[state.edge].head),
                 .index = 0,
@@ -467,8 +468,6 @@ const Job = struct {
         }
     }
 };
-
-pub var watched: ?usize = null;
 
 fn labelOf(way: Way, edge: u32) core.Label {
     return .{ .cost = way.cost, .secs = way.secs, .edge = edge, .dist_m = @intFromFloat(way.metres + 0.5) };
