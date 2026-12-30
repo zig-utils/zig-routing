@@ -1399,6 +1399,77 @@ test "Gurka tile emits graph features and applies zoom and layer filters" {
     }
 }
 
+// Ported from test/gurka/test_vector_tiles.cc for the access restrictions layer.
+test "Gurka tile shows what restricts access to a street" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const layout = try gurka.mapToCoordinatesAt("A----B----C----D", 50, .init(0.0002, -0.0002));
+    const fixture = try gurka.Map.init(a, layout, &.{
+        .{ .label = "AB", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "maxheight:forward", .value = "3.5" } } },
+        .{ .label = "BC", .tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "motor_vehicle:conditional", .value = "no @ (Mo-Fr 07:00-09:00)" } } },
+        .{ .label = "CD", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(fixture.osm, 1);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    var svc: routing.api.service.Service = .{ .graph = view };
+    svc.register(.tile, routing.api.tile_action.handle);
+    var endpoint: Endpoint = .init(&svc);
+    defer endpoint.deinit();
+
+    const Case = struct { z: u5 = 14, excluded: []const u8 = "", features: usize, layers: usize };
+    for ([_]Case{
+        .{ .features = 3, .layers = 3 },
+        // The layer does not need the streets themselves.
+        .{ .excluded = "\"edges\"", .features = 3, .layers = 2 },
+        .{ .excluded = "\"edges\",\"nodes\"", .features = 3, .layers = 1 },
+        .{ .excluded = "\"access_restrictions\"", .features = 0, .layers = 2 },
+        // Residential streets come later than primary ones.
+        .{ .z = 11, .features = 1, .layers = 3 },
+    }) |case| {
+        const middle = @as(u32, 1) << (case.z - 1);
+        const ask = try std.fmt.allocPrint(a, "{{\"tile\":{{\"x\":{d},\"y\":{d},\"z\":{d}}},\"tile_options\":{{\"exclude_layers\":[{s}]}}}}", .{ middle, middle, case.z, case.excluded });
+        const bytes = (try endpoint.send("/tile", &.{}, ask, 200)).body.items;
+        var tile = try routing.tiles.mvt_decode.parse(testing.allocator, bytes, .none);
+        defer tile.deinit();
+        try testing.expectEqual(case.layers, tile.layers.len);
+        const layer = for (tile.layers) |layer| {
+            if (std.mem.eql(u8, layer.name, "access_restrictions")) break layer;
+        } else {
+            try testing.expectEqual(0, case.features);
+            continue;
+        };
+        try testing.expectEqual(case.features, layer.features.len);
+        try testing.expectEqual(5, layer.keys.len);
+        var heights: usize = 0;
+        for (layer.features) |feature| {
+            try testing.expectEqual(.linestring, feature.kind.?);
+            var values: [5]routing.tiles.mvt.Value = undefined;
+            for ([_][]const u8{ "edge_id", "type", "modes", "except_destination", "value" }, &values, 0..) |name, *value, i| {
+                try testing.expectEqualStrings(name, layer.keys[feature.tags[2 * i]]);
+                value.* = layer.values[feature.tags[2 * i + 1]];
+            }
+            const id: routing.graph.format.EdgeId = @fromBackingInt(@as(u32, @intCast(values[0].unsigned)));
+            try testing.expectEqual(values[0].unsigned, feature.id.? >> 16);
+            const record = try view.coldRecord(id);
+            var limits = record.restrictions();
+            const stored = limits.next().?;
+            try testing.expectEqual(stored.modes(), values[2].unsigned);
+            try testing.expect(!values[3].boolean);
+            if (values[1].unsigned == 1) {
+                heights += 1;
+                try testing.expectEqual(try directedBetween(view, &fixture, "A", "B"), id);
+                try testing.expectEqual(3.5, values[4].float);
+            } else {
+                try testing.expectEqual(7, values[1].unsigned);
+                try testing.expectEqual(stored.value, values[4].unsigned);
+            }
+        }
+        try testing.expectEqual(1, heights);
+    }
+}
+
 // Ported from the Dijkstra cases in test/gurka/test_expansion.cc.
 test "Gurka Dijkstra expansion settles the one-way branch only forward" {
     const expansion = routing.search.expand;
