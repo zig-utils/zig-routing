@@ -3663,7 +3663,7 @@ test "streets for customers on the way to a ferry are open to all" {
         .{ .key = "taxi", .value = "yes" },          .{ .key = "motorcycle", .value = "yes" }, .{ .key = "route", .value = "ferry" },
     };
     // The street at the ferry decides: only one that is for customers opens
-    // the streets behind it. A crossing of 1.6 km opens none.
+    // the streets behind it. A crossing of 1.4 km opens none.
     for ([_]f64{ 500, 200 }) |grid| {
         var storage: std.heap.ArenaAllocator = .init(testing.allocator);
         defer storage.deinit();
