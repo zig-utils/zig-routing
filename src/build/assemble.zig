@@ -1129,7 +1129,7 @@ pub const Metadata = struct {
             .speeds = .{
                 .forward = attrs.ferry_speed orelse if (attrs.flags.forward_tagged_speed) attrs.forward_speed else attrs.speed,
                 .backward = attrs.ferry_speed orelse if (attrs.flags.backward_tagged_speed) attrs.backward_speed else attrs.speed,
-                .truck_forward = attrs.truck_speed[0],
+                .truck_forward = attrs.truckSpeed(.forward),
                 .limit = attrs.speed_limit,
             },
             .attr = .{
@@ -1147,7 +1147,7 @@ pub const Metadata = struct {
             .level_start = level_start,
             .level_count = std.math.cast(u32, self.levels.items.len - level_start) orelse return error.TooManyLevels,
             .name_start = name_start,
-            .names = .{ .count = name_count, .ref_start = ref_offset, .ref_count = ref_count, .truck_backward = attrs.truck_speed[1] },
+            .names = .{ .count = name_count, .ref_start = ref_offset, .ref_count = ref_count, .truck_backward = attrs.truckSpeed(.backward) },
             .name_tags = name_tags,
         };
     }
