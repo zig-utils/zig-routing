@@ -798,3 +798,148 @@ test "batch projection matches scalar" {
         try testing.expectApproxEqRel(one[0], out[i], 1e-12);
     }
 }
+
+test "a generalized line keeps the marked points (upstream TestGeneralizeSimplification)" {
+    var line: std.ArrayList(PointLL) = .empty;
+    defer line.deinit(testing.allocator);
+    const straight = [_]PointLL{ P(17, 0), P(17, 1), P(17, 2), P(17, 3), P(17, 4), P(17, 5) };
+    try line.appendSlice(testing.allocator, &straight);
+    try douglasPeucker(testing.allocator, &line, 1, &.{ false, false, true, false, true, false });
+    try testing.expectEqualSlices(PointLL, &.{ P(17, 0), P(17, 2), P(17, 4), P(17, 5) }, line.items);
+    try douglasPeucker(testing.allocator, &line, 1, &.{ false, false, true, false });
+    try testing.expectEqualSlices(PointLL, &.{ P(17, 0), P(17, 4), P(17, 5) }, line.items);
+}
+
+fn crossings(line: []const PointLL) usize {
+    var count: usize = 0;
+    for (line[0 .. line.len - 1], line[1..], 1..) |a, b, i| {
+        if (i + 1 >= line.len) break;
+        for (line[i + 1 .. line.len - 1], line[i + 2 ..]) |c, d| {
+            const first = c.isLeft(a, b) * d.isLeft(a, b);
+            const second = a.isLeft(c, d) * b.isLeft(c, d);
+            count += @intFromBool(first < 0 and second < 0);
+        }
+    }
+    return count;
+}
+
+test "a generalized contour does not cross itself (upstream PeuckerSelfIntersectionTest1 and 2)" {
+    // From isochrones that were not generalized.
+    const first = [_]PointLL{
+        P(-117.20467966, 33.77518033), P(-117.20394301, 33.77518757), P(-117.20303785, 33.77482215),
+        P(-117.20251280, 33.77391699), P(-117.20232287, 33.77353715), P(-117.20194304, 33.77334723),
+        P(-117.20100573, 33.77297971), P(-117.20086145, 33.77299859), P(-117.20082284, 33.77279683),
+        P(-117.20026941, 33.77191702), P(-117.20016060, 33.77169937), P(-117.19994294, 33.77159056),
+        P(-117.19962097, 33.77159503), P(-117.19822555, 33.77163442), P(-117.19794297, 33.77163847),
+        P(-117.19749885, 33.77147289), P(-117.19604794, 33.77181206), P(-117.19596388, 33.76993787),
+        P(-117.19595160, 33.76991698), P(-117.19594873, 33.76991125), P(-117.19594299, 33.76990838),
+        P(-117.19593012, 33.76990411), P(-117.19587159, 33.76991698), P(-117.19593906, 33.76992091),
+        P(-117.19592176, 33.77189578), P(-117.19593198, 33.77191702), P(-117.19592806, 33.77193195),
+        P(-117.19594299, 33.77196341), P(-117.19599274, 33.77196676), P(-117.19768004, 33.77217994),
+        P(-117.19794297, 33.77219556), P(-117.19859647, 33.77257053), P(-117.19924840, 33.77261156),
+        P(-117.19916533, 33.77313940), P(-117.19948144, 33.77391699), P(-117.19963527, 33.77422466),
+        P(-117.19994294, 33.77437851), P(-117.20090806, 33.77495196), P(-117.20132555, 33.77591702),
+        P(-117.20153140, 33.77632866), P(-117.20194304, 33.77653447), P(-117.20258894, 33.77656294),
+    };
+    const second = [_]PointLL{
+        P(-118.17329133, 33.78885961), P(-118.17410177, 33.78965699), P(-118.17407460, 33.79007635),
+        P(-118.17379829, 33.79096132), P(-118.17377209, 33.79165699), P(-118.17404231, 33.79210863),
+        P(-118.17449396, 33.79235270), P(-118.17518239, 33.79234540), P(-118.17601166, 33.79213932),
+        P(-118.17649399, 33.79213106), P(-118.17725704, 33.79242005), P(-118.17841540, 33.79173556),
+        P(-118.17774024, 33.79290326), P(-118.17803809, 33.79365699), P(-118.17807143, 33.79407953),
+        P(-118.17849397, 33.79548576), P(-118.17936408, 33.79452708), P(-118.18010898, 33.79365699),
+        P(-118.17945666, 33.79269433), P(-118.17891198, 33.79207499), P(-118.17855126, 33.79165699),
+        P(-118.17852006, 33.79163090), P(-118.17849397, 33.79161013), P(-118.17825732, 33.79142034),
+        P(-118.17741529, 33.79073567), P(-118.17649399, 33.79007552), P(-118.17627859, 33.78987239),
+        P(-118.17597193, 33.78965699), P(-118.17626466, 33.78942765), P(-118.17649399, 33.78910775),
+        P(-118.17736539, 33.78852840), P(-118.17778081, 33.78837014), P(-118.17849397, 33.78803414),
+        P(-118.17871682, 33.78787982), P(-118.17900272, 33.78765698), P(-118.17996996, 33.78713294),
+        P(-118.18049400, 33.78653054), P(-118.18094331, 33.78720766), P(-118.18082302, 33.78765698),
+        P(-118.18159441, 33.78855655), P(-118.18249397, 33.78881215), P(-118.18324743, 33.78841046),
+    };
+    const Case = struct { line: []const PointLL, metres: f64, crossings: usize };
+    for ([_]Case{ .{ .line = &first, .metres = 5, .crossings = 1 }, .{ .line = &second, .metres = 50, .crossings = 2 } }) |case| {
+        var line: std.ArrayList(PointLL) = .empty;
+        defer line.deinit(testing.allocator);
+        try line.appendSlice(testing.allocator, case.line);
+        try douglasPeucker(testing.allocator, &line, case.metres, null);
+        try testing.expectEqual(case.crossings, crossings(line.items));
+        line.clearRetainingCapacity();
+        try line.appendSlice(testing.allocator, case.line);
+        try generalizeContour(testing.allocator, &line, case.metres, .none);
+        try testing.expectEqual(0, crossings(line.items));
+        try testing.expect(line.items.len < case.line.len);
+    }
+}
+
+test "a repeated point does not disturb the resampled line (upstream TestResampleDuplicate)" {
+    const line = [_]PointLL{ P(-75.589897, 39.776615), P(-75.589996, 39.777287), P(-75.589996, 39.777287), P(-75.590080, 39.777798), P(-75.590103, 39.777969) };
+    var out: std.ArrayList(PointLL) = .empty;
+    defer out.deinit(testing.allocator);
+    try resampleSpherical(testing.allocator, &line, 30, false, &out);
+    for (out.items[0 .. out.items.len - 1], out.items[1..]) |a, b| try testing.expect(a.distance(b) <= 31);
+    for (out.items) |sample| try testing.expect(sample.closestPointAll(&line).distance <= 1.2);
+    try testing.expect(out.items[out.items.len - 1].distance(line[line.len - 1]) <= 30);
+}
+
+test "a line with points a few centimetres apart is resampled (upstream TestResampleNaN)" {
+    const line = [_]PointLL{
+        P(7.35202700, 61.50922800), P(7.35149700, 61.50938000), P(7.35149200, 61.50938000),
+        P(7.35139600, 61.50939200), P(7.35105500, 61.50942200), P(7.35056600, 61.50946800),
+        P(7.35033500, 61.50945700), P(7.34992300, 61.50943400), P(7.34936700, 61.50939900),
+        P(7.34841400, 61.50930000), P(7.34832100, 61.50928900), P(7.34742400, 61.50917100),
+        P(7.34653700, 61.50890700), P(7.34606000, 61.50882300), P(7.34562400, 61.50874300),
+        P(7.34447000, 61.50853300), P(7.34361600, 61.50845700), P(7.34290500, 61.50839600),
+        P(7.34290400, 61.50839600), P(7.34287600, 61.50839600), P(7.34257900, 61.50836900),
+        P(7.34168200, 61.50829300), P(7.34130700, 61.50829700), P(7.34083500, 61.50833500),
+        P(7.34047500, 61.50838500), P(7.33977800, 61.50840400), P(7.33915500, 61.50846900),
+        P(7.33896200, 61.50847600), P(7.33870300, 61.50849200), P(7.33763000, 61.50887300),
+        P(7.33709600, 61.50901800), P(7.33717400, 61.50931500), P(7.33731900, 61.50940700),
+        P(7.33753000, 61.50967800), P(7.33751500, 61.50970500), P(7.33744800, 61.50982300),
+        P(7.33738000, 61.50993700), P(7.33736500, 61.50996400), P(7.33720000, 61.51015900),
+        P(7.33718600, 61.51017400), P(7.33696400, 61.51043700), P(7.33669300, 61.51056700),
+    };
+    var out: std.ArrayList(PointLL) = .empty;
+    defer out.deinit(testing.allocator);
+    try uniformResampleSpherical(testing.allocator, &line, length(&line), 20, &out);
+    try testing.expectEqual(20, out.items.len);
+    for (out.items) |sample| try testing.expect(sample.inRange());
+}
+
+test "trimming more than there is takes the whole line (upstream TestTrimFront)" {
+    const whole = [_]PointLL{ P(-0.081, -0.045), P(-0.018, 0.017), P(0.008, 0.008), P(0.006, 0.019), P(0.049, -0.005), P(0.075, 0.045) };
+    const metres: f32 = @floatCast(length(&whole));
+    for ([_]f32{ 0.75, 1.01 }) |share| {
+        var line: std.ArrayList(PointLL) = .empty;
+        defer line.deinit(testing.allocator);
+        try line.appendSlice(testing.allocator, &whole);
+        var cut: std.ArrayList(PointLL) = .empty;
+        defer cut.deinit(testing.allocator);
+        try trimFront(testing.allocator, &line, metres * share, &cut);
+        try testing.expectApproxEqAbs(metres * @min(share, 1), length(cut.items), 0.1);
+        try testing.expectApproxEqAbs(metres * (1 - @min(share, 1)), length(line.items), 0.1);
+        if (share > 1) {
+            try testing.expectEqual(whole.len, cut.items.len);
+            try testing.expectEqual(0, line.items.len);
+        }
+    }
+}
+
+test "the tangent follows the segment that the point is on (upstream TestTangentAngle)" {
+    const line = [_]PointLL{ P(-122.839104, 38.3988266), P(-122.839539, 38.3988342), P(-122.839546, 38.3990479) };
+    const ahead = try tangentAngle(&line, 1, P(-122.839554, 38.3990479), 24, true, .none);
+    try testing.expectApproxEqAbs(@as(f32, @floatCast(line[1].heading(line[2]))), ahead, 5);
+    const back = try tangentAngle(&line, 0, P(-122.839125, 38.3988266), 24, false, .none);
+    try testing.expectApproxEqAbs(@as(f32, @floatCast(line[1].heading(line[0]))), back, 5);
+}
+
+test "a line is trimmed at its own ends and an empty one stays empty (upstream TrimShapeAsan and TrimShapeEmpty)" {
+    var line: std.ArrayList(PointLL) = .empty;
+    defer line.deinit(testing.allocator);
+    trimShape(0, P(0, 0), 0, P(0, 0), &line);
+    try testing.expectEqual(0, line.items.len);
+    const points = [_]PointLL{ P(8.5468483, 47.3655319), P(8.54691314, 47.365448), P(8.54711914, 47.3651543) };
+    try line.appendSlice(testing.allocator, &points);
+    trimShape(42.2698097, points[0], 47, points[2], &line);
+    try testing.expectEqualSlices(PointLL, &.{ points[0], points[2] }, line.items);
+}
