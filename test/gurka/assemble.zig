@@ -11914,8 +11914,8 @@ const LiveTown = struct {
     feeder: routing.traffic.feed.Feeder,
     served: graph.reader.Bundle,
 
-    /// Upstream's streets, with C, B, E and H one after the other.
-    fn start(self: *LiveTown, a: std.mem.Allocator, relations: []const gurka.Relation) !void {
+    /// The streets of upstream's incidents, with C, B, E and H one after the other.
+    fn startWithIncidents(self: *LiveTown, a: std.mem.Allocator, relations: []const gurka.Relation) !void {
         const kinds = [_][2][]const u8{
             .{ "AB", "tertiary" },  .{ "BC", "service" },   .{ "DEF", "primary" }, .{ "GHI", "primary" },
             .{ "ADG", "motorway" }, .{ "BE", "secondary" }, .{ "EH", "tertiary" },
@@ -11923,7 +11923,7 @@ const LiveTown = struct {
         var ways: [kinds.len + 1]gurka.Way = undefined;
         for (kinds, ways[0..kinds.len]) |kind, *way| way.* = .{ .label = kind[0], .tags = try a.dupe(gurka.Tag, &.{ .{ .key = "highway", .value = kind[1] }, .{ .key = "driving_side", .value = "left" } }) };
         ways[kinds.len] = .{ .label = "WXYZW", .tags = &.{} };
-        try self.town.start(a, try gurka.mapToCoordinatesAt(
+        return self.start(a, try gurka.mapToCoordinatesAt(
             \\A----------0----------B----------1----------C
             \\|                     |
             \\|                     |
@@ -11936,7 +11936,11 @@ const LiveTown = struct {
             \\G----------8----------H----------9----------I
             \\
             \\Z-----------------------------------------------Y
-        , 100, .{ .lng = -111.962238354, .lat = 49.003392362 }), &ways, &.{}, relations);
+        , 100, .{ .lng = -111.962238354, .lat = 49.003392362 }), &ways, relations);
+    }
+
+    fn start(self: *LiveTown, a: std.mem.Allocator, layout: gurka.NodeLayout, ways: []const gurka.Way, relations: []const gurka.Relation) !void {
+        try self.town.start(a, layout, ways, &.{}, relations);
         errdefer self.town.deinit();
         self.dir = try self.town.built.root.child("bundle");
         errdefer self.dir.close();
@@ -12021,7 +12025,7 @@ test "incidents of the streets of a route become spans of its line" {
     defer storage.deinit();
     const a = storage.allocator();
     var live: LiveTown = undefined;
-    try live.start(a, &.{});
+    try live.startWithIncidents(a, &.{});
     defer live.stop();
     const fixture = &live.town.fixture;
     for (cases, 0..) |case, nth| {
@@ -12083,7 +12087,7 @@ test "routes, places and tiles say the same about an incident" {
     defer storage.deinit();
     const a = storage.allocator();
     var live: LiveTown = undefined;
-    try live.start(a, &.{.{ .members = &.{.{ .kind = .way, .ref = "WXYZW", .role = "outer" }}, .tags = &.{
+    try live.startWithIncidents(a, &.{.{ .members = &.{.{ .kind = .way, .ref = "WXYZW", .role = "outer" }}, .tags = &.{
         .{ .key = "type", .value = "boundary" },       .{ .key = "boundary", .value = "administrative" },
         .{ .key = "admin_level", .value = "2" },       .{ .key = "name", .value = "United States" },
         .{ .key = "ISO3166-1:alpha2", .value = "US" }, .{ .key = "ISO3166-1", .value = "US" },
@@ -12189,5 +12193,57 @@ test "routes, places and tiles say the same about an incident" {
         try live.dir.writeAtomic(traffic_incidents.filename, "broken");
         const plain = ",\"id\":\"again\"" ++ include;
         try testing.expect((try dig(try live.town.route(a, &.{ "C", "H" }, "auto", plain), .{ "routes", 0, "legs", 0 })).object.get("incidents") == null);
+    }
+}
+
+// Ported from test/gurka/test_closure_annotations.cc (Valhalla 3.9.3).
+test "a leg lists the parts of its line that are closed" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "maxspeed", .value = "36" } };
+    var live: LiveTown = undefined;
+    try live.start(a, try gurka.mapToCoordinatesAt(
+        \\A-1----2-B
+        \\         |
+        \\         3
+        \\         |
+        \\         C
+        \\         |
+        \\         4
+        \\         |
+        \\         D-5---E
+    , 100, .{ .lng = 0.05, .lat = 0.2 }), &.{
+        .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road },
+        .{ .label = "CD", .tags = road }, .{ .label = "DE", .tags = road },
+    }, &.{});
+    defer live.stop();
+    var speeds: std.ArrayList(u8) = .empty;
+    for ([_][2][]const u8{
+        .{ "AB", "\"speed\":36,\"breakpoint1\":127,\"speed2\":0" }, .{ "BC", "\"speed\":0" },                                                 .{ "CB", "\"speed\":0" },
+        .{ "CD", "\"speed\":36" },                                  .{ "DE", "\"speed\":36,\"speed1\":0,\"breakpoint1\":127,\"speed2\":36" },
+    }) |row| try speeds.print(a, "{{\"edge_key\":\"{s}\",{s}}}\n", .{ try live.key(a, row[0]), row[1] });
+    try live.speeds(speeds.items);
+    const Case = struct { from: []const u8, to: []const u8, points: usize, closures: []const [2]i64 };
+    for ([_]Case{
+        .{ .from = "1", .to = "2", .points = 3, .closures = &.{.{ 1, 2 }} },
+        .{ .from = "1", .to = "3", .points = 4, .closures = &.{.{ 1, 3 }} },
+        .{ .from = "1", .to = "4", .points = 5, .closures = &.{.{ 1, 3 }} },
+        .{ .from = "2", .to = "4", .points = 4, .closures = &.{.{ 0, 2 }} },
+        .{ .from = "2", .to = "3", .points = 3, .closures = &.{.{ 0, 2 }} },
+        .{ .from = "A", .to = "E", .points = 7, .closures = &.{ .{ 1, 3 }, .{ 4, 5 } } },
+    }) |case| {
+        errdefer std.debug.print("{s} to {s}\n", .{ case.from, case.to });
+        const options = ",\"shape_format\":\"geojson\",\"date_time\":{\"type\":3,\"value\":\"current\"},\"costing_options\":{\"auto\":{\"ignore_closures\":true}}";
+        const answer = try live.town.route(a, &.{ case.from, case.to }, "auto", options ++ ",\"filters\":{\"action\":\"include\",\"attributes\":[\"shape_attributes.closure\"]}");
+        try testing.expectEqual(case.points, (try dig(answer, .{ "routes", 0, "geometry", "coordinates" })).array.items.len);
+        const closures = (try dig(answer, .{ "routes", 0, "legs", 0, "closures" })).array.items;
+        try testing.expectEqual(case.closures.len, closures.len);
+        for (closures, case.closures) |closure, expected| {
+            try testing.expectEqual(expected[0], closure.object.get("geometry_index_start").?.integer);
+            try testing.expectEqual(expected[1], closure.object.get("geometry_index_end").?.integer);
+        }
+        const plain = try live.town.route(a, &.{ case.from, case.to }, "auto", options);
+        try testing.expect((try dig(plain, .{ "routes", 0, "legs", 0 })).object.get("closures") == null);
     }
 }
