@@ -13,7 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { dataset: utrecht, hours: 0.3, settle: 0.1, reload: 3 }
+          - { dataset: utrecht, name: reloads, hours: 1.5, settle: 0.5, reload: 1, changed: 0.05 }
+          - { dataset: utrecht, name: options, hours: 1.5, settle: 0.5, reload: 100000, changed: 0.05 }
+          - { dataset: utrecht, name: plain, hours: 1.5, settle: 0.5, reload: 100000, changed: 0 }
     env:
       D: ${{ matrix.dataset }}
     steps:
@@ -33,10 +35,11 @@ jobs:
           zr build oracle/data/$D/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
           mkdir -p elev/N52; head -c 25934402 /dev/zero > elev/N52/N52E005.hgt
           args=(); for f in corpora/*.tsv; do args+=(--corpus $f); done; for f in corpora/*.tsv; do echo "CORPUS $f $(wc -l < $f)"; done
+          sed -i 's/kind < 0.05/kind < ${{ matrix.changed }}/' bench/soak.ts; grep -n 'kind <' bench/soak.ts
           bun bench/soak.ts --zr zig-out/bin/zr --bundle graph "${args[@]}" --elevation $PWD/elev --hours ${{ matrix.hours }} --settle ${{ matrix.settle }} --reload-minutes ${{ matrix.reload }} --connections 3 --out soak/soak 2>&1 | sed 's/^/SOAK /' || true
-          tail -5 soak/soak.log; sed -n '1p;2~20p' soak/soak.tsv | sed 's/^/ROW /'; cat soak/soak.json
+          tail -5 soak/soak.log; sed -n '1p;2~5p' soak/soak.tsv | sed 's/^/ROW ${{ matrix.name }} /'; cat soak/soak.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: soak-${{ matrix.hours }}
+          name: soak-${{ matrix.name }}
           path: soak
