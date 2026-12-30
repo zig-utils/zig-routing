@@ -871,7 +871,7 @@ test "the curve starts at one corner and visits each cell once (upstream Hilbert
     try testing.expectEqual(2863311530, hilbertIndex(16, last, last));
     for ([_]u5{ 1, 2, 3, 6 }) |order| {
         const side = @as(u32, 1) << order;
-        var seen: std.StaticBitSet(1 << 12) = .initEmpty();
+        var seen: std.StaticBitSet(1 << 12) = .empty;
         for (0..side) |x| for (0..side) |y| seen.set(@intCast(hilbertIndex(order, @intCast(x), @intCast(y))));
         try testing.expectEqual(@as(usize, side) * side, seen.count());
     }
