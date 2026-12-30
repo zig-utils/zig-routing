@@ -150,7 +150,9 @@ pub fn isName(text: []const u8) bool {
 test "places of a request" {
     const testing = std.testing;
     const place: request.Location = .{ .lat = 1, .lng = 2 };
-    var options: request.Options = .{ .sources = &@as([2]request.Location, @splat(place)), .targets = &@as([3]request.Location, @splat(place)) };
+    var sources: [2]request.Location = @splat(place);
+    var targets: [3]request.Location = @splat(place);
+    var options: request.Options = .{ .sources = &sources, .targets = &targets };
     var it: Places = .{ .options = &options };
     var count: usize = 0;
     while (it.next()) |_| count += 1;

@@ -5425,10 +5425,10 @@ test "several graphs behind one server" {
 
     const status = try all.post(a, "/status", "{\"verbose\":true}", 200);
     try testing.expectEqual(true, status.get("has_tiles").?.bool);
-    try testing.expectEqual(3, dig(status.get("bbox").?, .{"features"}).array.items.len);
+    try testing.expectEqual(3, (try dig(status.get("bbox").?, .{"features"})).array.items.len);
     for (names, status.get("bundles").?.array.items) |name, bundle| {
         try testing.expectEqualStrings(name, bundle.object.get("name").?.string);
-        try testing.expectEqual(1, dig(bundle, .{ "bbox", "features" }).array.items.len);
+        try testing.expectEqual(1, (try dig(bundle, .{ "bbox", "features" })).array.items.len);
     }
 
     // One graph is replaced again and again while another answers.
