@@ -4,6 +4,7 @@
 //!     check DIR EXAMPLE_OUTPUT          compare answers with those of the server
 //!     soak DIR CALLS                    ask for routes and watch the memory
 const std = @import("std");
+const builtin = @import("builtin");
 const routing = @import("routing");
 const examples = @import("examples.zig");
 const io = routing.infra.io;
@@ -231,7 +232,7 @@ fn soak(a: std.mem.Allocator, dir: []const u8, calls: usize) !void {
     const warm = calls / 10;
     var before: usize = 0;
     for (0..calls) |i| {
-        if (i == warm) before = try resident(a);
+        if (i == warm) before = try resident();
         // Actors come and go as well.
         if (i % 1000 == 999) {
             zr_actor_free(actor);
@@ -241,15 +242,20 @@ fn soak(a: std.mem.Allocator, dir: []const u8, calls: usize) !void {
         defer zr_response_free(&response);
         try expect(actions.zr_route(actor, fixture.request.ptr, fixture.request.len, 0, &response) == .ok and response.status == 200);
     }
-    const after = try resident(a);
+    const after = try resident();
     std.debug.print("{d} calls: {d} KB resident after {d}, {d} KB at the end\n", .{ calls, before / 1024, warm, after / 1024 });
+    try expect(builtin.os.tag != .linux or before != 0);
     try expect(after <= before + 256 * 1024);
 }
 
 /// Bytes of this process that are in memory, on Linux.
-fn resident(a: std.mem.Allocator) !usize {
-    const text = io.readFileAlloc(a, "/proc/self/statm", 256) catch return 0;
-    var words = std.mem.tokenizeScalar(u8, text, ' ');
+/// Only Linux tells. A file there has no size before it is read.
+fn resident() !usize {
+    if (builtin.os.tag != .linux) return 0;
+    const file = try io.File.open("/proc/self/statm", .read_only);
+    defer file.close();
+    var buffer: [256]u8 = undefined;
+    var words = std.mem.tokenizeScalar(u8, buffer[0..try file.pread(&buffer, 0)], ' ');
     _ = words.next();
     return try std.fmt.parseInt(usize, words.next() orelse return error.InvalidStatm, 10) * std.heap.pageSize();
 }
