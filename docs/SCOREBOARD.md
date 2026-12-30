@@ -125,6 +125,25 @@ The pinned protobuf and JSON traces agreed for the first three successful
 routes in each distance cohort. Expansion ran separately from the timed
 replays, with the oracle's default two workers. [Expansion API](https://github.com/valhalla/valhalla/blob/3.9.3/docs/docs/api/expansion.md)
 
+## Small requests
+
+How many requests per second the servers answer when there is next to nothing to work out: `/status`
+by GET and by POST. Medians of three rounds on each of two machines with 4 cores, which the client
+shares with the server. Both servers have 4 workers.
+
+| Request | Connections | Valhalla req/s | zig-routing req/s | Ratio | Valhalla p99 ms | zig-routing p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GET | 1 | 2,848 | 29,555 | 10.4 | 0.442 | 0.041 |
+| GET | 4 | 7,376 | 104,048 | 14.1 | 0.790 | 0.049 |
+| GET | 16 | 12,510 | 132,872 | 10.6 | 1.982 | 0.332 |
+| GET | 64 | 14,078 | 198,324 | 14.1 | 6.750 | 2.146 |
+| POST | 1 | 2,886 | 29,336 | 10.2 | 0.416 | 0.041 |
+| POST | 4 | 7,280 | 102,122 | 14.0 | 0.802 | 0.050 |
+| POST | 16 | 12,616 | 129,398 | 10.3 | 1.966 | 0.344 |
+| POST | 64 | 13,840 | 192,636 | 13.9 | 7.307 | 2.122 |
+
+[Every round](../bench/experiments/echo.json)
+
 ## Congested long routes
 
 zig-routing only, by car through Germany with live speeds: 30% of the drivable edges, picked at
