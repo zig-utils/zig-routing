@@ -1,8 +1,10 @@
 //! One step of the search at a time, without a departure time.
 //!
 //! What can follow a label then depends only on its edge and on the
-//! restrictions that are under way there. The tables of the cells are built
-//! from these steps, so they price and forbid what the search does.
+//! restrictions that are under way there. A trip can start in a zone that the
+//! vehicle may only drive to, but the steps do not lead into one. The tables
+//! of the cells are built from these steps, so apart from the ends of a trip
+//! they price and forbid what the search does.
 const std = @import("std");
 const graph = @import("../graph/root.zig");
 const compiled = @import("../costing/compiled.zig");
@@ -71,6 +73,7 @@ pub fn Stepper(comptime K: type) type {
                         .timing = .{},
                         .control = control,
                         .check_access = !permission.flags.contains(.ignore_restrictions),
+                        .zones = true,
                     },
                     .states = view.restriction_automaton orelse &.{},
                     .modes = permission.restrictionModes(),
@@ -100,7 +103,10 @@ pub fn Stepper(comptime K: type) type {
             const context = state.context();
             var last: core.Label = .{ .edge = state.edge };
             const driven = try core.priceEdge(view, self.kernel, incoming_id, incoming, .forward, .{}, false);
-            last.setTraversal(.{ .destination_only = self.tracker.access.permission.destinationOnly(incoming_class) }, driven);
+            last.setTraversal(.{
+                .destination_only = self.tracker.access.permission.destinationOnly(incoming_class),
+                .vehicle_exceptions = try self.tracker.access.exceededOn(incoming_id, incoming, limits),
+            }, driven);
             for (view.edges[exits.first..exits.end], exits.first.., row) |*next, index, turn| {
                 const id: EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
                 const following = try self.tracker.advance(context, last, at, id);

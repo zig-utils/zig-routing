@@ -742,6 +742,9 @@ pub const AccessState = struct {
 
 pub const AccessEvaluation = struct {
     allowed: bool = true,
+    /// Refused as the street belongs to a zone that the vehicle may only
+    /// drive to.
+    outside: bool = false,
     state: AccessState = .{},
     /// The last rule with opening hours that was looked at.
     timed: ?graph.cold.access_restriction.Kind = null,

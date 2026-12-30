@@ -7332,6 +7332,22 @@ fn withDestinationStreets(a: std.mem.Allocator, rng: std.Random, town: gurka.Dat
     return out;
 }
 
+/// Limits on some of the streets. Most of them exempt destinations.
+fn withLimits(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, plain: bool) !gurka.Dataset {
+    var out = town;
+    const ways = try a.dupe(@TypeOf(town.ways[0]), town.ways);
+    for (ways) |*way| switch (rng.uintLessThan(u8, 12)) {
+        0, 1 => way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{ .{ .key = "maxweight", .value = "7.5" }, .{ .key = "maxweight:conditional", .value = "none @ destination" } } }),
+        2 => way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{ .{ .key = "maxheight", .value = "3.5" }, .{ .key = "maxheight:conditional", .value = "none @ delivery" } } }),
+        3 => if (plain) {
+            way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "maxweight", .value = "12" }} });
+        },
+        else => {},
+    };
+    out.ways = ways;
+    return out;
+}
+
 /// Route between random places with and without the hierarchy. The searches
 /// also check every step they take in a debug build.
 /// Labels that the same routes settled, by what led the search.
@@ -8743,7 +8759,7 @@ test "every matrix cell is the route between its pair" {
     const a = storage.allocator();
     var random = std.Random.DefaultPrng.init(159);
     const rng = random.random();
-    const dataset = try townDataset(a, rng, 12, 12);
+    const dataset = try withLimits(a, rng, try townDataset(a, rng, 12, 12), true);
     var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
     defer built.deinit();
     const view = &built.bundle.view;
@@ -11032,6 +11048,231 @@ pub const OsrmTown = struct {
         return dig(try self.route(a, &.{ from, to }, "auto", extra), .{ "routes", 0, "legs", 0, "steps" });
     }
 };
+
+fn metresOf(town: *OsrmTown, a: std.mem.Allocator, stops: []const []const u8, costing: []const u8, options: []const u8) !?f64 {
+    const points = try a.alloc(routing.geo.PointLL, stops.len);
+    for (stops, points) |label, *point| point.* = town.fixture.findNode(label).?.location;
+    const places = try placesJson(a, points);
+    const settings = try std.fmt.allocPrint(a, "\"costing\":\"{s}\",\"costing_options\":{{\"{s}\":{{{s}}}}}", .{ costing, costing, options });
+    // A cell of a matrix is the route between its places.
+    const table = try town.endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{{s},\"sources\":{s},\"targets\":{s}}}", .{ settings, places, places }), 200);
+    const cell = try dig(.{ .object = table }, .{ "sources_to_targets", 0, stops.len - 1, "distance" });
+    const root = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{{s},\"locations\":{s}}}", .{ settings, places }), if (cell == .null) 400 else 200);
+    if (cell == .null) return null;
+    const length = number(try dig(.{ .object = root }, .{ "trip", "summary", "length" }));
+    try testing.expectApproxEqAbs(length, number(cell), 0.0021);
+    return length * 1000;
+}
+
+const lorry_limits = [_]struct { tag: []const u8, value: []const u8, option: []const u8 }{
+    .{ .tag = "maxheight", .value = "3", .option = "\"height\":5" },
+    .{ .tag = "maxlength", .value = "3", .option = "\"length\":5" },
+    .{ .tag = "maxwidth", .value = "3", .option = "\"width\":5" },
+    .{ .tag = "maxweight", .value = "3", .option = "\"weight\":5" },
+    .{ .tag = "maxaxles", .value = "3", .option = "\"axle_count\":5" },
+    .{ .tag = "hazmat", .value = "no", .option = "\"hazmat\":true" },
+};
+
+// Ported from the DestinationAccessRestriction tests in
+// test/gurka/test_ignore_restrictions.cc (Valhalla 3.9.3).
+test "lorries keep out of streets for destinations unless a trip ends there" {
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const layout =
+        \\A----B-----C----D------E------F
+        \\     |          |
+        \\     |          |
+        \\     |          |
+        \\     |          |
+        \\     G----------H
+    ;
+    for (lorry_limits) |limit| for ([_][]const u8{ "", ":forward", ":backward" }) |way| {
+        if (way.len != 0 and std.mem.eql(u8, limit.tag, "maxaxles")) continue;
+        const back = std.mem.eql(u8, way, ":backward");
+        var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer storage.deinit();
+        const a = storage.allocator();
+        const tag = try std.mem.concat(a, u8, &.{ limit.tag, way });
+        const zone: gurka.Tags = &.{ road, .{ .key = tag, .value = limit.value }, .{ .key = try std.mem.concat(a, u8, &.{ tag, ":conditional" }), .value = "none @ destination" } };
+        errdefer std.debug.print("{s}\n", .{tag});
+        for ([_]bool{ true, false }) |simple| {
+            var town: OsrmTown = undefined;
+            try town.start(a, try gurka.mapToCoordinates(layout, 100), &.{
+                .{ .label = "AB", .tags = &.{road} }, .{ .label = "BC", .tags = zone },     .{ .label = "CD", .tags = if (simple) &.{road} else zone },
+                .{ .label = "BG", .tags = &.{road} }, .{ .label = "GH", .tags = &.{road} }, .{ .label = "HD", .tags = &.{road} },
+                .{ .label = "DE", .tags = &.{road} }, .{ .label = "EF", .tags = &.{road} },
+            }, &.{}, &.{});
+            defer town.deinit();
+            town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+            const through: []const []const u8 = if (back) &.{ "F", "A" } else &.{ "A", "F" };
+            try testing.expectApproxEqAbs(4000, (try metresOf(&town, a, through, "truck", limit.option)).?, 10);
+            // Both ends of a zone may be the end of a trip.
+            const inside: []const []const u8 = if (back) &.{ "F", "C" } else &.{ "C", "F" };
+            try testing.expectApproxEqAbs(1900, (try metresOf(&town, a, inside, "truck", limit.option)).?, 10);
+            const into: []const []const u8 = if (back) &.{ "C", "A" } else &.{ "A", "C" };
+            try testing.expectApproxEqAbs(1100, (try metresOf(&town, a, into, "truck", limit.option)).?, 10);
+            // Without another way the lorry passes after all.
+            var line: OsrmTown = undefined;
+            try line.start(a, try gurka.mapToCoordinates("A----B-----C----D", 100), &.{ .{ .label = "AB", .tags = &.{road} }, .{ .label = "BC", .tags = zone }, .{ .label = "CD", .tags = &.{road} } }, &.{}, &.{});
+            defer line.deinit();
+            line.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+            try testing.expectApproxEqAbs(1600, (try metresOf(&line, a, if (back) &.{ "D", "A" } else &.{ "A", "D" }, "truck", limit.option)).?, 10);
+        }
+    };
+}
+
+// Ported from MultipleDestinationAccessRestrictions in the same file.
+test "a lorry leaves a zone only through streets with no other limits" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const limits = [_]gurka.Tag{
+        road,
+        .{ .key = "maxheight", .value = "2" },
+        .{ .key = "maxheight:conditional", .value = "no @ destination" },
+        .{ .key = "maxweight", .value = "2" },
+        .{ .key = "maxweight:conditional", .value = "no @ destination" },
+        .{ .key = "maxwidth", .value = "2" },
+        .{ .key = "maxwidth:conditional", .value = "no @ destination" },
+    };
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A----B-----C----D------E------F
+        \\     |                 |
+        \\     |                 |
+        \\     G-----------------H
+    , 100), &.{
+        .{ .label = "AB", .tags = &.{road} },     .{ .label = "BC", .tags = &limits },  .{ .label = "CD", .tags = limits[0..5] },
+        .{ .label = "DE", .tags = limits[0..3] }, .{ .label = "BG", .tags = &.{road} }, .{ .label = "GH", .tags = &.{road} },
+        .{ .label = "HE", .tags = &.{road} },     .{ .label = "EF", .tags = &.{road} },
+    }, &.{}, &.{});
+    defer town.deinit();
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    const options = "\"height\":4,\"weight\":4,\"width\":4";
+    try testing.expectApproxEqAbs(3600, (try metresOf(&town, a, &.{ "A", "F" }, "truck", options)).?, 10);
+    try testing.expectApproxEqAbs(2500, (try metresOf(&town, a, &.{ "B", "F" }, "truck", options)).?, 10);
+    try testing.expectApproxEqAbs(2900, (try metresOf(&town, a, &.{ "E", "A" }, "truck", options)).?, 10);
+}
+
+test "a trip can start and end on a street with a limit that the vehicle exceeds" {
+    const road: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    for (lorry_limits) |limit| for ([_][]const u8{ "truck", "auto" }) |costing| {
+        const car = std.mem.eql(u8, costing, "auto");
+        if (car and (std.mem.eql(u8, limit.tag, "maxaxles") or std.mem.eql(u8, limit.tag, "hazmat"))) continue;
+        var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer storage.deinit();
+        const a = storage.allocator();
+        errdefer std.debug.print("{s} {s}\n", .{ costing, limit.tag });
+        var town: OsrmTown = undefined;
+        try town.start(a, try gurka.mapToCoordinates("A----B-----C----D", 100), &.{
+            .{ .label = "AB", .tags = &.{road} },
+            .{ .label = "BC", .tags = &.{ road, .{ .key = limit.tag, .value = limit.value } } },
+            .{ .label = "CD", .tags = &.{road} },
+        }, &.{}, &.{});
+        defer town.deinit();
+        town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        try testing.expectApproxEqAbs(1100, (try metresOf(&town, a, &.{ "A", "C" }, costing, limit.option)).?, 10);
+        try testing.expectApproxEqAbs(1100, (try metresOf(&town, a, &.{ "C", "A" }, costing, limit.option)).?, 10);
+        // No trip leads through it.
+        try testing.expectEqual(null, try metresOf(&town, a, &.{ "A", "D" }, costing, limit.option));
+    };
+}
+
+/// Every way from one edge to another that costs less than `bound` and keeps
+/// to the zones of a lorry.
+const Cheaper = struct {
+    const Kernel = routing.match.kernel.Motor(routing.costing.truck);
+
+    view: *const graph.reader.View,
+    kernel: Kernel,
+    goal: format.EdgeId,
+    bound: f32,
+    looked: usize = 0,
+    found: bool = false,
+    path: std.ArrayList(routing.search.endpoints.Segment) = .empty,
+
+    fn look(self: *Cheaper, a: std.mem.Allocator) anyerror!void {
+        self.looked += 1;
+        if (self.found or self.looked > 20_000) return;
+        const last = self.path.items[self.path.items.len - 1];
+        const cost = routing.search.legs.Recost.walk(self.view, self.kernel, self.path.items, null, .forward, .{ .ignore_access = false }) catch |err| switch (err) {
+            error.InvalidRouteAccess, error.InvalidRouteCost => return,
+            else => return err,
+        };
+        if (cost.cost >= self.bound) return;
+        if (last.edge == self.goal) {
+            self.found = try search.keepsToZones(self.view, self.kernel, self.path.items, .{});
+            return;
+        }
+        const range = try self.view.outEdgeRange(@fromBackingInt((try self.view.edge(last.edge)).head));
+        next: for (range.first..range.end) |index| {
+            const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(index)));
+            for (self.path.items) |taken| if (taken.edge == id) continue :next;
+            try self.path.append(a, .{ .edge = id, .begin = 0, .end = 1 });
+            try self.look(a);
+            _ = self.path.pop();
+        }
+    }
+};
+
+test "no way that keeps to the zones is cheaper than the route" {
+    const truck = routing.costing.truck;
+    const endpoints = routing.search.endpoints;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    var random = std.Random.DefaultPrng.init(359);
+    const rng = random.random();
+    var kept: usize = 0;
+    var passed: usize = 0;
+    var longer: usize = 0;
+    for (0..12) |_| {
+        _ = storage.reset(.retain_capacity);
+        const a = storage.allocator();
+        var built = try Built.assemble((try withLimits(a, rng, try townDataset(a, rng, 4, 3), false)), 1);
+        defer built.deinit();
+        const view = &built.bundle.view;
+        const classes = view.classes.?;
+        var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
+        const profile = try truck.Model.canonicalize(try truck.parse(a, .null, &warnings, .none));
+        const tables = try routing.costing.compiled.compileInto(truck.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+        const kernel: Cheaper.Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{} };
+        var engine = try search.Search(Cheaper.Kernel, routing.search.queue.Heap).init(testing.allocator, view);
+        defer engine.deinit();
+        var arena = routing.infra.arena.Arena.init(testing.allocator, .{});
+        defer arena.deinit();
+        for (0..20) |_| {
+            arena.reset();
+            const start: format.EdgeId = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len)));
+            const goal: format.EdgeId = @fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len)));
+            if (start == goal) continue;
+            const from = try endpoints.rank(a, snapLocation(try a.dupe(routing.snap.candidates.PathEdge, &.{snapEdge(start, 0, 0)}), &.{}), .truck, .{});
+            const to = try endpoints.rank(a, snapLocation(try a.dupe(routing.snap.candidates.PathEdge, &.{snapEdge(goal, 1, 0)}), &.{}), .truck, .{});
+            const path = endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .truck }, search.Zero{}, .{}) catch |err| {
+                try testing.expectEqual(error.NoPath, err);
+                try testing.expectError(error.NoPath, endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .truck, .direction = .reverse }, search.Zero{}, .{}));
+                continue;
+            };
+            const legal = try search.keepsToZones(view, kernel, path.segments, .{});
+            const back = try endpoints.routeRanked(&engine, &arena, kernel, from, to, .{ .costing = .truck, .direction = .reverse }, search.Zero{}, .{});
+            try testing.expectApproxEqAbs(path.cost, back.cost, 0.01 + path.cost * 1e-5);
+            try testing.expectEqual(legal, try search.keepsToZones(view, kernel, back.segments, .{}));
+            var cheaper: Cheaper = .{ .view = view, .kernel = kernel, .goal = goal, .bound = if (legal) path.cost * (1 - 1e-5) - 0.01 else std.math.inf(f32) };
+            try cheaper.path.append(a, .{ .edge = start, .begin = 0, .end = 1 });
+            try cheaper.look(a);
+            errdefer std.debug.print("{d} to {d}, {any}\n", .{ @backingInt(start), @backingInt(goal), cheaper.path.items });
+            try testing.expect(!cheaper.found);
+            if (legal) kept += 1 else passed += 1;
+            // Trips past a zone.
+            const limits = kernel.restrictionDimensions();
+            const access: search.PathAccess = .{ .view = view, .permission = profile.permission, .direction = .forward, .timing = .{}, .control = .{}, .check_access = true };
+            for (path.segments) |segment| {
+                if (try access.exceededOn(segment.edge, try view.edge(segment.edge), limits) != 0) break;
+            } else longer += @intFromBool(engine.kept_out);
+        }
+    }
+    errdefer std.debug.print("{d} kept, {d} passed, {d} longer\n", .{ kept, passed, longer });
+    try testing.expect(kept > 60 and passed > 2 and longer > 5);
+}
 
 // Ported from test/gurka/test_osrm_serializer.cc (Valhalla 3.9.3).
 test "OSRM routes give the whole line or an overview of it" {

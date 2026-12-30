@@ -129,6 +129,17 @@ pub fn Motor(comptime model: type) type {
             return self.profile.vehicle;
         }
 
+        /// Whether the vehicle is larger than an ordinary car, so that streets
+        /// may be closed to it.
+        pub fn large(self: Self) bool {
+            if (model == costing.motorcycle) return false;
+            if (model == costing.truck) return true;
+            const size = self.profile.dimensions;
+            const ranges = costing.auto.auto_config.ranges;
+            return size.height > ranges.get(.height).default or size.width > ranges.get(.width).default or
+                size.length > ranges.get(.length).default or size.weight > ranges.get(.weight).default;
+        }
+
         const NoVehicleLimits = struct {
             pub fn allowed(_: @This(), _: graph.cold.access_restriction.Entry) bool {
                 return true;

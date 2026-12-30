@@ -149,7 +149,10 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     };
     call.mark(.locate);
     // On one thread the tables save nothing, and short trips take longer.
-    if (call.recorder == null and query.share.most > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
+    // They also do not lead a large vehicle into the zones that it may only
+    // drive to, which belong to the area all the same.
+    const large = @hasDecl(@TypeOf(kernel), "large") and kernel.large();
+    if (call.recorder == null and query.share.most > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null and !large) {
         if (street_route.holdTables(call, kernel)) |held| {
             defer held.release();
             const prices: sweep.Prices = .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() };
