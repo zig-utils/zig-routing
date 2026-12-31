@@ -58,8 +58,8 @@ const Hypothesis = struct {
 pub const Engine = struct {
     bundle: bundle.Bundle,
     index: index.Index,
-    /// Those of its countries, as far as they are known.
-    languages: []const analysis.Language,
+    /// How texts are read in its countries, as far as that is known.
+    locales: []const analysis.Options,
     country_memory: std.heap.ArenaAllocator,
     regions: []const Region,
     aliases: []const CountryAlias,
@@ -98,16 +98,15 @@ pub const Engine = struct {
                 }
             }
         }
-        var spoken: std.EnumSet(analysis.Language) = .empty;
-        for (regions.items) |region| spoken.insert(analysis.Options.forIso(region.iso).language);
-        spoken.remove(.und);
-        var languages: std.ArrayList(analysis.Language) = .empty;
-        var each = spoken.iterator();
-        while (each.next()) |language| try languages.append(owned, language);
+        var locales: std.ArrayList(analysis.Options) = .empty;
+        for (regions.items) |region| {
+            const locale = analysis.Options.forIso(region.iso);
+            if (!std.meta.eql(locale, .{})) try addLocale(owned, &locales, locale);
+        }
         return .{
             .bundle = source,
             .index = dictionary,
-            .languages = languages.items,
+            .locales = locales.items,
             .country_memory = country_memory,
             .regions = regions.items,
             .aliases = aliases.items,
@@ -266,20 +265,39 @@ pub const Engine = struct {
     }
 
     /// How a text may be read: in the language asked for, or without one, and
-    /// in those of the country `iso`, or of all countries here. `Str.` is a
-    /// Straße in Bremen, whatever language the answer is to be in.
+    /// as in the country `iso`, or as in each country here. `Str.` is a Straße
+    /// in Bremen, whatever language the answer is to be in, and D-28195 is a
+    /// postcode.
     pub fn readings(self: *const Engine, a: Allocator, language: []const u8, iso: []const u8) ![]analysis.Options {
-        const first = options(language, iso);
-        var all: std.ArrayList(analysis.Options) = try .initCapacity(a, 1 + self.languages.len);
-        all.appendAssumeCapacity(first);
-        const own = analysis.Options.forIso(iso).language;
-        for (self.languages) |other| {
-            if (other == first.language or (iso.len != 0 and other != own)) continue;
-            var reading = first;
-            reading.language = other;
-            all.appendAssumeCapacity(reading);
-        }
+        var all: std.ArrayList(analysis.Options) = .empty;
+        try all.append(a, options(language, iso));
+        if (iso.len != 0) {
+            try addLocale(a, &all, .forIso(iso));
+        } else for (self.locales) |locale| try addLocale(a, &all, locale);
         return all.items;
+    }
+
+    fn addLocale(a: Allocator, all: *std.ArrayList(analysis.Options), new: analysis.Options) !void {
+        for (all.items) |old| if (std.meta.eql(old, new)) return;
+        try all.append(a, new);
+    }
+
+    /// The country whose name the last `words` of a text are.
+    pub const Ending = struct { region: Region, words: usize };
+
+    pub fn countryAtEnd(self: *const Engine, terms: []const parse.Term, deadline: io.Deadline) !?Ending {
+        var found: ?Ending = null;
+        for (self.aliases) |alias| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            const words = alias.terms.len;
+            if (words > terms.len or (found != null and words <= found.?.words)) continue;
+            if (parse.sameSequence(terms[terms.len - words ..], alias.terms)) found = .{ .region = alias.region, .words = words };
+        }
+        return found;
+    }
+
+    pub fn within(ending: Ending) Scope {
+        return .{ .country = ending.region.id, .country_score = @as(u32, @intCast(ending.words)) * retrieve.weights.city };
     }
 
     fn interpret(
@@ -325,22 +343,8 @@ pub const Engine = struct {
                 for (try self.readings(a, language, default_iso)) |locale| {
                     const terms = try parse.parse(a, request.text, locale, default_iso, scratch, deadline);
                     try add(a, &out, .{ .terms = terms });
-                    var consumed: usize = 0;
-                    var region: Region = undefined;
-                    for (self.aliases) |alias| {
-                        if (deadline.expired()) return error.DeadlineExceeded;
-                        if (alias.terms.len <= consumed or alias.terms.len > terms.len) continue;
-                        if (!parse.sameSequence(terms[terms.len - alias.terms.len ..], alias.terms)) continue;
-                        consumed = alias.terms.len;
-                        region = alias.region;
-                    }
-                    if (consumed != 0) try add(a, &out, .{
-                        .terms = terms[0 .. terms.len - consumed],
-                        .scope = .{
-                            .country = region.id,
-                            .country_score = @as(u32, @intCast(consumed)) * retrieve.weights.city,
-                        },
-                    });
+                    if (try self.countryAtEnd(terms, deadline)) |ending|
+                        try add(a, &out, .{ .terms = terms[0 .. terms.len - ending.words], .scope = within(ending) });
                 }
             },
         }
