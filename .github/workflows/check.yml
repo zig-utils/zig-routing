@@ -1,0 +1,28 @@
+name: Corpus names
+on:
+  push:
+    branches: ['check/names']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  names:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+      - run: |
+          set +e
+          for R in liechtenstein luxembourg bremen utrecht district-of-columbia; do
+            case $R in
+              liechtenstein|utrecht) bash oracle/fetch.sh $R; cp oracle/data/$R/extract.osm.pbf r.pbf;;
+              luxembourg) curl -sfL --retry 5 -o r.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf;;
+              bremen) curl -sfL --retry 5 -o r.pbf https://download.geofabrik.de/europe/germany/bremen-260101.osm.pbf;;
+              *) curl -sfL --retry 5 -o r.pbf https://download.geofabrik.de/north-america/us/$R-260101.osm.pbf;;
+            esac
+            bun tools/corpus/geocode.ts $R=r.pbf 2>&1 | grep -v "^ *at " | sed "s/^/NAMES $R /"
+          done
+          wc -l bench/geocode/*.jsonl | sed 's/^/NAMES /'
+      - uses: actions/upload-artifact@v4
+        with: { name: names, path: bench/geocode }
