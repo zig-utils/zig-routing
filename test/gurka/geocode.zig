@@ -835,9 +835,11 @@ test "a text is read in the languages of all countries" {
     };
     const dataset: gurka.Dataset = .{
         .nodes = &.{
-            node(1, 0, 0, &.{}),  node(2, 2, 0, &.{}),      node(3, 2, 2, &.{}),  node(4, 0, 2, &.{}),
-            node(5, 4, 0, &.{}),  node(6, 6, 0, &.{}),      node(7, 6, 2, &.{}),  node(8, 4, 2, &.{}),
-            node(21, 1, 1, &.{}), node(22, 1.001, 1, &.{}), node(23, 5, 1, &.{}), node(24, 5.001, 1, &.{}),
+            node(1, 0, 0, &.{}),                                                                                    node(2, 2, 0, &.{}),                                                                                                      node(3, 2, 2, &.{}),  node(4, 0, 2, &.{}),
+            node(5, 4, 0, &.{}),                                                                                    node(6, 6, 0, &.{}),                                                                                                      node(7, 6, 2, &.{}),  node(8, 4, 2, &.{}),
+            node(21, 1, 1, &.{}),                                                                                   node(22, 1.001, 1, &.{}),                                                                                                 node(23, 5, 1, &.{}), node(24, 5.001, 1, &.{}),
+            node(11, 5, 1.001, &.{ .{ .key = "place", .value = "town" }, .{ .key = "name", .value = "Steinau" } }), node(12, 5.0005, 1.0001, &.{ .{ .key = "tourism", .value = "museum" }, .{ .key = "name", .value = "Museum Bergland" } }),
+            node(13, 5.0007, 1.0001, &.{ .{ .key = "addr:housenumber", .value = "7" }, .{ .key = "addr:street", .value = "Schulstraße" }, .{ .key = "addr:postcode", .value = "54321" }, .{ .key = "addr:city", .value = "Steinau" } }),
         },
         .ways = &.{
             way(101, &.{ 1, 2, 3, 4, 1 }, &.{}),
@@ -861,7 +863,13 @@ test "a text is read in the languages of all countries" {
     for ([_][]const u8{ "Mill+St", "Mill+St.", "Mill+St+Quarryland", "Mill+St,+Quarryland", "Mill+St,+US" }) |text|
         try town.expect(try std.fmt.allocPrint(a, "/photon/api?q={s}", .{text}), &.{111});
     for ([_][]const u8{ "Schulstr", "Schulstr.", "Schul+Str.", "Schulstr+Bergland", "Schulstr.,+Bergland", "Schulstr,+DE", "Schulstrsse" }) |text|
-        try town.expect(try std.fmt.allocPrint(a, "/photon/api?lang=en&q={s}", .{text}), &.{112});
-    try town.expectPlaces("/nominatim/search?q=Schulstr.&format=json", &.{112});
-    try testing.expectEqual(2, places.typing.search.languages.len);
+        try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&lang=en&q={s}", .{text}), &.{112});
+    try town.expectPlaces("/nominatim/search?q=Schulstr.&limit=1&format=json", &.{112});
+    try testing.expectEqual(2, places.typing.search.locales.len);
+    // A country may stand at the end, also while its name is that of a place.
+    try town.expect("/photon/api?limit=1&q=Steinau+Bergland", &.{11});
+    try town.expect("/photon/api?limit=1&q=Museum+Bergland", &.{12});
+    try town.expect("/photon/api?limit=1&q=Steinau+Quarryland", &.{});
+    for ([_][]const u8{ "D-54321", "DE-54321", "D-54321+Steinau", "54321" }) |text|
+        try town.expect(try std.fmt.allocPrint(a, "/photon/api?limit=1&layer=house&q={s}", .{text}), &.{13});
 }

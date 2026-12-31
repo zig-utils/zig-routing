@@ -20,8 +20,9 @@ the country directly.
 
 Abbreviations and compounds depend on the language. A text is read in the
 language of the request and in those of the countries of the dataset, or
-of the country that it names, as far as the analyzer has a lexicon for them.
-Readings with the same tokens are searched once.
+of the country that it names, as far as the analyzer knows them. The country
+also decides what a postcode looks like, with its sign in front or without:
+`CH-8000`, `A-1010`. Readings with the same tokens are searched once.
 
 The engine intersects the unions of postings for each token. Every
 posting list shares the same decreasing importance and increasing ID
