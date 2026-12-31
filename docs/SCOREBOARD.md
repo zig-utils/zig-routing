@@ -187,7 +187,7 @@ baseline for it. [E7](../bench/experiments/E7.md)
 
 The right place on top / in the first three, for the queries in
 [bench/geocode](../bench/geocode/README.md). All three had the same OSM files
-and ran on GitHub's runners, each on a machine of its own
+and ran on the same machine, one of GitHub's for each region
 ([run](https://github.com/zig-utils/zig-routing/actions/runs/53043552008)).
 
 | Region | Queries | zig-routing | Photon | Nominatim |
