@@ -15,6 +15,8 @@ pub const index_build = @import("index_build.zig");
 pub const query = @import("query.zig");
 pub const autocomplete = @import("autocomplete.zig");
 pub const reverse = @import("reverse.zig");
+pub const place = @import("place.zig");
+pub const Geocoder = @import("geocoder.zig").Geocoder;
 
 test {
     std.testing.refAllDecls(@This());

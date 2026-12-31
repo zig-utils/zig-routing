@@ -8,6 +8,7 @@ const elevation = @import("../elevation/root.zig");
 const service = @import("service.zig");
 const dataset = @import("dataset.zig");
 const regions = @import("regions.zig");
+const Geocoder = @import("../geocode/root.zig").Geocoder;
 const centroid_action = @import("centroid_action.zig");
 const expansion_action = @import("expansion_action.zig");
 const height_action = @import("height_action.zig");
@@ -31,6 +32,7 @@ pub const Runtime = struct {
     graphs: std.ArrayList(regions.Region) = .empty,
     /// The name of the graph that `openGraph` failed at, if it has one.
     failed: []const u8 = "",
+    geocoder: ?Geocoder = null,
     warmup: ?std.Thread = null,
     stopping: std.atomic.Value(bool) = .init(false),
     tiles: ?elevation.hgt.Tiles = null,
@@ -62,8 +64,15 @@ pub const Runtime = struct {
         }
         self.graphs.deinit(gpa);
         self.paths.deinit();
+        if (self.geocoder) |*geocoder| geocoder.close();
         if (self.pack) |*pack| pack.close();
         if (self.tiles) |*tiles| tiles.deinit();
+    }
+
+    /// `path` has the places to search, if there are any.
+    pub fn openGeocoder(self: *Runtime, path: ?[]const u8) !void {
+        self.geocoder = try .open(gpa, path orelse return, .none);
+        self.svc.geocoder = &self.geocoder.?;
     }
 
     /// `workers` is how many requests can be under way at once.

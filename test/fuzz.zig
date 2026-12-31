@@ -2271,6 +2271,52 @@ test "fuzz http" {
 }
 
 // ---------------------------------------------------------------------------
+// photon: the input is the query string of a search. What is accepted is
+// within the limits that the geocoder relies on.
+
+pub fn fuzzPhoton(_: void, s: *Smith) !void {
+    const photon = routing.api.photon;
+    var buf: [max_input]u8 = undefined;
+    const in = draw(s, &buf, 0x7068_6f74);
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const req: http.Request = .{ .method = .GET, .target = "/photon/api", .path = "/photon/api", .query = try http.parseQuery(arena, in), .headers = &.{}, .body = "", .keep_alive = false };
+    var params: photon.Params = .{};
+    if (try photon.read(arena, &req, &params)) |refused| {
+        try std.testing.expect(refused.status == 400 and refused.message.len != 0);
+        return;
+    }
+    if (params.limit) |limit| try std.testing.expect(limit >= 1 and limit <= photon.max_limit);
+    if (params.lat) |lat| try std.testing.expect(lat >= -90 and lat <= 90);
+    if (params.lon) |lon| try std.testing.expect(lon >= -180 and lon <= 180);
+    if (params.bbox) |box| try std.testing.expect(box.valid());
+    try std.testing.expect(params.radius >= 0 and params.radius <= photon.max_radius_km);
+    try std.testing.expect(params.location_bias_scale >= 0 and params.location_bias_scale <= 1);
+    try std.testing.expect(params.zoom >= 0 and params.zoom <= 30);
+    try std.testing.expect(params.lang.len < 64);
+    for (params.rules.countries) |country| try std.testing.expectEqual(2, country.len);
+    for ([_][]const []const routing.geocode.place.Tag{ params.rules.wanted, params.rules.unwanted }) |groups| for (groups) |group| {
+        try std.testing.expect(group.len != 0);
+        for (group) |tag| try std.testing.expect(tag.key.len != 0 or tag.value.len != 0);
+    };
+}
+
+const photon_seeds = [_][]const u8{
+    "q=berlin&lat=52.52&lon=13.4&zoom=12&location_bias_scale=0.1&limit=5&lang=de",
+    "q=museum&osm_tag=tourism:museum&osm_tag=!key:value&osm_tag=:!wind&osm_tag=:x&osm_tag=!y",
+    "bbox=9.5,51.5,11.5,53.5&layer=city&layer=house&countrycode=DE&dedupe=0",
+    "include=osm.tourism.museum,osm.shop&exclude=osm.amenity&radius=5000",
+    "limit=99999999999999999999&lat=nan&lon=inf&bbox=,,,",
+};
+
+test "fuzz photon" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    try std.testing.fuzz({}, fuzzPhoton, .{ .corpus = try seeds(arena_state.allocator(), &photon_seeds) });
+}
+
+// ---------------------------------------------------------------------------
 // polyline: the first byte picks the decoder (polyline at 5, 6 or 7 digits,
 // or varint), the rest is the encoded line. A decoded line re-encodes and
 // decodes back to the same points.

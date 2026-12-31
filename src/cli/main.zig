@@ -377,6 +377,7 @@ fn serve(ctx: *Context) !u8 {
     const workers = settings.threads + settings.heavy_threads;
     // Two more than the workers: one for the warm-up, one for the operator.
     try openGraph(ctx, &runtime, loaded.config.zig_routing, workers + 2, true);
+    try runtime.openGeocoder(loaded.config.zig_routing.geocode_path);
     try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
     if (runtime.graphs.items.len != 0) io.installReloadHandler();

@@ -39,8 +39,8 @@ zig build perf -Doptimize=ReleaseFast
 
 ## 3. Targeted parser fuzzing
 
-`build.zig` exposes 35 named fuzz targets via `-Dfuzz-target=<NAME>`
-(`request`, `http`, `polyline`, `lz4`, `dem`, `protobuf`, `config`, `osm-pbf`,
+`build.zig` exposes 36 named fuzz targets via `-Dfuzz-target=<NAME>`
+(`request`, `http`, `photon`, `polyline`, `lz4`, `dem`, `protobuf`, `config`, `osm-pbf`,
 `osm-primitives`, `osm-dense`, `node-store`, `graph-bundle`, `live-traffic`,
 `traffic-feed`, `predicted-speed`, `mvt`, `geocode-bundle`, `geocode-address`,
 `geocode-analysis`, `geocode-index`, `geocode-query`, `build-checkpoint`,

@@ -119,6 +119,9 @@ pub const Config = struct {
         build: Build = .{},
         refresh: Refresh = .{},
         bundle_path: ?[]const u8 = null,
+        /// A folder of `zr geocode build` and `zr geocode index`, to search
+        /// places in.
+        geocode_path: ?[]const u8 = null,
         /// Instead of `bundle_path`, graphs of several regions. A request goes
         /// to the first that has all of its places.
         bundles: []const Bundle = &.{},

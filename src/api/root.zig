@@ -20,6 +20,7 @@ pub const trace_route_action = @import("trace_route_action.zig");
 pub const isochrone_action = @import("isochrone_action.zig");
 pub const matrix_action = @import("matrix_action.zig");
 pub const expansion_action = @import("expansion_action.zig");
+pub const photon = @import("photon.zig");
 pub const centroid_action = @import("centroid_action.zig");
 pub const optimized_route_action = @import("optimized_route_action.zig");
 pub const street_route = @import("street_route.zig");
