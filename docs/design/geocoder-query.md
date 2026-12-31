@@ -18,6 +18,11 @@ Structured requests constrain the tokens to their named fields and may
 filter by a country name or ISO code. Country codes after a comma select
 the country directly.
 
+Abbreviations and compounds depend on the language. A text is read in the
+language of the request and in those of the countries of the dataset, or
+of the country that it names, as far as the analyzer has a lexicon for them.
+Readings with the same tokens are searched once.
+
 The engine intersects the unions of postings for each token. Every
 posting list shares the same decreasing importance and increasing ID
 order. The search advances lower cursors towards the current intersection
@@ -48,7 +53,7 @@ finds the street that way.
 | Latin alias | Deduct 10 |
 | Each edit | Deduct 40 |
 | Whole name | 48, or its share if the name has more words |
-| Name token of a longer name | Its share of the 43 points over a city token |
+| Name token of a longer name | Its share of the 43 points over a city token. The street type and direction are words of a street's name |
 | County or state token | 45 |
 | Word that goes on after what was typed | Deduct 12 |
 | Importance | One per 128, capped at 64 |

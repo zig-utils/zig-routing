@@ -58,6 +58,8 @@ const Hypothesis = struct {
 pub const Engine = struct {
     bundle: bundle.Bundle,
     index: index.Index,
+    /// Those of its countries, as far as they are known.
+    languages: []const analysis.Language,
     country_memory: std.heap.ArenaAllocator,
     regions: []const Region,
     aliases: []const CountryAlias,
@@ -96,9 +98,16 @@ pub const Engine = struct {
                 }
             }
         }
+        var spoken: std.EnumSet(analysis.Language) = .empty;
+        for (regions.items) |region| spoken.insert(analysis.Options.forIso(region.iso).language);
+        spoken.remove(.und);
+        var languages: std.ArrayList(analysis.Language) = .empty;
+        var each = spoken.iterator();
+        while (each.next()) |language| try languages.append(owned, language);
         return .{
             .bundle = source,
             .index = dictionary,
+            .languages = languages.items,
             .country_memory = country_memory,
             .regions = regions.items,
             .aliases = aliases.items,
@@ -120,25 +129,24 @@ pub const Engine = struct {
         if (request.filters.layers.count() == 0) return &.{};
         var analyzer: analysis.Scratch = .{};
         defer analyzer.deinit(arena);
-        var variants: [2]Hypothesis = undefined;
-        const hypotheses = try self.interpret(arena, request, &analyzer, &variants, deadline);
+        const hypotheses = try self.interpret(arena, request, &analyzer, deadline);
         if (hypotheses.len == 0) return &.{};
 
         const scratch = try arena.alloc(u8, self.index.view.scratchBytes());
         var top: rank.Top = .{ .entries = try arena.alloc(rank.Ranked, request.limit) };
-        var prepared: [2][]retrieve.Clause = undefined;
-        for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, *clauses| {
+        const prepared = try arena.alloc([]retrieve.Clause, hypotheses.len);
+        for (hypotheses, prepared) |hypothesis, *clauses| {
             clauses.* = try arena.alloc(retrieve.Clause, hypothesis.terms.len);
             for (hypothesis.terms, clauses.*) |term, *clause|
                 clause.* = try retrieve.exact(arena, self.index.view, term, scratch, deadline);
             try self.collect(hypothesis.scope, clauses.*, request.filters, &top, deadline);
         }
         if (top.len == 0 and request.text == .free) {
-            for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, clauses|
+            for (hypotheses, prepared) |hypothesis, clauses|
                 try self.collectJoined(arena, hypothesis, clauses, false, scratch, request.filters, &top, deadline);
         }
         if (top.len == 0 and request.typos) {
-            for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, clauses| {
+            for (hypotheses, prepared) |hypothesis, clauses| {
                 var had_exact: [parse.max_tokens]bool = undefined;
                 var all_found = true;
                 for (hypothesis.terms, clauses, 0..) |term, *clause, i| {
@@ -156,11 +164,11 @@ pub const Engine = struct {
             }
         }
         if (top.len == 0 and request.typos and request.text == .free) {
-            for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, clauses|
+            for (hypotheses, prepared) |hypothesis, clauses|
                 try self.collectJoined(arena, hypothesis, clauses, true, scratch, request.filters, &top, deadline);
         }
         if (top.len == 0 and request.text == .free) {
-            for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, clauses|
+            for (hypotheses, prepared) |hypothesis, clauses|
                 try self.collectWithout(arena, hypothesis, clauses, request.filters, &top, deadline);
         }
         return rank.assembleAll(arena, self.bundle.data, top, request.filters.language, deadline);
@@ -257,62 +265,92 @@ pub const Engine = struct {
         return if (self.regions.len == 1) self.regions[0].iso else "";
     }
 
+    /// How a text may be read: in the language asked for, or without one, and
+    /// in those of the country `iso`, or of all countries here. `Str.` is a
+    /// Straße in Bremen, whatever language the answer is to be in.
+    pub fn readings(self: *const Engine, a: Allocator, language: []const u8, iso: []const u8) ![]analysis.Options {
+        const first = options(language, iso);
+        var all: std.ArrayList(analysis.Options) = try .initCapacity(a, 1 + self.languages.len);
+        all.appendAssumeCapacity(first);
+        const own = analysis.Options.forIso(iso).language;
+        for (self.languages) |other| {
+            if (other == first.language or (iso.len != 0 and other != own)) continue;
+            var reading = first;
+            reading.language = other;
+            all.appendAssumeCapacity(reading);
+        }
+        return all.items;
+    }
+
     fn interpret(
         self: *const Engine,
         a: Allocator,
         request: Request,
         scratch: *analysis.Scratch,
-        out: *[2]Hypothesis,
         deadline: io.Deadline,
     ) ![]const Hypothesis {
         const default_iso = self.defaultIso();
+        const language = request.filters.language;
+        var out: std.ArrayList(Hypothesis) = .empty;
         switch (request.text) {
             .structured => |fields| {
-                const region = if (fields.country.len == 0) Region{ .id = .unknown, .iso = default_iso } else (try self.resolveCountry(a, fields.country, scratch, deadline) orelse return out[0..0]);
-                out[0] = .{
-                    .terms = try parse.parse(a, request.text, options(request.filters.language, region.iso), region.iso, scratch, deadline),
-                    .scope = .{ .country = region.id },
-                };
-                return out[0..1];
+                const region = if (fields.country.len == 0) Region{ .id = .unknown, .iso = default_iso } else (try self.resolveCountry(a, fields.country, scratch, deadline) orelse return out.items);
+                for (try self.readings(a, language, region.iso)) |locale| {
+                    try add(a, &out, .{
+                        .terms = try parse.parse(a, request.text, locale, region.iso, scratch, deadline),
+                        .scope = .{ .country = region.id },
+                    });
+                }
             },
             .free => |value| {
                 if (std.mem.lastIndexOfScalar(u8, value, ',')) |comma| {
                     const suffix = std.mem.trim(u8, value[comma + 1 ..], " \r\n\t");
                     if (try self.resolveCountry(a, suffix, scratch, deadline)) |region| {
-                        const locale = options(request.filters.language, region.iso);
-                        out[0] = .{
-                            .terms = try parse.parse(a, .{ .free = value[0..comma] }, locale, region.iso, scratch, deadline),
-                            .scope = .{ .country = region.id },
-                        };
-                        if (std.ascii.eqlIgnoreCase(suffix, region.iso)) return out[0..1];
-                        // Country names such as Luxembourg can also be cities.
-                        // Keep the city-qualified interpretation inside that country.
-                        const full = try parse.parse(a, request.text, locale, region.iso, scratch, deadline);
-                        out[0].scope.country_score = @as(u32, @intCast(full.len -| out[0].terms.len)) * retrieve.weights.city;
-                        out[1] = .{ .terms = full, .scope = .{ .country = region.id } };
-                        return out[0..2];
+                        for (try self.readings(a, language, region.iso)) |locale| {
+                            const before = try parse.parse(a, .{ .free = value[0..comma] }, locale, region.iso, scratch, deadline);
+                            if (std.ascii.eqlIgnoreCase(suffix, region.iso)) {
+                                try add(a, &out, .{ .terms = before, .scope = .{ .country = region.id } });
+                                continue;
+                            }
+                            // Country names such as Luxembourg can also be cities.
+                            // Keep the city-qualified interpretation inside that country.
+                            const full = try parse.parse(a, request.text, locale, region.iso, scratch, deadline);
+                            const score = @as(u32, @intCast(full.len -| before.len)) * retrieve.weights.city;
+                            try add(a, &out, .{ .terms = before, .scope = .{ .country = region.id, .country_score = score } });
+                            try add(a, &out, .{ .terms = full, .scope = .{ .country = region.id } });
+                        }
+                        return out.items;
                     }
                 }
-                const terms = try parse.parse(a, request.text, options(request.filters.language, default_iso), default_iso, scratch, deadline);
-                out[0] = .{ .terms = terms };
-                var consumed: usize = 0;
-                for (self.aliases) |alias| {
-                    if (deadline.expired()) return error.DeadlineExceeded;
-                    if (alias.terms.len <= consumed or alias.terms.len > terms.len) continue;
-                    const remaining = terms.len - alias.terms.len;
-                    if (!parse.sameSequence(terms[remaining..], alias.terms)) continue;
-                    consumed = alias.terms.len;
-                    out[1] = .{
-                        .terms = terms[0..remaining],
+                for (try self.readings(a, language, default_iso)) |locale| {
+                    const terms = try parse.parse(a, request.text, locale, default_iso, scratch, deadline);
+                    try add(a, &out, .{ .terms = terms });
+                    var consumed: usize = 0;
+                    var region: Region = undefined;
+                    for (self.aliases) |alias| {
+                        if (deadline.expired()) return error.DeadlineExceeded;
+                        if (alias.terms.len <= consumed or alias.terms.len > terms.len) continue;
+                        if (!parse.sameSequence(terms[terms.len - alias.terms.len ..], alias.terms)) continue;
+                        consumed = alias.terms.len;
+                        region = alias.region;
+                    }
+                    if (consumed != 0) try add(a, &out, .{
+                        .terms = terms[0 .. terms.len - consumed],
                         .scope = .{
-                            .country = alias.region.id,
+                            .country = region.id,
                             .country_score = @as(u32, @intCast(consumed)) * retrieve.weights.city,
                         },
-                    };
+                    });
                 }
-                return out[0..if (consumed == 0) 1 else 2];
             },
         }
+        return out.items;
+    }
+
+    /// Most texts are the same in every language.
+    fn add(a: Allocator, all: *std.ArrayList(Hypothesis), new: Hypothesis) !void {
+        for (all.items) |old| if (std.meta.eql(old.scope, new.scope) and parse.allSame(old.terms, new.terms)) return;
+        try all.append(a, new);
     }
 
     fn resolveCountry(self: *const Engine, a: Allocator, raw: []const u8, scratch: *analysis.Scratch, deadline: io.Deadline) !?Region {
