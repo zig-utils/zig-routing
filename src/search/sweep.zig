@@ -370,7 +370,7 @@ const Job = struct {
         if (self.arrived == self.workers) {
             // A round that was stopped leaves its work half done, and there may
             // be no level above it.
-            if (!self.stopped.load(.acquire)) self.turn() catch |err| self.fail(err);
+            self.turn() catch |err| self.fail(err);
             if (self.stopped.load(.acquire)) self.round = .done;
             self.next.store(0, .monotonic);
             self.arrived = 0;
