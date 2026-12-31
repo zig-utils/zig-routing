@@ -26,6 +26,7 @@ pub const weights = struct {
     pub const importance_divisor = 128;
     pub const language = 12;
     /// For a name whose words were all asked for, and less for a longer one.
+    /// What a word of the longer one has over the name of a city goes too.
     pub const whole_name = 48;
     /// Off for a word that goes on after what was typed.
     pub const unfinished = 12;
@@ -77,8 +78,7 @@ const Stream = struct {
     cursor: postings.Iterator,
     current: ?Hit = null,
     strength: u16,
-    /// Whether it is a word of the name or the street, and not of a region.
-    in_name: bool,
+    field: format.Field,
 
     fn step(self: *Stream, data: bundle.Data, counts: format.RecordCounts) !void {
         const id = try self.cursor.next() orelse {
@@ -149,7 +149,7 @@ pub const Clause = struct {
     }
 
     fn append(self: *Clause, a: Allocator, list: postings.List, strength: u16, field: format.Field) !void {
-        try self.streams.append(a, .{ .cursor = list.iterator(), .strength = strength, .in_name = field == .name or field == .street });
+        try self.streams.append(a, .{ .cursor = list.iterator(), .strength = strength, .field = field });
         self.max_strength = @max(self.max_strength, strength);
         self.size += list.count;
     }
@@ -166,12 +166,12 @@ pub const Clause = struct {
         return best;
     }
 
-    const Score = struct { strength: u16 = 0, in_name: bool = false };
+    const Score = struct { strength: u16 = 0, field: format.Field = .region };
 
     fn score(self: Clause, target: u64) Score {
         var best: Score = .{};
         for (self.streams.items) |stream| if (stream.current) |hit| {
-            if (hit.order() == target and stream.strength > best.strength) best = .{ .strength = stream.strength, .in_name = stream.in_name };
+            if (hit.order() == target and stream.strength > best.strength) best = .{ .strength = stream.strength, .field = stream.field };
         };
         return best;
     }
@@ -264,6 +264,23 @@ fn fuzzyScore(strength: u16, distance: u8, penalty: u16) u16 {
     return @max(1, strength -| (@as(u16, distance) * weights.edit_cost + penalty));
 }
 
+/// What the words of a query are to a place that has them all.
+pub const Asked = struct {
+    /// Words of its own name, and of the street that it is on.
+    name: u32 = 0,
+    street: u32 = 0,
+    number: bool = false,
+
+    fn note(self: *Asked, field: format.Field) void {
+        switch (field) {
+            .name => self.name += 1,
+            .street => self.street += 1,
+            .house_number => self.number = true,
+            else => {},
+        }
+    }
+};
+
 pub const Intersection = struct {
     clauses: []Clause,
     data: bundle.Data,
@@ -281,7 +298,7 @@ pub const Intersection = struct {
     }
 
     /// Every returned hit occurs in at least one field of each clause.
-    pub fn next(self: *Intersection, deadline: io.Deadline) !?struct { hit: Hit, text_score: u32, name_words: u32 } {
+    pub fn next(self: *Intersection, deadline: io.Deadline) !?struct { hit: Hit, text_score: u32, asked: Asked } {
         if (self.clauses.len == 0) return null;
         var target: u64 = if (self.previous) |prior| prior.order() + 1 else 0;
         while (true) {
@@ -297,13 +314,13 @@ pub const Intersection = struct {
                 const hit = self.clauses[0].first().?;
                 self.previous = hit;
                 var score: u32 = 0;
-                var name_words: u32 = 0;
+                var asked: Asked = .{};
                 for (self.clauses) |clause| {
                     const own = clause.score(target);
                     score += own.strength;
-                    name_words += @intFromBool(own.in_name);
+                    asked.note(own.field);
                 }
-                return .{ .hit = hit, .text_score = score, .name_words = name_words };
+                return .{ .hit = hit, .text_score = score, .asked = asked };
             }
         }
     }
@@ -343,7 +360,7 @@ test "intersection jumps to sparse hits across importance-ordered restart groups
         const match = (try matches.next(.none)).?;
         try t.expectEqual(id, match.hit.id);
         try t.expectEqual(60, match.text_score);
-        try t.expectEqual(1, match.name_words);
+        try t.expectEqual(@as(Asked, .{ .name = 1 }), match.asked);
     }
     try t.expectEqual(null, try matches.next(.none));
 }

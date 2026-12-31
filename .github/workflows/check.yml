@@ -27,9 +27,9 @@ jobs:
           set -euo pipefail
           case $R in
             liechtenstein|utrecht) oracle/fetch.sh $R; ln -s oracle/data/$R/extract.osm.pbf region.osm.pbf;;
-            luxembourg) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf;;
-            bremen) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/europe/germany/bremen-260101.osm.pbf;;
-            *) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/north-america/us/$R-260101.osm.pbf;;
+            luxembourg) curl -sfL --retry 6 --retry-all-errors --retry-delay 20 -o region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf;;
+            bremen) curl -sfL --retry 6 --retry-all-errors --retry-delay 20 -o region.osm.pbf https://download.geofabrik.de/europe/germany/bremen-260101.osm.pbf;;
+            *) curl -sfL --retry 6 --retry-all-errors --retry-delay 20 -o region.osm.pbf https://download.geofabrik.de/north-america/us/$R-260101.osm.pbf;;
           esac
           echo "SHA $R $(sha256sum < region.osm.pbf | cut -c1-64) $(stat -Lc %s region.osm.pbf)"
           time bun tools/corpus/geocode.ts $R=region.osm.pbf || echo "HARD some hard queries have no place"
