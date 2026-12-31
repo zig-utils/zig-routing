@@ -667,7 +667,7 @@ const Work = struct {
         if (self.native) {
             if (opposite.class.flags.bike_share_connection) {
                 edge.distance = self.levelled(edge.distance);
-            } else if (self.streets.getLastOrNull() != edge.distance) {
+            } else if (std.mem.indexOfScalar(f64, self.streets.items, edge.distance) == null) {
                 try self.streets.append(q.arena, edge.distance);
             }
         }
