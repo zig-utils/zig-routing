@@ -5,6 +5,7 @@ const format = @import("../graph/format.zig");
 const graph = @import("../graph/reader.zig");
 const http = @import("../server/http.zig");
 const feed = @import("../traffic/feed.zig");
+const incidents_file = @import("../traffic/incidents.zig");
 const poll = @import("../traffic/poll.zig");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
@@ -110,7 +111,8 @@ pub const Admin = struct {
 
     fn handle(context: *anyopaque, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) void {
         const self: *Admin = @ptrCast(@alignCast(context));
-        if (!std.mem.eql(u8, req.path, "/traffic")) return respond(res, 404, "unknown traffic endpoint");
+        const incidents = std.mem.eql(u8, req.path, "/incidents");
+        if (!incidents and !std.mem.eql(u8, req.path, "/traffic")) return respond(res, 404, "unknown traffic endpoint");
         if (req.method != .POST) {
             res.addHeader("Allow: POST") catch {};
             return respond(res, 405, "POST is required");
@@ -121,8 +123,19 @@ pub const Admin = struct {
         }
         const kind = inputFormat(req.header("Content-Type") orelse "") orelse
             return respond(res, 415, "use text/csv or application/x-ndjson");
+        if (!incidents) return self.publish(ctx, req.body, kind, res);
+        if (kind != .jsonl) return respond(res, 415, "use application/x-ndjson");
+        self.publish(ctx, req.body, null, res);
+    }
+
+    /// Speeds in a format, or incidents.
+    fn publish(self: *Admin, ctx: *http.Ctx, body: []const u8, speeds: ?feed.Format, res: *http.Response) void {
+        if (speeds) |kind| self.send(ctx, body, kind, feed.Report, res) else self.send(ctx, body, {}, incidents_file.Report, res);
+    }
+
+    fn send(self: *Admin, ctx: *http.Ctx, input: []const u8, kind: anytype, comptime Report: type, res: *http.Response) void {
         const a = ctx.arena.allocator();
-        const report = self.apply(ctx, a, req.body, kind) catch |err| {
+        const report: Report = self.apply(ctx, a, input, kind) catch |err| {
             if (err == error.DeadlineExceeded) return respond(res, 504, "traffic update deadline exceeded");
             return respond(res, 500, "could not publish traffic batch");
         };
@@ -134,12 +147,12 @@ pub const Admin = struct {
         res.body = .fromOwnedSlice(body);
     }
 
-    fn apply(self: *Admin, ctx: *const http.Ctx, a: std.mem.Allocator, body: []const u8, kind: feed.Format) !feed.Report {
+    fn apply(self: *Admin, ctx: *const http.Ctx, a: std.mem.Allocator, body: []const u8, kind: anytype) !if (@TypeOf(kind) == void) incidents_file.Report else feed.Report {
         self.mutex.lock();
         defer self.mutex.unlock();
         if (ctx.cancelled()) return error.DeadlineExceeded;
         const now = std.math.cast(u64, io.wallSeconds()) orelse return error.InvalidLiveTrafficTime;
-        return self.feeder.apply(a, body, kind, now, ctx.deadline);
+        return if (@TypeOf(kind) == void) self.feeder.setIncidents(a, body, now, ctx.deadline) else self.feeder.apply(a, body, kind, now, ctx.deadline);
     }
 };
 

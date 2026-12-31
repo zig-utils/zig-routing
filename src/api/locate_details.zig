@@ -4,15 +4,20 @@ const std = @import("std");
 const graph = @import("../graph/root.zig");
 const geo = @import("../geo/root.zig");
 const snap = @import("../snap/search.zig");
-const Deadline = @import("../infra/io.zig").Deadline;
+const io = @import("../infra/io.zig");
+const Deadline = io.Deadline;
 const Writer = @import("json_writer.zig").Writer;
+const incident_json = @import("incident_json.zig");
+const incidents = @import("../traffic/incidents.zig");
+const live = @import("../traffic/live.zig");
+const predicted_codec = @import("../traffic/predicted_codec.zig");
 const View = graph.reader.View;
 const NodeId = graph.format.NodeId;
 const EdgeHot = graph.format.EdgeHot;
 const EdgeClass = graph.class_table.EdgeClass;
 const AccessMask = graph.constants.AccessMask;
 
-pub fn writeEdge(w: *Writer, view: *const View, hit: snap.PathEdge, record: graph.cold.Record, deadline: Deadline) !void {
+pub fn writeEdge(w: *Writer, view: *const View, hit: snap.PathEdge, record: graph.cold.Record, speeds: ?live.View, at: ?[]const u8, deadline: Deadline) !void {
     const edge = try view.edge(hit.id);
     const class = try view.class(edge.cls.class_id);
     const fixed = try record.shape(w.gpa, deadline);
@@ -25,8 +30,17 @@ pub fn writeEdge(w: *Writer, view: *const View, hit: snap.PathEdge, record: grap
         _ = bounds.expandPoint(point.*);
     }
     const id = @backingInt(hit.id);
+    if (view.live_traffic) |marks| if (marks.record(hit.id)) |known| if (known.has_incidents) {
+        try w.beginArrayField("incidents");
+        if (incidents.open(view.incidents)) |file| {
+            defer file.close();
+            for (file.view.on(hit.id)) |place| try incident_json.write(w, try file.view.read(w.gpa, place.incident), null);
+        }
+        try w.endArray();
+    };
     try writeRestrictions(w, record, id, deadline);
     try w.beginObjectField("live_speed");
+    if (speeds) |known| if (known.record(hit.id)) |word| if (word.validSpeed()) try writeLiveSpeed(w, word);
     try w.endObject();
     try writeCircle(w, shape, bounds.center(), deadline);
     var reference: [graph.openlr.max_encoded_bytes]u8 = undefined;
@@ -41,8 +55,34 @@ pub fn writeEdge(w: *Writer, view: *const View, hit: snap.PathEdge, record: grap
     try writeEdgeInfo(w, view, record, class, shape, deadline);
     try writeAttributes(w, edge, class, try view.edgeSlopes(hit.id), !record.reverse);
     try writeId(w, "edge_id", id);
+    const usual = if (view.predicted_traffic) |known| (if (known.speed(hit.id, 0) != null) known else null) else null;
+    if (at) |text| if (usual) |known| {
+        const time = try graph.time_info.TimeInfo.fromNode(view, @fromBackingInt(edge.head), text, io.wallSeconds(), deadline);
+        if (time.valid) try w.field("timed_predicted_speed", wholeKph(known.speed(hit.id, time.second_of_week).?));
+    };
     try w.beginArrayField("predicted_speeds");
+    if (usual) |known| for (0..predicted_codec.bucket_count) |bucket| {
+        if (bucket % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+        try w.uint(wholeKph(known.speed(hit.id, bucket * predicted_codec.bucket_seconds).?));
+    };
     try w.endArray();
+}
+
+fn wholeKph(speed: f32) u64 {
+    return @intFromFloat(std.math.clamp(speed, 0.5, @as(f32, graph.speed.max_traffic_kph)) + 0.5);
+}
+
+fn writeLiveSpeed(w: *Writer, word: live.Record) !void {
+    w.setPrecision(2);
+    try w.field("overall_speed", word.overallKph());
+    inline for (.{ "0", "1", "2" }, .{ .first, .second, .third }, .{ word.congestion1, word.congestion2, word.congestion3 }) |label, part, congestion| {
+        const kph = word.subsegmentKph(part);
+        try w.field("speed_" ++ label, if (kph == @as(u8, live.unknown_speed) << 1) @as(?u8, null) else kph);
+        try w.field("congestion_" ++ label, if (congestion == live.unknown_congestion) @as(?f64, null) else (@as(f64, @floatFromInt(congestion)) - 1) / 62);
+        if (comptime label[0] != '2')
+            try w.field("breakpoint_" ++ label, @as(f64, @floatFromInt(if (label[0] == '0') word.breakpoint1 else word.breakpoint2)) / 255);
+    }
+    w.setPrecision(3);
 }
 
 pub fn writeNode(w: *Writer, view: *const View, id: NodeId) !void {
@@ -173,6 +213,16 @@ fn writeEdgeInfo(w: *Writer, view: *const View, record: graph.cold.Record, class
         }
         try w.endArray();
     }
+    if (record.speed_limits.len != 0) {
+        try w.beginObjectField("conditional_speed_limits");
+        for (record.speed_limits) |timed| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            var text: [graph.time_domain.TimeDomain.max_text]u8 = undefined;
+            try w.key(timed.condition().text(&text));
+            try w.int(timed.kph);
+        }
+        try w.endObject();
+    }
     try w.endObject();
 }
 
@@ -214,7 +264,16 @@ fn writeAttributes(w: *Writer, edge: *const EdgeHot, class: *const EdgeClass, sl
     try w.field("country_crossing", flags.country_crossing);
     try w.field("sidewalk_left", flags.sidewalk_left);
     try w.field("sidewalk_right", flags.sidewalk_right);
-    try w.field("sac_scale", @tagName(@as(graph.constants.SacScale, @fromBackingInt(@intCast(class.category.sac_scale)))));
+    const sac_scale: []const u8 = switch (@as(graph.constants.SacScale, @fromBackingInt(@intCast(class.category.sac_scale)))) {
+        .none => "none",
+        .hiking => "hiking",
+        .mountain_hiking => "mountain hiking",
+        .demanding_mountain_hiking => "demanding mountain hiking",
+        .alpine_hiking => "alpine hiking",
+        .demanding_alpine_hiking => "demanding alpine hiking",
+        .difficult_alpine_hiking => "difficult alpine hiking",
+    };
+    try w.field("sac_scale", sac_scale);
     try w.field("deadend", flags.dead_end);
     try w.beginObjectField("geo_attributes");
     try w.field("length", edge.geom.len_m);

@@ -965,7 +965,10 @@ const Query = struct {
                 .previous_pedestrian = previous != null,
                 .backtrack = backtrack,
             };
-            if (!costing.pedestrian.Kernel.allowed(&kernel.walking, incoming, class, edge.*, check)) continue;
+            var targets = self.targets.on(id);
+            // On a bad surface a walk may end, but not go on.
+            const only_end = !costing.pedestrian.Kernel.allowed(&kernel.walking, incoming, class, edge.*, check);
+            if (only_end and (targets.index == 0 or !costing.pedestrian.Kernel.allowed(&kernel.walking, incoming, &costing.base.smooth(class), edge.*, check))) continue;
             const turn = try self.restrictions.advance(label.turn, road, label.node, id);
             if (turn.blocked()) continue;
             const forbidden = self.excluded.get(id);
@@ -986,7 +989,6 @@ const Query = struct {
                 .can_board = label.can_board,
                 .turn = turn,
             };
-            var targets = self.targets.on(id);
             if (targets.index != 0) {
                 const access = try self.restrictions.access.evaluate(id, edge, label.node, road, .end);
                 if (access.allowed) while (targets.next()) |target| {
@@ -1005,7 +1007,7 @@ const Query = struct {
                     try sink.offer(terminal, null);
                 };
             }
-            if (forbidden != null or next.walk_distance > kernel.walking_limit) continue;
+            if (only_end or forbidden != null or next.walk_distance > kernel.walking_limit) continue;
             if (self.search.timetable) |*index| if (index.platformAt(head)) |platform| {
                 if (!label.can_board or platform == previous_journey.stop or (label.journey != 0 and next.walk_distance > kernel.transfer_limit)) continue;
             };

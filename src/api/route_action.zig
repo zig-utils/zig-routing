@@ -22,7 +22,7 @@ pub const ScheduledRoute = struct {
     pedestrian_type: costing.pedestrian.Type,
 
     pub fn trip(self: ScheduledRoute, a: std.mem.Allocator, view: *const graph.reader.View, options: *const request.Options, control: search.search.Control) ![]TripLeg {
-        const attributes = try options.tripAttributes(true, control.deadline);
+        const attributes = try options.tripAttributes(false, control.deadline);
         const legs = try search.legs.buildScheduled(a, view, self.paths, options.locations, self.correlations, control);
         const output = try a.alloc(TripLeg, legs.len);
         for (legs, output, 0..) |*leg, *out, i| {
@@ -100,7 +100,7 @@ fn scheduled(view: *const graph.reader.View, arena: *Arena, options: *const requ
             const previous = paths[i - 1].steps;
             origin = try carryEdge(a, origin, previous[previous.len - 1].movement.walk.edge, control);
         }
-        const query: search.endpoints.Options = .{ .costing = options.costing, .timing = clock, .excluded = excluded, .forbid_initial_uturn = through };
+        const query: search.endpoints.Options = .{ .costing = options.costing, .timing = clock, .excluded = excluded };
         const mark = arena.mark();
         path.* = engine.run(arena, origin, destination, query, control) catch |err| blk: {
             if (err != error.NoPath) return err;

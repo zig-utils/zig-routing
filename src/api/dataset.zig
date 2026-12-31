@@ -181,6 +181,7 @@ pub const Dataset = struct {
         const next = try self.gpa.create(reader.View);
         next.* = known.*;
         next.live_traffic = speeds.view;
+        next.incidents = .{ .dir = self.directory, .uuid = known.dataset_uuid, .edge_count = known.edges.len };
         self.found = .{ .view = next, .speeds = speeds };
         self.serving.store(next, .release);
         return true;

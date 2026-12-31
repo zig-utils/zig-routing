@@ -160,9 +160,10 @@ pub fn Bounds(comptime K: type) type {
             return slot;
         }
 
-        /// Whether a route may have this edge in its middle. No turn is
-        /// allowed at a bollard or a closed gate, not even back, so an edge
-        /// that touches one can only be where a route starts or ends.
+        /// Whether a route may lead over this edge to somewhere else. At a
+        /// bollard or a closed gate it can only turn back, so an edge that
+        /// touches one leads nowhere that the route has not been before.
+        /// `Aimed.estimateOn` and `seed` know the way back.
         pub fn leadsThrough(self: Self, id: EdgeId) bool {
             const inner = self.view.oppEdge(id) catch return true;
             for ([_]EdgeId{ id, inner }) |towards| {
@@ -250,12 +251,19 @@ pub fn Bounds(comptime K: type) type {
             const view = self.view;
             const from = try view.edge(incoming);
             const to = try view.edge(outgoing);
-            if (from.cls.opp_local == to.cls.local and !try self.turnsBack(from, range.count())) return null;
+            const back = from.cls.opp_local == to.cls.local;
+            if (!self.kernel.tables.allowedNode(node)) {
+                if (!back) return null;
+            } else if (back and !try self.turnsBack(from, range.count())) return null;
             const row = try view.turnRowAt(node, range.count(), from.cls.opp_local);
             const outgoing_class = try view.class(to.cls.class_id);
             var least = std.math.inf(f64);
-            // A measured speed on the edge before changes the penalty.
-            for ([_]bool{ false, true }) |measured| {
+            // A measured speed on the edge before changes the penalty. So
+            // does a limit there that lets in only destinations at the time
+            // of the trip, if the next edge always lets in only them.
+            const enters = outgoing_class.flags.destination_only or outgoing_class.flags.destination_only_hgv;
+            for ([_]bool{ false, true }) |measured| for ([_]bool{ false, true }) |inside| {
+                if (inside and !(enters and from.cls.cold_checks != 0)) continue;
                 const cost = try self.kernel.turnCost(view, .{
                     .node = at,
                     .incoming = incoming,
@@ -264,12 +272,13 @@ pub fn Bounds(comptime K: type) type {
                     .outgoing_edge = to,
                     .row = row[to.cls.local],
                     .measured_speed = measured,
+                    .incoming_access = .{ .destination_only = inside },
                     .node_record = node,
                     .edge_range = range,
                     .outgoing_class = outgoing_class,
                 }, .{}, .forward);
                 least = @min(least, cost.cost);
-            }
+            };
             if (least == std.math.inf(f64)) return null;
             return compiled.floorTicks(@max(0, least));
         }
@@ -294,20 +303,40 @@ pub fn Bounds(comptime K: type) type {
         fn end(self: Self, candidate: endpoints.Candidate, direction: search.Direction) !?near.End {
             const whole = self.edgeBound(candidate.edge);
             if (whole == compiled.forbidden_tick) return null;
-            const node = try self.front(candidate.edge, direction);
-            if (!self.kernel.tables.allowedNode(try self.view.node(@fromBackingInt(node)))) return null;
             const share: f64 = if (direction == .forward) candidate.fraction else 1 - candidate.fraction;
             const ticks = compiled.floorTicks(compiled.costUnits(whole) * share) +| compiled.floorTicks(candidate.score);
             return .{ .edge = candidate.edge, .ticks = ticks -| (metric.slack_ticks + metric.addition_ticks) };
         }
 
-        /// `own` as in `near.explore`.
-        fn seed(self: Self, last: near.End, direction: search.Direction, own: bool) !?potential.Seed {
-            // The search turns into a destination edge but not into an
-            // origin edge.
-            const turn = if (direction == .forward and own) self.turnBound(last.edge) else 0;
-            if (turn == compiled.forbidden_tick) return null;
-            return .{ .node = try self.front(last.edge, direction), .ticks = @intCast(@min(last.ticks +| turn, metric.greatest)) };
+        /// Where the hierarchy meets the last stretch of a route, which
+        /// starts with `last.edge` and costs `last.ticks`. `own` as in
+        /// `near.explore`.
+        pub fn seed(self: Self, last: near.End, direction: search.Direction, own: bool) !?potential.Seed {
+            var edge = last.edge;
+            var ticks = last.ticks +| (self.turnInto(edge, direction, own) orelse return null);
+            if (try self.wayBack(edge, direction)) |back| {
+                const whole = self.edgeBound(back);
+                if (whole == compiled.forbidden_tick) return null;
+                edge = back;
+                ticks +|= (whole -| metric.slack_ticks) +| (self.turnInto(edge, direction, own) orelse return null);
+                // Nobody comes onto a street between two closed gates.
+                if (try self.wayBack(edge, direction) != null) return null;
+            }
+            return .{ .node = try self.front(edge, direction), .ticks = @intCast(@min(ticks, metric.greatest)) };
+        }
+
+        /// The search pays for the turn into an edge on the way to it, but a
+        /// search against the traffic pays when it leaves the edge.
+        fn turnInto(self: Self, edge: EdgeId, direction: search.Direction, own: bool) ?compiled.Tick {
+            const turn = if (direction == .forward and own) self.turnBound(edge) else 0;
+            return if (turn == compiled.forbidden_tick) null else turn;
+        }
+
+        /// The only edge by which the search can come to the node in front of
+        /// this one, if that is a closed gate.
+        fn wayBack(self: Self, edge: EdgeId, direction: search.Direction) !?EdgeId {
+            const node = try self.view.node(@fromBackingInt(try self.front(edge, direction)));
+            return if (self.kernel.tables.allowedNode(node)) null else try self.view.oppEdge(edge);
         }
     };
 }
@@ -339,12 +368,18 @@ const Straight = struct {
 
     /// Whether the line gets no shorter over a step than the step costs. The
     /// allowance for rounding depends on the size of the bound and not on the
-    /// step, so the bound is taken without it.
-    fn consistent(self: Straight, from: NodeId, next: ?NodeId, cost: f64, floor: f32) bool {
+    /// step, so the bound is taken without it. `known` are prices to the end
+    /// from either side of the step, where they are known.
+    fn consistent(self: Straight, from: NodeId, next: ?NodeId, known: [2]?near.Known, cost: f64, floor: f32) bool {
         const line = self.line orelse return true;
-        const before = self.exactly(line, from);
-        const after = if (next) |node| self.exactly(line, node) else 0;
+        const before = self.nearest(line, from, known[0]);
+        const after = if (next) |node| self.nearest(line, node, known[1]) else 0;
         return (before - after) * floor <= cost * (1 + 0x1p-20) + before * 0x1p-40;
+    }
+
+    fn nearest(self: Straight, line: search.L2, node: NodeId, known: ?near.Known) f64 {
+        const ahead = self.exactly(line, node);
+        return if (known) |price| @min(ahead, compiled.costUnits(price.ticks)) else ahead;
     }
 
     fn exactly(self: Straight, line: search.L2, node: NodeId) f64 {
@@ -410,11 +445,30 @@ pub fn Guide(comptime K: type) type {
 
             /// The bound for a route that has just travelled `edge` to `node`.
             pub fn estimateOn(self: Aimed, edge: EdgeId, node: NodeId, cost: f32) f32 {
-                const known = self.prices.get(@backingInt(edge)) orelse return self.estimateAt(node, cost);
+                const known = self.prices.get(@backingInt(edge));
+                const exact = if (known) |price| self.priced(price, cost) else std.math.inf(f32);
+                if (known) |price| if (price.settled) return exact;
+                const ahead = self.estimateAt(node, cost);
+                return @min(exact, if (ahead == std.math.inf(f32)) self.estimateBack(edge, node, cost) else ahead);
+            }
+
+            /// The hierarchy knows no way from a closed gate. The route can
+            /// turn there, and what the way back costs is left out here.
+            fn estimateBack(self: Aimed, edge: EdgeId, node: NodeId, cost: f32) f32 {
+                const view = self.bounds.view;
+                if (self.bounds.kernel.tables.allowedNode(view.node(node) catch return 0)) return std.math.inf(f32);
+                const back = view.oppEdge(edge) catch return 0;
+                const known = self.prices.get(@backingInt(back));
+                const exact = if (known) |price| self.priced(price, cost) else std.math.inf(f32);
+                if (known) |price| if (price.settled) return exact;
+                const inner = if (self.direction == .forward) back else edge;
+                return @min(exact, self.estimateAt(@fromBackingInt((view.edge(inner) catch return 0).head), cost));
+            }
+
+            fn priced(self: Aimed, price: near.Known, cost: f32) f32 {
                 // One limit for both bounds keeps them comparable.
                 const limit = if (self.estimator) |estimator| estimator.exact_cost else metric.exact_cost;
-                const exact = search.roundedDown(metric.remaining(compiled.costUnits(known.ticks), cost, limit));
-                return if (known.settled) exact else @min(exact, self.estimateAt(node, cost));
+                return search.roundedDown(metric.remaining(compiled.costUnits(price.ticks), cost, limit));
             }
 
             /// The same bound in ticks, without the limit. Null if it is
@@ -435,7 +489,8 @@ pub fn Guide(comptime K: type) type {
             /// still admissible, and the search reopens a label where it has
             /// to.
             pub fn consistent(self: Aimed, last: EdgeId, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) bool {
-                const estimator = self.estimator orelse return self.straight.consistent(from, next, cost, floor);
+                const known = [_]?near.Known{ self.prices.get(@backingInt(last)), self.prices.get(@backingInt(edge)) };
+                const estimator = self.estimator orelse return self.straight.consistent(from, next, known, cost, floor);
                 // Other options may count more of a turn for the way off an
                 // edge than these do, but never more than the turn.
                 const turn: f64 = @floatFromInt(if (self.direction == .reverse) self.bounds.turnBound(edge) else self.bounds.cheapestExit(edge, estimator.share == 1));
@@ -468,6 +523,19 @@ pub fn Guide(comptime K: type) type {
         /// For a search that ends nowhere in particular.
         pub fn unaimed(self: *const Self) Aimed {
             return .{ .estimator = null, .straight = &nowhere, .bounds = &self.bounds, .direction = .forward, .prices = &no_prices };
+        }
+
+        /// Ask no more than so much for each metre of the straight line. The
+        /// last potential that was aimed without a metric follows.
+        pub fn limitTo(self: *Self, cost_per_metre: f32) void {
+            std.debug.assert(self.metric == null);
+            if (self.straight.line) |*line| line.cost_per_metre = @min(line.cost_per_metre, cost_per_metre);
+        }
+
+        /// Along the straight line of another kernel's guide.
+        pub fn beside(self: *const Self, other: anytype) Aimed {
+            std.debug.assert(other.estimator == null);
+            return .{ .estimator = null, .straight = other.straight, .bounds = &self.bounds, .direction = other.direction, .prices = &no_prices };
         }
 
         /// The ways over every node that both ends may lead over, with their
@@ -552,6 +620,11 @@ pub fn Guide(comptime K: type) type {
                 prices.* = try near.explore(a, self.bounds, direction, ends, self.reach, own, &seeds, control);
             } else for (ends) |last| {
                 if (try self.bounds.seed(last, direction, own)) |seed| try seeds.append(a, seed);
+                // From a closed gate the end is nearer than the way back.
+                const back = try self.bounds.wayBack(last.edge, direction) orelse continue;
+                const ticks = last.ticks +| (self.bounds.turnInto(last.edge, direction, own) orelse continue);
+                const slot = try prices.getOrPut(a, @backingInt(back));
+                if (!slot.found_existing or slot.value_ptr.ticks > ticks) slot.value_ptr.* = .{ .ticks = ticks };
             }
             return seeds.items;
         }
@@ -565,13 +638,19 @@ test "a straight line that promises too much is found" {
     const from: NodeId = @fromBackingInt(0);
     const goal: NodeId = @fromBackingInt(1);
     var straight: Straight = .{ .line = .{ .coordinates = &points, .goal = points[1], .cost_per_metre = 1 } };
-    try t.expect(straight.consistent(from, goal, 75, 1));
-    try t.expect(straight.consistent(from, null, 75, 1));
-    try t.expect(!straight.consistent(from, goal, 73, 1));
-    try t.expect(!straight.consistent(from, null, 73, 1));
-    try t.expect(straight.consistent(from, goal, 73, 0.9));
+    const unknown: [2]?near.Known = @splat(null);
+    try t.expect(straight.consistent(from, goal, unknown, 75, 1));
+    try t.expect(straight.consistent(from, null, unknown, 75, 1));
+    try t.expect(!straight.consistent(from, goal, unknown, 73, 1));
+    try t.expect(!straight.consistent(from, null, unknown, 73, 1));
+    try t.expect(straight.consistent(from, goal, unknown, 73, 0.9));
     // Nothing is promised about a step away from the goal.
-    try t.expect(straight.consistent(goal, from, 0, 1));
+    try t.expect(straight.consistent(goal, from, unknown, 0, 1));
     straight.radius = 2;
-    try t.expect(straight.consistent(from, goal, 73, 1));
+    try t.expect(straight.consistent(from, goal, unknown, 73, 1));
+    // From a closed gate the end can be nearer than the line says.
+    straight.radius = 0;
+    const near_end: near.Known = .{ .ticks = compiled.floorTicks(50) };
+    try t.expect(straight.consistent(from, null, .{ near_end, null }, 51, 1));
+    try t.expect(!straight.consistent(from, null, .{ near_end, null }, 49, 1));
 }
