@@ -109,6 +109,48 @@ the same streets, and 0.08% are on our own graph. A 50x50 car matrix of Utrecht
 takes 18 ms at the median on four cores, and Valhalla's 1,262 ms.
 [Comparison](experiments/matrix-parity.md)
 
+## Isochrones
+
+Gate F passes. 400 areas around random places in Utrecht and Liechtenstein, by
+car within 5 to 30 minutes, by bicycle within 10 to 30 and on foot within 10
+to 40, were compared by how much of them overlaps, which has to be 97%.
+
+| Graph | Areas that pass | Least overlap |
+| --- | ---: | ---: |
+| Valhalla's own | 400 of 400 | 99.0% |
+| Ours, from the same OSM file | 399 of 400 | 91.7% |
+
+The one that fails is around a place that is a kilometre away from any street,
+so that 20 minutes by car reach only a tiny area.
+
+**The target of 5x is missed.** Median times on four cores, with one request
+at a time:
+
+| Utrecht | Valhalla | Our graph | Valhalla's graph, without tables |
+| --- | ---: | ---: | ---: |
+| Car, 30 minutes | 21 to 22 ms | 14.0 ms | 23.4 ms |
+| Bicycle, 30 minutes | 24 ms | 14.8 ms | 24.1 ms |
+| On foot, 40 minutes | 5.0 ms | 3.8 ms | 4.6 ms |
+
+Our graph has the tables of the matrices, which let all cores take part. That
+is 1.4 to 1.7 times as fast as Valhalla in Utrecht, and 1.1 to 1.4 times in
+Liechtenstein. [Run](https://github.com/zig-utils/zig-routing/actions/runs/52677742551) ·
+[Experiments](experiments/isochrone.md) ·
+[#251](https://github.com/zig-utils/zig-routing/issues/251)
+
+## Instructions
+
+Gate D passes. 96.8% of the routes in Liechtenstein and 98.3% in Utrecht are
+the same as Valhalla's in way, maneuvers, street names, instructions and GPX
+file, against a target of 95%. The others are another way at the same cost.
+[Comparison](experiments/guidance-parity.md)
+
+## Traces
+
+Gate G passes. All 1,144 traces of the two regions are matched to the same
+streets in the same order, and `/trace_route` draws the same line for them.
+[Comparison](experiments/guidance-parity.md#traces)
+
 ## Startup, resident memory and build
 
 | Dataset | Startup through first `/status` | Process RSS after soak |
