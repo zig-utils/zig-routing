@@ -22,6 +22,7 @@ pub const Geocoder = @import("geocoder.zig").Geocoder;
 test {
     std.testing.refAllDecls(@This());
     _ = @import("tags.zig");
+    _ = @import("settlements.zig");
     _ = @import("index_postings.zig");
     _ = @import("query_edit.zig");
     _ = @import("query_retrieve.zig");

@@ -716,7 +716,7 @@ test "fuzz geocode-index" {
     const block: GeocodeIndexBlock = .{ .dictionary = 0, .postings = 0, .attr = .{ .terms = 2 } };
     const valid = "\x00" ++ std.mem.asBytes(&header).* ++
         "\x05\x03\x00\x03oak\x01\x09\x02\x01t\x02\x02\x00\x00" ++ std.mem.asBytes(&block).*;
-    const inputs = &.{ "", "\x01ZRGIDX01", valid };
+    const inputs = &.{ "", "\x01ZRGIDX02", valid };
     try std.testing.fuzz({}, fuzzGeocodeIndex, .{ .corpus = try seeds(arena.allocator(), inputs) });
 }
 

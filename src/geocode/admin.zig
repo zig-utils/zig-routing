@@ -26,6 +26,7 @@ const Policy = struct {
         var boundary: []const u8 = "";
         var place: []const u8 = "";
         var level: u8 = 0;
+        var part: []const u8 = "";
         var iso: [2]u8 = @splat(0);
         var alpha2: [2]u8 = @splat(0);
         var tags_iter = relation.tags;
@@ -38,6 +39,8 @@ const Policy = struct {
                 place = tag.value;
             } else if (eql(u8, tag.key, "ISO3166-1:alpha2")) {
                 alpha2 = countryCode(tag.value) orelse alpha2;
+            } else if (eql(u8, tag.key, "ISO3166-2")) {
+                part = partCode(tag.value);
             } else if (eql(u8, tag.key, "ISO3166-1")) {
                 iso = countryCode(tag.value) orelse iso;
             }
@@ -51,6 +54,8 @@ const Policy = struct {
             if (tag.value.len == 0) continue;
             try names.append(owned, .{ .language = try owned.dupe(u8, lang), .value = try owned.dupe(u8, tag.value) });
         }
+        // People write Washington, DC.
+        if (part.len != 0) try names.append(owned, .{ .language = tags.other_name, .value = try owned.dupe(u8, part) });
         return .{ .level = level, .division = division, .names = names.items, .iso = if (alpha2[0] == 0) iso else alpha2 };
     }
 
@@ -60,6 +65,13 @@ const Policy = struct {
 fn countryCode(raw: []const u8) ?[2]u8 {
     if (raw.len != 2 or !std.ascii.isAlphabetic(raw[0]) or !std.ascii.isAlphabetic(raw[1])) return null;
     return .{ std.ascii.toUpper(raw[0]), std.ascii.toUpper(raw[1]) };
+}
+
+/// The letters of a state or province in a code like US-DC.
+fn partCode(raw: []const u8) []const u8 {
+    if (raw.len < 5 or raw.len > 6 or raw[2] != '-') return "";
+    for (raw[3..]) |byte| if (!std.ascii.isAlphabetic(byte)) return "";
+    return raw[3..];
 }
 
 fn role(level: u8, place: []const u8) ?model.Division {

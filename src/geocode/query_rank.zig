@@ -111,6 +111,25 @@ pub fn maxBonus(filters: Filters) u32 {
         @as(u32, if (filters.language.len != 0) weights.language else 0);
 }
 
+/// `asked` is how many words of the query are in the name or the street of
+/// the place. Hauptstraße comes before Alte Hauptstraße for who asks for it.
+pub fn wholeName(data: bundle.Data, document: format.Document, asked: u32) !u32 {
+    if (asked == 0) return 0;
+    const name = if (document.kind == .address and data.addresses[document.row].street.len != 0)
+        try data.addresses[document.row].street.get(data.text)
+    else
+        try ownName(data, retrieve.record(data, document).names);
+    var words: u32 = 0;
+    var parts = std.mem.tokenizeAny(u8, name, " -/.,()'&:");
+    while (parts.next()) |_| words += 1;
+    return if (words <= asked) weights.whole_name else weights.whole_name * asked / words;
+}
+
+fn ownName(data: bundle.Data, span: model.Span) ![]const u8 {
+    for (try span.get(data.names)) |label| if (label.language.len == 0) return label.text.get(data.text);
+    return "";
+}
+
 pub fn nearBonus(pull: Pull, distance: f64) u32 {
     return @intFromFloat(pull.near / (1.0 + distance / pull.scale_m));
 }

@@ -92,7 +92,7 @@ pub const Engine = struct {
     ) !void {
         if (short.isShort(key)) {
             if (self.prefixes.rows.get(key)) |row| {
-                if (row.lists[@backingInt(field)]) |list| try clause.add(a, list, strength);
+                if (row.lists[@backingInt(field)]) |list| try clause.add(a, list, strength, field);
             }
             return;
         }

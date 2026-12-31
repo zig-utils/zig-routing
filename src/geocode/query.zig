@@ -151,7 +151,62 @@ pub const Engine = struct {
                 try self.collect(hypothesis.scope, clauses, request.filters, &top, deadline);
             }
         }
+        if (top.len == 0 and request.text == .free) {
+            for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, clauses|
+                try self.collectWithout(arena, hypothesis, clauses, request.filters, &top, deadline);
+        }
         return rank.assembleAll(arena, self.bundle.data, top, request.filters.language, deadline);
+    }
+
+    /// Nothing has all words, so one or two of them may be wrong or unknown
+    /// here: the house number, the postcode, a quarter. Most have to be right.
+    fn collectWithout(self: *const Engine, a: Allocator, hypothesis: Hypothesis, all: []const retrieve.Clause, filters: Filters, top: *rank.Top, deadline: io.Deadline) !void {
+        var known: std.ArrayList(retrieve.Clause) = .empty;
+        var names: usize = 0;
+        for (all, hypothesis.terms) |clause, term| if (clause.streams.items.len != 0) {
+            // The names go first, see below.
+            if (isNumber(term)) try known.append(a, clause) else {
+                try known.insert(a, names, clause);
+                names += 1;
+            }
+        };
+        const count = known.items.len;
+        const left_out = all.len - count;
+        const some = try a.alloc(retrieve.Clause, count);
+        if (left_out != 0 and enough(names, count, all.len)) {
+            @memcpy(some, known.items);
+            try self.collect(hypothesis.scope, some, filters, top, deadline);
+            if (top.len != 0) return;
+        }
+        if (count < 2) return;
+        for (0..count) |i| {
+            if (!enough(names - @intFromBool(i < names), count - 1, all.len)) continue;
+            try self.collect(hypothesis.scope, without(some, known.items, i, i), filters, top, deadline);
+        }
+        if (top.len != 0) return;
+        for (0..count) |i| for (i + 1..count) |j| {
+            if (!enough(names - @intFromBool(i < names) - @intFromBool(j < names), count - 2, all.len)) continue;
+            try self.collect(hypothesis.scope, without(some, known.items, i, j), filters, top, deadline);
+        };
+    }
+
+    fn without(out: []retrieve.Clause, all: []const retrieve.Clause, i: usize, j: usize) []retrieve.Clause {
+        var count: usize = 0;
+        for (all, 0..) |clause, k| {
+            if (k == i or k == j) continue;
+            out[count] = clause;
+            count += 1;
+        }
+        return out[0..count];
+    }
+
+    /// `names` of the `left` words are no numbers.
+    fn enough(names: usize, left: usize, all: usize) bool {
+        return names != 0 and 2 * left > all;
+    }
+
+    fn isNumber(term: parse.Term) bool {
+        return term.kind == .house_number or term.kind == .postcode;
     }
 
     /// The most important records that the filters let through.
@@ -252,7 +307,7 @@ pub const Engine = struct {
             if (scope.country != .unknown) try self.collectAll(scope, filters, top, deadline);
             return;
         }
-        var upper: u32 = scope.country_score + rank.maxBonus(filters);
+        var upper: u32 = scope.country_score + rank.maxBonus(filters) + retrieve.weights.whole_name;
         for (clauses) |clause| {
             if (clause.streams.items.len == 0) return;
             upper += clause.max_strength;
@@ -261,7 +316,8 @@ pub const Engine = struct {
         try matches.start(deadline);
         while (try matches.next(deadline)) |match| {
             if (!top.canImprove(upper + rank.importance(match.hit.importance))) return;
-            if (try rank.evaluate(data, counts, match.hit, match.text_score + scope.country_score, scope.country, filters, deadline)) |candidate|
+            const whole = try rank.wholeName(data, counts.document(match.hit.id).?, match.name_words);
+            if (try rank.evaluate(data, counts, match.hit, match.text_score + whole + scope.country_score, scope.country, filters, deadline)) |candidate|
                 top.add(candidate);
         }
     }

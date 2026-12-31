@@ -31,6 +31,11 @@ matching rows for shared prefixes and accepts adjacent transpositions.
 Four to eight scalars allow one edit and nine or more allow two. This
 applies to names and localities. Numeric identifiers remain exact.
 
+If that finds nothing either, free text may lose words: first those that no
+record has, and then one or two others, as long as more than half of them
+stay and one of these is not a number. A wrong house number or postcode still
+finds the street that way.
+
 ## Ranking weights
 
 | Match or bonus | Points |
@@ -42,6 +47,9 @@ applies to names and localities. Numeric identifiers remain exact.
 | Token in its structured field | 150 |
 | Latin alias | Deduct 10 |
 | Each edit | Deduct 40 |
+| Whole name | 48, or its share if the name has more words |
+| County or state token | 45 |
+| Word that goes on after what was typed | Deduct 12 |
 | Importance | One per 128, capped at 64 |
 | Place, street, address, or POI | 18, 8, 0, or 12 |
 | Preferred language label | 12 |

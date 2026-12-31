@@ -176,11 +176,17 @@ const Worker = struct {
         if (document.kind == .address) {
             const address = self.data.addresses[row];
             try self.addText(a, .name, try address.house_name.get(self.data.text), options, entry);
-            try self.addText(a, .street, try address.street.get(self.data.text), options, entry);
+            const street = try address.street.get(self.data.text);
+            const place = try address.place.get(self.data.text);
+            try self.addText(a, .street, if (street.len != 0) street else place, options, entry);
+            try self.addText(a, .city, place, options, entry);
             try self.addText(a, .house_number, try address.number.get(self.data.text), .{}, entry);
         }
-        if (try self.data.admin(core.hierarchy.city)) |city| {
-            try self.addNames(a, .city, city.names, options, entry);
+        for ([_]model.AdminId{ core.hierarchy.city, core.hierarchy.district }) |part| {
+            if (try self.data.admin(part)) |region| try self.addNames(a, .city, region.names, options, entry);
+        }
+        for ([_]model.AdminId{ core.hierarchy.county, core.hierarchy.state }) |part| {
+            if (try self.data.admin(part)) |region| try self.addNames(a, .region, region.names, options, entry);
         }
         try self.addPostcodes(a, try core.hierarchy.postcode.get(self.data.text), iso, options, entry);
     }
