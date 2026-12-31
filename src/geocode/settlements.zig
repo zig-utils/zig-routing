@@ -146,7 +146,9 @@ pub const Settlements = struct {
             if (try self.nearest(point, .city)) |spot| h.city = try self.regionOf(spot, .city);
         }
         if (h.district == .unknown) {
-            if (try self.nearest(point, .district)) |spot| h.district = try self.regionOf(spot, .district);
+            if (try self.nearest(point, .district)) |spot| {
+                if (!try self.sameName(h.city, self.spots.items[spot].names)) h.district = try self.regionOf(spot, .district);
+            }
         }
         if (said.len != 0) {
             const key = try self.keyOf(said);
@@ -156,7 +158,9 @@ pub const Settlements = struct {
                 if (role == .city) h.city = town else h.district = town;
             }
         }
-        if (h.district != .unknown and try self.sameName(h.city, h.district)) h.district = .unknown;
+        if (self.region(h.district)) |row| {
+            if (try self.sameName(h.city, row.names)) h.district = .unknown;
+        }
     }
 
     pub fn region(self: *const Settlements, id: model.AdminId) ?*const model.Admin {
@@ -274,11 +278,11 @@ pub const Settlements = struct {
         return answer;
     }
 
-    fn sameName(self: *Settlements, a: model.AdminId, b: model.AdminId) !bool {
-        const row = self.region(b) orelse return false;
-        for (0..row.names.len) |i| {
-            const name = self.pool.names.items[row.names.first + i];
-            if (name.language.len == 0 and try self.goesBy(a, try self.keyOf(name.text))) return true;
+    /// Whether the region has the proper name among `names` too.
+    fn sameName(self: *Settlements, id: model.AdminId, names: model.Span) !bool {
+        for (0..names.len) |i| {
+            const name = self.pool.names.items[names.first + i];
+            if (name.language.len == 0 and try self.goesBy(id, try self.keyOf(name.text))) return true;
         }
         return false;
     }
