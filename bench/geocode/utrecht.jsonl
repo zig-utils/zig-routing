@@ -288,7 +288,7 @@
 {"q":"johan de wittstraat, utrecht","kind":"street","osm":["W7010403"],"name":"Johan de Wittstraat","box":[5.12914,52.08727,5.13034,52.08744],"within":100}
 {"q":"paul gauguinhof utrecht","kind":"street","osm":["W288194382","W288194383","W288194384"],"name":"Paul Gauguinhof","box":[5.03797,52.09533,5.03881,52.09618],"within":100}
 {"q":"Noordse Parklaan Utrecht","kind":"street","osm":["W7058579"],"name":"Noordse Parklaan","box":[5.10935,52.10303,5.11091,52.10344],"within":100}
-{"q":"Westkanaaldijk Maarssen","kind":"street","osm":["W7068046","W7068726"],"name":"Westkanaaldijk","box":[5.03855,52.12973,5.047,52.1331],"within":100}
+{"q":"Westkanaaldijk Maarssen","kind":"street","osm":["W141862135","W7068046","W7068726"],"name":"Westkanaaldijk","box":[5.02911,52.12973,5.047,52.13854],"within":100}
 {"q":"Berezinadreef, Utrecht","kind":"street","osm":["W7008637"],"name":"Berezinadreef","box":[5.12402,52.11299,5.12692,52.11481],"within":100}
 {"q":"Zenithstraat Utrecht","kind":"street","osm":["W7010631","W7010641"],"name":"Zenithstraat","box":[5.12976,52.0805,5.1309,52.08075],"within":100}
 {"q":"Jan van der Heijdenstraat, Utrecht","kind":"street","osm":["W145691991","W145691992","W7008993"],"name":"Jan van der Heijdenstraat","box":[5.12342,52.09846,5.12355,52.09948],"within":100}
@@ -316,7 +316,7 @@
 {"q":"Damzigt, De Meern","kind":"street","osm":["W7062431","W7062526"],"name":"Damzigt","box":[5.04646,52.07286,5.04978,52.08002],"within":100}
 {"q":"Amaliadwarsstraat, Utrecht","kind":"street","osm":["W7056788","W7056867","W7056869"],"name":"Amaliadwarsstraat","box":[5.1164,52.07535,5.11881,52.0771],"within":100}
 {"q":"Van Weerden Poelmanlaan Utrecht","kind":"street","osm":["W22587614","W24237909","W7061333","W7061405"],"name":"Van Weerden Poelmanlaan","box":[5.0913,52.07964,5.09352,52.08091],"within":100}
-{"q":"Mercatorlaan Utrecht","kind":"street","osm":["W317183469","W7054214","W7054223","W7054227","W7054244","W7054260","W7054262"],"name":"Mercatorlaan","box":[5.08295,52.06496,5.08641,52.06933],"within":100}
+{"q":"Mercatorlaan Utrecht","kind":"street","osm":["W24064788","W24064814","W24064863","W317183469","W32753968","W7054214","W7054223","W7054227","W7054244","W7054260","W7054262"],"name":"Mercatorlaan","box":[5.0782,52.06496,5.08641,52.07438],"within":100}
 {"q":"Troelstralaan Utrecht","kind":"street","osm":["W127350055","W7058556","W7058619","W85509940"],"name":"Troelstralaan","box":[5.11532,52.10102,5.11625,52.10597],"within":100}
 {"q":"vrouwjuttenstraat, utrecht","kind":"street","osm":["W262472347","W262472348","W7010242","W7010247"],"name":"Vrouwjuttenstraat","box":[5.12287,52.0851,5.12478,52.08579],"within":100}
 {"q":"David van Mollemstraat Utrecht","kind":"street","osm":["W7058900","W7058906","W7058908","W7058918"],"name":"David van Mollemstraat","box":[5.10875,52.10025,5.11151,52.10076],"within":100}
@@ -415,12 +415,12 @@
 {"q":"langegracht, maarssen","kind":"street","osm":["W7067535"],"name":"Langegracht","box":[5.03951,52.14066,5.04047,52.14091],"within":100}
 {"q":"tacituslaan, utrecht","kind":"street","osm":["W7007059"],"name":"Tacituslaan","box":[5.15515,52.08401,5.15646,52.08477],"within":100}
 {"q":"sambalweg utrecht","kind":"street","osm":["W309782870","W334176843"],"name":"Sambalweg","box":[5.06969,52.08989,5.07089,52.09057],"within":100}
-{"q":"2e polderweg utrecht","kind":"street","osm":["W7066871","W7066900","W7066909","W72621223"],"name":"2e Polderweg","box":[5.07557,52.12119,5.0834,52.12724],"within":100}
+{"q":"2e polderweg utrecht","kind":"street","osm":["W24021040","W7066871","W7066900","W7066909","W72621223"],"name":"2e Polderweg","box":[5.07557,52.12006,5.08519,52.12724],"within":100}
 {"q":"Kraanstraat, Utrecht","kind":"street","osm":["W7058862"],"name":"Kraanstraat","box":[5.11557,52.09699,5.11693,52.09752],"within":100}
 {"q":"Oleanderstraat, Utrecht","kind":"street","osm":["W7060345","W7060400"],"name":"Oleanderstraat","box":[5.0921,52.10352,5.09315,52.104],"within":100}
 {"q":"Weerdsingel O.Z. Utrecht","kind":"street","osm":["W145691996","W145691997","W35379609","W7009005","W7009141","W7058773","W71171595"],"name":"Weerdsingel O.Z.","box":[5.11608,52.0966,5.12463,52.09903],"within":100}
 {"q":"bosboomstraat utrecht","kind":"street","osm":["W7009418","W7009422","W7009473"],"name":"Bosboomstraat","box":[5.1369,52.08247,5.14049,52.08281],"within":100}
-{"q":"Franciscusdreef Utrecht","kind":"street","osm":["W108014451","W137571128","W24396461","W320210283","W44526328","W44526329","W44804594","W44804595","W51103906","W51103907","W51104057","W7060945","W7066149","W7066369","W7066819","W7066927","W7066930","W72355209"],"name":"Franciscusdreef","box":[5.08519,52.11988,5.0987,52.12853],"within":100}
+{"q":"Franciscusdreef Utrecht","kind":"street","osm":["W108014449","W108014451","W137571128","W24396454","W24396461","W320210283","W44526328","W44526329","W44804594","W44804595","W51103906","W51103907","W51104057","W51104061","W7060945","W7060986","W7066146","W7066149","W7066369","W7066570","W7066819","W7066927","W7066930","W72355209"],"name":"Franciscusdreef","box":[5.08475,52.119,5.09932,52.12875],"within":100}
 {"q":"edisonstraat, utrecht","kind":"street","osm":["W52831522","W7060637","W7060755"],"name":"Edisonstraat","box":[5.08566,52.10915,5.08943,52.11343],"within":100}
 {"q":"Bakemastraat Utrecht","kind":"street","osm":["W22964585","W30796188","W374293866","W41711619"],"name":"Bakemastraat","box":[5.03759,52.0944,5.04361,52.09618],"within":100}
 {"q":"C.P. Klapstraat, Maarssen","kind":"street","osm":["W135158154","W283339069"],"name":"C.P. Klapstraat","box":[5.05962,52.127,5.05998,52.1272],"within":100}
