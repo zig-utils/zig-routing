@@ -3,6 +3,7 @@
 const std = @import("std");
 const live = @import("../traffic/live.zig");
 const predicted = @import("../traffic/predicted.zig");
+const Limits = @import("../traffic/limits.zig").Limits;
 const traffic_incidents = @import("../traffic/incidents.zig");
 const io = @import("../infra/io.zig");
 const format = @import("format.zig");
@@ -161,6 +162,8 @@ pub const View = struct {
     headers: Headers,
     dataset_uuid: format.DatasetUuid,
     live_traffic: ?live.View = null,
+    /// Kept by a server that looks at new live speeds.
+    speed_limits: ?*const Limits = null,
     /// Only a graph with live speeds has incidents.
     incidents: ?traffic_incidents.Source = null,
     predicted_traffic: ?predicted.View = null,

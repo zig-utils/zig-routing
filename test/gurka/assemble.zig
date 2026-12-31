@@ -11099,6 +11099,113 @@ test "routes cost the same guided and unguided with any option set" {
     }
 }
 
+test "routes among live speeds cost the same under the limits that are known" {
+    const accel = routing.accel;
+    const auto = routing.costing.auto;
+    const endpoints = routing.search.endpoints;
+    const live = routing.traffic.live;
+    const Kernel = routing.match.kernel.Motor(auto);
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(201);
+    const rng = random.random();
+    var built = try Built.assembleWithOptions(try oddTownDataset(a, rng, 14, 12), .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const topology = &view.contraction.?;
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const temp = try parent.temporaryChild();
+    defer {
+        temp.dir.deleteFile(live.filename) catch {};
+        temp.dir.close();
+        parent.deleteDir(&temp.name) catch {};
+    }
+    var writer = try live.Writer.create(temp.dir, try view.liveTrafficGraph(), .none);
+    defer writer.close();
+    var limits: routing.traffic.limits.Limits = try .init(testing.allocator, view.edges, null);
+    defer limits.deinit();
+
+    var warnings: std.ArrayList(routing.costing.base.Warning) = .empty;
+    const profile = try auto.Model.canonicalize(try auto.parse(a, .auto, .null, &warnings, .none));
+    const classes = view.classes.?;
+    const tables = try routing.costing.compiled.compileInto(auto.Model, profile, classes, try a.alloc(f32, classes.len), .none);
+    var arena: routing.infra.arena.Arena = .init(testing.allocator, .{});
+    defer arena.deinit();
+    var engine = try search.Search(Kernel, routing.search.queue.Heap).init(testing.allocator, view);
+    defer engine.deinit();
+    const now: u64 = 1_798_675_200;
+    var routes: usize = 0;
+    var settled: [3]usize = @splat(0);
+    var hashes: [6]u64 = undefined;
+    for (&hashes, 0..) |*hash, round| {
+        // Jams, closed streets, and some that are faster than usual.
+        var batch = try writer.begin(now + round);
+        for (view.edges, 0..) |edge, i| {
+            const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+            if (writer.view.slot(id) == null or rng.boolean()) continue;
+            const usual = edge.speed[0] / 2;
+            const kph: u7 = @intCast(switch (rng.uintLessThan(u8, 16)) {
+                0 => 0,
+                1 => @min(126, usual + rng.uintLessThan(u8, 20)),
+                else => rng.intRangeAtMost(u8, 1, @max(1, usual)),
+            });
+            _ = try batch.put(id, .{ .overall = kph, .speed1 = kph, .breakpoint1 = 255 });
+        }
+        _ = batch.finish();
+        try testing.expectEqual(null, limits.known(writer.view));
+        limits.follow(writer.view);
+        const known = limits.known(writer.view).?;
+        hash.* = known.hash;
+
+        const kernel: Kernel = .{ .profile = &profile, .tables = &tables, .arena = a, .control = .{}, .traffic = .{ .observations = .init(writer.view, now + round, 300) } };
+        var stored: [2]accel.metric_file.Stored = undefined;
+        var made: usize = 0;
+        defer for (stored[0..made]) |*one| one.deinit();
+        var scratch: [2]routing.infra.arena.Arena = @splat(.init(testing.allocator, .{}));
+        defer for (&scratch) |*one| one.deinit();
+        var guides: [2]accel.guide.Guide(Kernel) = undefined;
+        for (&stored, &scratch, &guides, [_]graph.speed.Ceiling{ .{ .known = known }, .traffic }) |*one, *memory, *guide, speeds| {
+            const bounds: accel.guide.Bounds(Kernel) = .{ .view = view, .kernel = kernel, .settings = .{ .speeds = speeds } };
+            var weights = try accel.metric.customise(testing.allocator, topology, view.first_edge, view.edges, bounds, 2, .{});
+            defer weights.deinit(testing.allocator);
+            one.* = try .compress(testing.allocator, &weights, accel.metric_file.keyOf(kernel, bounds.settings), 0, .none);
+            made += 1;
+            guide.* = .init(memory, .{ .topology = topology, .view = one.view }, bounds);
+        }
+        try testing.expect(!std.mem.eql(u8, &stored[0].view.key, &stored[1].view.key));
+        for (0..60) |_| {
+            defer arena.reset();
+            var ends: [2][1]routing.snap.candidates.PathEdge = undefined;
+            for (&ends) |*end| end[0] = snapEdge(@fromBackingInt(rng.uintLessThan(u32, @intCast(view.edges.len))), rng.float(f32), 0);
+            const from = try endpoints.rank(arena.allocator(), snapLocation(&ends[0], &.{}), .auto, .{});
+            const to = try endpoints.rank(arena.allocator(), snapLocation(&ends[1], &.{}), .auto, .{});
+            var clock = try routing.search.multi.startTiming(view, ends[0][0].id, .current, null, @intCast(now + round), .{});
+            // With a clock that moves on, which of two ways to a crossing is
+            // kept can depend on the order in which they are found.
+            clock.invariant = true;
+            const settings: endpoints.Options = .{ .costing = .auto, .timing = clock };
+            const plain: ?endpoints.Path = endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, search.Zero{}, .{}) catch |err| if (err == error.NoPath) null else return err;
+            if (plain) |path| settled[2] += path.settled;
+            routes += @intFromBool(plain != null);
+            for (&guides, settled[0..2]) |*guide, *count| {
+                const aimed = try guide.aim(.forward, to.all, .{});
+                const path = endpoints.routeRanked(&engine, &arena, kernel, from, to, settings, aimed, .{}) catch |err| {
+                    if (err != error.NoPath or plain != null) return err;
+                    continue;
+                };
+                try testing.expectEqual((plain orelse return error.TestUnexpectedResult).cost, path.cost);
+                count.* += path.settled;
+            }
+        }
+    }
+    errdefer std.debug.print("{d} routes, settled {any}, hashes {any}\n", .{ routes, settled, hashes });
+    try testing.expect(routes > 100);
+    try testing.expect(settled[0] < settled[1] and settled[1] < settled[2]);
+    try testing.expect(hashes[0] != hashes[5]);
+}
+
 test "a bound that is too high is found and shrunk to the option at fault" {
     const auto = routing.costing.auto;
     // Ferries get a bound one part in a hundred too high at a fixed speed.
@@ -13299,7 +13406,7 @@ test "live speeds reach a server that began before the feed, and move on to a ne
     var ready: usize = 0;
     defer for (built[0..ready]) |*one| one.deinit();
     for (&built) |*one| {
-        one.* = try Built.assemble(try townDataset(a, rng, 5, 5), 1);
+        one.* = try Built.assembleWithOptions(try townDataset(a, rng, 5, 5), .{ .scratch_dir = "", .workers = 1, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
         ready += 1;
     }
     const parent = try io.Directory.open(".");
@@ -13323,7 +13430,7 @@ test "live speeds reach a server that began before the feed, and move on to a ne
     const path = try std.fmt.allocPrint(a, "{s}/current", .{links.name});
 
     var stopping: std.atomic.Value(bool) = .init(false);
-    var current = try Current.init(testing.allocator, .{ .path = path }, 1, &stopping, null);
+    var current = try Current.init(testing.allocator, .{ .path = path, .metric_bytes = 64 << 20 }, 1, &stopping, null);
     defer current.deinit();
     try testing.expect(!try current.findSpeeds());
     const begin: u64 = 1_798_675_200;
@@ -13362,6 +13469,17 @@ test "live speeds reach a server that began before the feed, and move on to a ne
     try testing.expectEqual(24, served.speedOverlays(begin + 900, 300).live(edge).?.overall * 2);
     try testing.expectEqual(null, served.speedOverlays(begin + 901, 300).view);
     try testing.expectEqual(null, early.speedOverlays(begin, 300).view);
+    // Bounds need another look at each update.
+    const limits = served.speed_limits.?;
+    try testing.expectEqual(null, limits.known(served.live_traffic));
+    try testing.expect(!try current.findSpeeds());
+    const usual = limits.known(served.live_traffic).?;
+    _ = try Fed.tell(&owned.feeder, &owned.bundle.view, 200, begin + 10);
+    try testing.expectEqual(null, limits.known(served.live_traffic));
+    try testing.expect(!try current.findSpeeds());
+    const raised = limits.known(served.live_traffic).?;
+    try testing.expect(raised.hash != usual.hash);
+    try testing.expectEqual(225, raised.kph[@backingInt(edge)]);
 
     // A refresh replaces the graph. Both follow it, in either order.
     try links.dir.link(targets[1], "current");

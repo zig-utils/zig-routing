@@ -236,6 +236,7 @@ pub fn Motor(comptime model: type) type {
                 .untimed => self.profile.untimedSpeed(hot).kph,
                 .timed => graph.speed.staticBound(hot),
                 .traffic => graph.speed.upperBound(hot),
+                .known => |known| @atomicLoad(u8, &known.kph[@backingInt(id)], .monotonic),
             };
             return if (model == costing.truck)
                 model.Kernel.edgeLowerBound(self.profile, self.tables, hot, upper)

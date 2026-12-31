@@ -145,13 +145,33 @@ pub fn resolve(edge: format.EdgeHot, id: format.EdgeId, query: Query, overlays: 
 }
 
 /// How fast an edge can get for the requests a metric serves.
-pub const Ceiling = enum(u8) {
+pub const Ceiling = union(enum) {
     /// Requests without a time, which use one static speed.
     untimed,
     /// Any time of day, without live or predicted traffic.
     timed,
     /// Any time of day, with whatever traffic arrives.
     traffic,
+    /// Any time of day, with the predicted traffic and the live speeds that
+    /// are known. A live speed fades into the others, so none is exceeded.
+    known: Known,
+
+    /// Whether no edge is faster under the other one.
+    pub fn covers(self: Ceiling, other: Ceiling) bool {
+        return switch (self) {
+            .traffic => true,
+            .known => |known| other == .known and other.known.hash == known.hash,
+            .untimed, .timed => std.meta.activeTag(self) == std.meta.activeTag(other),
+        };
+    }
+};
+
+/// See `traffic.limits.Limits`.
+pub const Known = struct {
+    /// By edge. Another thread may raise them.
+    kph: []const u8,
+    /// Tells these limits from others.
+    hash: u64,
 };
 
 /// Fastest of an edge's static speeds.
