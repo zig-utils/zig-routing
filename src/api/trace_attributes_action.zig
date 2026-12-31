@@ -409,13 +409,26 @@ fn splitRoutes(a: Allocator, view: *const View, result: match.route.Result, attr
             .elevation = extras.elevation,
         }, control);
         const stop: u32 = @intCast(index - first_leg);
-        out.location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance, .{ .route = @intCast(routes.items.len), .origin = stop, .destination = stop + 1 }, control);
+        const ends = try tripleg.traceEndpoints(a, view, &geometry, options.shape, leg.segments, result.matches[leg.first_match].distance, result.matches[leg.last_match].distance, .{ .route = @intCast(routes.items.len), .origin = stop, .destination = stop + 1 }, control);
+        try startTimes(a, view, ends, result.legs, index);
+        out.location = ends;
         if (walked or segments[n - 1].discontinuity or index + 1 == result.legs.len) {
             try routes.append(a, .{ .legs = built[first_leg .. index + 1] });
             first_leg = index + 1;
         }
     }
     return routes.items;
+}
+
+/// A leg starts at the time of the request and what the ones before it took.
+/// As in Valhalla, where it ends has the time that the next one starts there.
+fn startTimes(a: Allocator, view: *const View, ends: *[2]model.Location, all: []const match.route.Leg, index: usize) !void {
+    const rules = if (view.tz_rules) |*present| present else null;
+    for (ends, index..) |*end, i| {
+        if (i == all.len or (i != index and all[i].first_match != all[index].last_match)) continue;
+        const text = try a.alloc(u8, 22);
+        if (try all[i].timing.start.display(rules, text)) |shown| end.date_time = shown.date_time;
+    }
 }
 
 fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: Attributes, travel: tripleg.Travel, confidence: f32, extras: Extras, options: *const request.Options, control: search.Control) !model.TripRoute {
@@ -484,7 +497,9 @@ fn project(a: Allocator, view: *const View, result: match.route.Result, attrs: A
         .elevation = extras.elevation,
         .algorithms = if (walked) &.{"edge_walk"} else &.{"map_snap"},
     }, control);
-    built[0].location = try tripleg.traceEndpoints(a, view, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance, .{}, control);
+    const ends = try tripleg.traceEndpoints(a, view, &geometry, options.shape, path, result.matches[first].distance, result.matches[last].distance, .{}, control);
+    try startTimes(a, view, ends, result.legs[0..1], 0);
+    built[0].location = ends;
     return .{
         .legs = built,
         .matched_points = points,

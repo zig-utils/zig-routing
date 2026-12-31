@@ -10508,6 +10508,23 @@ test "a trace of a route gives the route back with its maneuvers" {
     for (legs) |part| length += number(part.object.get("summary").?.object.get("length").?);
     try testing.expectApproxEqAbs(number(stopped.get("summary").?.object.get("length").?), length, 0.002);
 
+    // The start of each leg has its time. When it has to arrive is known only
+    // of the last point.
+    for (stopped.get("locations").?.array.items) |location| try testing.expect(location.object.get("date_time") == null);
+    const timed = try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"date_time\":{{\"type\":1,\"value\":\"2026-12-28T08:00\"}},\"shape\":[{s}]}}", .{shape.items}), 200);
+    const starts = timed.get("trip").?.object.get("locations").?.array.items;
+    try testing.expectEqualStrings("2026-12-28T08:00", starts[0].object.get("date_time").?.string);
+    try testing.expect(std.mem.startsWith(u8, starts[1].object.get("date_time").?.string, "2026-12-28T08:0"));
+    try testing.expect(starts[2].object.get("date_time") == null);
+    const arriving = try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"date_time\":{{\"type\":2,\"value\":\"2026-12-28T08:00\"}},\"shape\":[{s}]}}", .{shape.items}), 200);
+    try testing.expect(arriving.get("trip").?.object.get("locations").?.array.items[0].object.get("date_time") == null);
+
+    // Every point may be a measurement, and all may be at one place.
+    const all = (try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"trace_options\":{{\"interpolation_distance\":0}},\"shape\":[{s}]}}", .{shape.items}), 200)).get("trip").?.object;
+    try testing.expectApproxEqAbs(number(stopped.get("summary").?.object.get("length").?), number(all.get("summary").?.object.get("length").?), 0.002);
+    const still = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"trace_options\":{{\"interpolation_distance\":0}},\"shape\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ via.lat, via.lng, via.lat, via.lng });
+    try testing.expectEqual(0, number((try endpoint.post(a, "/trace_route", still, 200)).get("trip").?.object.get("summary").?.object.get("length").?));
+
     // Too few points, an unknown walk and another format are refused.
     const Failure = struct { body: []const u8, code: i64 };
     for ([_]Failure{
