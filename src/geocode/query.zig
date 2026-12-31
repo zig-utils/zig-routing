@@ -133,6 +133,10 @@ pub const Engine = struct {
                 clause.* = try retrieve.exact(arena, self.index.view, term, scratch, deadline);
             try self.collect(hypothesis.scope, clauses.*, request.filters, &top, deadline);
         }
+        if (top.len == 0 and request.text == .free) {
+            for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, clauses|
+                try self.collectJoined(arena, hypothesis, clauses, false, scratch, request.filters, &top, deadline);
+        }
         if (top.len == 0 and request.typos) {
             for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, clauses| {
                 var had_exact: [parse.max_tokens]bool = undefined;
@@ -151,11 +155,43 @@ pub const Engine = struct {
                 try self.collect(hypothesis.scope, clauses, request.filters, &top, deadline);
             }
         }
+        if (top.len == 0 and request.typos and request.text == .free) {
+            for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, clauses|
+                try self.collectJoined(arena, hypothesis, clauses, true, scratch, request.filters, &top, deadline);
+        }
         if (top.len == 0 and request.text == .free) {
             for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, clauses|
                 try self.collectWithout(arena, hypothesis, clauses, request.filters, &top, deadline);
         }
         return rank.assembleAll(arena, self.bundle.data, top, request.filters.language, deadline);
+    }
+
+    /// Oude Gracht may be written as one word here. `clauses` are those of the
+    /// words on their own.
+    fn collectJoined(self: *const Engine, a: Allocator, hypothesis: Hypothesis, clauses: []const retrieve.Clause, mistyped: bool, scratch: []u8, filters: Filters, top: *rank.Top, deadline: io.Deadline) !void {
+        const terms = hypothesis.terms;
+        if (terms.len < 2) return;
+        const some = try a.alloc(retrieve.Clause, terms.len - 1);
+        for (terms[0 .. terms.len - 1], terms[1..], 0..) |first, second, i| {
+            if (isNumber(first) or isNumber(second)) continue;
+            const joined: parse.Term = .{
+                .text = try std.mem.concat(a, u8, &.{ first.text, second.text }),
+                .latin = if (first.latin.len + second.latin.len == 0) "" else try std.mem.concat(a, u8, &.{
+                    if (first.latin.len == 0) first.text else first.latin,
+                    if (second.latin.len == 0) second.text else second.latin,
+                }),
+            };
+            var clause: retrieve.Clause = .{};
+            if (mistyped)
+                try retrieve.addEdits(a, &clause, self.index.view, joined, scratch, deadline)
+            else
+                try retrieve.addExacts(a, &clause, self.index.view, joined, scratch, deadline);
+            if (clause.streams.items.len == 0) continue;
+            @memcpy(some[0..i], clauses[0..i]);
+            some[i] = clause;
+            @memcpy(some[i + 1 ..], clauses[i + 2 ..]);
+            try self.collect(hypothesis.scope, some, filters, top, deadline);
+        }
     }
 
     /// Nothing has all words, so one or two of them may be wrong or unknown
