@@ -251,14 +251,20 @@ fn seconds(ns: u64) f64 {
     return @as(f64, @floatFromInt(ns)) / std.time.ns_per_s;
 }
 
-fn family(w: *Writer, name: []const u8, kind: []const u8, help: []const u8) Writer.Error!void {
+pub fn family(w: *Writer, name: []const u8, kind: []const u8, help: []const u8) Writer.Error!void {
     try w.print("# HELP {s} {s}\n# TYPE {s} {s}\n", .{ name, help, name, kind });
 }
 
 /// A metric without labels.
 pub fn value(w: *Writer, name: []const u8, kind: []const u8, help: []const u8, n: u64) Writer.Error!void {
     try family(w, name, kind, help);
-    try w.print("{s} {d}\n", .{ name, n });
+    try sample(w, name, "", n);
+}
+
+/// One value of a family. An empty bundle has no label.
+pub fn sample(w: *Writer, name: []const u8, bundle: []const u8, n: u64) Writer.Error!void {
+    if (bundle.len == 0) return w.print("{s} {d}\n", .{ name, n });
+    try w.print("{s}{{bundle=\"{s}\"}} {d}\n", .{ name, bundle, n });
 }
 
 const testing = std.testing;

@@ -62,11 +62,11 @@ const Projection = struct {
     }
 };
 
-/// `speeds` are the live speeds that count now.
+/// `speeds` are the live speeds of each graph that count now.
 pub fn render(
     a: Allocator,
-    view: *const View,
-    speeds: ?live.View,
+    views: []const *const View,
+    speeds: []const ?live.View,
     tile: request.Tile,
     zoom: [8]u8,
     filters: attributes.Controller,
@@ -76,7 +76,6 @@ pub fn render(
 ) !void {
     if (deadline.expired()) return error.DeadlineExceeded;
     if (tile.z < zoom[0] or (tile.exclude_nodes and tile.exclude_edges and tile.exclude_restrictions and tile.exclude_incidents)) return;
-    const index = view.spatial_index orelse return;
     const projection: Projection = .init(tile);
     const tolerance = tolerances[@min(tile.z, tolerances.len - 1)] * @exp2(-@as(f64, @floatFromInt(tile.z -| (tolerances.len - 1))));
     const epsilon = @as(f64, generalize) * tolerance;
@@ -88,69 +87,73 @@ pub fn render(
     defer restrictions.deinit();
     var incidents: Incidents = .{ .layer = .init(a, "incidents"), .texts = .init(a) };
     defer incidents.deinit(a);
-    var seen_edges: std.AutoHashMapUnmanaged(EdgeId, void) = .empty;
-    defer seen_edges.deinit(a);
-    var seen_nodes: std.AutoHashMapUnmanaged(NodeId, void) = .empty;
-    defer seen_nodes.deinit(a);
     var geometry: Geometry = .{};
     defer geometry.deinit(a);
 
-    var cells = index.cellsInBox(.init(projection.bounds.minx, projection.bounds.miny), .init(projection.bounds.maxx, projection.bounds.maxy));
-    while (try cells.next(deadline)) |cell| {
-        var candidates = cell.edges();
-        while (try candidates.next()) |id| {
-            if (deadline.expired()) return error.DeadlineExceeded;
-            if ((try seen_edges.getOrPut(a, id)).found_existing) continue;
-            const edge = try view.edge(id);
-            const class = try view.class(edge.cls.class_id);
-            if (tile.z < zoom[class.category.road_class]) continue;
-            const record = try view.coldRecordWithDeadline(id, deadline);
-            try geometry.prepare(a, projection, record, epsilon, deadline);
-            if (geometry.parts.items.len == 0) continue;
-            const twin_id = try view.oppEdge(id);
-            const twin = try view.edge(twin_id);
-            if (!tile.exclude_incidents) if (view.live_traffic) |marks| {
-                for ([_]EdgeId{ id, twin_id }) |one| {
-                    const known = marks.record(one) orelse continue;
-                    if (known.has_incidents) try incidents.add(a, view, one, projection, epsilon, filters, deadline);
-                }
-            };
-            var has_line = false;
-            const limited = !tile.exclude_restrictions and record.access_limits.len != 0;
-            const drawn = limited or !tile.exclude_edges;
-            const edge_values = if (tile.exclude_edges) null else try props.edgeProperties(view, filters, id, edge, class, twin_id, twin, record, speeds);
-            // A shared shape can have separate directional edge info.
-            // Valhalla bins one feature per distinct name record.
-            const separate = record.reverse_references != null;
-            const reverse_values = if (tile.exclude_edges or !separate)
-                null
-            else
-                try props.edgeProperties(view, filters, twin_id, twin, try view.class(twin.cls.class_id), id, edge, record, speeds);
-            for (geometry.parts.items) |part| {
+    for (views, speeds) |view, live_speeds| {
+        const index = view.spatial_index orelse continue;
+        incidents.begin();
+        var seen_edges: std.AutoHashMapUnmanaged(EdgeId, void) = .empty;
+        defer seen_edges.deinit(a);
+        var seen_nodes: std.AutoHashMapUnmanaged(NodeId, void) = .empty;
+        defer seen_nodes.deinit(a);
+        var cells = index.cellsInBox(.init(projection.bounds.minx, projection.bounds.miny), .init(projection.bounds.maxx, projection.bounds.maxy));
+        while (try cells.next(deadline)) |cell| {
+            var candidates = cell.edges();
+            while (try candidates.next()) |id| {
                 if (deadline.expired()) return error.DeadlineExceeded;
-                const points = try geometry.quantize(a, part, deadline);
-                if (points.len < 2) continue;
-                has_line = true;
-                if (!drawn) break;
-                if (edge_values) |known| try edges.addLine(@backingInt(id), points, known.slice(), deadline);
-                if (limited) try addRestrictions(&restrictions, points, record, .{ id, twin_id }, record.reverse, deadline);
-                if (!separate) continue;
-                for (0..points.len / 2) |i| {
-                    if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
-                    std.mem.swap(mvt.Point, &points[i], &points[points.len - 1 - i]);
+                if ((try seen_edges.getOrPut(a, id)).found_existing) continue;
+                const edge = try view.edge(id);
+                const class = try view.class(edge.cls.class_id);
+                if (tile.z < zoom[class.category.road_class]) continue;
+                const record = try view.coldRecordWithDeadline(id, deadline);
+                try geometry.prepare(a, projection, record, epsilon, deadline);
+                if (geometry.parts.items.len == 0) continue;
+                const twin_id = try view.oppEdge(id);
+                const twin = try view.edge(twin_id);
+                if (!tile.exclude_incidents) if (view.live_traffic) |marks| {
+                    for ([_]EdgeId{ id, twin_id }) |one| {
+                        const known = marks.record(one) orelse continue;
+                        if (known.has_incidents) try incidents.add(a, view, one, projection, epsilon, filters, deadline);
+                    }
+                };
+                var has_line = false;
+                const limited = !tile.exclude_restrictions and record.access_limits.len != 0;
+                const drawn = limited or !tile.exclude_edges;
+                const edge_values = if (tile.exclude_edges) null else try props.edgeProperties(view, filters, id, edge, class, twin_id, twin, record, live_speeds);
+                // A shared shape can have separate directional edge info.
+                // Valhalla bins one feature per distinct name record.
+                const separate = record.reverse_references != null;
+                const reverse_values = if (tile.exclude_edges or !separate)
+                    null
+                else
+                    try props.edgeProperties(view, filters, twin_id, twin, try view.class(twin.cls.class_id), id, edge, record, live_speeds);
+                for (geometry.parts.items) |part| {
+                    if (deadline.expired()) return error.DeadlineExceeded;
+                    const points = try geometry.quantize(a, part, deadline);
+                    if (points.len < 2) continue;
+                    has_line = true;
+                    if (!drawn) break;
+                    if (edge_values) |known| try edges.addLine(@backingInt(id), points, known.slice(), deadline);
+                    if (limited) try addRestrictions(&restrictions, points, record, .{ id, twin_id }, record.reverse, deadline);
+                    if (!separate) continue;
+                    for (0..points.len / 2) |i| {
+                        if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+                        std.mem.swap(mvt.Point, &points[i], &points[points.len - 1 - i]);
+                    }
+                    if (reverse_values) |known| try edges.addLine(@backingInt(twin_id), points, known.slice(), deadline);
+                    if (limited) try addRestrictions(&restrictions, points, record, .{ twin_id, id }, !record.reverse, deadline);
                 }
-                if (reverse_values) |known| try edges.addLine(@backingInt(twin_id), points, known.slice(), deadline);
-                if (limited) try addRestrictions(&restrictions, points, record, .{ twin_id, id }, !record.reverse, deadline);
-            }
-            if (!tile.exclude_nodes and has_line) {
-                for ([_]u32{ edge.head, twin.head }) |raw_node| {
-                    const node: NodeId = @fromBackingInt(raw_node);
-                    if ((try seen_nodes.getOrPut(a, node)).found_existing) continue;
-                    const location = (try view.coordinate(node)).toTilePoint();
-                    const position = projection.project(Projection.mercator(location));
-                    if (!clip_box.covers(position)) continue;
-                    const values = try props.nodeProperties(view, filters, node);
-                    try nodes.addPoint(raw_node, try mvt.roundPoint(position.lng, position.lat), values.slice(), deadline);
+                if (!tile.exclude_nodes and has_line) {
+                    for ([_]u32{ edge.head, twin.head }) |raw_node| {
+                        const node: NodeId = @fromBackingInt(raw_node);
+                        if ((try seen_nodes.getOrPut(a, node)).found_existing) continue;
+                        const location = (try view.coordinate(node)).toTilePoint();
+                        const position = projection.project(Projection.mercator(location));
+                        if (!clip_box.covers(position)) continue;
+                        const values = try props.nodeProperties(view, filters, node);
+                        try nodes.addPoint(raw_node, try mvt.roundPoint(position.lng, position.lat), values.slice(), deadline);
+                    }
                 }
             }
         }
@@ -193,6 +196,13 @@ const Incidents = struct {
     geometry: Geometry = .{},
     /// The layer keeps its texts by reference.
     texts: std.heap.ArenaAllocator,
+
+    /// Each graph has a file of its own.
+    fn begin(self: *Incidents) void {
+        if (self.opened) |file| file.close();
+        self.opened = null;
+        self.missing = false;
+    }
 
     fn deinit(self: *Incidents, a: Allocator) void {
         self.layer.deinit();
