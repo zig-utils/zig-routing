@@ -327,17 +327,47 @@ const Query = struct {
     }
 };
 
+/// Rounding E7 shape coordinates to the E6 used for projection moves the
+/// whole segment by at most half a microdegree per axis (< 0.08 m).
+const padding = 0.08;
+
+/// So much a street and the connection of a station on it can be apart, as each
+/// has a shape that was rounded by itself.
+const beside = 2 * padding;
+
 const Batch = struct {
     hits: std.PriorityQueue(Hit, void, Hit.compare) = .initContext({}),
     nearest: ?Hit = null,
+    /// The nearest connection of a station. It is not a street, so it is not
+    /// `nearest` either: a place between a station and its street is on that
+    /// street, as it is for a trip that knows no stations. An imported graph
+    /// takes what Valhalla does, which makes no difference.
+    connection: ?Hit = null,
 
     fn retain(self: *Batch, arena: Allocator, hit: Hit, in_radius: bool) !void {
         if (in_radius) try self.hits.push(arena, hit);
-        if (self.nearest == null or Hit.compare({}, hit, self.nearest.?) == .lt) self.nearest = hit;
+        const nearest = if (isConnection(hit)) &self.connection else &self.nearest;
+        if (nearest.* == null or Hit.compare({}, hit, nearest.*.?) == .lt) nearest.* = hit;
     }
 
     fn fillNearest(self: *Batch, arena: Allocator) !void {
-        if (self.hits.peek() == null) if (self.nearest) |nearest| try self.hits.push(arena, nearest);
+        if (self.hits.peek() != null) return;
+        if (self.nearest) |nearest| try self.hits.push(arena, nearest);
+        const connection = self.connection orelse return;
+        if (self.runsBeside(connection.edge, connection.projection.squared)) try self.hits.push(arena, connection);
+    }
+
+    /// Whether this is a connection that is as near as the nearest street, or
+    /// nearer. A trip that had to begin on the street would come to the
+    /// station after the junction only.
+    fn runsBeside(self: *const Batch, edge: DirectedEdge, squared: f64) bool {
+        if (!edge.class.flags.bike_share_connection) return false;
+        const nearest = self.nearest orelse return true;
+        return nearest.order == .native and @sqrt(squared) <= @sqrt(nearest.projection.squared) + beside;
+    }
+
+    fn isConnection(hit: Hit) bool {
+        return hit.order == .native and hit.edge.class.flags.bike_share_connection;
     }
 };
 
@@ -356,6 +386,10 @@ const Work = struct {
     edges: std.ArrayList(PathEdge) = .empty,
     filtered: std.ArrayList(PathEdge) = .empty,
     through_ends: std.ArrayList(PathEdge) = .empty,
+    /// An imported graph keeps to the scores of Valhalla.
+    native: bool = false,
+    /// How far the streets are, see `levelled`.
+    streets: std.ArrayList(f64) = .empty,
 
     fn deinit(self: *Work) void {
         const arena = self.query.arena;
@@ -366,6 +400,7 @@ const Work = struct {
         self.shape.deinit(arena);
         self.eligible.hits.deinit(arena);
         self.fallback.hits.deinit(arena);
+        self.streets.deinit(arena);
     }
 
     fn decode(self: *Work, edge: DirectedEdge) ![]const geo.PointLL {
@@ -384,10 +419,8 @@ const Work = struct {
 
     fn find(self: *Work, index: graph.spatial.View, view: *const graph.reader.View, costing: anytype) !void {
         if (view.snap_bin_index) |bins| return self.findTileBins(bins, view, costing);
+        self.native = true;
         const q = self.query;
-        // Rounding E7 shape coordinates to the E6 used for projection moves
-        // the whole segment by at most half a microdegree per axis (< 0.08 m).
-        const padding = 0.08;
         const limit = graph.spatial.projectionLimit(q.point, q.approx, q.cutoff) + padding;
         var scanned: f64 = -1;
         var extent = @min(limit, @max(128, q.radius + padding));
@@ -418,6 +451,7 @@ const Work = struct {
                     // tighten the distance at which an island is discarded.
                     if (!in_radius and self.eligible.nearest != null and
                         projection.squared > self.eligible.nearest.?.projection.squared and
+                        !self.eligible.runsBeside(edge, projection.squared) and
                         (self.fallback.nearest == null or projection.squared >= self.closest_external)) continue;
                     if (q.point.distance(projection.point) > q.cutoff) continue;
                     const hit = try self.orderHit(projection, edge, opposite, forward_allowed, reverse_allowed);
@@ -524,7 +558,7 @@ const Work = struct {
         const radius = q.radius * q.radius;
         const in_radius = squared < radius;
         if (!reachable) return self.fallback.retain(q.arena, hit, in_radius);
-        if (squared < self.closest_external) {
+        if (!Batch.isConnection(hit) and squared < self.closest_external) {
             if (self.eligible.nearest) |nearest| {
                 const previous = nearest.projection.squared;
                 if (previous >= radius and squared < previous) {
@@ -588,12 +622,23 @@ const Work = struct {
             if (hit.projection.squared > self.closest_external) break;
             try self.eligible.hits.push(q.arena, hit);
         }
+        var connections: std.ArrayList(Hit) = .empty;
+        defer connections.deinit(q.arena);
         while (self.eligible.hits.pop()) |hit| {
             try q.check();
+            // These come after all streets, see `levelled`.
+            if (Batch.isConnection(hit)) {
+                try connections.append(q.arena, hit);
+                continue;
+            }
             // Imported bins apply the cutoff to the circle before projecting.
             // A projection outside the cutoff can still set the exterior
             // fallback bound, but only in-range projections are returned.
             if (hit.order == .tile and q.point.distance(hit.projection.point) > q.cutoff) continue;
+            try self.correlate(costing, hit);
+        }
+        for (connections.items) |hit| {
+            try q.check();
             try self.correlate(costing, hit);
         }
         for (self.through_ends.items) |edge| {
@@ -619,6 +664,13 @@ const Work = struct {
             status.* |= correlated_flag;
         }
         var edge = input;
+        if (self.native) {
+            if (opposite.class.flags.bike_share_connection) {
+                edge.distance = self.levelled(edge.distance);
+            } else if (std.mem.indexOfScalar(f64, self.streets.items, edge.distance) == null) {
+                try self.streets.append(q.arena, edge.distance);
+            }
+        }
         edge.reach = try self.finder.counts(edge.id, costing);
         const output = if (filtered) &self.filtered else if (edge.node == .end and
             q.location.heading != null and (q.location.type == .through or q.location.type == .break_through))
@@ -626,6 +678,19 @@ const Work = struct {
         else
             &self.edges;
         try output.append(q.arena, edge);
+    }
+
+    /// The score of a place grows with the square of the distance, so a few
+    /// centimetres between a street and the connection beside it would make one
+    /// of them half a minute dearer. And where only the connection is near, the
+    /// street would cost more than for a trip that knows no stations.
+    fn levelled(self: *const Work, distance: f64) f64 {
+        var least = std.math.inf(f64);
+        for (self.streets.items) |street| {
+            if (@abs(street - distance) <= beside) return street;
+            least = @min(least, street);
+        }
+        return if (least == std.math.inf(f64)) distance else @max(least, distance);
     }
 
     fn correlate(self: *Work, costing: anytype, hit: Hit) !void {
