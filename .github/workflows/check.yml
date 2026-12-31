@@ -1,0 +1,145 @@
+name: Feed day
+on:
+  push:
+    branches: ['check/day']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  short:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: soak
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+          bash oracle/fetch.sh utrecht
+          zr build oracle/data/utrecht/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -1
+          mkdir -p day; python3 -I oracle/feed-soak.py $PWD/graph --hours 0.4 --seed 1 --out day/day.json 2>&1 | sed 's/^/DAY /' || true
+          tail -3 day/server.log day/poller.log; tail -2 day/feed-reports.jsonl; cat day/day.json | tr -d '\n ' | sed 's/^/REPORT /'; echo
+          python3 -I -c "import json;assert not json.load(open('day/day.json'))['faults']"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: day-short
+          path: day
+  part1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    needs: short
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: soak
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+          bash oracle/fetch.sh utrecht
+          zr build oracle/data/utrecht/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -1
+          mkdir -p day; python3 -I oracle/feed-soak.py $PWD/graph --hours 4.85 --seed 2 --out day/day.json 2>&1 | sed 's/^/DAY /' || true
+          tail -3 day/server.log day/poller.log; tail -2 day/feed-reports.jsonl; cat day/day.json | tr -d '\n ' | sed 's/^/REPORT /'; echo
+          python3 -I -c "import json;assert not json.load(open('day/day.json'))['faults']"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: day-part1
+          path: day
+  part2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    needs: part1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: soak
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+          bash oracle/fetch.sh utrecht
+          zr build oracle/data/utrecht/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -1
+          mkdir -p day; python3 -I oracle/feed-soak.py $PWD/graph --hours 4.85 --seed 3 --out day/day.json 2>&1 | sed 's/^/DAY /' || true
+          tail -3 day/server.log day/poller.log; tail -2 day/feed-reports.jsonl; cat day/day.json | tr -d '\n ' | sed 's/^/REPORT /'; echo
+          python3 -I -c "import json;assert not json.load(open('day/day.json'))['faults']"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: day-part2
+          path: day
+  part3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    needs: part2
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: soak
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+          bash oracle/fetch.sh utrecht
+          zr build oracle/data/utrecht/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -1
+          mkdir -p day; python3 -I oracle/feed-soak.py $PWD/graph --hours 4.85 --seed 4 --out day/day.json 2>&1 | sed 's/^/DAY /' || true
+          tail -3 day/server.log day/poller.log; tail -2 day/feed-reports.jsonl; cat day/day.json | tr -d '\n ' | sed 's/^/REPORT /'; echo
+          python3 -I -c "import json;assert not json.load(open('day/day.json'))['faults']"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: day-part3
+          path: day
+  part4:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    needs: part3
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: soak
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+          bash oracle/fetch.sh utrecht
+          zr build oracle/data/utrecht/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -1
+          mkdir -p day; python3 -I oracle/feed-soak.py $PWD/graph --hours 4.85 --seed 5 --out day/day.json 2>&1 | sed 's/^/DAY /' || true
+          tail -3 day/server.log day/poller.log; tail -2 day/feed-reports.jsonl; cat day/day.json | tr -d '\n ' | sed 's/^/REPORT /'; echo
+          python3 -I -c "import json;assert not json.load(open('day/day.json'))['faults']"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: day-part4
+          path: day
+  part5:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    needs: part4
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: soak
+      - run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
+          bash oracle/fetch.sh utrecht
+          zr build oracle/data/utrecht/extract.osm.pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -1
+          mkdir -p day; python3 -I oracle/feed-soak.py $PWD/graph --hours 4.85 --seed 6 --out day/day.json 2>&1 | sed 's/^/DAY /' || true
+          tail -3 day/server.log day/poller.log; tail -2 day/feed-reports.jsonl; cat day/day.json | tr -d '\n ' | sed 's/^/REPORT /'; echo
+          python3 -I -c "import json;assert not json.load(open('day/day.json'))['faults']"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: day-part5
+          path: day
