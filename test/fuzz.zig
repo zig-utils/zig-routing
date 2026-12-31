@@ -447,7 +447,7 @@ fn fuzzSpeedFeed(_: void, s: *Smith) !void {
     };
     if (input[0] % 4 == 3) {
         const Nothing = struct {
-            fn get(_: @This(), _: []const u8) ?[]const u8 {
+            pub fn get(_: @This(), _: []const u8) ?[]const u8 {
                 return "x";
             }
         };
