@@ -5,10 +5,12 @@ const model = @import("model.zig");
 const house = @import("house_number.zig");
 const interpolation = @import("interpolation.zig");
 const postal = @import("postcode.zig");
+pub const ObjectOrder = @import("objects.zig").Order;
 
 const sections = std.enums.values(model.Section);
 const address_section_count = @backingInt(model.Section.postcodes) - @backingInt(model.Section.street_ways);
 const geometry_section_count = @backingInt(model.Section.admin_coordinates) - @backingInt(model.Section.postcodes);
+const object_section_count = @backingInt(model.Section.way_order) - @backingInt(model.Section.admin_coordinates);
 
 pub const AdminGeometry = struct {
     admin_polygons: []const model.AdminPolygon = &.{},
@@ -161,6 +163,8 @@ pub const Data = struct {
     street_ways: []const i64 = &.{},
     address_data: ?AddressData = null,
     admin_geometry: ?AdminGeometry = null,
+    /// To find records by their OSM IDs.
+    object_order: ?ObjectOrder = null,
 
     pub fn coverage(self: Data, deadline: io.Deadline) !Coverage {
         var result: Coverage = .{};
@@ -221,6 +225,7 @@ pub const Data = struct {
         }
         if (self.address_data) |addresses| try addresses.validate(self, deadline);
         if (self.admin_geometry) |geometry| try geometry.validate(self, deadline);
+        if (self.object_order) |order| try order.validate(self, deadline);
     }
 
     pub fn admin(self: Data, id: model.AdminId) !?model.Admin {
@@ -305,11 +310,13 @@ pub const Bundle = struct {
         errdefer result.close();
         var addresses: AddressData = .{};
         var geometry: AdminGeometry = .{};
+        var order: ObjectOrder = .{};
         var address_files: usize = 0;
         var geometry_files: usize = 0;
+        var object_files: usize = 0;
         inline for (sections, 0..) |section, i| {
             const mapping: ?io.Mapping = map(dir, section) catch |err| blk: {
-                if ((section.addressSection() or section.geometrySection()) and err == error.FileNotFound) break :blk null;
+                if ((section.addressSection() or section.geometrySection() or section.objectSection()) and err == error.FileNotFound) break :blk null;
                 return err;
             };
             if (mapping) |present| {
@@ -322,6 +329,9 @@ pub const Bundle = struct {
                 } else if (comptime section.geometrySection()) {
                     @field(geometry, @tagName(section)) = decoded.records;
                     geometry_files += 1;
+                } else if (comptime section.objectSection()) {
+                    @field(order, @tagName(section)) = decoded.records;
+                    object_files += 1;
                 } else {
                     @field(result.data, @tagName(section)) = decoded.records;
                 }
@@ -333,6 +343,9 @@ pub const Bundle = struct {
         if (geometry_files == geometry_section_count) {
             result.data.admin_geometry = geometry;
         } else if (geometry_files != 0) return error.IncompleteGeocodeAdminGeometry;
+        if (object_files == object_section_count) {
+            result.data.object_order = order;
+        } else if (object_files != 0) return error.IncompleteGeocodeObjectOrder;
         try result.data.validate(deadline);
         return result;
     }
@@ -374,6 +387,10 @@ pub fn write(path: []const u8, uuid: model.DatasetUuid, data: Data, deadline: io
         } else if (comptime section.geometrySection()) {
             if (data.admin_geometry) |geometry| {
                 try writeRecords(staged.dir, section, uuid, @field(geometry, @tagName(section)), deadline);
+            }
+        } else if (comptime section.objectSection()) {
+            if (data.object_order) |order| {
+                try writeRecords(staged.dir, section, uuid, @field(order, @tagName(section)), deadline);
             }
         } else {
             try writeRecords(staged.dir, section, uuid, @field(data, @tagName(section)), deadline);
