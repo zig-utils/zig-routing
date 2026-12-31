@@ -6,6 +6,7 @@ const compiled = @import("../costing/compiled.zig");
 const search = @import("../search/search.zig");
 const endpoints = @import("../search/endpoints.zig");
 const cch = @import("cch.zig");
+const fading = @import("fading.zig");
 const metric = @import("metric.zig");
 const kept = @import("kept.zig");
 const metric_file = @import("metric_file.zig");
@@ -425,6 +426,12 @@ pub fn Guide(comptime K: type) type {
         /// be called.
         source: ?Source = null,
         held: ?*kept.Slot = null,
+        /// Set for trips among live speeds, with their greatest cost. Then
+        /// `metric` is the one for any time. Only for forward searches.
+        windows: ?fading.Windows = null,
+        faded: fading.Fading = undefined,
+        /// The metric may ask for too much, so the route is only a good one.
+        guess: bool = false,
 
         /// The potential the search core runs with.
         pub const Aimed = struct {
@@ -433,6 +440,8 @@ pub fn Guide(comptime K: type) type {
             bounds: *const Bounds(K),
             direction: search.Direction,
             prices: *const near.Prices,
+            faded: ?*fading.Fading = null,
+            guess: bool = false,
 
             pub fn estimate(self: Aimed, node: NodeId) f32 {
                 return self.estimateAt(node, 0);
@@ -440,11 +449,23 @@ pub fn Guide(comptime K: type) type {
 
             pub fn estimateAt(self: Aimed, node: NodeId, cost: f32) f32 {
                 const estimator = self.estimator orelse return self.straight.estimateAt(node, cost);
+                if (self.faded) |faded| {
+                    const ticks = faded.get(@backingInt(node)) catch return 0;
+                    if (ticks == metric.no_path) return std.math.inf(f32);
+                    return search.roundedDown(metric.remaining(compiled.costUnits(ticks), cost, metric.exact_cost));
+                }
                 return estimator.estimateAt(node, cost);
             }
 
             /// The bound for a route that has just travelled `edge` to `node`.
             pub fn estimateOn(self: Aimed, edge: EdgeId, node: NodeId, cost: f32) f32 {
+                const ahead = self.estimateBehind(edge, node, cost);
+                const faded = self.faded orelse return ahead;
+                // Bounds behind the limit mean nothing.
+                return if (@as(f64, cost) + ahead > faded.windows.limit) std.math.inf(f32) else ahead;
+            }
+
+            fn estimateBehind(self: Aimed, edge: EdgeId, node: NodeId, cost: f32) f32 {
                 const known = self.prices.get(@backingInt(edge));
                 const exact = if (known) |price| self.priced(price, cost) else std.math.inf(f32);
                 if (known) |price| if (price.settled) return exact;
@@ -489,6 +510,8 @@ pub fn Guide(comptime K: type) type {
             /// still admissible, and the search reopens a label where it has
             /// to.
             pub fn consistent(self: Aimed, last: EdgeId, from: NodeId, next: ?NodeId, edge: EdgeId, cost: f64, floor: f32) bool {
+                // Two arcs at a node may take different windows.
+                if (self.guess or self.faded != null) return true;
                 const known = [_]?near.Known{ self.prices.get(@backingInt(last)), self.prices.get(@backingInt(edge)) };
                 const estimator = self.estimator orelse return self.straight.consistent(from, next, known, cost, floor);
                 // Other options may count more of a turn for the way off an
@@ -579,6 +602,14 @@ pub fn Guide(comptime K: type) type {
                 self.straight = try .init(self.bounds.view, seeds, self.bounds.kernel.metreLowerBound());
                 return .{ .estimator = null, .straight = &self.straight, .bounds = &self.bounds, .direction = direction, .prices = &self.prices };
             };
+            if (self.windows) |windows| {
+                std.debug.assert(direction == .forward and weights.share == 1);
+                const seeds = try self.seedsOf(self.arena, &self.prices, direction, ends.items, control);
+                self.faded = try .init(self.arena, weights.topology, weights.view, windows, seeds);
+                var result = self.aimed(&self.faded.usual, &self.prices, weights, direction);
+                result.faded = &self.faded;
+                return result;
+            }
             const towards: potential.Direction = if (direction == .forward) .to_target else .from_source;
             const source = self.source orelse return self.fill(self.arena, &self.current, &self.prices, weights, direction, ends.items, control);
             const slot = source.cache.acquire(.{ .options = source.options, .direction = direction, .reach = self.reach, .ends = ends.items }) orelse
@@ -605,7 +636,7 @@ pub fn Guide(comptime K: type) type {
         }
 
         fn aimed(self: *const Self, current: *potential.Potential, prices: *const near.Prices, weights: Weights, direction: search.Direction) Aimed {
-            return .{ .estimator = current.estimator(weights.share), .straight = &self.straight, .bounds = &self.bounds, .direction = direction, .prices = prices };
+            return .{ .estimator = current.estimator(weights.share), .straight = &self.straight, .bounds = &self.bounds, .direction = direction, .prices = prices, .guess = self.guess };
         }
 
         /// Prices the edges around the ends, if that is worth it, and returns

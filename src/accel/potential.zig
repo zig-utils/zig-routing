@@ -174,11 +174,11 @@ pub const Potential = struct {
         return if (stored == 0) null else load(stored);
     }
 
-    fn store(ticks: metric.Weight) u32 {
+    pub fn store(ticks: metric.Weight) u32 {
         return ticks +| 1;
     }
 
-    fn load(stored: u32) metric.Weight {
+    pub fn load(stored: u32) metric.Weight {
         return if (stored == metric.no_path) metric.no_path else stored - 1;
     }
 

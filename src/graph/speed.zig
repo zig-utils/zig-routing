@@ -145,14 +145,47 @@ pub fn resolve(edge: format.EdgeHot, id: format.EdgeId, query: Query, overlays: 
 }
 
 /// How fast an edge can get for the requests a metric serves.
-pub const Ceiling = enum(u8) {
+pub const Ceiling = union(enum) {
     /// Requests without a time, which use one static speed.
     untimed,
     /// Any time of day, without live or predicted traffic.
     timed,
     /// Any time of day, with whatever traffic arrives.
     traffic,
+    /// From now on for some time, with the live speeds that are known.
+    until: Until,
 };
+
+pub const Until = struct {
+    /// See `fastestNow`.
+    now: []const u8,
+    /// Tells the live speeds apart.
+    epoch: u64,
+    seconds: u32,
+};
+
+/// Live speeds count for nothing after so long.
+pub const live_seconds = 3600;
+
+/// The fastest that an edge is right now, rounded up.
+pub fn fastestNow(edge: format.EdgeHot, observation: ?Live) u8 {
+    const usual = staticBound(edge);
+    const live = observation orelse return usual;
+    const share = live.coverage() orelse return usual;
+    const seen: f32 = @floatFromInt(@as(u8, live.overall) << 1);
+    // `blend` rounds three times and then down.
+    const kph = seen * share + (1 - share) * @as(f32, @floatFromInt(usual));
+    return @intFromFloat(@min(255, @ceil(kph + 0x1p-12)));
+}
+
+/// The fastest that an edge gets within so many seconds. A live speed fades
+/// into the usual one, so it is fastest at one of the two ends.
+pub fn fastestUntil(edge: format.EdgeHot, now: u8, seconds: u32) u8 {
+    const usual = staticBound(edge);
+    if (now >= usual) return now;
+    const left = live_seconds -| seconds;
+    return usual - @as(u8, @intCast(@as(u32, usual - now) * left / live_seconds));
+}
 
 /// Fastest of an edge's static speeds.
 pub fn staticBound(edge: format.EdgeHot) u8 {

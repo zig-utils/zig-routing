@@ -195,6 +195,14 @@ fn finish(state: *std.crypto.hash.Blake3, kernel: anytype, comptime skipped: []c
 
 fn hashValue(state: *std.crypto.hash.Blake3, value: anytype) void {
     const T = @TypeOf(value);
+    if (T == graph.speed.Ceiling) {
+        hashValue(state, std.meta.activeTag(value));
+        if (value == .until) {
+            hashValue(state, value.until.epoch);
+            hashValue(state, value.until.seconds);
+        }
+        return;
+    }
     switch (@typeInfo(T)) {
         .bool => state.update(&.{@intFromBool(value)}),
         .int => state.update(std.mem.asBytes(&value)),
