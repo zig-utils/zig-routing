@@ -16,7 +16,10 @@
 //! `node-store` (the build-time coordinate index format) and `graph-bundle`
 //! (section headers, checksums and typed topology access), `live-traffic`
 //! (mutable traffic header, bitmap and records), `traffic-feed` (CSV,
-//! JSON lines and the observation age sidecar), and
+//! JSON lines and the observation age sidecar), `openlr` (line locations in
+//! binary and base64), `speed-feed` (JSON and tables of any layout, and the
+//! description of the feeds), `gtfs-realtime` (vehicle positions and trip
+//! updates), and
 //! `build-checkpoint` (restart manifests), `valhalla-tile` (offline tile import),
 //! `costing-reference` (gate A samples and paths), `speed-config` (default speed tables),
 //! `motor-tags` (motor vehicle access and unit normalization), `admin-index`
@@ -399,6 +402,121 @@ test "fuzz traffic-feed" {
         std.mem.asBytes(&age_seed),
     });
     try std.testing.fuzz({}, fuzzTrafficFeed, .{ .corpus = corpus });
+}
+
+fn fuzzOpenLr(_: void, s: *Smith) !void {
+    const openlr = routing.traffic.openlr;
+    var buf: [max_input]u8 = undefined;
+    const input = draw(s, &buf, 0x6f6c_7221);
+    var points: [openlr.max_points]openlr.Point = undefined;
+    for ([_]openlr.Error!openlr.Line{ openlr.decode(input, &points), openlr.decodeText(input, &points) }) |result| {
+        const line = result catch continue;
+        try std.testing.expect(line.points.len >= 2);
+        for (line.points) |point| {
+            try std.testing.expect(point.at.inRange());
+            try std.testing.expect(point.bearing >= 0 and point.bearing < 360);
+        }
+        try std.testing.expect(line.start.along(1000) >= 0 and line.end.along(1000) >= 0);
+    }
+}
+
+test "fuzz openlr" {
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const text = "CwRbWyNG9RpsCQCb/jsbtAT/6/+jK1lE";
+    var bytes: [24]u8 = undefined;
+    try std.base64.standard.Decoder.decode(&bytes, text);
+    const corpus = try seeds(a, &.{ text, &bytes, "", bytes[0..15] });
+    try std.testing.fuzz({}, fuzzOpenLr, .{ .corpus = corpus });
+}
+
+fn fuzzSpeedFeed(_: void, s: *Smith) !void {
+    const adapter = routing.traffic.adapter;
+    var buf: [max_input]u8 = undefined;
+    const input = draw(s, &buf, 0x7370_6664);
+    if (input.len == 0) return;
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const body = input[1..];
+    const layouts = [_]adapter.Layout{
+        .{ .format = .json, .rows = "r", .openlr = "o", .speed = "s", .congestion = "j", .closed = "c", .observed_at = "t" },
+        .{ .format = .jsonl, .edge_key = "k.0", .speed = "s", .unit = .mph, .observed_at = "t", .clock = .unix_ms },
+        .{ .format = .csv, .separator = ";", .edge_key = "k", .speed = "s", .unit = .mps, .observed_at = "t", .clock = .unix },
+    };
+    if (input[0] % 4 == 3) {
+        const Nothing = struct {
+            fn get(_: @This(), _: []const u8) ?[]const u8 {
+                return "x";
+            }
+        };
+        const config = routing.traffic.poll.Config.parse(a, body, Nothing{}) catch return;
+        for (config.feeds) |feed| try std.testing.expect(feed.licence.len != 0 and feed.every_s != 0);
+        return;
+    }
+    var rows = adapter.Reader.init(a, &layouts[input[0] % 4], body, .none) catch return;
+    while (rows.next(.none) catch return) |item| switch (item) {
+        .invalid => {},
+        .row => |row| {
+            if (row.state.kph) |kph| try std.testing.expect(kph >= 0 and kph <= 300);
+            if (row.state.congestion) |share| try std.testing.expect(share >= 0 and share <= 1);
+        },
+    };
+}
+
+test "fuzz speed-feed" {
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const corpus = try seeds(state.allocator(), &.{
+        "\x00{\"r\":[{\"o\":\"CwNh\",\"s\":12.5,\"j\":0.5,\"c\":true,\"t\":\"2026-12-31T18:45:07.25+01:00\"}]}",
+        "\x01{\"k\":[\"12,42,43,forward\"],\"s\":\"30\",\"t\":1798742707250}\n{",
+        "\x02k;s;t\r\n12,42,43,forward;12,5;1798742707\r\n",
+        "\x03{\"feeds\":[{\"name\":\"a\",\"url\":\"b\",\"attribution\":\"c\",\"licence\":\"d\",\"headers\":[{\"name\":\"X\",\"value\":\"${K}\"}],\"layout\":{\"format\":\"csv\",\"edge_key\":\"k\",\"speed\":\"s\"}}]}",
+        "",
+    });
+    try std.testing.fuzz({}, fuzzSpeedFeed, .{ .corpus = corpus });
+}
+
+fn fuzzGtfsRealtime(_: void, s: *Smith) !void {
+    const realtime = routing.traffic.gtfs_realtime;
+    var buf: [max_input]u8 = undefined;
+    const input = draw(s, &buf, 0x6774_7274);
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    var fixes: std.ArrayList(realtime.Fix) = .empty;
+    var hops: std.ArrayList(realtime.Hop) = .empty;
+    _ = realtime.read(a, input, &fixes, &hops, .none) catch return;
+    var output: std.Io.Writer.Allocating = .init(a);
+    var counts: routing.traffic.tracks.Counts = .{};
+    var tracks: routing.traffic.tracks.Tracks = .{ .gpa = std.testing.allocator };
+    defer tracks.deinit();
+    for (fixes.items) |fix| {
+        try std.testing.expect(@abs(fix.lat) <= 90 and @abs(fix.lng) <= 180 and fix.id.len != 0);
+        try tracks.see(fix, &output.writer, &counts);
+    }
+    for (hops.items) |hop| try std.testing.expect(hop.came > hop.left);
+    try tracks.sweep(std.math.maxInt(u64), &output.writer, &counts);
+}
+
+test "fuzz gtfs-realtime" {
+    const realtime = routing.traffic.gtfs_realtime;
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    var bytes: [512]u8 = undefined;
+    const message = try realtime.FeedMessage.encode(&bytes, .{
+        .header = .{ .gtfs_realtime_version = "2.0", .timestamp = 1000 },
+        .entity = &.{
+            .{ .id = "a", .vehicle = .{ .vehicle = .{ .id = "bus" }, .position = .{ .latitude = 52, .longitude = 5 }, .timestamp = 990 } },
+            .{ .id = "b", .trip_update = .{ .trip = .{ .trip_id = "t" }, .stop_time_update = &.{
+                .{ .stop_id = "A", .departure = .{ .time = 700 } },
+                .{ .stop_id = "B", .arrival = .{ .time = 760 } },
+            } } },
+        },
+    }, routing.infra.io.Deadline.none);
+    const corpus = try seeds(state.allocator(), &.{ message, "", message[0 .. message.len - 3] });
+    try std.testing.fuzz({}, fuzzGtfsRealtime, .{ .corpus = corpus });
 }
 
 fn fuzzPredictedSpeed(_: void, s: *Smith) !void {
