@@ -21,9 +21,11 @@ jobs:
         with:
           version: 0.17.0-dev.1857+3c46da14d
           cache-key: parity-arm
+      - uses: oven-sh/setup-bun@v2
       - run: |
           zig build -Doptimize=ReleaseFast; sudo cp zig-out/bin/zr /usr/local/bin/zr
           bash oracle/fetch.sh $D; ls -l oracle/data/$D
+          bun tools/corpus/generate.ts --only $D --out corpora || true
       - uses: pantry-pm/pantry/packages/action@main
         with:
           install: 'false'
@@ -53,7 +55,7 @@ jobs:
           ls -l *.sqlite; head -c 16 tz.sqlite; echo
           LD_LIBRARY_PATH=$P valhalla_build_tiles -c v.json $pbf >> v.log 2>&1 || { tail -30 v.log; exit 1; }
           LD_LIBRARY_PATH=$P valhalla_build_extract -c v.json --overwrite >> v.log 2>&1
-          (while true; do LD_LIBRARY_PATH=$P valhalla_service v.json 2 >> vs.log 2>&1 || true; echo RESTARTED >> vs.log; sleep 0.5; done) &
+          (while true; do LD_LIBRARY_PATH=$P valhalla_service v.json 4 >> vs.log 2>&1 || true; echo RESTARTED >> vs.log; sleep 0.5; done) &
           zr import-valhalla $PWD/tiles.tar --output same | tail -3
           zr build $pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
           for g in same graph; do
@@ -63,5 +65,16 @@ jobs:
           done
           for p in 8002 8003 8004; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
           cd ..
-          for p in 8002 8003 8004; do echo "== $p"; python3 -I oracle/mapmatch-tests.py http://127.0.0.1:$p 2>&1 | cut -c1-600 | sed "s/^/$p /" || true; done
+          for p in 8002 8003 8004; do echo "== $p"; python3 oracle/mapmatch-tests.py http://127.0.0.1:$p 2>&1 | cut -c1-600 | sed "s/^/$p /" || true; done
+          lscpu | grep -i "model name\|^CPU(s)"
+          shuf --random-source=<(yes) corpora/route-*.tsv > routes.tsv
+          for a in trace_route trace_attributes; do for e in 1 5; do python3 oracle/trace-corpus.py http://127.0.0.1:8003 routes.tsv $a.$e.tsv --action $a --traces 400 --every $e; done; done
+          for round in 1 2 3; do for a in trace_route trace_attributes; do for e in 1 5; do for c in 1 4; do for p in 8002 8003 8004; do
+            echo "SPEED round=$round $a every=$e connections=$c port=$p $(zr bench http://127.0.0.1:$p --corpus $a.$e.tsv --connections $c --duration 8s --warmup 3s 2>&1 | tr '\n' ' ')"
+          done; done; done; done; done
+          pid=$(pgrep -f 'graph.json serve' | head -1); cat trace_route.5.tsv trace_attributes.5.tsv > soak.tsv
+          for batch in 0 1 2 3 4 5 6 7 8 9 10; do
+            echo "SOAK batch=$batch rss=$(awk '/VmRSS/{print $2}' /proc/$pid/status) kB files=$(sudo ls /proc/$pid/fd | wc -l) $(zr bench http://127.0.0.1:8004 --corpus soak.tsv --connections 4 --requests 100000 --duration 20m --warmup 0s 2>&1 | tr '\n' ' ')"
+          done
+          echo "SOAK end rss=$(awk '/VmRSS/{print $2}' /proc/$pid/status) kB"
           grep -c RESTARTED d/vs.log || true; tail -3 d/same.log d/graph.log; exit 0

@@ -15,13 +15,14 @@ same tests can be asked of Valhalla: legs and times are read from the OSRM
 format, which lists every matching, and start times from the native one."""
 import argparse
 import json
-import math
 import pathlib
 import random
 import sys
 import traceback
 import urllib.error
 import urllib.request
+
+from gps import decode, metres, simulate, trace_points
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("server")
@@ -100,61 +101,6 @@ def compare(expected, found):
             near(other["distance"], one["distance"], 100, "metres")
 
 
-def decode(text):
-    points, at, last = [], 0, [0, 0]
-    while at < len(text):
-        for axis in (0, 1):
-            value = shift = 0
-            while True:
-                part = ord(text[at]) - 63
-                at += 1
-                value |= (part & 31) << shift
-                shift += 5
-                if part < 32:
-                    break
-            last[axis] += ~(value >> 1) if value & 1 else value >> 1
-        points.append((last[0] / 1e6, last[1] / 1e6))
-    return points
-
-
-def metres(a, b):
-    east = math.radians(b[1] - a[1]) * math.cos(math.radians((a[0] + b[0]) / 2))
-    return 6378137 * math.hypot(math.radians(b[0] - a[0]), east)
-
-
-def each_second(segments):
-    """Where somebody is every second who drives the segments at their speeds."""
-    places, wait = [segments[0][0][0]], 1.0
-    for points, speed in segments:
-        for a, b in zip(points, points[1:]):
-            takes = metres(a, b) / speed
-            passed = 0.0
-            while takes - passed >= wait:
-                passed += wait
-                wait = 1.0
-                share = passed / takes
-                places.append((a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share))
-            wait -= takes - passed
-    return places
-
-
-def simulate(segments, rng, smoothing=50, accuracy=75):
-    """The places with an error that changes slowly, and how large it is."""
-
-    def error():
-        east, north = rng.uniform(-1, 1), rng.uniform(-1, 1)
-        scale = rng.random() * accuracy / (math.hypot(east, north) or 1)
-        return east * scale, north * scale
-
-    errors, found = [error() for _ in range(smoothing)], []
-    for lat, lon in each_second(segments):
-        errors = errors[1:] + [error()]
-        east, north = (sum(one[axis] for one in errors) / smoothing for axis in (0, 1))
-        place = lat + north / 110567, lon + east / (111319.49 * math.cos(math.radians(lat)))
-        found.append((place, metres((lat, lon), place)))
-    return found
-
-
 def within(all_edges, part):
     return any(all_edges[at : at + len(part)] == part for at in range(len(all_edges) - len(part) + 1))
 
@@ -180,10 +126,7 @@ def test_matcher():
         edges = [edge["id"] for edge in walked["edges"]]
         assert edges, places
         segments = [(shape[edge["begin_shape_index"] : edge["end_shape_index"] + 1], edge["speed"] / 3.6) for edge in walked["edges"]]
-        trace = [
-            {"lat": round(place[0], 6), "lon": round(place[1], 6), "accuracy": 5 * math.ceil((int(size) + 1) / 5), "time": 8 * 3600 + second}
-            for second, (place, size) in enumerate(simulate(segments, rng), 1)
-        ]
+        trace = trace_points(simulate(segments, rng))
         matched = ask("trace_attributes", {"costing": "auto", "shape_match": "map_snap", "shape": trace})
         if not within(edges, [edge["id"] for edge in matched["edges"]][1:-1]):
             if looped:
