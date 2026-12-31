@@ -16,14 +16,18 @@
 //! `node-store` (the build-time coordinate index format) and `graph-bundle`
 //! (section headers, checksums and typed topology access), `live-traffic`
 //! (mutable traffic header, bitmap and records), `traffic-feed` (CSV,
-//! JSON lines and the observation age sidecar), and
+//! JSON lines and the observation age sidecar), `openlr` (line locations in
+//! binary and base64), `speed-feed` (JSON and tables of any layout, and the
+//! description of the feeds), `gtfs-realtime` (vehicle positions and trip
+//! updates), and
 //! `build-checkpoint` (restart manifests), `valhalla-tile` (offline tile import),
 //! `costing-reference` (gate A samples and paths), `speed-config` (default speed tables),
 //! `motor-tags` (motor vehicle access and unit normalization), `admin-index`
 //! (stored administrative boundaries), `timezone-geojson`, `timezone-rules`,
 //! `datetime`, `time-domain`, `lane-tags`, `name-tags`, `geocode-bundle` and
 //! `geocode-address`, `geocode-analysis`, `geocode-index` and `geocode-query`,
-//! `dissection-cells` (the nested-dissection cell table), and `metric-files`
+//! `dissection-cells` (the nested-dissection cell table), `recent-places` (where
+//! requests went before a restart), and `metric-files`
 //! (cached metrics, borders of cells and tables between them).
 //!
 //! The contract for every parser: malformed input returns an error, never
@@ -278,6 +282,26 @@ test "fuzz dissection-cells" {
     try std.testing.fuzz({}, fuzzDissectionCells, .{ .corpus = try seeds(a, &.{ "", tree_seed, leaf_seed, tree_seed[0 .. tree_seed.len - 1] }) });
 }
 
+fn fuzzRecentPlaces(_: void, s: *Smith) !void {
+    const recent = graph.recent;
+    var buf: [max_input]u8 = undefined;
+    const bytes = draw(s, &buf, 0x7265_6365);
+    const places = recent.parse(std.testing.allocator, bytes) catch return;
+    defer std.testing.allocator.free(places);
+    try std.testing.expect(places.len <= recent.max_places);
+    // Each is a point on the globe that a street can be looked for at.
+    for (places) |place| try std.testing.expect((graph.format.Coordinate{ .lng = place.lng, .lat = place.lat }).toPoint().inRange());
+}
+
+test "fuzz recent-places" {
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const places = [_]graph.recent.Place{ .{ .minute = 7, .lat = 520_000_000, .lng = 50_000_000 }, .{ .minute = 6, .lat = -900_000_000, .lng = 1_800_000_000 } };
+    const list = try std.mem.concat(a, u8, &.{ "ZRRECNT1", &.{ 2, 0, 0, 0, 0, 0, 0, 0 }, std.mem.sliceAsBytes(&places) });
+    try std.testing.fuzz({}, fuzzRecentPlaces, .{ .corpus = try seeds(a, &.{ "", list[0..16], list, list[0 .. list.len - 1] }) });
+}
+
 fn fuzzMetricFiles(_: void, s: *Smith) !void {
     const accel = routing.accel;
     var buf: [max_input]u8 align(routing.infra.io.page_size) = undefined;
@@ -370,6 +394,30 @@ fn fuzzTrafficFeed(_: void, s: *Smith) !void {
         expiry.Ages.validate(input[8..], traffic_uuid, 2) catch return;
         return;
     }
+    if (input[1] == 1) {
+        const incidents = routing.traffic.incidents;
+        if (incidents.View.parse(input[8..], traffic_uuid, 2)) |view| {
+            var storage: std.heap.ArenaAllocator = .init(std.testing.allocator);
+            defer storage.deinit();
+            for (0..3) |edge| for (view.on(@fromBackingInt(@as(u32, @intCast(edge))))) |place| {
+                _ = view.read(storage.allocator(), place.incident) catch continue;
+            };
+        } else |_| {}
+        var report: incidents.Report = .{};
+        defer report.deinit(std.testing.allocator);
+        const bytes = try incidents.encode(std.testing.allocator, input[8..], struct {
+            pub fn edge(_: @This(), key: routing.graph.edge_keys.Key) !?graph.format.EdgeId {
+                return if (key.way_id == 12) @fromBackingInt(@as(u32, 1)) else null;
+            }
+
+            pub fn drivable(_: @This(), _: graph.format.EdgeId) bool {
+                return true;
+            }
+        }{}, traffic_uuid, 2, 100, &report, .none);
+        defer std.testing.allocator.free(bytes);
+        try std.testing.expect(report.incidents <= report.rows);
+        return;
+    }
     var records = feed.Input.init(std.testing.allocator, input[8..], if (input[0] % 3 == 0) .csv else .jsonl);
     defer records.deinit();
     var seen: usize = 0;
@@ -397,8 +445,124 @@ test "fuzz traffic-feed" {
         "\x00\x00\x00\x00\x00\x00\x00\x00edge_key,speed\r\n\"12,42,43,forward\",98",
         "\x01\x00\x00\x00\x00\x00\x00\x00{\"edge_key\":\"12,43,42,reverse\",\"speed\":0}",
         std.mem.asBytes(&age_seed),
+        "\x01\x01\x00\x00\x00\x00\x00\x00{\"id\":7,\"type\":\"weather\",\"locations\":[{\"edge_key\":\"12,42,43,forward\",\"begin\":0.5}]}",
     });
     try std.testing.fuzz({}, fuzzTrafficFeed, .{ .corpus = corpus });
+}
+
+fn fuzzOpenLr(_: void, s: *Smith) !void {
+    const openlr = routing.traffic.openlr;
+    var buf: [max_input]u8 = undefined;
+    const input = draw(s, &buf, 0x6f6c_7221);
+    var points: [openlr.max_points]openlr.Point = undefined;
+    for ([_]openlr.Error!openlr.Line{ openlr.decode(input, &points), openlr.decodeText(input, &points) }) |result| {
+        const line = result catch continue;
+        try std.testing.expect(line.points.len >= 2);
+        for (line.points) |point| {
+            try std.testing.expect(point.at.inRange());
+            try std.testing.expect(point.bearing >= 0 and point.bearing < 360);
+        }
+        try std.testing.expect(line.start.along(1000) >= 0 and line.end.along(1000) >= 0);
+    }
+}
+
+test "fuzz openlr" {
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const text = "CwRbWyNG9RpsCQCb/jsbtAT/6/+jK1lE";
+    var bytes: [24]u8 = undefined;
+    try std.base64.standard.Decoder.decode(&bytes, text);
+    const corpus = try seeds(a, &.{ text, &bytes, "", bytes[0..15] });
+    try std.testing.fuzz({}, fuzzOpenLr, .{ .corpus = corpus });
+}
+
+fn fuzzSpeedFeed(_: void, s: *Smith) !void {
+    const adapter = routing.traffic.adapter;
+    var buf: [max_input]u8 = undefined;
+    const input = draw(s, &buf, 0x7370_6664);
+    if (input.len == 0) return;
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const body = input[1..];
+    const layouts = [_]adapter.Layout{
+        .{ .format = .json, .rows = "r", .openlr = "o", .speed = "s", .congestion = "j", .closed = "c", .observed_at = "t" },
+        .{ .format = .jsonl, .edge_key = "k.0", .speed = "s", .unit = .mph, .observed_at = "t", .clock = .unix_ms },
+        .{ .format = .csv, .separator = ";", .edge_key = "k", .speed = "s", .unit = .mps, .observed_at = "t", .clock = .unix },
+    };
+    if (input[0] % 4 == 3) {
+        const Nothing = struct {
+            pub fn get(_: @This(), _: []const u8) ?[]const u8 {
+                return "x";
+            }
+        };
+        const config = routing.traffic.poll.Config.parse(a, body, Nothing{}) catch return;
+        for (config.feeds) |feed| try std.testing.expect(feed.licence.len != 0 and feed.every_s != 0);
+        return;
+    }
+    var rows = adapter.Reader.init(a, &layouts[input[0] % 4], body, .none) catch return;
+    while (rows.next(.none) catch return) |item| switch (item) {
+        .invalid => {},
+        .row => |row| {
+            if (row.state.kph) |kph| try std.testing.expect(kph >= 0 and kph <= 300);
+            if (row.state.congestion) |share| try std.testing.expect(share >= 0 and share <= 1);
+        },
+    };
+}
+
+test "fuzz speed-feed" {
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const corpus = try seeds(state.allocator(), &.{
+        "\x00{\"r\":[{\"o\":\"CwNh\",\"s\":12.5,\"j\":0.5,\"c\":true,\"t\":\"2026-12-31T18:45:07.25+01:00\"}]}",
+        "\x01{\"k\":[\"12,42,43,forward\"],\"s\":\"30\",\"t\":1798742707250}\n{",
+        "\x02k;s;t\r\n12,42,43,forward;12,5;1798742707\r\n",
+        "\x03{\"feeds\":[{\"name\":\"a\",\"url\":\"b\",\"attribution\":\"c\",\"licence\":\"d\",\"headers\":[{\"name\":\"X\",\"value\":\"${K}\"}],\"layout\":{\"format\":\"csv\",\"edge_key\":\"k\",\"speed\":\"s\"}}]}",
+        "",
+    });
+    try std.testing.fuzz({}, fuzzSpeedFeed, .{ .corpus = corpus });
+}
+
+fn fuzzGtfsRealtime(_: void, s: *Smith) !void {
+    const realtime = routing.traffic.gtfs_realtime;
+    var buf: [max_input]u8 = undefined;
+    const input = draw(s, &buf, 0x6774_7274);
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    var fixes: std.ArrayList(realtime.Fix) = .empty;
+    var hops: std.ArrayList(realtime.Hop) = .empty;
+    _ = realtime.read(a, input, &fixes, &hops, .none) catch return;
+    var output: std.Io.Writer.Allocating = .init(a);
+    var counts: routing.traffic.tracks.Counts = .{};
+    var tracks: routing.traffic.tracks.Tracks = .{ .gpa = std.testing.allocator };
+    defer tracks.deinit();
+    for (fixes.items) |fix| {
+        try std.testing.expect(@abs(fix.lat) <= 90 and @abs(fix.lng) <= 180 and fix.id.len != 0);
+        try tracks.see(fix, &output.writer, &counts);
+    }
+    for (hops.items) |hop| try std.testing.expect(hop.came > hop.left);
+    try tracks.sweep(std.math.maxInt(u64), &output.writer, &counts);
+}
+
+test "fuzz gtfs-realtime" {
+    const realtime = routing.traffic.gtfs_realtime;
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    var bytes: [512]u8 = undefined;
+    const message = try realtime.FeedMessage.encode(&bytes, .{
+        .header = .{ .gtfs_realtime_version = "2.0", .timestamp = 1000 },
+        .entity = &.{
+            .{ .id = "a", .vehicle = .{ .vehicle = .{ .id = "bus" }, .position = .{ .latitude = 52, .longitude = 5 }, .timestamp = 990 } },
+            .{ .id = "b", .trip_update = .{ .trip = .{ .trip_id = "t" }, .stop_time_update = &.{
+                .{ .stop_id = "A", .departure = .{ .time = 700 } },
+                .{ .stop_id = "B", .arrival = .{ .time = 760 } },
+            } } },
+        },
+    }, routing.infra.io.Deadline.none);
+    const corpus = try seeds(state.allocator(), &.{ message, "", message[0 .. message.len - 3] });
+    try std.testing.fuzz({}, fuzzGtfsRealtime, .{ .corpus = corpus });
 }
 
 fn fuzzPredictedSpeed(_: void, s: *Smith) !void {
@@ -535,6 +699,7 @@ fn fuzzGeocodeBundle(_: void, s: *Smith) !void {
             @memcpy(storage[0..@sizeOf(model.Header)], std.mem.asBytes(&header));
             if (bytes[1] != 0) storage[bytes[1] % @sizeOf(model.Header)] ^= bytes[2];
             const read = model.readSection(kind, storage[0 .. model.payload_offset + payload.len], @splat(0), .none) catch return;
+            if (comptime kind.objectSection()) return checkObjectOrder(@tagName(kind), read.records);
             var data: geocode.bundle.Data = .{};
             if (comptime kind.addressSection()) {
                 var addresses: geocode.bundle.AddressData = .{};
@@ -561,12 +726,30 @@ fn fuzzGeocodeBundle(_: void, s: *Smith) !void {
     }
 }
 
+/// There is one right order of the objects, and nothing else may pass.
+fn checkObjectOrder(comptime section: []const u8, rows: []const u32) !void {
+    const objects = routing.geocode.objects;
+    const Address = routing.geocode.model.Address;
+    var addresses: [3]Address = undefined;
+    for (&addresses, [_]i64{ 5, 2, 5 }) |*address, id| {
+        address.* = .{ .record = .{ .osm_id = id, .coordinate = .{ .lat = 0, .lng = 0 }, .attr = .{ .source = .node, .importance = 0 } } };
+    }
+    const data: routing.geocode.bundle.Data = .{ .addresses = &addresses, .street_ways = &.{ 8, 4, 6 } };
+    var storage: [1024]u8 = undefined;
+    var fixed: std.heap.FixedBufferAllocator = .init(&storage);
+    const right = try objects.build(std.testing.allocator, fixed.allocator(), data, .none);
+    var order = right;
+    @field(order, section) = rows;
+    order.validate(data, .none) catch return try std.testing.expect(!std.mem.eql(u32, @field(right, section), rows));
+    try std.testing.expectEqualSlices(u32, @field(right, section), rows);
+}
+
 test "fuzz geocode-bundle" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     var admin_row: [27]u8 = @splat(0);
     admin_row[0] = 4;
-    const inputs = &.{ "", "\x06\x00\x00town", "\x00\x00\x00", "\x05\x08\x04", &admin_row };
+    const inputs = &.{ "", "\x06\x00\x00town", "\x00\x00\x00", "\x05\x08\x04", &admin_row, "\x12\x00\x00" ++ comptime std.mem.asBytes(&[_]u32{ 1, 0, 2 }), "\x13\x00\x00" ++ comptime std.mem.asBytes(&[_]u32{ 1, 2, 0 }) };
     try std.testing.fuzz({}, fuzzGeocodeBundle, .{ .corpus = try seeds(arena.allocator(), inputs) });
 }
 
@@ -2268,6 +2451,102 @@ test "fuzz http" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     try std.testing.fuzz({}, fuzzHttp, .{ .corpus = try seeds(arena_state.allocator(), &http_seeds) });
+}
+
+// ---------------------------------------------------------------------------
+// photon: the input is the query string of a search. What is accepted is
+// within the limits that the geocoder relies on.
+
+pub fn fuzzPhoton(_: void, s: *Smith) !void {
+    const photon = routing.api.photon;
+    var buf: [max_input]u8 = undefined;
+    const in = draw(s, &buf, 0x7068_6f74);
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const req: http.Request = .{ .method = .GET, .target = "/photon/api", .path = "/photon/api", .query = try http.parseQuery(arena, in), .headers = &.{}, .body = "", .keep_alive = false };
+    var params: photon.Params = .{};
+    if (try photon.read(arena, &req, &params)) |refused| {
+        try std.testing.expect(refused.status == 400 and refused.message.len != 0);
+        return;
+    }
+    if (params.limit) |limit| try std.testing.expect(limit >= 1 and limit <= photon.max_limit);
+    if (params.lat) |lat| try std.testing.expect(lat >= -90 and lat <= 90);
+    if (params.lon) |lon| try std.testing.expect(lon >= -180 and lon <= 180);
+    if (params.bbox) |box| try std.testing.expect(box.valid());
+    try std.testing.expect(params.radius >= 0 and params.radius <= photon.max_radius_km);
+    try std.testing.expect(params.location_bias_scale >= 0 and params.location_bias_scale <= 1);
+    try std.testing.expect(params.zoom >= 0 and params.zoom <= 30);
+    try std.testing.expect(params.lang.len < 64);
+    for (params.rules.countries) |country| try std.testing.expectEqual(2, country.len);
+    for ([_][]const []const routing.geocode.place.Tag{ params.rules.wanted, params.rules.unwanted }) |groups| for (groups) |group| {
+        try std.testing.expect(group.len != 0);
+        for (group) |tag| try std.testing.expect(tag.key.len != 0 or tag.value.len != 0);
+    };
+}
+
+const photon_seeds = [_][]const u8{
+    "q=berlin&lat=52.52&lon=13.4&zoom=12&location_bias_scale=0.1&limit=5&lang=de",
+    "q=museum&osm_tag=tourism:museum&osm_tag=!key:value&osm_tag=:!wind&osm_tag=:x&osm_tag=!y",
+    "bbox=9.5,51.5,11.5,53.5&layer=city&layer=house&countrycode=DE&dedupe=0",
+    "include=osm.tourism.museum,osm.shop&exclude=osm.amenity&radius=5000",
+    "limit=99999999999999999999&lat=nan&lon=inf&bbox=,,,",
+};
+
+test "fuzz photon" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    try std.testing.fuzz({}, fuzzPhoton, .{ .corpus = try seeds(arena_state.allocator(), &photon_seeds) });
+}
+
+// ---------------------------------------------------------------------------
+// nominatim: the input is the query string of a search, as for photon.
+
+pub fn fuzzNominatim(_: void, s: *Smith) !void {
+    const nominatim = routing.api.nominatim;
+    var buf: [max_input]u8 = undefined;
+    const in = draw(s, &buf, 0x6e6f_6d69);
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const req: http.Request = .{ .method = .GET, .target = "/nominatim/search", .path = "/nominatim/search", .query = try http.parseQuery(arena, in), .headers = &.{}, .body = "", .keep_alive = false };
+    var params: nominatim.Params = .{};
+    if (try nominatim.read(arena, &req, &params)) |refused| {
+        try std.testing.expect(refused.status == 400 and refused.message.len != 0);
+        return;
+    }
+    try std.testing.expect(params.limit >= 1 and params.limit <= nominatim.max_limit);
+    if (params.lat) |lat| try std.testing.expect(lat >= -90 and lat <= 90);
+    if (params.lon) |lon| try std.testing.expect(lon >= -180 and lon <= 180);
+    if (params.viewbox) |box| try std.testing.expect(box.valid());
+    try std.testing.expect(params.zoom <= 18);
+    try std.testing.expect(params.language.len < 64);
+    try std.testing.expect(params.objects.len <= nominatim.max_objects);
+    for (params.objects) |object| try std.testing.expect(object.id >= 0);
+    for (params.rules.countries) |country| try std.testing.expectEqual(2, country.len);
+    switch (try nominatim.wantedBy(arena, &params)) {
+        .refused => |refused| try std.testing.expect(refused.status == 400),
+        .text => |text| switch (text) {
+            .free => |free| try std.testing.expect(free.len != 0),
+            .structured => |fields| try std.testing.expect(fields.byteCount() != 0),
+        },
+        .all => try std.testing.expect(params.bounded and params.viewbox != null),
+    }
+}
+
+const nominatim_seeds = [_][]const u8{
+    "q=135+pilkington+avenue,+birmingham&format=geojson&addressdetails=1&limit=3&accept-language=en-GB,de;q=0.5",
+    "street=135+pilkington+avenue&city=birmingham&county=west+midlands&state=england&country=uk&postalcode=B72+1LH",
+    "q=%5Bpub%5D&viewbox=-1.9,52.4,-1.7,52.6&bounded=1&layer=poi,natural&countrycodes=gb,de&dedupe=0",
+    "osm_ids=R146656,W104393803,N240109189&exclude_place_ids=125279639,N107775&featureType=settlement",
+    "lat=52.5487429714954&lon=-1.81602098644987&zoom=18&format=jsonv2",
+    "limit=99999999999999999999&lat=nan&lon=inf&viewbox=,,,&zoom=-1&osm_ids=N&street=,+",
+};
+
+test "fuzz nominatim" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    try std.testing.fuzz({}, fuzzNominatim, .{ .corpus = try seeds(arena_state.allocator(), &nominatim_seeds) });
 }
 
 // ---------------------------------------------------------------------------

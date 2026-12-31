@@ -227,7 +227,10 @@ const Job = struct {
     fn work(self: *Job, worker: *Worker, helper: bool) bool {
         const control: core.Control = .{ .deadline = self.deadline, .cancel = &self.stopped, .client = self.client };
         while (true) {
-            if (helper and self.share.left()) return true;
+            if (helper and self.share.left()) {
+                self.leave();
+                return true;
+            }
             const task = self.take() orelse return false;
             worker.children.clearRetainingCapacity();
             self.handle(worker, task, control) catch |err| self.fail(err);
@@ -241,6 +244,14 @@ const Job = struct {
         while (self.tasks.items.len == 0 and self.open != 0) self.changed.wait(&self.mutex);
         if (self.open == 0) return null;
         return self.tasks.pop();
+    }
+
+    /// Call when a thread stops while there may be tasks left. Whoever hands
+    /// in a single one wakes nobody, since it goes on with that one itself.
+    fn leave(self: *Job) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.tasks.items.len != 0) self.changed.broadcast();
     }
 
     /// Hand in a finished task with those that come from it.
@@ -416,6 +427,16 @@ const Job = struct {
         return .{ ways, before };
     }
 
+    /// Whether the way to the end of a street has passed the limits before the
+    /// street. The search stops there, so the street is not painted. The way
+    /// can be the cheaper one even so, if it takes more time.
+    fn beginsLate(self: *const Job, a: std.mem.Allocator, edge: graph.format.EdgeId, way: Way, control: core.Control) !bool {
+        if (!self.ends(way)) return false;
+        const own = try self.explorer.price_edge(&self.explorer, a, edge, control);
+        const metres: f32 = @floatFromInt(self.view.edges[@backingInt(edge)].geom.len_m);
+        return self.ends(way.plus(-own.cost, -own.secs, -metres));
+    }
+
     /// Paint the streets that begin in a lowest cell.
     fn finish(self: *Job, worker: *Worker, task: Task, control: core.Control) !void {
         worker.scratch.reset();
@@ -425,20 +446,33 @@ const Job = struct {
         const ways, const before = try self.within(worker, task.cell, task.entries, group, control);
         const states = worker.inside.states.items;
         const a = worker.scratch.allocator();
-        var first: std.AutoHashMapUnmanaged(u32, f32) = .empty;
+        // The cheapest way to the end of every street.
+        const First = struct { way: Way, origin: bool };
+        var first: std.AutoHashMapUnmanaged(u32, First) = .empty;
         try first.ensureTotalCapacity(a, @intCast(states.len));
         for (states, ways) |state, way| {
             const slot = first.getOrPutAssumeCapacity(state.edge);
-            slot.value_ptr.* = if (slot.found_existing) @min(slot.value_ptr.*, way.cost) else way.cost;
+            if (!slot.found_existing or way.cost < slot.value_ptr.way.cost) slot.value_ptr.* = .{ .way = way, .origin = false };
+        }
+        // A street at the edge of the cell can have an origin that leads into
+        // the next one, and is painted from there.
+        for (self.starts) |start| {
+            const slot = try first.getOrPut(a, start.state.edge);
+            if (!slot.found_existing or start.way.cost <= slot.value_ptr.way.cost) slot.value_ptr.* = .{ .way = start.way, .origin = true };
         }
         var painter: isochrone.Rasterizer = .plain(self.view, a, &worker.grid.?, self.bounds, control);
         for (states, ways, before) |state, way, from| {
             if (from == none) continue;
+            // An origin on the street has counted it as done, as in a search
+            // without cells, even if the way comes round to its other end.
+            const own = first.get(state.edge).?;
+            if (own.origin and own.way.cost < way.cost) continue;
             const id: graph.format.EdgeId = @fromBackingInt(state.edge);
             const opposite = try self.view.oppEdge(id);
             // Who came the other way has painted the street already.
-            if (first.get(@backingInt(opposite))) |cost| {
-                if (cost < way.cost or (cost == way.cost and @backingInt(opposite) < state.edge)) continue;
+            if (first.get(@backingInt(opposite))) |other| {
+                const earlier = other.way.cost < way.cost or (other.way.cost == way.cost and @backingInt(opposite) < state.edge);
+                if (earlier and (other.origin or !try self.beginsLate(a, opposite, other.way, control))) continue;
             }
             _ = try painter.paint(.{
                 .node = @fromBackingInt(self.view.edges[state.edge].head),
@@ -453,5 +487,42 @@ const Job = struct {
 };
 
 fn labelOf(way: Way, edge: u32) core.Label {
-    return .{ .cost = way.cost, .secs = way.secs, .edge = edge, .dist_m = @intFromFloat(way.metres + 0.5) };
+    return .{ .cost = way.cost, .secs = way.secs, .edge = edge, .dist_m = @intFromFloat(@max(0, way.metres) + 0.5) };
+}
+
+const testing = std.testing;
+
+test "a helper that leaves passes its last task on" {
+    const Waiter = struct {
+        job: *Job,
+        found: std.atomic.Value(bool) = .init(false),
+
+        fn run(self: *@This()) void {
+            if (self.job.take() != null) self.found.store(true, .release);
+        }
+    };
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    // Only the queue is used.
+    var job: Job = undefined;
+    job.stopped = .init(false);
+    job.mutex = .{};
+    job.changed = .{};
+    job.a = storage.allocator();
+    job.tasks = .empty;
+    job.failure = null;
+    // The helper is at work on the only task.
+    job.open = 1;
+    var waiter: Waiter = .{ .job = &job };
+    const thread = try std.Thread.spawn(.{}, Waiter.run, .{&waiter});
+    defer thread.join();
+    defer job.fail(error.Cancelled);
+    io.sleepMs(20);
+    try job.give(&.{.{ .level = 1, .cell = 0, .entries = &.{} }});
+    job.leave();
+    for (0..500) |_| {
+        if (waiter.found.load(.acquire)) return;
+        io.sleepMs(10);
+    }
+    return error.NobodyTookTheTask;
 }

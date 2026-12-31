@@ -114,7 +114,7 @@ pub const Profile = struct {
         return motor.resolvedSpeed(self, edge, id, false, time, overlays);
     }
 
-    fn pathClassAllowed(self: *const Profile, class: *const EdgeClass) bool {
+    pub fn pathClassAllowed(self: *const Profile, class: *const EdgeClass) bool {
         return class.category.surface <= @backingInt(self.mode.maximumSurface()) and self.permission.accessibleClass(class);
     }
 

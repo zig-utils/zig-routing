@@ -6,7 +6,8 @@ const request = @import("../api/request.zig");
 const errors = @import("../api/errors.zig");
 const graph = @import("../graph/root.zig");
 const paged = @import("../search/paged.zig");
-const Deadline = @import("../infra/io.zig").Deadline;
+const io = @import("../infra/io.zig");
+const Deadline = io.Deadline;
 const Allocator = std.mem.Allocator;
 
 /// Places share what is known about the reach of streets until it takes more
@@ -24,9 +25,14 @@ pub const Result = union(enum) {
 /// errors for places that no street connects.
 pub fn route(view: *const graph.reader.View, arena: Allocator, locations: []const request.Location, defaults: candidates.Defaults, costing: anytype, blocks: ?*graph.blocks.Blocks, deadline: Deadline) !Result {
     const result = try correlate(view, arena, locations, defaults, costing, deadline);
-    if (result == .ok and view.components != null and !try connected(view, arena, result.ok, deadline))
-        return .{ .failure = .{ .code = if (try neighbours(view, arena, result.ok, blocks, deadline)) 442 else 170 } };
+    if (result == .ok) if (try separate(view, arena, result.ok, blocks, deadline)) |failure| return .{ .failure = failure };
     return result;
+}
+
+/// What a request answers with if no street connects its places.
+pub fn separate(view: *const graph.reader.View, arena: Allocator, found: []const candidates.PathLocation, blocks: ?*graph.blocks.Blocks, deadline: Deadline) !?errors.Failure {
+    if (view.components == null or try connected(view, arena, found, deadline)) return null;
+    return .{ .code = if (try neighbours(view, arena, found, blocks, deadline)) 442 else 170 };
 }
 
 /// Whether one block of tiles with streets holds an edge of every location.
@@ -82,10 +88,16 @@ pub fn each(view: *const graph.reader.View, arena: Allocator, locations: []const
         };
         if (result.edges.len == 0 and result.filtered_edges.len == 0)
             return .{ .failure = .{ .code = 171 } };
+        if (view.recent) |recent| recent.note(view.edges[@backingInt((if (result.edges.len != 0) result.edges else result.filtered_edges)[0].id)].head, now());
         result.edges = try arena.dupe(candidates.PathEdge, result.edges);
         result.filtered_edges = try arena.dupe(candidates.PathEdge, result.filtered_edges);
     }
     return .{ .ok = results };
+}
+
+/// In minutes since 1970, which is all that a list of recent places needs.
+fn now() u32 {
+    return std.math.lossyCast(u32, @divFloor(io.wallSeconds(), std.time.s_per_min));
 }
 
 /// Tell for every pair of a source and a target whether no street leads from

@@ -1,31 +1,19 @@
-name: Warm guides
+name: Branch check
 on:
   push:
-    branches: ['check/warm']
+    branches: ['check/**']
 concurrency:
   group: ${{ github.ref }}
   cancel-in-progress: true
-permissions:
-  actions: read
-  contents: read
 jobs:
-  potentials:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.17.0-dev.1857+3c46da14d
-          cache-key: tables
-      - run: |
-          set -euo pipefail
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sed -i '/addExecutable(.{ .name = "bench-potentials"/,/addRunArtifact(bench_potentials)/s/const run_bench_potentials/b.installArtifact(bench_potentials);\n    const run_bench_potentials/' build.zig
-          one() { rm -f zig-out/bin/bench-potentials; zig build install -Doptimize=ReleaseFast 2>&1 | grep -A8 "error:" | head -60 || true; cp zig-out/bin/bench-potentials $1; }
-          one warm
-          for i in 1 2 3 4 5; do gh run download 52310024849 -n germany -D dl && break; rm -rf dl; sleep 20; done
-          mkdir d; tar xf <(zstd -dc dl/graph.tar.zst) -C d; rm -rf dl; ls -l d/graph; free -m; nproc; lscpu | grep "Model name"
-          /usr/bin/time -v timeout 3000 ./warm d/graph 2000 4 repeated 2>&1 | grep --line-buffered -E "^\||Maximum|rror|Elapsed"
+          cache-key: check
+      - run: zig build
+      - run: zig build test --summary all
+      - run: zig build bench-dataset-pin

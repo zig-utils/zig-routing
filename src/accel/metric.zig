@@ -63,7 +63,8 @@ pub const Metric = struct {
 };
 
 /// `bounds.lowerBound(edge index)` returns the least cost of a directed edge
-/// in ticks, or `compiled.forbidden_tick`. It is called from every thread.
+/// in ticks, or `compiled.forbidden_tick`. It is called from every thread. If
+/// there is a `lowerBoundNear`, that is called with a `guide.Recent` for each.
 pub fn customise(gpa: std.mem.Allocator, topology: *const cch.View, first_edge: []const u32, edges: anytype, bounds: anytype, threads: usize, control: Control) !Metric {
     const nodes: usize = topology.header.node_count;
     if (first_edge.len != nodes + 1 or edges.len != topology.header.edge_count) return error.ContractionMismatch;
@@ -145,6 +146,7 @@ fn Job(comptime Edges: type, comptime Bounds: type) type {
     return struct {
         const Self = @This();
         const batch = 1024;
+        const Recent = if (@hasDecl(Bounds, "lowerBoundNear")) @import("guide.zig").Recent else void;
 
         topology: *const cch.View,
         first_edge: []const u32,
@@ -168,8 +170,9 @@ fn Job(comptime Edges: type, comptime Bounds: type) type {
             const levels: usize = self.topology.header.level_count;
             const position = self.positions[index * levels ..][0..levels];
             const nodes: usize = self.topology.header.node_count;
+            var recent: Recent = if (Recent == void) {} else .{};
             while (self.take(nodes, batch)) |range| {
-                for (range[0]..range[1]) |node| self.weigh(node);
+                for (range[0]..range[1]) |node| self.weigh(node, &recent);
             }
             self.team.sync(size);
 
@@ -203,11 +206,12 @@ fn Job(comptime Edges: type, comptime Bounds: type) type {
 
         /// Only this node writes the upward weights of its own arcs and the
         /// downward weights of the arcs that lead to it.
-        fn weigh(self: *Self, node: usize) void {
+        fn weigh(self: *Self, node: usize, recent: *Recent) void {
             for (self.first_edge[node]..self.first_edge[node + 1]) |i| {
                 const arc = self.topology.edge_arcs[i];
                 if (arc == cch.no_arc) continue;
-                const ticks = self.bounds.lowerBound(@as(u32, @intCast(i)));
+                const edge: u32 = @intCast(i);
+                const ticks = if (Recent == void) self.bounds.lowerBound(edge) else self.bounds.lowerBoundNear(recent, edge);
                 if (ticks == compiled.forbidden_tick) continue;
                 const weight: Weight = @intCast(@min(ticks -| slack_ticks, greatest));
                 const slot = if (self.edges[i].head > node) &self.up[arc] else &self.down[arc];

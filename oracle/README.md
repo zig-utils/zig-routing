@@ -517,6 +517,30 @@ zig-out/bin/zr diff "$native_url" "$valhalla_url" --corpus oracle/corpora/date-t
 
 All 24 requests match the stock service's status, JSON schema and error code.
 
+### What the answers look like
+
+`oracle/corpora/shapes.liechtenstein.txt` has a request for every form that an answer can
+take: each endpoint and format, with dates, shapes, units and what else changes the keys.
+
+```bash
+zig-out/bin/zr diff "$native_url" "$valhalla_url" --corpus oracle/corpora/shapes.liechtenstein.txt
+```
+
+Both servers need `service_limits.status.allow_verbose`. All 180 answers have the same
+status. These differ in their keys or error codes, for known reasons:
+
+- Matrices on foot with a `shape_format` have the shapes. Valhalla leaves them out and
+  warns with 207 (4 requests).
+- A matrix with a place outside the map fails with 171. Valhalla says 170
+  (4 requests, see `docs/api/matrix.md`).
+- Alternates are not always the same roads (2 requests, and 2 more on a graph built here).
+- The verbose status names the authors of the time zones, or has no ID in its box
+  (2 requests, see `docs/api/status.md`).
+
+The test importer does not carry over the names of countries, so on an imported graph the
+OSRM format has no country codes (12 requests). A graph built without time zones has no
+`time_zone_name` for timed routes (4 requests).
+
 ### Requests that are refused
 
 `oracle/corpora/refused.txt` has requests for all actions that are malformed,
@@ -950,6 +974,23 @@ status for directed arcs and logical nodes. The route preflight takes both
 accepted and heading or side fallback candidates into account. It reports
 Valhalla error 171 when a location has no candidate and 170 when the locations
 share no weak component. A shared component still requires a directed path.
+
+### Lines of speed feeds
+
+`oracle/corpora/openlr.utrecht.txt` has 3,066 line locations that Valhalla wrote for
+the `utrecht` extract, with the OSM ways that each one is on. `openlr-match.py` compares them with the streets that we find.
+
+```bash
+python3 oracle/openlr-match.py /tmp/zr-utrecht --zr zig-out/bin/zr
+```
+
+At least 95% have to be right. `feed-soak.py` serves lines of the same file with changing
+speeds from a feed that often fails, and checks that routes follow it. The lines that it
+checks share no way with another one, so each street has one speed at a time.
+
+```bash
+python3 oracle/feed-soak.py /tmp/zr-utrecht --zr zig-out/bin/zr --hours 4 --out /tmp/feed/soak.json
+```
 
 ### Trip leg fields
 

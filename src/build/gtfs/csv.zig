@@ -43,6 +43,7 @@ pub const Reader = struct {
     file: []const u8,
     position: usize = 0,
     row: usize = 0,
+    delimiter: u8 = ',',
 
     pub fn init(bytes: []const u8, file: []const u8) Reader {
         const bom = "\xef\xbb\xbf";
@@ -83,7 +84,7 @@ pub const Reader = struct {
         const start = self.position;
         if (start == self.bytes.len) return .{ .raw = self.bytes[start..] };
         if (self.bytes[start] != '"') {
-            self.position = try find(self.bytes, start, ",\r\n\"", deadline);
+            self.position = try find(self.bytes, start, &.{ self.delimiter, '\r', '\n', '"' }, deadline);
             if (self.position < self.bytes.len and self.bytes[self.position] == '"') return error.InvalidQuote;
             return .{ .raw = self.bytes[start..self.position] };
         }
@@ -95,7 +96,7 @@ pub const Reader = struct {
             const quote = try find(self.bytes, cursor, "\"", deadline);
             if (quote == self.bytes.len) return error.InvalidQuote;
             cursor = quote + 1;
-            if (cursor == self.bytes.len or separator(self.bytes[cursor])) {
+            if (cursor == self.bytes.len or self.ends(self.bytes[cursor])) {
                 self.position = cursor;
                 return .{ .raw = self.bytes[start + 1 .. quote], .escaped = escaped };
             }
@@ -103,6 +104,10 @@ pub const Reader = struct {
             escaped = true;
             cursor += 1;
         }
+    }
+
+    fn ends(self: *const Reader, byte: u8) bool {
+        return byte == self.delimiter or byte == '\r' or byte == '\n';
     }
 
     fn endLine(self: *Reader) bool {
@@ -117,10 +122,6 @@ pub const Reader = struct {
         return true;
     }
 };
-
-fn separator(byte: u8) bool {
-    return byte == ',' or byte == '\r' or byte == '\n';
-}
 
 fn find(bytes: []const u8, start: usize, choices: []const u8, deadline: Deadline) error{DeadlineExceeded}!usize {
     var offset = start;
@@ -233,4 +234,17 @@ test "CSV quote errors identify the file, record and field" {
         try std.testing.expectEqual(2, diagnostic.row);
         try std.testing.expectEqual(2, diagnostic.column);
     }
+}
+
+test "a table with semicolons" {
+    const a = std.testing.allocator;
+    var fields: std.ArrayList(Field) = .empty;
+    defer fields.deinit(a);
+    var reader = Reader.init("a;\"b;c\";1,5\n", "");
+    reader.delimiter = ';';
+    var diagnostic: Diagnostic = .{};
+    const row = (try reader.next(a, &fields, &diagnostic, .none)).?;
+    try std.testing.expectEqual(3, row.len);
+    try std.testing.expectEqualStrings("b;c", row[1].raw);
+    try std.testing.expectEqualStrings("1,5", row[2].raw);
 }

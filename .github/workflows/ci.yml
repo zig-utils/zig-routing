@@ -29,6 +29,8 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # A run takes a quarter of an hour. More means that a test waits forever.
+    timeout-minutes: 60
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
@@ -44,6 +46,14 @@ jobs:
       - name: Test on nested-dissection bundles
         run: zig build test -Dtest-order=nested_dissection --summary all
       - run: zig build -Doptimize=ReleaseFast
+      - uses: oven-sh/setup-bun@v2
+      - name: Bun package
+        run: |
+          zig build lib capi-fixture -Doptimize=ReleaseFast
+          cd packages/bun
+          bun install
+          bun run typecheck
+          bun test
       # The mirrors refuse connections now and then. Every file is checked
       # against its pinned SHA-256 again when it is read from the cache.
       - name: Restore pinned extracts
@@ -149,6 +159,8 @@ jobs:
   cpu:
     name: CPU release (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
+    # The slowest machine takes an hour.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -247,7 +259,7 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
-      - run: zig fmt --check build.zig build.zig.zon src test packages
+      - run: zig fmt --check build.zig build.zig.zon src test packages tools
       - name: OS access goes through the IO shim only
         run: |
           hits=$(grep -rnE 'std\.(Io\.(Dir|File|net|Clock|Threaded|Kqueue|Uring|Dispatch)|fs\.cwd|time\.Timer|posix\.(socket|accept|mmap))' src --include='*.zig' | grep -v '^src/infra/io.zig:' || true)

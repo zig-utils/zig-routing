@@ -59,6 +59,16 @@ fn safeFixed(profile: *const Profile) bool {
     return true;
 }
 
+/// No bucket of the profile gets faster than this.
+pub fn greatest(profile: *const Profile) f32 {
+    var sum: u32 = 0;
+    for (profile[1..]) |value| sum += @abs(value);
+    const mean = @as(f32, @floatFromInt(profile[0])) * dc_scale;
+    // More than the fixed-point decoder is off by, see `safeFixed`.
+    const rounding = 0.3;
+    return @max(0, (mean + @as(f32, @floatFromInt(sum))) * normalization * (1 + 0x1p-16) + rounding);
+}
+
 pub const Codec = struct {
     weights: *const Basis,
     fixed_weights: *const FixedBasis,

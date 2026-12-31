@@ -160,6 +160,8 @@ const monotone = [_][]const u8{ "permission", "dimensions", "vehicle", "max_dist
 /// topology. Any other field of the profile counts, so a new one is safe.
 pub fn keyOf(kernel: anytype, settings: @import("guide.zig").Settings) Key {
     var state = std.crypto.hash.Blake3.init(.{});
+    // Changes with what the weights hold.
+    state.update("turns on and off");
     state.update(&kernel.tables.metric_key);
     hashValue(&state, settings);
     return finish(&state, kernel, &monotone);
@@ -193,6 +195,11 @@ fn finish(state: *std.crypto.hash.Blake3, kernel: anytype, comptime skipped: []c
 
 fn hashValue(state: *std.crypto.hash.Blake3, value: anytype) void {
     const T = @TypeOf(value);
+    if (T == graph.speed.Ceiling) {
+        hashValue(state, std.meta.activeTag(value));
+        if (value == .known) hashValue(state, value.known.hash);
+        return;
+    }
     switch (@typeInfo(T)) {
         .bool => state.update(&.{@intFromBool(value)}),
         .int => state.update(std.mem.asBytes(&value)),

@@ -5,7 +5,10 @@ const http = @import("../server/http.zig");
 const renderer = @import("../tiles/graph_tile.zig");
 const mvt = @import("../tiles/mvt.zig");
 const Attributes = @import("attributes.zig").Controller;
+const Held = @import("regions.zig").Held;
+const View = @import("../graph/reader.zig").View;
 const Failure = @import("errors.zig").Failure;
+const live = @import("../traffic/live.zig");
 
 pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *service.Options, res: *http.Response) std.mem.Allocator.Error!?Failure {
     const tile = options.tile orelse return .{ .code = 174 };
@@ -13,7 +16,15 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *service.Options, 
     if (tile.z > limits.min_zoom[7]) {
         return .{ .code = 175, .extra = try std.fmt.allocPrint(res.gpa, "{d}", .{limits.min_zoom[7]}) };
     }
-    const view = svc.graph orelse return .{ .code = 107, .extra = "tile" };
+    const a = ctx.arena.allocator();
+    const held: Held = try .init(a, if (svc.held == null) svc.graphs else &.{}, ctx.worker_id);
+    defer held.release();
+    var views: std.ArrayList(*const View) = try .initCapacity(a, held.pins.len + 1);
+    if (svc.graph) |view| views.appendAssumeCapacity(view);
+    for (held.pins) |pinned| views.appendAssumeCapacity(pinned.dataset.served());
+    if (views.items.len == 0) return .{ .code = 107, .extra = "tile" };
+    const speeds = try a.alloc(?live.View, views.items.len);
+    for (views.items, speeds) |view, *out| out.* = service.liveSpeedsOf(view);
     const filters: Attributes = if (options.verbose and limits.allow_verbose)
         .{ .enabled = .full }
     else if (options.filters.action == .no_action)
@@ -23,7 +34,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *service.Options, 
             res.status = 504;
             return null;
         };
-    renderer.render(res.gpa, view, tile, limits.min_zoom, filters, options.generalize orelse 4, &res.body, ctx.deadline) catch |err| switch (err) {
+    renderer.render(res.gpa, views.items, speeds, tile, limits.min_zoom, filters, options.generalize orelse 4, &res.body, ctx.deadline) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.DeadlineExceeded => {
             res.body.clearRetainingCapacity();

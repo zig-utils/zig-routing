@@ -245,7 +245,7 @@ pub fn collect(
     top: *rank.Top,
     deadline: io.Deadline,
 ) !void {
-    if (filters.near == null and filters.bounds == null and filters.language.len == 0 and
+    if (filters.near == null and filters.pull.importance == 1 and filters.rules == null and filters.bounds == null and filters.language.len == 0 and
         filters.layers.count() == std.enums.values(format.Kind).len)
     {
         for (row.top[0..@min(row.top.len, top.entries.len)]) |hit| {
@@ -262,7 +262,7 @@ pub fn collect(
         const midpoint = center(cell.key);
         if (filters.bounds) |box| if (!overlaps(midpoint, box)) continue;
         var bonus: u32 = if (filters.language.len != 0) retrieve.weights.language else 0;
-        if (filters.near) |near| bonus += rank.nearBonus(@max(0, near.distance(midpoint) - cell_radius));
+        if (filters.near) |near| bonus += rank.nearBonus(filters.pull, @max(0, near.distance(midpoint) - cell_radius));
         const upper = (cell.hits[0].score -| penalty) + bonus;
         if (!top.canImprove(upper)) continue;
         bounds[count] = .{ .cell = cell, .upper = upper, .bonus = bonus };
