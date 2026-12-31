@@ -380,7 +380,7 @@ fn keep(gpa: Allocator, own: *std.ArrayList(u8), text: ?[]const u8) !void {
 const testing = std.testing;
 
 const Variables = struct {
-    fn get(_: Variables, name: []const u8) ?[]const u8 {
+    pub fn get(_: Variables, name: []const u8) ?[]const u8 {
         return if (std.mem.eql(u8, name, "FEED_KEY")) "abc" else null;
     }
 };

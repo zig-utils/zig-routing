@@ -12126,7 +12126,7 @@ test "a feed is asked for a day in which much goes wrong" {
         \\{"feeds":[{"name":"mock","url":"https://example.org/","attribution":"Nobody","licence":"CC0-1.0","every_s":60,
         \\"layout":{"format":"json","rows":"parts","openlr":"where","speed":"kmh","observed_at":"at","clock":"unix"}}]}
     , struct {
-        fn get(_: @This(), _: []const u8) ?[]const u8 {
+        pub fn get(_: @This(), _: []const u8) ?[]const u8 {
             return null;
         }
     }{});

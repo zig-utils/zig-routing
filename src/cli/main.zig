@@ -1375,12 +1375,15 @@ fn matchTraffic(ctx: *Context) !u8 {
     while (codes.next()) |code| {
         _ = storage.reset(.retain_capacity);
         const a = storage.allocator();
-        const Street = struct { edge_key: routing.graph.edge_keys.Key, begin: f32, end: f32 };
+        const Street = struct { edge_key: routing.graph.edge_keys.Key, begin: f32, end: f32, metres: f32 };
         var streets: std.ArrayList(Street) = .empty;
         var failure: ?[]const u8 = null;
         var points: [overlays.openlr.max_points]overlays.openlr.Point = undefined;
         if (overlays.openlr.decodeText(code, &points)) |line| switch (try overlays.openlr_match.match(a, view, line, .{}, .none)) {
-            .pieces => |pieces| for (pieces) |piece| try streets.append(a, .{ .edge_key = try index.key(piece.edge), .begin = piece.begin, .end = piece.end }),
+            .pieces => |pieces| for (pieces) |piece| {
+                const metres: f32 = @floatFromInt((try view.edge(piece.edge)).geom.len_m);
+                try streets.append(a, .{ .edge_key = try index.key(piece.edge), .begin = piece.begin, .end = piece.end, .metres = (piece.end - piece.begin) * metres });
+            },
             .failure => |why| failure = @tagName(why),
         } else |_| failure = "invalid_code";
         try ctx.writeJson(.{ .openlr = code, .streets = streets.items, .failure = failure });

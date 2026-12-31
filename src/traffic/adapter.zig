@@ -354,7 +354,7 @@ test "a layout or a document that makes no sense" {
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    for ([_]Layout{
+    for (&[_]Layout{
         .{ .format = .json, .speed = "s" },
         .{ .format = .json, .openlr = "o", .edge_key = "k", .speed = "s" },
         .{ .format = .json, .openlr = "o" },
