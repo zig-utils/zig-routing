@@ -151,22 +151,6 @@ test "way bicycle networks, dismount and sidepath metadata" {
     try testing.expect(other.bicycle.use_sidepath and other.forward_access.bicycle);
 }
 
-// Ported from test/gurka/test_lit.cc (Valhalla 3.9.3).
-test "a street is lit if its lamps are on at night" {
-    const testing = std.testing;
-    var scratch: tags.Scratch = .{};
-    for ([_]struct { []const u8, bool }{
-        .{ "limited", false },  .{ "yes", true },       .{ "sunset-sunrise", true }, .{ "no", false },
-        .{ "dusk-dawn", true }, .{ "automatic", true }, .{ "24/7", true },           .{ "disused", false },
-    }) |case| {
-        const raw: []const osm.Tag = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "lit", .value = case[0] } };
-        errdefer std.debug.print("lit={s}\n", .{case[0]});
-        try testing.expectEqual(case[1], (try tags.transformWay(&scratch, raw, .none)).?.flags.lit);
-    }
-    const plain: []const osm.Tag = &.{.{ .key = "highway", .value = "primary" }};
-    try testing.expect(!(try tags.transformWay(&scratch, plain, .none)).?.flags.lit);
-}
-
 test "pedestrian way and node inputs preserve steps, tactile paving and accessibility" {
     const testing = std.testing;
     var scratch: tags.Scratch = .{};

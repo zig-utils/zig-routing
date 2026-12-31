@@ -60,12 +60,9 @@ pub const Label = extern struct {
     /// Backward, that is the turn at the end of the link, and these five bits
     /// say onto which edge of the node.
     const exit_shift = 25;
-    /// Forward, the trip has come onto the unpaved streets that it ends on.
-    /// Backward, it has not left them yet.
-    const last_unpaved: u32 = 1 << 30;
     const closure_mask = origin_closure | terminal_closure;
     /// What a street can be reached in besides the turns on the way to it.
-    const phase_mask = closure_mask | last_zone | last_unpaved | half_uturn | 0x1f << exit_shift;
+    const phase_mask = closure_mask | last_zone | half_uturn | 0x1f << exit_shift;
 
     pub fn edgeId(self: Label) EdgeId {
         return @fromBackingInt(self.edge);
@@ -289,10 +286,6 @@ pub const Transition = struct {
     incoming_class: ?*const EdgeClass = null,
     outgoing_class: ?*const EdgeClass = null,
     compact_movement: ?compact.Movement = null,
-    /// The trip ends on the outgoing edge, whatever its surface.
-    at_end: bool = false,
-    /// The trip stays on unpaved streets from the outgoing edge to its end.
-    stays_unpaved: bool = false,
 
     pub inline fn nodeRecord(self: Transition, view: *const View) !*const NodeHot {
         return self.node_record orelse try view.node(self.node);
@@ -561,42 +554,9 @@ pub const PathAccess = struct {
     }
 };
 
-/// With `exclude_unpaved`, a trip may leave the unpaved streets where it
-/// starts and come onto those where it ends. In between it keeps off them.
-/// Valhalla gets there by searching from both ends, each of which may leave
-/// the unpaved streets around it.
-pub const Unpaved = struct {
-    /// The trip is on the unpaved streets that it ends on. A backward search
-    /// starts there.
-    last: bool = false,
-
-    /// Whether the next street comes onto the last unpaved ones, in the
-    /// direction of travel. Null if the trip may not go there.
-    pub fn step(self: *Unpaved, comptime direction: Direction, here: bool, there: bool) ?bool {
-        switch (direction) {
-            .forward => {
-                if (self.last) return if (there) false else null;
-                self.last = there and !here;
-                return self.last;
-            },
-            .reverse => {
-                const enters = self.last and !there;
-                self.last = self.last and there;
-                return enters;
-            },
-        }
-    }
-};
-
-fn unpavedAt(view: *const View, id: EdgeId) !bool {
-    return base.unpaved(try view.class((try view.edge(id)).cls.class_id));
-}
-
-/// Whether trips may end on an edge, but not lead over it. The tables of the
-/// cells lead to no such edge.
-pub fn onlyAtEnd(view: *const View, kernel: anytype, id: EdgeId, control: Control) !bool {
-    if (!try leadsOver(view, kernel, id)) return true;
-    if (comptime @hasDecl(@TypeOf(kernel), "excludesUnpaved")) if (kernel.excludesUnpaved() and try unpavedAt(view, id)) return true;
+/// Whether a trip may end on an edge although the vehicle exceeds a limit
+/// there. The tables of the cells lead to no such edge.
+pub fn exceedsAtEnd(view: *const View, kernel: anytype, id: EdgeId, control: Control) !bool {
     if (comptime !@hasDecl(@TypeOf(kernel), "restrictionDimensions")) return false;
     const permission = permissionOf(kernel);
     if ((try view.edge(id)).cls.cold_checks == 0 or permission.flags.contains(.ignore_restrictions)) return false;
@@ -607,11 +567,6 @@ pub fn onlyAtEnd(view: *const View, kernel: anytype, id: EdgeId, control: Contro
         if (limit.applies(!record.reverse) and limit.modes() & modes != 0 and !limits.allowed(limit)) return true;
     }
     return false;
-}
-
-pub fn leadsOver(view: *const View, kernel: anytype, id: EdgeId) !bool {
-    if (comptime !@hasDecl(@TypeOf(kernel), "leadsOver")) return true;
-    return kernel.leadsOver(try view.class((try view.edge(id)).cls.class_id));
 }
 
 /// Whether a path keeps out of the zones that it neither starts nor ends in.
@@ -1113,7 +1068,6 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 .pareto = distance_only and arrivals.keep_time and !query.timing.start.valid,
             } else {};
             const tracker = if (with_restrictions) &restrictions else null;
-            const keeps_paved = if (comptime partial_starts and !distance_only) try self.endsUnpaved(kernel, direction, query) else false;
             const last_zones: ?*Zones = if (zoned) try self.lastZones(a, tracker.access, direction, query.targets, limits) else null;
             var fractions: ?*ExclusionFractions = null;
             if (has_exclusions) {
@@ -1315,16 +1269,11 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         }
                         if (arriving != 0) before.flags |= @as(u32, there) << Label.exception_shift;
                     };
-                    var unpaved: Unpaved = .{ .last = last.flags & Label.last_unpaved != 0 };
-                    const stays_unpaved = if (keeps_paved)
-                        unpaved.step(direction, try unpavedAt(self.view, previous_id), try unpavedAt(self.view, next_id)) orelse continue
-                    else
-                        false;
                     const half: u32 = if (!distance_only and charges_links and next.geom.len_m <= link_length)
                         try self.halfUTurn(kernel, direction, node, exits.count(), previous_edge, next)
                     else
                         0;
-                    const next_phase = closing | arriving | half | if (unpaved.last) Label.last_unpaved else 0;
+                    const next_phase = closing | arriving | half;
                     if (profiled) observer.expansionStage(.status);
                     const prior = self.findStatus(tracker, @backingInt(next_id), next_context, next_phase);
                     if (profiled) observer.expansionStage(.labels);
@@ -1383,20 +1332,9 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         .incoming_class = if (direction == .forward) previous_class else next_class,
                         .outgoing_class = if (direction == .forward) next_class else previous_class,
                         .compact_movement = if (compact_moves) packed_move else null,
-                        .stays_unpaved = stays_unpaved,
                     };
                     if (comptime @hasDecl(K, "allowedTurn")) {
-                        if (!allowed and cached_turn == null and !try kernel.allowedTurn(self.view, movement, last, direction)) {
-                            const ends = if (direction == .reverse)
-                                partial_starts and last.flags & Label.partial_start != 0
-                            else if (partial)
-                                targets.index != 0
-                            else
-                                false;
-                            if (!ends) continue;
-                            movement.at_end = true;
-                            if (!try kernel.allowedTurn(self.view, movement, last, direction)) continue;
-                        }
+                        if (!allowed and cached_turn == null and !try kernel.allowedTurn(self.view, movement, last, direction)) continue;
                     } else if (!allowed and row & 0x80 != 0 and permission.restrictionModes() != 0) continue;
                     if (comptime @hasDecl(K, "slowAllowed")) {
                         if (!allowed and next.cls.cold_checks != 0 and !try Self.slowAllowed(kernel, self.view, next_id, next, last, direction)) continue;
@@ -1451,7 +1389,6 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                         }
                     }
                     if (beyond_visitor or prior.label_plus_one == Status.exclusion or dominated or !access.allowed) continue;
-                    if (direction == .forward and movement.at_end) continue;
                     const total = if (partial)
                         previous.add(delay).add(edge_cost)
                     else if (expanding)
@@ -1519,7 +1456,6 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 const allowed = feature != null and feature.?.allow;
                 const closed = try self.edgeClosed(kernel, permission, id);
                 if (closed and permission.filter_closures) continue;
-                if (!allowed and self.view.classes != null and !try leadsOver(self.view, kernel, id)) continue;
                 if (comptime @hasDecl(K, "slowAllowed")) {
                     if (!allowed and edge.cls.cold_checks != 0 and !try Self.slowAllowed(kernel, self.view, id, edge, null, direction)) continue;
                 }
@@ -1630,11 +1566,7 @@ pub fn Search(comptime K: type, comptime Q: type) type {
                 if (!within or (prune_seeds and query.visitor.prunesAtDistance(cost.cost))) continue;
                 try cuts.append(a, portion);
                 const context: TurnContext = if (@TypeOf(tracker) == @TypeOf(null)) .{} else try tracker.advance(.{}, .{}, node, id);
-                const last_unpaved = if (comptime direction == .reverse and !distance_only and @hasDecl(K, "excludesUnpaved"))
-                    kernel.excludesUnpaved() and self.view.classes != null and try unpavedAt(self.view, id)
-                else
-                    false;
-                const closure: u32 = (if (closed) Label.origin_closure else 0) | (if (last_unpaved) Label.last_unpaved else 0);
+                const closure: u32 = if (closed) Label.origin_closure else 0;
                 var label: Label = .{
                     .edge = @backingInt(id),
                     .cost = cost.cost,
@@ -1767,20 +1699,6 @@ pub fn Search(comptime K: type, comptime Q: type) type {
             label.flags = 0;
             label.setHalfUTurn(if (direction == .forward) 0 else to.cls.local);
             return label.flags;
-        }
-
-        /// Whether the trip may end on unpaved streets that it otherwise keeps
-        /// off. A search without targets, like that of an area, does not go
-        /// onto them, but one that starts from the end does.
-        fn endsUnpaved(self: *Self, kernel: K, comptime direction: Direction, query: anytype) !bool {
-            if (comptime !@hasDecl(K, "excludesUnpaved")) return false;
-            if (!kernel.excludesUnpaved() or self.view.classes == null) return false;
-            if (direction == .reverse) return true;
-            if (comptime !@hasField(@TypeOf(query), "targets")) return false;
-            for (query.targets.entries) |entry| {
-                if (try unpavedAt(self.view, entry.candidate.edge)) return true;
-            }
-            return false;
         }
 
         /// The zones that hold the targets, as far as a search that comes to

@@ -164,11 +164,11 @@ fn sweepAll(gpa: std.mem.Allocator, arena: *memory.Arena, limits: memory.ArenaOp
     const answers = try a.alloc(sweep.Answer, cells.len);
     try sweep.fill(gpa, limits, view, kernel, prices, from, to, query.apart, answers, query.share, control);
     const known = try a.alloc(bool, cells.len);
-    // The tables keep off some streets that a search uses at the end of a
-    // trip, or for a large vehicle if there is no other way.
+    // The tables keep a large vehicle off some streets that a search lets it
+    // use at the end of a trip, or if there is no other way.
     const beyond = try a.alloc(bool, to.len);
     for (to, beyond) |ranked, *own| own.* = for (ranked.all) |candidate| {
-        if (try core.onlyAtEnd(view, kernel, candidate.edge, control)) break true;
+        if (try core.exceedsAtEnd(view, kernel, candidate.edge, control)) break true;
     } else false;
     const lenient = @hasDecl(@TypeOf(kernel), "restrictionDimensions");
     for (answers, cells, known, 0..) |answer, *cell, *done, i| {
