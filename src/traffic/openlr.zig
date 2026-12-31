@@ -124,7 +124,8 @@ fn point(lng: f64, lat: f64, road: u8, direction: u8) Error!Point {
 
 fn absolute(bytes: *const [3]u8) f64 {
     const value: f64 = @floatFromInt(std.mem.readInt(i24, bytes, .big));
-    return (value - std.math.sign(value) * 0.5) * 360 / (1 << 24);
+    const half: f64 = if (value > 0) 0.5 else if (value < 0) -0.5 else 0;
+    return (value - half) * 360.0 / (1 << 24);
 }
 
 fn relative(bytes: *const [2]u8) f64 {

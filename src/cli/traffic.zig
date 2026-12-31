@@ -4,6 +4,7 @@ const io = @import("../infra/io.zig");
 const graph = @import("../graph/reader.zig");
 const http = @import("../server/http.zig");
 const feed = @import("../traffic/feed.zig");
+const poll = @import("../traffic/poll.zig");
 const Sha256 = std.crypto.hash.sha2.Sha256;
 
 pub const OwnedFeeder = struct {
@@ -99,6 +100,88 @@ pub const Admin = struct {
         return self.feeder.apply(a, body, kind, now, ctx.deadline);
     }
 };
+
+/// Runs the feeds of a configuration, each in a thread of its own.
+pub const Poller = struct {
+    shared: *poll.Shared,
+    out: *io.Writer,
+    /// Of `out`.
+    mutex: io.Mutex = .{},
+    failed: std.atomic.Value(bool) = .init(false),
+
+    /// Whether all of them could be read.
+    pub fn once(self: *Poller, gpa: std.mem.Allocator, feeds: []const poll.Feed) !bool {
+        var fine = true;
+        for (feeds) |*one| {
+            var source = try poll.Source.open(gpa, one, 0, .none);
+            defer source.close();
+            fine = (try self.turn(gpa, &source)).result != .failed and fine;
+        }
+        return fine;
+    }
+
+    /// Until the process is told to end.
+    pub fn run(self: *Poller, gpa: std.mem.Allocator, feeds: []const poll.Feed) !void {
+        const sources = try gpa.alloc(poll.Source, feeds.len);
+        defer gpa.free(sources);
+        var opened: usize = 0;
+        defer for (sources[0..opened]) |*source| source.close();
+        for (sources, feeds) |*source, *one| {
+            source.* = try .open(gpa, one, io.monotonicNs() +% opened, .none);
+            opened += 1;
+        }
+        const threads = try gpa.alloc(std.Thread, feeds.len);
+        defer gpa.free(threads);
+        var started: usize = 0;
+        defer {
+            io.termination_requested.store(true, .release);
+            for (threads[0..started]) |thread| thread.join();
+        }
+        for (threads, sources) |*thread, *source| {
+            thread.* = try std.Thread.spawn(.{}, follow, .{ self, gpa, source });
+            started += 1;
+        }
+        while (!ending()) {
+            io.sleepMs(250);
+            _ = self.shared.expire(try wallTime(), io.Deadline.fromNowMs(120_000)) catch |err| if (err != error.DeadlineExceeded) return err;
+        }
+        if (self.failed.load(.acquire)) return error.TrafficPollFailed;
+    }
+
+    fn follow(self: *Poller, gpa: std.mem.Allocator, source: *poll.Source) void {
+        while (!ending()) {
+            if (io.monotonicNs() / std.time.ns_per_ms < source.schedule.next_ms) {
+                io.sleepMs(100);
+                continue;
+            }
+            _ = self.turn(gpa, source) catch |err| {
+                std.log.err("traffic feed {s}: {s}", .{ source.feed.name, @errorName(err) });
+                self.failed.store(true, .release);
+                io.termination_requested.store(true, .release);
+            };
+        }
+    }
+
+    fn turn(self: *Poller, gpa: std.mem.Allocator, source: *poll.Source) !poll.Report {
+        var storage: std.heap.ArenaAllocator = .init(gpa);
+        defer storage.deinit();
+        const report = try source.turn(storage.allocator(), self.shared, .network, try wallTime(), io.monotonicNs() / std.time.ns_per_ms, .none);
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        try std.json.Stringify.value(report, .{ .emit_null_optional_fields = false }, self.out);
+        try self.out.writeByte('\n');
+        try self.out.flush();
+        return report;
+    }
+
+    fn ending() bool {
+        return io.termination_requested.load(.acquire);
+    }
+};
+
+fn wallTime() !u64 {
+    return std.math.cast(u64, io.wallSeconds()) orelse error.InvalidLiveTrafficTime;
+}
 
 fn inputFormat(content_type: []const u8) ?feed.Format {
     const end = std.mem.indexOfScalar(u8, content_type, ';') orelse content_type.len;
