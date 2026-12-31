@@ -36,7 +36,6 @@ pub const Options = struct {
     use_admin_db: ?bool = null,
     allow_alt_name: ?bool = null,
     use_direction_on_ways: ?bool = null,
-    content: edges.Content.Choice = .{},
     edge_key_hash: ?bool = null,
     drive_side: ?@import("edge_class.zig").DriveSide = null,
     order: ?graph.format.OrderingKind = null,
@@ -90,7 +89,6 @@ const Inputs = struct {
     use_admin_db: bool = true,
     allow_alt_name: bool = false,
     use_direction_on_ways: bool = false,
-    content: edges.Content = .{},
     emit_edge_keys: bool = false,
     edge_key_hash: bool = false,
     drive_side: ?@import("edge_class.zig").DriveSide = null,
@@ -112,11 +110,6 @@ const Inputs = struct {
             @intFromBool(self.allow_alt_name),
             @intFromBool(self.use_direction_on_ways),
         });
-        // The usual choice keeps the identity that datasets had before.
-        if (!std.meta.eql(self.content, edges.Content{})) {
-            hash.update("content-v1");
-            inline for (@typeInfo(edges.Content).@"struct".field_names) |name| hash.update(&.{@intFromBool(@field(self.content, name))});
-        }
         if (self.order == .nested_dissection) {
             // Partition settings change the order, so they name the dataset.
             // Other orders keep their identity.
@@ -201,7 +194,6 @@ pub fn run(gpa: Allocator, options: Options, progress: ?*io.Writer, diagnostic: 
         .use_admin_db = options.use_admin_db orelse true,
         .allow_alt_name = options.allow_alt_name orelse false,
         .use_direction_on_ways = options.use_direction_on_ways orelse false,
-        .content = options.content.over(.{}),
         .emit_edge_keys = true,
         .edge_key_hash = options.edge_key_hash orelse false,
         .drive_side = options.drive_side,
@@ -283,7 +275,6 @@ pub fn run(gpa: Allocator, options: Options, progress: ?*io.Writer, diagnostic: 
         .use_admin_db = inputs.use_admin_db,
         .allow_alt_name = inputs.allow_alt_name,
         .use_direction_on_ways = inputs.use_direction_on_ways,
-        .content = inputs.content,
         .emit_edge_keys = inputs.emit_edge_keys,
         .edge_key_hash = inputs.edge_key_hash,
         .timezone_source = if (timezone_mappings) |mapped| .{ .boundaries = mapped.boundaries.bytes, .rules = mapped.rules.bytes } else null,
@@ -558,7 +549,6 @@ fn checkOptions(a: Allocator, inputs: *Inputs, options: Options, diagnostic: *Di
     if (options.apply_country_overrides) |apply| if (apply != inputs.apply_country_overrides) return error.CheckpointInputMismatch;
     if (options.use_admin_db) |use_admin_db| if (use_admin_db != inputs.use_admin_db) return error.CheckpointInputMismatch;
     if (options.allow_alt_name) |allow| if (allow != inputs.allow_alt_name) return error.CheckpointInputMismatch;
-    if (!std.meta.eql(options.content.over(inputs.content), inputs.content)) return error.CheckpointInputMismatch;
     if (options.use_direction_on_ways) |use| if (use != inputs.use_direction_on_ways) return error.CheckpointInputMismatch;
     if (options.edge_key_hash) |enabled| if (enabled != inputs.edge_key_hash) return error.CheckpointInputMismatch;
     if (options.timezone_geojson) |path| {
@@ -617,7 +607,7 @@ fn buildSegments(session: *checkpoint.Session, metadata: *assemble.Metadata, inp
         .files = streams,
         .decode = .{ .workers = graph_options.workers, .buffer_bytes = pbf_buffer_bytes },
     };
-    const options: edges.Options = .{ .scratch_dir = session.path, .workers = graph_options.workers, .content = graph_options.content, .deadline = deadline };
+    const options: edges.Options = .{ .scratch_dir = session.path, .workers = graph_options.workers, .deadline = deadline };
     var prep = try edges.Preparation.init(gpa, options, true);
     defer prep.deinit();
 
@@ -703,16 +693,7 @@ fn buildSegments(session: *checkpoint.Session, metadata: *assemble.Metadata, inp
         // batches so the two phases do not start competing worker pools.
         var edge_source = source;
         edge_source.decode.workers = 1;
-        var stats = try edges.generate(gpa, edge_source, .{ .edges = edge_file, .shapes = shape_file }, options, &prep, store, metadata, assemble.Metadata.way, assemble.Metadata.culdesac);
-        if (options.content.import_bike_share_stations) {
-            const tags = try session.open(.tags);
-            defer tags.close();
-            const areas = if (tags.manifest.files.get(.admin_index) != null) try tags.map(.admin_index, deadline) else null;
-            defer if (areas) |mapped| mapped.unmap();
-            var connect_options = graph_options;
-            if (areas) |mapped| connect_options.admin_index = try graph.admin.View.parse(mapped.bytes);
-            try metadata.connectStations(source, .{ .edges = edge_file, .shapes = shape_file }, &stats, connect_options);
-        }
+        const stats = try edges.generate(gpa, edge_source, .{ .edges = edge_file, .shapes = shape_file }, options, &prep, store, metadata, assemble.Metadata.way, assemble.Metadata.culdesac);
         try edge_file.sync();
         try shape_file.sync();
         try metadata.saveWays(&tx);

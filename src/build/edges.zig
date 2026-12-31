@@ -82,72 +82,14 @@ pub const Stats = struct {
     self_edges: u64 = 0,
     zero_length_edges: u64 = 0,
     duplicate_edges: u64 = 0,
-    bike_share_stations: u64 = 0,
-    /// Stations without a street for walking or for cycling close by.
-    unconnected_bike_share_stations: u64 = 0,
     dataset_ids: ?osm.DatasetIds = null,
-};
-
-/// Which streets a graph holds, with the names of Valhalla's options.
-pub const Content = struct {
-    /// Without them, only those that are private are left out.
-    include_driveways: bool = true,
-    include_construction: bool = false,
-    include_platforms: bool = false,
-    /// A street stays if one of the included ways to travel may use it.
-    include_driving: bool = true,
-    include_bicycle: bool = true,
-    include_pedestrian: bool = true,
-    /// Tell rest areas and service areas from other service roads.
-    use_rest_area: bool = false,
-    /// Take towns from the tag `urban` of the nodes and not from how close
-    /// the streets are.
-    use_urban_tag: bool = false,
-    /// Put the stations of bike share schemes into the graph.
-    import_bike_share_stations: bool = false,
-
-    /// What a configuration says. The rest keeps its default.
-    pub const Choice = struct {
-        include_driveways: ?bool = null,
-        include_construction: ?bool = null,
-        include_platforms: ?bool = null,
-        include_driving: ?bool = null,
-        include_bicycle: ?bool = null,
-        include_pedestrian: ?bool = null,
-        use_rest_area: ?bool = null,
-        use_urban_tag: ?bool = null,
-        import_bike_share_stations: ?bool = null,
-
-        pub fn over(self: Choice, content: Content) Content {
-            var result = content;
-            inline for (@typeInfo(Content).@"struct".field_names) |name| {
-                if (@field(self, name)) |value| @field(result, name) = value;
-            }
-            return result;
-        }
-    };
-
-    fn holds(self: Content, attrs: *const tags.WayAttrs) bool {
-        if (attrs.flags.pedestrian_area) return false;
-        switch (attrs.use) {
-            .driveway => if (attrs.private and !self.include_driveways) return false,
-            .construction => if (!self.include_construction) return false,
-            .platform => if (!self.include_platforms) return false,
-            else => {},
-        }
-        if (self.include_driving and self.include_bicycle and self.include_pedestrian) return true;
-        const modes: u16 = @as(u16, @bitCast(attrs.forward_access)) | @as(u16, @bitCast(attrs.backward_access));
-        const access: @TypeOf(attrs.forward_access) = @bitCast(modes);
-        const driving = access.auto or access.truck or access.moped or access.motorcycle or access.taxi or access.bus or access.hov;
-        return (driving and self.include_driving) or (access.bicycle and self.include_bicycle) or
-            ((access.pedestrian or access.wheelchair) and self.include_pedestrian);
-    }
 };
 
 pub const Options = struct {
     scratch_dir: []const u8,
     workers: usize = 0,
-    content: Content = .{},
+    include_construction: bool = false,
+    include_platforms: bool = false,
     deadline: io.Deadline = .none,
 };
 
@@ -257,11 +199,14 @@ fn transform(
     way: pbf.block.Way,
     options: Options,
 ) !?tags.WayAttrs {
-    var attrs = try tags.transformWay(scratch, way.tags, options.deadline) orelse return null;
-    if (!options.content.holds(&attrs)) return null;
-    if (options.content.use_rest_area and std.mem.eql(u8, scratch.text(.service) orelse "", "rest_area") and attrs.use != .construction)
-        attrs.use = if (scratch.id(.amenity) == .yes) .service_area else .rest_area;
+    const attrs = try tags.transformWay(scratch, way.tags, options.deadline) orelse return null;
+    if (!includeAttrs(attrs, options)) return null;
     return attrs;
+}
+
+fn includeAttrs(attrs: tags.WayAttrs, options: Options) bool {
+    return !attrs.flags.pedestrian_area and (attrs.use != .construction or options.include_construction) and
+        (attrs.use != .platform or options.include_platforms);
 }
 
 const Controls = std.AutoHashMapUnmanaged(i64, NodeFlags);
@@ -462,7 +407,7 @@ pub const Preparation = struct {
         }
         if (!try way_shape.accepts(shape, way.tags)) return false;
         self.dataset_ids.max_changeset = @max(self.dataset_ids.max_changeset, way.changeset);
-        if (!self.options.content.holds(&attrs)) return false;
+        if (!includeAttrs(attrs, self.options)) return false;
         _ = try self.cuts.insert(usage.keyFor(refs[0]));
         _ = try self.cuts.insert(usage.keyFor(refs[refs.len - 1]));
         self.last.clearRetainingCapacity();

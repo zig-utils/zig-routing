@@ -42,7 +42,6 @@ pub fn classify(tags: *const Scratch, selected: Selection, deadline: io.Deadline
         try defaults.any(.private, tags.get(.motor_vehicle), deadline) orelse
         try defaults.any(.private, tags.get(.motorcar), deadline) orelse
         try defaults.any(.private, tags.get(.vehicle), deadline) orelse false;
-    out.private = is_private;
     const service_destination = switch (out.use) {
         .driveway, .parking_aisle, .drive_through => true,
         else => false,

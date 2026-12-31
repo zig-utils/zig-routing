@@ -30,8 +30,8 @@ const hill_strength = [16]f32{ 2, 1, 0.5, 0.2, 0.1, 0, 0.05, 0.1, 0.3, 0.8, 2, 3
 const surface_threshold = [4]Surface{ .compacted, .gravel, .dirt, .path };
 const surface_penalty = [4]f32{ 1, 2.5, 4.5, 7 };
 
-/// Only an impassable road lies beyond the last penalty. A trip can start or
-/// end there, and a request can open one for a single edge.
+/// Only an impassable road lies beyond the last penalty. A request can open
+/// one for a single edge.
 fn surfacePenalty(surface: usize, threshold: usize) f32 {
     return if (surface < threshold) 0 else surface_penalty[@min(surface - threshold, surface_penalty.len - 1)];
 }
@@ -258,9 +258,8 @@ pub const Model = struct {
     /// The static part of BicycleCost::EdgeCost's roadway stress. The
     /// remaining speed and grade terms are read from each directed edge.
     pub fn classFactor(profile: Profile, class: EdgeClass) !f32 {
-        // Who avoids bad surfaces altogether does not start there either.
-        const checked = if (profile.avoid_bad_surfaces == 1) class else base.smooth(&class);
-        if (!profile.may_allow_edges and !profile.pathClassAllowed(&checked)) return inf;
+        if (!profile.may_allow_edges and (class.category.surface == @backingInt(Surface.impassable) or
+            !profile.pathClassAllowed(&class))) return inf;
         if (profile.shared.shortest) return 1;
         const use = class.category.use;
         if (use == @backingInt(Use.steps)) return profile.steps_factor;
@@ -620,7 +619,7 @@ test "bicycle bounds hold over grade, speed, lane, surface and preference ranges
             const gain = @max(profile.min_linear_factor, random.float(f32) * 2);
             const actual = Kernel.edgeCost(&profile, &tables, class, edge, .{ .factor = gain });
             const bound = Kernel.edgeLowerBound(&profile, &tables, class, edge);
-            if ((profile.avoid_bad_surfaces == 1 and class.category.surface > @backingInt(profile.surface_limit)) or class.access.forward == 0) {
+            if (class.category.surface > @backingInt(profile.surface_limit) or class.access.forward == 0) {
                 try t.expectEqual(Cost.forbidden, actual);
                 try t.expectEqual(compiled.forbidden_tick, bound);
                 continue;

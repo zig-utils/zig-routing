@@ -12,10 +12,6 @@ on a server configured with `zig_routing.bundle_path`.
 with the `matrix` of an `Api` message, one row after the other. There a pair
 that no street connects has a time and a cost of 100,000,000.
 
-With `"costing":"bikeshare"` a cell is the trip that `/route` finds with
-[bicycles of a bike share scheme](route.md#bike-share), and `algorithm` is
-`timedistancebssmatrix`.
-
 ## Differences from Valhalla
 
 - A pair that no street connects has a null `time` and `distance`, and the

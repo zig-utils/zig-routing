@@ -87,7 +87,6 @@ pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, optio
         .features = if (options.linear_cost_factors.len == 0) null else &resolved.costs,
         .metrics = svc.metrics,
         .control = control,
-        .defaults = svc.limits.places,
         .record = &ctx.record,
         .recorder = recorder,
         .reach = .{ .intervals = intervals, .share = svc.share(ctx) },
@@ -118,7 +117,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     const view = call.view;
     const options = call.options;
     const control = call.control;
-    const defaults = call.defaults;
+    const defaults: candidates.Defaults = .{};
     const correlated = switch (try snap.location.each(view, a, options.locations, defaults, kernel, control.deadline)) {
         .ok => |found| found,
         .failure => |failure| return .{ .failure = failure },
@@ -149,10 +148,7 @@ pub fn expand(call: street_route.Call, kernel: anytype, query: Query) !street_ro
     };
     call.mark(.locate);
     // On one thread the tables save nothing, and short trips take longer.
-    // They also do not lead a large vehicle into the zones that it may only
-    // drive to, which belong to the area all the same.
-    const large = @hasDecl(@TypeOf(kernel), "large") and kernel.large();
-    if (call.recorder == null and query.share.most > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null and !large) {
+    if (call.recorder == null and query.share.most > 1 and direction == .forward and !timing.start.valid and wanted.excluded.len == 0 and call.features == null) {
         if (street_route.holdTables(call, kernel)) |held| {
             defer held.release();
             const prices: sweep.Prices = .{ .topology = &call.metrics.?.cells.?, .tables = held.tables() };

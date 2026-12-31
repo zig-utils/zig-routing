@@ -167,9 +167,6 @@ fn createCommands(a: Allocator) !*Command {
         option("format", "Input format (csv or jsonl)", .string),
         option("max-age", "Maximum observation age in seconds (default 300)", .int),
     }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Traffic update file") });
-    _ = try command(traffic_cmd, "incidents", "Replace the incidents by those of a JSON lines file", setIncidents, &.{
-        option("max-age", "Maximum observation age in seconds (default 300)", .int),
-    }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Incidents with the stable keys of their edges") });
     _ = try command(traffic_cmd, "serve", "Run the loopback traffic update endpoint", serveTraffic, &.{
         option("port", "Loopback TCP port (default 8003)", .int),
         option("max-age", "Maximum observation age in seconds (default 300)", .int),
@@ -248,6 +245,13 @@ fn createCommands(a: Allocator) !*Command {
         arg("COUNTRY", "ISO 3166-1 alpha-2 country code"),
         arg("CODE", "Postcode to look up").withVariadic(true),
     });
+    _ = try command(geocode_cmd, "eval", "Count how often the right place is found", evalGeocode, &.{
+        option("corpus", "Queries with their places, one JSON object per line", .string).withRequired(true),
+        option("api", "What a server answers as: photon (default) or nominatim", .string),
+        option("timeout", "Longest time for one answer (default 10s)", .string),
+        option("out", "Report file, instead of the output", .string),
+        option("misses", "File for the queries whose place is not among the first three", .string),
+    }, &.{arg("BUNDLE|URL", "Geocoding bundle directory, or a server of your own")});
     _ = try command(root, "bundle-manifest", "Write range hashes for a graph bundle", bundleManifest, &.{
         option("output", "Range manifest output file", .string).withRequired(true),
     }, &.{arg("BUNDLE", "Graph bundle directory")});
@@ -349,6 +353,7 @@ fn checkConfig(ctx: *Context) !u8 {
 const Runtime = struct {
     svc: service.Service,
     datasets: ?routing.api.dataset.Current = null,
+    geocoder: ?routing.geocode.Geocoder = null,
     warmup: ?std.Thread = null,
     stopping: std.atomic.Value(bool) = .init(false),
     tiles: ?routing.elevation.hgt.Tiles = null,
@@ -373,8 +378,14 @@ const Runtime = struct {
         self.stopping.store(true, .release);
         if (self.warmup) |worker| worker.join();
         if (self.datasets) |*datasets| datasets.deinit();
+        if (self.geocoder) |*geocoder| geocoder.close();
         if (self.pack) |*pack| pack.close();
         if (self.tiles) |*tiles| tiles.deinit();
+    }
+
+    fn openGeocoder(self: *Runtime, path: ?[]const u8) !void {
+        self.geocoder = try .open(std.heap.c_allocator, path orelse return, .none);
+        self.svc.geocoder = &self.geocoder.?;
     }
 
     /// `workers` is how many requests can be under way at once.
@@ -487,6 +498,7 @@ fn serve(ctx: *Context) !u8 {
     const workers = settings.threads + settings.heavy_threads;
     // Two more than the workers: one for the warm-up, one for the operator.
     try runtime.openGraph(ctx, loaded.config.zig_routing, workers + 2, true);
+    try runtime.openGeocoder(loaded.config.zig_routing.geocode_path);
     try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
     if (runtime.datasets != null) io.installReloadHandler();
@@ -767,17 +779,6 @@ fn buildSettings(loaded: config.Config) routing.build.driver.Options {
         .use_admin_db = processing.use_admin_db,
         .allow_alt_name = processing.allow_alt_name,
         .use_direction_on_ways = processing.use_direction_on_ways,
-        .content = .{
-            .include_driveways = loaded.mjolnir.include_driveways,
-            .include_construction = loaded.mjolnir.include_construction,
-            .include_platforms = loaded.mjolnir.include_platforms,
-            .include_driving = loaded.mjolnir.include_driving,
-            .include_bicycle = loaded.mjolnir.include_bicycle,
-            .include_pedestrian = loaded.mjolnir.include_pedestrian,
-            .use_rest_area = processing.use_rest_area,
-            .use_urban_tag = processing.use_urban_tag,
-            .import_bike_share_stations = loaded.mjolnir.import_bike_share_stations,
-        },
         .order = settings.order,
         .workers = settings.threads orelse configured.threads,
         .pbf_buffer_bytes = settings.pbf_buffer_bytes orelse routing.build.driver.default_pbf_buffer_bytes,
@@ -1021,19 +1022,9 @@ fn missingEdgeKeys(ctx: *Context) error{MissingEdgeKeys} {
 }
 
 fn setTraffic(ctx: *Context) !u8 {
-    return feedTraffic(ctx, false);
-}
-
-fn setIncidents(ctx: *Context) !u8 {
-    return feedTraffic(ctx, true);
-}
-
-fn feedTraffic(ctx: *Context, comptime incidents: bool) !u8 {
     const input = ctx.getArgument(1).?;
     const FeedFormat = routing.traffic.feed.Format;
-    const kind: FeedFormat = if (incidents)
-        .jsonl
-    else if (ctx.getOption("format")) |name|
+    const kind: FeedFormat = if (ctx.getOption("format")) |name|
         std.meta.stringToEnum(FeedFormat, name) orelse return badOption(ctx, "--format expects csv or jsonl")
     else if (std.mem.endsWith(u8, input, ".jsonl") or std.mem.endsWith(u8, input, ".ndjson"))
         .jsonl
@@ -1049,10 +1040,7 @@ fn feedTraffic(ctx: *Context, comptime incidents: bool) !u8 {
     };
     defer owned.close();
     const now = std.math.cast(u64, io.wallSeconds()) orelse return error.InvalidLiveTrafficTime;
-    const report = if (incidents)
-        try owned.feeder.setIncidents(a, map.bytes, now, .none)
-    else
-        try owned.feeder.apply(a, map.bytes, kind, now, .none);
+    const report = try owned.feeder.apply(a, map.bytes, kind, now, .none);
     defer report.deinit(a);
     try ctx.writeJson(report);
     return 0;
@@ -1182,6 +1170,31 @@ fn reverseGeocode(ctx: *Context) !u8 {
     var engine = try reverse.Engine.open(std.heap.page_allocator, ctx.getArgument(0).?, deadline);
     defer engine.close();
     try ctx.writeJson(try engine.lookup(App.from(ctx).arena, request, deadline));
+    return 0;
+}
+
+fn evalGeocode(ctx: *Context) !u8 {
+    const eval = routing.cli.geocode_eval;
+    const a = App.from(ctx).arena;
+    const path = ctx.getOption("corpus").?;
+    var line: usize = 0;
+    const cases = eval.parseCorpus(a, try io.readFileAlloc(a, path, 64 << 20), &line) catch |err| {
+        std.debug.print("{s}:{d}: {t}\n", .{ path, line, err });
+        return 1;
+    };
+    var options: eval.Options = .{ .target = ctx.getArgument(0).? };
+    if (ctx.getOption("api")) |name| options.api = std.meta.stringToEnum(eval.Api, name) orelse return badOption(ctx, "--api expects photon or nominatim");
+    if (try duration(ctx, "timeout")) |ns| options.timeout_ms = std.math.cast(u32, ns / std.time.ns_per_ms) orelse return badOption(ctx, "--timeout is too long");
+    var misses: std.ArrayList(u8) = .empty;
+    const misses_path = ctx.getOption("misses");
+    const report = eval.run(a, std.heap.c_allocator, options, cases, if (misses_path == null) null else &misses) catch |err| switch (err) {
+        error.BundleAnswersAsPhoton => return badOption(ctx, "a bundle is asked as Photon"),
+        else => return err,
+    };
+    var text: std.ArrayList(u8) = .empty;
+    try report.write(a, options.api, options.target, path, &text);
+    if (ctx.getOption("out")) |out| try io.writeFile(out, text.items) else try io.writeStdout(text.items);
+    if (misses_path) |out| try io.writeFile(out, misses.items);
     return 0;
 }
 

@@ -427,16 +427,6 @@ const Job = struct {
         return .{ ways, before };
     }
 
-    /// Whether the way to the end of a street has passed the limits before the
-    /// street. The search stops there, so the street is not painted. The way
-    /// can be the cheaper one even so, if it takes more time.
-    fn beginsLate(self: *const Job, a: std.mem.Allocator, edge: graph.format.EdgeId, way: Way, control: core.Control) !bool {
-        if (!self.ends(way)) return false;
-        const own = try self.explorer.price_edge(&self.explorer, a, edge, control);
-        const metres: f32 = @floatFromInt(self.view.edges[@backingInt(edge)].geom.len_m);
-        return self.ends(way.plus(-own.cost, -own.secs, -metres));
-    }
-
     /// Paint the streets that begin in a lowest cell.
     fn finish(self: *Job, worker: *Worker, task: Task, control: core.Control) !void {
         worker.scratch.reset();
@@ -446,19 +436,11 @@ const Job = struct {
         const ways, const before = try self.within(worker, task.cell, task.entries, group, control);
         const states = worker.inside.states.items;
         const a = worker.scratch.allocator();
-        // The cheapest way to the end of every street.
-        const First = struct { way: Way, origin: bool };
-        var first: std.AutoHashMapUnmanaged(u32, First) = .empty;
+        var first: std.AutoHashMapUnmanaged(u32, f32) = .empty;
         try first.ensureTotalCapacity(a, @intCast(states.len));
         for (states, ways) |state, way| {
             const slot = first.getOrPutAssumeCapacity(state.edge);
-            if (!slot.found_existing or way.cost < slot.value_ptr.way.cost) slot.value_ptr.* = .{ .way = way, .origin = false };
-        }
-        // A street at the edge of the cell can have an origin that leads into
-        // the next one, and is painted from there.
-        for (self.starts) |start| {
-            const slot = try first.getOrPut(a, start.state.edge);
-            if (!slot.found_existing or start.way.cost <= slot.value_ptr.way.cost) slot.value_ptr.* = .{ .way = start.way, .origin = true };
+            slot.value_ptr.* = if (slot.found_existing) @min(slot.value_ptr.*, way.cost) else way.cost;
         }
         var painter: isochrone.Rasterizer = .plain(self.view, a, &worker.grid.?, self.bounds, control);
         for (states, ways, before) |state, way, from| {
@@ -466,9 +448,8 @@ const Job = struct {
             const id: graph.format.EdgeId = @fromBackingInt(state.edge);
             const opposite = try self.view.oppEdge(id);
             // Who came the other way has painted the street already.
-            if (first.get(@backingInt(opposite))) |other| {
-                const earlier = other.way.cost < way.cost or (other.way.cost == way.cost and @backingInt(opposite) < state.edge);
-                if (earlier and (other.origin or !try self.beginsLate(a, opposite, other.way, control))) continue;
+            if (first.get(@backingInt(opposite))) |cost| {
+                if (cost < way.cost or (cost == way.cost and @backingInt(opposite) < state.edge)) continue;
             }
             _ = try painter.paint(.{
                 .node = @fromBackingInt(self.view.edges[state.edge].head),
@@ -483,7 +464,7 @@ const Job = struct {
 };
 
 fn labelOf(way: Way, edge: u32) core.Label {
-    return .{ .cost = way.cost, .secs = way.secs, .edge = edge, .dist_m = @intFromFloat(@max(0, way.metres) + 0.5) };
+    return .{ .cost = way.cost, .secs = way.secs, .edge = edge, .dist_m = @intFromFloat(way.metres + 0.5) };
 }
 
 const testing = std.testing;

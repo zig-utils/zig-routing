@@ -24,14 +24,9 @@ pub const Result = union(enum) {
 /// errors for places that no street connects.
 pub fn route(view: *const graph.reader.View, arena: Allocator, locations: []const request.Location, defaults: candidates.Defaults, costing: anytype, blocks: ?*graph.blocks.Blocks, deadline: Deadline) !Result {
     const result = try correlate(view, arena, locations, defaults, costing, deadline);
-    if (result == .ok) if (try separate(view, arena, result.ok, blocks, deadline)) |failure| return .{ .failure = failure };
+    if (result == .ok and view.components != null and !try connected(view, arena, result.ok, deadline))
+        return .{ .failure = .{ .code = if (try neighbours(view, arena, result.ok, blocks, deadline)) 442 else 170 } };
     return result;
-}
-
-/// What a request answers with if no street connects its places.
-pub fn separate(view: *const graph.reader.View, arena: Allocator, found: []const candidates.PathLocation, blocks: ?*graph.blocks.Blocks, deadline: Deadline) !?errors.Failure {
-    if (view.components == null or try connected(view, arena, found, deadline)) return null;
-    return .{ .code = if (try neighbours(view, arena, found, blocks, deadline)) 442 else 170 };
 }
 
 /// Whether one block of tiles with streets holds an edge of every location.

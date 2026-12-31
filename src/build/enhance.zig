@@ -14,7 +14,6 @@ const Allocator = std.mem.Allocator;
 
 const max_expansions = 256;
 const grid_level = 14;
-pub const max_density = 15;
 const density_cell_deg: f32 = @as(f32, 1 << grid_level) / 1e7;
 const radius_lat: f32 = @floatCast(2000 / geo_constants.meters_per_degree_lat);
 const tile_width = 2_500_000;
@@ -66,7 +65,7 @@ pub fn intersection(network: Network, node: u32, deadline: io.Deadline) !graph.I
     for (network.edges[network.first_edge[first]..network.first_edge[end]], 0..) |edge, i| {
         try check(deadline, i);
         const class = network.class(edge);
-        if (class.isAdded()) continue;
+        if (class.flags.node_connector) continue;
         degree += 1;
         const fwd = class.forwardAccess().auto;
         drivable += @intFromBool(fwd or class.reverseAccess().auto);
@@ -115,14 +114,10 @@ pub fn intersectionInternal(network: Network, source: u32, slot: u32, headings: 
     return after.oneway and !(before.left and after.right) and !(before.right and after.left) and !(after.left and after.right);
 }
 
-/// The streets of a crossing in their order. Added edges come last there.
 fn orderedEdges(network: Network, node: u32, deadline: io.Deadline) ![]const u32 {
     const first = network.canonical(node);
-    const last = try network.endAlias(first, deadline);
-    const start = network.first_edge[first];
-    var end = network.first_edge[last];
-    while (end > start and network.class(network.edges[network.walk_order[end - 1]]).isAdded()) end -= 1;
-    return network.walk_order[start..end];
+    const end = try network.endAlias(first, deadline);
+    return network.walk_order[network.first_edge[first]..network.first_edge[end]];
 }
 
 pub const NodeControls = packed struct(u32) {
@@ -140,7 +135,7 @@ pub const Signs = struct {
 
 fn isRoad(class: EdgeClass) bool {
     const use = class.category.use;
-    return !class.isAdded() and (use == @backingInt(graph.Use.road) or use == @backingInt(graph.Use.service_road));
+    return !class.flags.node_connector and (use == @backingInt(graph.Use.road) or use == @backingInt(graph.Use.service_road));
 }
 
 fn isRampOrChannel(class: EdgeClass) bool {
@@ -157,7 +152,7 @@ pub fn signs(network: Network, source: u32, edge: format.EdgeHot, start: NodeCon
         const approaches = try orderedEdges(network, source, deadline);
         for (approaches[0..@min(approaches.len, stored_headings)]) |slot| {
             const approach = network.class(network.edges[slot]);
-            if (approach.isAdded()) continue;
+            if (approach.flags.node_connector) continue;
             const other_rc = approach.category.road_class;
             if (other_rc > rc or (other_rc == rc and isRampOrChannel(approach)))
                 return .{ .signal = result.signal };
@@ -302,7 +297,7 @@ pub const Search = struct {
 
     pub fn notThru(self: *Search, network: Network, start_node: u32, edge: format.EdgeHot, deadline: io.Deadline) !bool {
         const class = network.class(edge);
-        if (class.isAdded() or class.category.road_class <= @backingInt(graph.RoadClass.tertiary)) return false;
+        if (class.flags.node_connector or class.category.road_class <= @backingInt(graph.RoadClass.tertiary)) return false;
         self.visited.clearRetainingCapacity();
         const start = network.canonical(start_node);
         const head = network.canonical(edge.head);
@@ -325,7 +320,7 @@ pub const Search = struct {
                 const next = network.edges[id];
                 if (expanded == 0 and skip_opposite and id == opposite) continue;
                 const next_class = network.class(next);
-                if (next_class.isAdded()) continue;
+                if (next_class.flags.node_connector) continue;
                 const target = network.canonical(next.head);
                 if (target == start or next_class.category.road_class < @backingInt(graph.RoadClass.tertiary)) return false;
                 // Queuing stops at the number of entries upstream can expand.
@@ -536,9 +531,7 @@ pub const Density = struct {
             if (!cell.found_existing) cell.value_ptr.* = .{};
             var meters: f32 = 0;
             for (network.edges[network.first_edge[id]..network.first_edge[id + 1]]) |edge| {
-                const class = network.class(edge);
-                if (class.isAdded()) continue;
-                const use = std.enums.fromInt(graph.Use, class.category.use) orelse continue;
+                const use = std.enums.fromInt(graph.Use, network.class(edge).category.use) orelse continue;
                 switch (use) {
                     .road, .service_road, .ramp, .turn_channel, .alley, .emergency_access => meters += @floatFromInt(edge.geom.len_m),
                     else => {},
@@ -565,7 +558,7 @@ pub const Density = struct {
             neighbors += @intCast(2 * max_dy + 1);
         }
         const density = (meters * 0.0005) / (frame.cell_area * @as(f32, @floatFromInt(neighbors)));
-        return @intFromFloat(@min(max_density, @round(density * 0.7)));
+        return @intFromFloat(@min(15, @round(density * 0.7)));
     }
 };
 

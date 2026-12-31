@@ -62,8 +62,6 @@ pub const WayAttrs = struct {
     forward_speed: u8 = 0,
     backward_speed: u8 = 0,
     truck_speed: u8 = 0,
-    /// Forward and backward.
-    directed_truck_speed: [2]u8 = @splat(0),
     ferry_duration_s: u32 = 0,
     ferry_speed: ?u8 = null,
     /// The implicit limit label, such as DE:urban. It borrows the input.
@@ -73,8 +71,6 @@ pub const WayAttrs = struct {
     backward_lanes: u4 = 0,
     layer: i8 = 0,
     level: ?[]const u8 = null,
-    /// Closed to cars unless they have business there.
-    private: bool = false,
     flags: Flags = .{},
     names: Names = .{},
     turn_lanes: TurnLanes = .{},
@@ -87,12 +83,6 @@ pub const WayAttrs = struct {
         forward: ?[]const u8 = null,
         backward: ?[]const u8 = null,
     };
-
-    /// The stricter of the limits that hold for lorries this way, or 0.
-    pub fn truckSpeed(self: *const WayAttrs, direction: enum { forward, backward }) u8 {
-        const directed = self.directed_truck_speed[@backingInt(direction)];
-        return if (self.truck_speed != 0 and directed != 0) @min(self.truck_speed, directed) else @max(self.truck_speed, directed);
-    }
 
     pub fn speedType(self: WayAttrs) attr.SpeedType {
         return if (self.flags.tagged_speed or self.flags.forward_tagged_speed or self.flags.backward_tagged_speed)
@@ -156,8 +146,6 @@ pub const NodeAttrs = struct {
     exit_to: ?[]const u8 = null,
     step_count: ?u32 = null,
     tactile_paving: ?TactilePaving = null,
-    /// Tagged as part of a town.
-    urban: bool = false,
 
     pub const Flags = packed struct(u16) {
         named_intersection: bool = false,

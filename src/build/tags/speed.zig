@@ -23,15 +23,6 @@ pub fn parseLimit(text: []const u8, deadline: io.Deadline) DeadlineError!?Limit 
     return null;
 }
 
-/// A limit of `maxspeed:conditional`. Upstream takes miles for kilometres.
-pub fn conditionalLimit(text: []const u8, deadline: io.Deadline) DeadlineError!?u8 {
-    if (std.mem.eql(u8, text, "no") or std.mem.eql(u8, text, "none")) return constants.unlimited_speed_limit;
-    const prefix = try defaults.numericPrefix(text, true, deadline);
-    const number = std.fmt.parseFloat(f32, prefix) catch return null;
-    const kph = if (std.mem.endsWith(u8, text, "mph")) number * 1.609344 else number;
-    return if (kph >= 0 and kph <= constants.max_assumed_speed) @intFromFloat(kph + 0.5) else null;
-}
-
 fn isZone(text: []const u8, deadline: io.Deadline) DeadlineError!bool {
     if (text.len < 4 or text[2] != ':' or !std.ascii.isAlphabetic(text[0]) or
         !std.ascii.isAlphabetic(text[1]))
@@ -105,10 +96,6 @@ fn classifiedSpeed(tags: *const Scratch, road_class: constants.RoadClass) u8 {
     return if (tags.id(.service) == .driveway) base / 2 else base;
 }
 
-fn truckSpeed(text: ?[]const u8, deadline: io.Deadline) DeadlineError!u8 {
-    return if (try numeric(text orelse "", deadline)) |value| clamped(value) else 0;
-}
-
 pub fn apply(way: *attrs.WayAttrs, tags: *const Scratch, road_class: constants.RoadClass, deadline: io.Deadline) DeadlineError!void {
     if (way.flags.ferry) {
         if (tags.text(.duration)) |text| way.ferry_duration_s = try ferryDuration(text, deadline);
@@ -129,6 +116,7 @@ pub fn apply(way: *attrs.WayAttrs, tags: *const Scratch, road_class: constants.R
     const advisory = try numeric(tags.text(.@"maxspeed:advisory") orelse "", deadline);
     const forward = try numeric(tags.text(.@"maxspeed:forward") orelse "", deadline);
     const backward = try numeric(tags.text(.@"maxspeed:backward") orelse "", deadline);
+    const truck = try numeric(tags.text(.@"maxspeed:hgv") orelse "", deadline);
     const ordinary_limit = if (tagged_limit != constants.unlimited_speed_limit) tagged_limit else null;
     const travel = practical orelse advisory orelse ordinary_limit;
     way.flags.tagged_speed = practical != null or advisory != null or tagged_limit != null;
@@ -139,11 +127,7 @@ pub fn apply(way: *attrs.WayAttrs, tags: *const Scratch, road_class: constants.R
         0;
     way.forward_speed = if (forward) |value| clamped(value) else 0;
     way.backward_speed = if (backward) |value| clamped(value) else 0;
-    way.truck_speed = try truckSpeed(tags.text(.@"maxspeed:hgv"), deadline);
-    way.directed_truck_speed = .{
-        try truckSpeed(tags.text(.@"maxspeed:hgv:forward"), deadline),
-        try truckSpeed(tags.text(.@"maxspeed:hgv:backward"), deadline),
-    };
+    way.truck_speed = if (truck) |value| clamped(value) else 0;
     way.flags.forward_tagged_speed = forward != null;
     way.flags.backward_tagged_speed = backward != null;
 
@@ -186,13 +170,6 @@ test "Valhalla ferry durations accept hours, minutes and optional seconds" {
     try testing.expectEqual(3600, try ferryDuration("01:", .none));
     try testing.expectEqual(0, try ferryDuration("30", .none));
     try testing.expectEqual(0, try ferryDuration("0:1:2:3", .none));
-}
-
-test "speed limits with a condition" {
-    for ([_]struct { []const u8, ?u8 }{
-        .{ "120", 120 },   .{ "7", 7 },      .{ "29.6", 30 }, .{ "50 mph", 80 }, .{ "no", 255 }, .{ "none", 255 },
-        .{ "walk", null }, .{ "141", null }, .{ "", null },   .{ "-5", null },
-    }) |case| try std.testing.expectEqual(case[1], try conditionalLimit(case[0], .none));
 }
 
 test "Valhalla maxspeed formats" {

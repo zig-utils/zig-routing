@@ -1,7 +1,6 @@
 // Ported from valhalla/baldr/timedomain.h and src/baldr/datetime.cc (Valhalla 3.9.3).
 const std = @import("std");
 const datetime = @import("datetime.zig");
-const Writer = @import("../infra/io.zig").Writer;
 
 pub const TimeDomain = packed struct(u64) {
     nth_weekday: bool = false,
@@ -23,80 +22,6 @@ pub const TimeDomain = packed struct(u64) {
             self.begin_minute < 60 and self.end_minute < 60 and self.begin_month <= 12 and self.end_month <= 12 and
             self.begin_week <= 5 and self.end_week <= 5 and (!self.nth_weekday or (self.begin_day <= 7 and self.end_day <= 7));
     }
-
-    /// The longest text that `text` makes.
-    pub const max_text = 64;
-
-    /// Ported from src/baldr/timedomain.cc (Valhalla 3.9.3).
-    pub fn text(self: TimeDomain, buffer: *[max_text]u8) []const u8 {
-        std.debug.assert(self.valid());
-        var out: Writer = .fixed(buffer);
-        // A text of a valid domain always fits.
-        self.write(&out) catch unreachable;
-        return out.buffered();
-    }
-
-    fn write(self: TimeDomain, out: *Writer) !void {
-        var spaced = false;
-        if (!self.nth_weekday) {
-            if (self.begin_month != 0) {
-                try out.writeAll(months[self.begin_month]);
-                if (self.begin_day != 0) try out.print(" {d}", .{self.begin_day});
-                spaced = true;
-            }
-            if (self.end_month != 0 and (self.end_month != self.begin_month or self.end_day != self.begin_day)) {
-                // A range within one month without its last day has no dash.
-                if (self.end_month != self.begin_month or self.end_day != 0) try out.writeByte('-');
-                try out.writeAll(months[self.end_month]);
-                if (self.end_day != 0) try out.print(" {d}", .{self.end_day});
-                spaced = true;
-            }
-        } else {
-            if (self.begin_month != 0) try out.print("{s} ", .{months[self.begin_month]});
-            try writeDay(out, self.begin_day, self.begin_week);
-            if (self.end_day != 0 and (self.end_day != self.begin_day or self.end_week != self.begin_week or self.end_month != self.begin_month)) {
-                try out.writeByte('-');
-                if (self.end_month != self.begin_month) try out.print("{s} ", .{months[self.end_month]});
-                try writeDay(out, self.end_day, self.end_week);
-            }
-            spaced = true;
-        }
-        if (self.dow != 0 and self.dow != std.math.maxInt(u7)) {
-            if (spaced) try out.writeByte(' ');
-            try self.writeWeekdays(out);
-            spaced = true;
-        }
-        if (self.begin_hour != 0 or self.end_hour != 0 or self.begin_minute != 0 or self.end_minute != 0) {
-            if (spaced) try out.writeByte(' ');
-            try out.print("{d:0>2}:{d:0>2}", .{ self.begin_hour, self.begin_minute });
-            if (self.end_hour != 0 or self.end_minute != 0) try out.print("-{d:0>2}:{d:0>2}", .{ self.end_hour, self.end_minute });
-        }
-    }
-
-    /// The n-th weekday of a month, such as `Fr[-1]`, or a day.
-    fn writeDay(out: *Writer, day: u5, week: u3) !void {
-        if (week == 0) return out.print("{d}", .{day});
-        // The fifth week is the last one.
-        try out.print("{s}[{d}]", .{ weekdays[day], if (week == 5) @as(i8, -1) else week });
-    }
-
-    /// Runs of days, such as `Mo-We,Fr`. A week begins on Sunday.
-    fn writeWeekdays(self: TimeDomain, out: *Writer) !void {
-        var first = true;
-        var day: usize = 0;
-        while (day < 7) : (day += 1) {
-            if (self.dow >> @intCast(day) & 1 == 0) continue;
-            const begin = day;
-            while (day < 6 and self.dow >> @intCast(day + 1) & 1 != 0) day += 1;
-            if (!first) try out.writeByte(',');
-            first = false;
-            try out.writeAll(weekdays[begin + 1]);
-            if (day != begin) try out.print("-{s}", .{weekdays[day + 1]});
-        }
-    }
-
-    const months = [_][]const u8{ "", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-    const weekdays = [_][]const u8{ "", "Su", "Mo", "Tu", "We", "Th", "Fr", "Sa" };
 
     pub fn active(self: TimeDomain, local: datetime.Local) bool {
         if (self.dow != 0 and self.dow & (@as(u7, 1) << local.date.weekday()) == 0) return false;
@@ -291,33 +216,5 @@ test "time domain matches the upstream local calendar and clock cases" {
             const active = domain.active(datetime.Local.parse(entry[1..]).?);
             try std.testing.expectEqual(entry[0] == '+', active);
         }
-    }
-}
-
-// The texts of test/gurka/test_speeds.cc and of the comments in
-// src/baldr/timedomain.cc (Valhalla 3.9.3).
-test "a time domain as text" {
-    const testing = std.testing;
-    var buffer: [TimeDomain.max_text]u8 = undefined;
-    for ([_]struct { domain: TimeDomain, text: []const u8 }{
-        .{ .domain = .{}, .text = "" },
-        .{ .domain = .{ .begin_hour = 19, .end_hour = 6 }, .text = "19:00-06:00" },
-        .{ .domain = .{ .begin_hour = 7, .begin_minute = 5 }, .text = "07:05" },
-        .{ .domain = .{ .begin_month = 6, .end_month = 8, .dow = 0b1000001, .begin_hour = 8, .end_hour = 20 }, .text = "Jun-Aug Su,Sa 08:00-20:00" },
-        .{ .domain = .{ .dow = 0b0111110 }, .text = "Mo-Fr" },
-        .{ .domain = .{ .dow = 0b0101110 }, .text = "Mo-We,Fr" },
-        .{ .domain = .{ .dow = 0b1100001 }, .text = "Su,Fr-Sa" },
-        .{ .domain = .{ .dow = 0b1111111 }, .text = "" },
-        .{ .domain = .{ .begin_month = 3, .begin_day = 3, .end_month = 3, .end_day = 9 }, .text = "Mar 3-Mar 9" },
-        .{ .domain = .{ .begin_month = 3, .begin_day = 3, .end_month = 3, .end_day = 3 }, .text = "Mar 3" },
-        .{ .domain = .{ .nth_weekday = true, .begin_month = 12, .begin_day = 6, .begin_week = 5, .end_month = 1, .end_day = 2, .end_week = 2 }, .text = "Dec Fr[-1]-Jan Mo[2]" },
-        .{ .domain = .{ .nth_weekday = true, .begin_month = 3, .begin_day = 3, .end_month = 4, .end_day = 1, .end_week = 5 }, .text = "Mar 3-Apr Su[-1]" },
-    }) |case| try testing.expectEqualStrings(case.text, case.domain.text(&buffer));
-
-    var random = std.Random.DefaultPrng.init(351);
-    for (0..20_000) |_| {
-        var domain: TimeDomain = @bitCast(random.random().int(u64));
-        domain.reserved = 0;
-        if (domain.valid()) _ = domain.text(&buffer);
     }
 }

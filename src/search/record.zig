@@ -16,8 +16,6 @@ pub const Event = struct {
     tree: u32,
     settled: bool,
     reverse: bool,
-    /// After the car was parked.
-    on_foot: bool,
     sources: Flow,
 };
 
@@ -29,7 +27,6 @@ pub const Recorder = struct {
     settled_only: bool = false,
     tree: u32 = 0,
     reverse: bool = false,
-    on_foot: bool = false,
     /// How many labels of the running search are in `events`.
     seen: usize = 0,
 
@@ -57,7 +54,6 @@ pub const Recorder = struct {
             .tree = self.tree,
             .settled = settled,
             .reverse = self.reverse,
-            .on_foot = self.on_foot,
             .sources = label.speedSources(),
         });
     }

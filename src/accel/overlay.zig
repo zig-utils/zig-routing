@@ -11,7 +11,6 @@ const std = @import("std");
 const io = @import("../infra/io.zig");
 const graph = @import("../graph/root.zig");
 const compiled = @import("../costing/compiled.zig");
-const link_length = @import("../costing/motor.zig").link_length;
 const automaton = @import("../graph/restriction_automaton.zig");
 const core = @import("../search/search.zig");
 const steps = @import("../search/steps.zig");
@@ -66,17 +65,16 @@ pub const Topology = struct {
     }
 };
 
-/// Which edges must stay inside a cell. A restriction on a connector can
-/// belong to the edge before it, and what a turn from a short link costs
-/// depends on the turn before.
+/// Which edges must stay inside a cell: a restriction on a connector can
+/// belong to the edge before it.
 const Connectors = struct {
     view: *const View,
 
     pub fn connects(self: Connectors, edge: usize) bool {
         const hot = &self.view.edges[edge];
-        if (hot.geom.len_m > link_length) return false;
+        if (hot.geom.len_m != 0) return false;
         const class = self.view.class(hot.cls.class_id) catch return false;
-        return class.flags.internal or (hot.geom.len_m == 0 and class.flags.node_connector);
+        return class.flags.node_connector;
     }
 };
 
@@ -333,7 +331,6 @@ pub const Explorer = struct {
     partition: *const cells.Partition,
     kernel: *const anyopaque,
     call: *const fn (self: *const Explorer, a: std.mem.Allocator, scratch: std.mem.Allocator, inside: *Inside, cell: u32, roots: []const State, control: core.Control) anyerror!void,
-    price_edge: *const fn (self: *const Explorer, scratch: std.mem.Allocator, edge: graph.format.EdgeId, control: core.Control) anyerror!Cost,
 
     /// `kernel` points to the kernel, which has to outlive the explorer.
     pub fn init(view: *const View, partition: *const cells.Partition, kernel: anytype) Explorer {
@@ -351,14 +348,6 @@ pub const Explorer = struct {
                     return inside.explore(a, &stepper, self.partition, cell, roots, control);
                 }
             }.call,
-            .price_edge = struct {
-                fn priceEdge(self: *const Explorer, scratch: std.mem.Allocator, edge: graph.format.EdgeId, control: core.Control) anyerror!Cost {
-                    var own: K = @as(*const K, @ptrCast(@alignCast(self.kernel))).*;
-                    if (@hasField(K, "arena")) own.arena = scratch;
-                    if (@hasField(K, "control")) own.control = control;
-                    return (try core.priceEdge(self.view, own, edge, try self.view.edge(edge), .forward, .{}, false)).cost;
-                }
-            }.priceEdge,
         };
     }
 

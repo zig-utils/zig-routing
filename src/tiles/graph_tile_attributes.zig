@@ -2,8 +2,6 @@
 const std = @import("std");
 const attributes = @import("../api/attributes.zig");
 const graph = @import("../graph/root.zig");
-const live = @import("../traffic/live.zig");
-const trip = @import("../api/trip.zig");
 const mvt = @import("mvt.zig");
 const EdgeId = graph.format.EdgeId;
 const NodeId = graph.format.NodeId;
@@ -41,7 +39,7 @@ const Properties = struct {
     }
 };
 
-pub fn edgeProperties(view: *const View, filter: attributes.Controller, id: EdgeId, edge: *const Edge, class: *const Class, twin_id: EdgeId, twin: *const Edge, record: graph.cold.Record, speeds: ?live.View) !Properties {
+pub fn edgeProperties(view: *const View, filter: attributes.Controller, id: EdgeId, edge: *const Edge, class: *const Class, twin_id: EdgeId, twin: *const Edge, record: graph.cold.Record) !Properties {
     var p: Properties = .{ .filter = filter };
     const flags = class.flags;
     const category = class.category;
@@ -91,12 +89,12 @@ pub fn edgeProperties(view: *const View, filter: attributes.Controller, id: Edge
     p.optional(.@"edge.layer", "layer", record.indoor.layer);
     p.optional(.@"edge.id", "edge_id:fwd", @backingInt(id));
     p.optional(.@"edge.id", "edge_id:bwd", @backingInt(twin_id));
-    direction(&p, id, edge, class, speeds, true);
-    direction(&p, twin_id, twin, try view.class(twin.cls.class_id), speeds, false);
+    direction(&p, edge, class, true);
+    direction(&p, twin, try view.class(twin.cls.class_id), false);
     return p;
 }
 
-fn direction(p: *Properties, id: EdgeId, edge: *const Edge, class: *const Class, speeds: ?live.View, comptime forward: bool) void {
+fn direction(p: *Properties, edge: *const Edge, class: *const Class, comptime forward: bool) void {
     const suffix = if (forward) ":fwd" else ":bwd";
     const label = if (forward) "_forward" else "_backward";
     p.optional(@field(attributes.Key, "edge.speed" ++ label), "speed" ++ suffix, edge.speed[0]);
@@ -111,14 +109,12 @@ fn direction(p: *Properties, id: EdgeId, edge: *const Edge, class: *const Class,
     // Valhalla uses the free-flow filter for both traffic speeds.
     p.optional(@field(attributes.Key, "edge.freeflow_speed" ++ label), "constrained_speed" ++ suffix, edge.speed[2]);
     if (p.filter.has(@field(attributes.Key, "edge.live_speed" ++ label))) {
-        const known: live.Record = (if (speeds) |view| view.record(id) else null) orelse .unknown;
-        p.add("live_speed" ++ suffix, known.overallKph());
-        inline for (.{ ":speed1", ":speed2", ":speed3" }, .{ .first, .second, .third }) |key, part|
-            p.add("live_speed" ++ suffix ++ key, known.subsegmentKph(part));
-        inline for (.{ ":bp1", ":bp2" }, .{ "breakpoint1", "breakpoint2" }) |key, field|
-            p.add("live_speed" ++ suffix ++ key, @field(known, field));
-        inline for (.{ "congestion1", "congestion2", "congestion3" }) |field|
-            p.add("live_speed" ++ suffix ++ ":" ++ field, @field(known, field));
+        const unknown_traffic_speed = 254;
+        p.add("live_speed" ++ suffix, unknown_traffic_speed);
+        inline for (.{ ":speed1", ":speed2", ":speed3" }) |key|
+            p.add("live_speed" ++ suffix ++ key, unknown_traffic_speed);
+        inline for (.{ ":bp1", ":bp2", ":congestion1", ":congestion2", ":congestion3" }) |key|
+            p.add("live_speed" ++ suffix ++ key, 0);
     }
 }
 
@@ -145,33 +141,6 @@ pub fn nodeProperties(view: *const View, filter: attributes.Controller, id: Node
         const admin = try view.nodeAdmin(id);
         p.optional(.@"admin.country_code", "iso_3166_1", admin.country_iso);
         p.optional(.@"admin.state_code", "iso_3166_2", admin.state_iso);
-    }
-    return p;
-}
-
-pub const IncidentProperties = struct {
-    values: [17]mvt.Property = undefined,
-    count: usize = 0,
-
-    pub fn slice(self: *const IncidentProperties) []const mvt.Property {
-        return self.values[0..self.count];
-    }
-};
-
-/// `a` keeps the names of the type and the impact.
-pub fn incidentProperties(a: std.mem.Allocator, filter: attributes.Controller, meta: trip.IncidentMetadata) !IncidentProperties {
-    var p: IncidentProperties = .{};
-    inline for (.{ "description", "type", "impact", "sub_type", "sub_type_description", "start_time", "end_time", "road_closed", "congestion_value", "creation_time", "long_description", "clear_lanes", "num_lanes_blocked", "length", "id", "iso_3166_1_alpha2", "iso_3166_1_alpha3" }) |key| {
-        if (filter.has(@field(attributes.Key, "incident." ++ key))) {
-            const value = if (comptime std.mem.eql(u8, key, "congestion_value"))
-                if (meta.congestion) |congestion| congestion.value else @as(u32, 0)
-            else if (comptime (std.mem.eql(u8, key, "type") or std.mem.eql(u8, key, "impact")))
-                @as([]const u8, try std.ascii.allocLowerString(a, @tagName(@field(meta, key))))
-            else
-                @field(meta, key);
-            p.values[p.count] = .{ .key = key, .value = Properties.typed(value) };
-            p.count += 1;
-        }
     }
     return p;
 }

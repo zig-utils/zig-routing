@@ -2,8 +2,6 @@
 const std = @import("std");
 const pbf = @import("pbf/root.zig");
 const time = @import("time_parsing.zig");
-const speed = @import("tags/speed.zig");
-const SpeedLimit = @import("../graph/cold.zig").SpeedLimit;
 const access = @import("../graph/access_restriction.zig");
 const Access = @import("../graph/constants.zig").AccessMask;
 const io = @import("../infra/io.zig");
@@ -19,24 +17,6 @@ pub const Parser = struct {
     pub fn deinit(self: *Parser) void {
         self.domains.deinit(self.times.a);
         self.times.deinit();
-    }
-
-    /// The speed limits that hold at certain times, from the handler of
-    /// `maxspeed:conditional`.
-    pub noinline fn speeds(self: *Parser, tags: pbf.block.TagIterator, out: *std.ArrayList(SpeedLimit)) !void {
-        var cursor = tags;
-        while (try cursor.next()) |tag| {
-            if (self.times.deadline.expired()) return error.DeadlineExceeded;
-            if (!eql(tag.key, "maxspeed:conditional")) continue;
-            var fields = std.mem.splitScalar(u8, tag.value, '@');
-            const kph = try speed.conditionalLimit(std.mem.trim(u8, fields.first(), " \t\r\n"), self.times.deadline) orelse continue;
-            self.domains.clearRetainingCapacity();
-            try self.times.parse(fields.next() orelse continue, &self.domains);
-            for (self.domains.items, 0..) |domain, i| {
-                if (i % 256 == 0 and self.times.deadline.expired()) return error.DeadlineExceeded;
-                try out.append(self.times.a, .init(domain, kph));
-            }
-        }
     }
 
     pub noinline fn append(self: *Parser, tags: pbf.block.TagIterator, entries: *std.ArrayList(access.Entry)) !void {

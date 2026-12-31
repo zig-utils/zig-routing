@@ -222,7 +222,7 @@ pub const StringTable = struct {
         const ref = try directed(&self.directed_ref, self.gpa, names.ref orelse "", names.direction, options, deadline);
         const int_ref = try directed(&self.directed_int_ref, self.gpa, names.int_ref orelse "", names.int_direction, options, deadline);
         const merged = try self.mergeRefs(ref, int_ref, deadline);
-        const name = try self.withoutDelimiter(try self.withoutRefNames(names.name orelse "", merged, deadline), deadline);
+        const name = try self.withoutRefNames(names.name orelse "", merged, deadline);
         return .{
             .base_name = name,
             .base_ref = merged,
@@ -318,16 +318,29 @@ pub const StringTable = struct {
 
         self.name_text.clearRetainingCapacity();
         self.language_text.clearRetainingCapacity();
-        try self.name_text.appendSlice(self.gpa, base);
-        const base_count = try countTokens(base, deadline);
+        const split = if (group == .name and count == 1 and std.mem.indexOfScalar(u8, base, ';') == null)
+            try self.nameDelimiter(group, base, deadline)
+        else
+            null;
+        const base_count = if (split) |separator| try self.appendSplit(base, separator, deadline) else blk: {
+            try self.name_text.appendSlice(self.gpa, base);
+            break :blk try countTokens(base, deadline);
+        };
 
         if (options.use_admin_db and base_count != 0) try self.language_text.appendNTimes(self.gpa, ';', base_count);
         var first_language = true;
         for (self.localized.items) |part| {
             try check(deadline);
             if (part.group != group or part.text.len == 0) continue;
-            if (options.use_admin_db) try appendToken(&self.name_text, self.gpa, part.text);
-            for (0..try countTokens(part.text, deadline)) |_| {
+            var token_count: usize = undefined;
+            if (split) |separator| {
+                if (options.use_admin_db) try self.name_text.append(self.gpa, ';');
+                token_count = if (options.use_admin_db) try self.appendSplit(part.text, separator, deadline) else base_count;
+            } else {
+                if (options.use_admin_db) try appendToken(&self.name_text, self.gpa, part.text);
+                token_count = try countTokens(part.text, deadline);
+            }
+            for (0..token_count) |_| {
                 try check(deadline);
                 if (!first_language) try self.language_text.append(self.gpa, ';');
                 try self.language_text.appendSlice(self.gpa, part.language);
@@ -339,30 +352,16 @@ pub const StringTable = struct {
         return .{ .text = text, .language = lang };
     }
 
-    /// The names of a street whose name is the same in the only language it is
-    /// given in, and is several names in one. Its tags get them as well.
-    fn withoutDelimiter(self: *StringTable, name: []const u8, deadline: io.Deadline) ![]const u8 {
-        if (name.len == 0 or std.mem.indexOfScalar(u8, name, ';') != null) return name;
-        var only: ?*Localized = null;
-        for (self.localized.items) |*part| {
+    fn nameDelimiter(self: *const StringTable, group: Group, base: []const u8, deadline: io.Deadline) !?[]const u8 {
+        if (base.len == 0) return null;
+        for (self.localized.items) |part| {
             try check(deadline);
-            if (part.group != .name or part.text.len == 0) continue;
-            if (only != null) return name;
-            only = part;
+            if (part.group != group or !std.mem.eql(u8, part.text, base)) continue;
+            for ([_][]const u8{ " - ", " / " }) |delimiter| {
+                if (std.mem.indexOf(u8, base, delimiter) != null) return delimiter;
+            }
         }
-        const part = only orelse return name;
-        if (!std.mem.eql(u8, part.text, name)) return name;
-        const delimiter = for ([_][]const u8{ " - ", " / " }) |delimiter| {
-            if (std.mem.indexOf(u8, name, delimiter) != null) break delimiter;
-        } else return name;
-        self.name_text.clearRetainingCapacity();
-        _ = try self.appendSplit(name, delimiter, deadline);
-        const names = self.get(try self.intern(self.name_text.items)).?;
-        for (self.detail_tags.items) |*tag| {
-            if (tag.key.group == .name and tag.key.side == .both and tag.key.alphabet == .none and std.mem.eql(u8, tag.text, name)) tag.text = names;
-        }
-        part.text = names;
-        return names;
+        return null;
     }
 
     fn appendSplit(self: *StringTable, text: []const u8, delimiter: []const u8, deadline: io.Deadline) !usize {
