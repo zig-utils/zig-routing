@@ -72,3 +72,16 @@ for i in cases:
     for s in at:
         for t in at:
             if s is not t: leg('ride', s, t, 'bicycle', {})
+
+def short(answer):
+    return [[(e.get('way_id'), round(e.get('percent_along', -1), 4), round(e.get('distance', -1), 2), e.get('side_of_street')) for e in one.get('edges') or []] + ['nodes', [(n['lat'], n['lon']) for n in one.get('nodes') or []]] for one in answer[1]] if answer[0] == 200 else answer
+for i in cases:
+    a, b, o = asked[i]; o = even(o)
+    x = [trip(ask(p, '/route', {'locations': [a, b], 'costing': 'bikeshare', 'costing_options': o})[1])['cost'] for p in (L, G)]
+    if x[1] < x[0] + 6: continue
+    for c in ('pedestrian', 'bikeshare'):
+        for p, name in ((L, 'theirs'), (G, 'ours')): print('PLACE', i, c, name, short(ask(p, '/locate', {'locations': [a, b], 'costing': c, 'costing_options': o, 'verbose': False})))
+    d = json.loads(json.dumps(o)); d['pedestrian']['bss_rent_penalty'] = 5000
+    print('NORIDE', i, [ask(p, '/route', {'locations': [a, b], 'costing': 'bikeshare', 'costing_options': d})[1]['trip']['summary']['cost'] for p in (L, G)])
+    for mode, options in (('bikeshare', o), ('pedestrian', o), ('bikeshare', d)):
+        for back in ((a, b), (b, a)): print('EACH', i, mode, back == (a, b), [ask(p, '/route', {'locations': list(back), 'costing': mode, 'costing_options': options})[1]['trip']['summary']['cost'] for p in (L, G)])
