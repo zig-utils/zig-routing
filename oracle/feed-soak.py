@@ -38,11 +38,21 @@ options = parser.parse_args()
 
 every_s, new_s, max_age_s = 30, 180, 900
 rng = random.Random(options.seed)
-streets = []
+# Of the lines long enough to check, those that share no way with another one of
+# them. No other line of the feed runs over those ways either, or one street
+# would have two speeds.
+lines = {}
 for line in options.corpus.read_text().splitlines():
     if line and not line.startswith("#"):
         code, ways = line.split()
-        streets.append((code, sum(int(part.split(":")[1]) for part in ways.split(","))))
+        parts = [part.split(":") for part in ways.split(",")]
+        lines[code] = (sum(int(metres) for _, metres in parts), {way for way, _ in parts})
+checked, taken = [], set()
+for code, (metres, ways) in sorted(lines.items(), key=lambda one: -one[1][0]):
+    if 300 < metres < 1500 and not ways & taken:
+        checked.append((code, metres))
+        taken |= ways
+streets = checked + [(code, metres) for code, (metres, ways) in lines.items() if not ways & taken]
 
 
 def ends(code):
@@ -205,18 +215,17 @@ try:
     time.sleep(20)
     # Long streets that a car follows from one end to the other.
     probes, refused = [], collections.Counter()
-    for code, metres in sorted(streets, key=lambda one: -one[1]):
+    for code, metres in checked:
         if len(probes) == 12:
             break
-        if 300 < metres < 1500:
-            start, end = ends(code)
-            try:
-                length, _ = route(start, end)
-            except OSError as error:
-                refused[str(error)] += 1
-                continue
-            if abs(length - metres) < 15:
-                probes.append((code, metres, start, end))
+        start, end = ends(code)
+        try:
+            length, _ = route(start, end)
+        except OSError as error:
+            refused[str(error)] += 1
+            continue
+        if abs(length - metres) < 15:
+            probes.append((code, metres, start, end))
     if not probes:
         faults.append(f"no street to check, refused: {dict(refused)}")
     while time.time() < until and not faults:
