@@ -78,6 +78,8 @@ the way where no ride is worth it. The options of the walks are those of
   back.
 - A place between a station and its street counts as on that street too, as it
   does on foot. Valhalla may take only the connection of the station.
+- The turn between a station's connection and its street costs a few seconds
+  more or less than on a graph that Valhalla built.
 - The instructions say where to rent and where to return a bicycle. With
   `"format":"pbf"` the maneuvers and nodes also have the name, reference,
   capacity, network and operator of the station.
