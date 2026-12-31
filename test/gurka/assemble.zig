@@ -9293,6 +9293,72 @@ test "every matrix cell is the route between its pair" {
     try testing.expect(found > 200);
 }
 
+test "a server reads ahead at its start where requests went before" {
+    const Current = routing.api.dataset.Current;
+    const recent_places = routing.graph.recent;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(104);
+    const town = try townDataset(a, random.random(), 12, 12);
+    var built = try Built.assembleWithOptions(town, .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } });
+    defer built.deinit();
+    const path = try std.fmt.allocPrint(a, "{s}/bundle", .{built.name});
+    const directory = try io.Directory.open(path);
+    defer directory.close();
+    defer directory.deleteFile(recent_places.filename) catch {};
+
+    var stopping: std.atomic.Value(bool) = .init(false);
+    const settings: routing.api.dataset.Settings = .{ .path = path, .recent_places = 3 };
+    const corners = [_]routing.geo.PointLL{ town.nodes[0].location, town.nodes[town.nodes.len - 1].location };
+    const places = try placesJson(a, &corners);
+    const body = try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"sources\":{s},\"targets\":{s}}}", .{ places, places });
+    var before: []const recent_places.Place = undefined;
+    {
+        var current = try Current.init(testing.allocator, settings, 1, &stopping, null);
+        defer current.deinit();
+        const graphs = [_]routing.api.regions.Region{.{ .datasets = &current }};
+        var svc: routing.api.service.Service = .{ .graphs = &graphs };
+        svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        var endpoint = Endpoint.init(&svc);
+        defer endpoint.deinit();
+        _ = try endpoint.post(a, "/sources_to_targets", body, 200);
+        // It has not read the list of the run before, so it keeps that one.
+        try current.keepRecent();
+        try testing.expectEqual(@as(?[]recent_places.Place, null), try recent_places.read(a, directory));
+        try current.active.raw.warm(settings, &stopping);
+        try current.keepRecent();
+        before = (try recent_places.read(a, directory)).?;
+        try testing.expectEqual(2, before.len);
+        // Nobody asked for anything since, so there is nothing to write.
+        try directory.deleteFile(recent_places.filename);
+        try current.keepRecent();
+        try testing.expectEqual(@as(?[]recent_places.Place, null), try recent_places.read(a, directory));
+        try recent_places.write(a, directory, before);
+    }
+
+    var current = try Current.init(testing.allocator, settings, 1, &stopping, null);
+    defer current.deinit();
+    try current.active.raw.warm(settings, &stopping);
+    const view = &current.active.raw.bundle.view;
+    const after = try current.active.raw.recent.?.places(a, view.coordinates.?, 3);
+    try testing.expectEqual(before.len, after.len);
+    for (before, after) |one, other| try testing.expectEqual(one.minute, other.minute);
+    // Every cell can be read, whatever the list says.
+    for (0..view.dissection_cells.?.len + 1) |cell| current.active.raw.bundle.warmCell(@intCast(cell), &stopping);
+
+    // A new graph gets the places from the old one, not from the file.
+    try directory.writeAtomic(recent_places.filename, "broken");
+    var svc: routing.api.service.Service = .{};
+    var report: routing.api.dataset.Report = .{};
+    try current.reload(&svc, &report);
+    const later = try current.active.raw.recent.?.places(a, current.active.raw.bundle.view.coordinates.?, 3);
+    try testing.expectEqual(before.len, later.len);
+    // A broken list is replaced by the next one.
+    try current.keepRecent();
+    try testing.expectEqual(before.len, (try recent_places.read(a, directory)).?.len);
+}
+
 test "a new graph takes over without an error, and a broken one is refused" {
     const Current = routing.api.dataset.Current;
     const http = routing.server.http;

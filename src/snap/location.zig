@@ -6,7 +6,8 @@ const request = @import("../api/request.zig");
 const errors = @import("../api/errors.zig");
 const graph = @import("../graph/root.zig");
 const paged = @import("../search/paged.zig");
-const Deadline = @import("../infra/io.zig").Deadline;
+const io = @import("../infra/io.zig");
+const Deadline = io.Deadline;
 const Allocator = std.mem.Allocator;
 
 /// Places share what is known about the reach of streets until it takes more
@@ -87,10 +88,16 @@ pub fn each(view: *const graph.reader.View, arena: Allocator, locations: []const
         };
         if (result.edges.len == 0 and result.filtered_edges.len == 0)
             return .{ .failure = .{ .code = 171 } };
+        if (view.recent) |recent| recent.note(view.edges[@backingInt((if (result.edges.len != 0) result.edges else result.filtered_edges)[0].id)].head, now());
         result.edges = try arena.dupe(candidates.PathEdge, result.edges);
         result.filtered_edges = try arena.dupe(candidates.PathEdge, result.filtered_edges);
     }
     return .{ .ok = results };
+}
+
+/// In minutes since 1970, which is all that a list of recent places needs.
+fn now() u32 {
+    return std.math.lossyCast(u32, @divFloor(io.wallSeconds(), std.time.s_per_min));
 }
 
 /// Tell for every pair of a source and a target whether no street leads from

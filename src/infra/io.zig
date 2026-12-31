@@ -754,6 +754,18 @@ pub const Mapping = struct {
         return self.advise(0, self.bytes.len, advice);
     }
 
+    /// Read a range before somebody needs it, until `stopping`.
+    pub fn touch(self: Mapping, offset: usize, len: usize, stopping: *const std.atomic.Value(bool)) void {
+        self.advise(offset, len, .will_need) catch {};
+        const page = std.heap.pageSize();
+        const end = @min(self.bytes.len, offset +| len);
+        var at = std.mem.alignBackward(usize, offset, page);
+        while (at < end) : (at += page) {
+            if (stopping.load(.monotonic)) return;
+            _ = @as(*const volatile u8, &self.bytes[at]).*;
+        }
+    }
+
     /// Pins the whole mapping in memory. Fails with AccessDenied or
     /// OutOfMemory when the process limit (RLIMIT_MEMLOCK) is too low.
     pub fn lock(self: Mapping) Error!void {

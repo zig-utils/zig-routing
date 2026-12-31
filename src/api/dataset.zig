@@ -12,6 +12,9 @@ const Limits = @import("../traffic/limits.zig").Limits;
 const Blocks = @import("../graph/blocks.zig").Blocks;
 const transit_coverage = @import("../graph/transit_coverage.zig");
 const coverage = @import("../graph/coverage.zig");
+const recent_places = @import("../graph/recent.zig");
+const Coordinate = @import("../graph/format.zig").Coordinate;
+const candidates = @import("../snap/search.zig");
 const cache = @import("../accel/cache.zig");
 const kept_guides = @import("../accel/kept.zig");
 const service = @import("service.zig");
@@ -35,6 +38,9 @@ pub const Settings = struct {
     /// Costing options to have metrics for before the dataset is served.
     metric_preload: []const []const u8 = &.{},
     lock_hot: bool = false,
+    /// How many places to read ahead at the next start, those that were asked
+    /// for last. They are kept beside the metrics. Zero keeps none.
+    recent_places: usize = 0,
     /// Memory for answers to requests that come again. Zero keeps none.
     response_bytes: usize = 0,
     /// Memory for guides to places that many routes go to. Zero keeps none.
@@ -62,6 +68,11 @@ pub const Dataset = struct {
     responses: ?*responses.Cache = null,
     guides: ?*kept_guides.Cache = null,
     blocks: *Blocks,
+    /// Only for a graph whose nodes are in the order of cells.
+    recent: ?*recent_places.Recent = null,
+    /// The latest minute in the list that was written, or the end of time
+    /// after it could not be.
+    written: u32 = 0,
     last_modified: u32,
     /// Where it has streets, unless it has none.
     bounds: ?coverage.Bounds = null,
@@ -102,6 +113,14 @@ pub const Dataset = struct {
             self.guides = guides;
         }
         errdefer if (self.guides) |guides| gpa.destroy(guides);
+        errdefer self.dropRecent();
+        if (settings.recent_places != 0 and self.bundle.view.coordinates != null) if (self.bundle.view.dissection_cells) |cells| {
+            const recent = try gpa.create(recent_places.Recent);
+            errdefer gpa.destroy(recent);
+            recent.* = try .init(gpa, cells);
+            self.recent = recent;
+            self.bundle.view.recent = recent;
+        };
         errdefer self.dropLimits();
         if (settings.metric_bytes != 0 and (self.bundle.view.live_traffic != null or self.bundle.view.predicted_traffic != null))
             try self.limitSpeeds(&self.bundle.view);
@@ -135,6 +154,76 @@ pub const Dataset = struct {
         self.gpa.destroy(limits);
     }
 
+    fn dropRecent(self: *Dataset) void {
+        const recent = self.recent orelse return;
+        recent.deinit(self.gpa);
+        self.gpa.destroy(recent);
+    }
+
+    /// The places that were asked for last.
+    fn recentPlaces(self: *const Dataset, settings: Settings) ![]recent_places.Place {
+        const recent = self.recent orelse return self.gpa.alloc(recent_places.Place, 0);
+        return recent.places(self.gpa, self.bundle.view.coordinates.?, settings.recent_places);
+    }
+
+    /// Write the list for the next start, if somebody asked for anything since
+    /// it was last written. One caller at a time.
+    fn keepRecent(self: *Dataset, settings: Settings) !void {
+        // Before that the old list has places that this one lacks.
+        if (self.recent) |recent| if (!recent.complete.load(.acquire)) return;
+        const places = try self.recentPlaces(settings);
+        defer self.gpa.free(places);
+        if (places.len == 0 or places[0].minute <= self.written) return;
+        errdefer self.written = std.math.maxInt(u32);
+        const directory = if (settings.metric_dir) |path| try io.Directory.open(path) else self.directory;
+        defer if (settings.metric_dir != null) directory.close();
+        try recent_places.write(self.gpa, directory, places);
+        self.written = places[0].minute;
+    }
+
+    /// Read the data around some places, the first of them first. The search
+    /// for the street of each reads the index that a request will need too.
+    fn warmPlaces(self: *const Dataset, places: []const recent_places.Place, stopping: *const Flag) !void {
+        const recent = self.recent orelse return;
+        defer if (!stopping.load(.acquire)) recent.complete.store(true, .release);
+        const view = &self.bundle.view;
+        var arena: std.heap.ArenaAllocator = .init(self.gpa);
+        defer arena.deinit();
+        var done: std.ArrayList(u32) = .empty;
+        defer done.deinit(self.gpa);
+        for (places) |place| {
+            if (stopping.load(.acquire)) return;
+            _ = arena.reset(.retain_capacity);
+            const point = (Coordinate{ .lng = place.lng, .lat = place.lat }).toPoint();
+            // A newer graph may have no street there any more.
+            const found = candidates.search(view, arena.allocator(), .{ .lat = point.lat, .lng = point.lng, .search_cutoff = 1000 }, .{ .minimum_reachability = 0 }, candidates.NoCost{}, .fromNowMs(1000)) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => continue,
+            };
+            if (found.edges.len == 0) continue;
+            const node = view.edges[@backingInt(found.edges[0].id)].head;
+            recent.note(node, place.minute);
+            const cell = recent.cellOf(node) orelse return;
+            if (std.mem.indexOfScalar(u32, done.items, cell) != null) continue;
+            try done.append(self.gpa, cell);
+            self.bundle.warmCell(cell, stopping);
+        }
+    }
+
+    /// Read what most requests need, then what the last ones needed.
+    pub fn warm(self: *const Dataset, settings: Settings, stopping: *const Flag) !void {
+        self.bundle.warm(settings.lock_hot, stopping);
+        const recent = self.recent orelse return;
+        if (stopping.load(.acquire)) return;
+        // Also if the old list cannot be read, so that a new one is written.
+        errdefer recent.complete.store(true, .release);
+        const directory = if (settings.metric_dir) |path| try io.Directory.open(path) else self.directory;
+        defer if (settings.metric_dir != null) directory.close();
+        const places = try recent_places.read(self.gpa, directory) orelse try self.gpa.alloc(recent_places.Place, 0);
+        defer self.gpa.free(places);
+        try self.warmPlaces(places[0..@min(places.len, settings.recent_places)], stopping);
+    }
+
     fn openMetrics(self: *Dataset, settings: Settings) !void {
         const topology = if (self.bundle.view.contraction) |*topology| topology else return;
         if (settings.metric_bytes == 0) return;
@@ -159,6 +248,7 @@ pub const Dataset = struct {
             self.gpa.destroy(metrics);
         }
         self.dropLimits();
+        self.dropRecent();
         if (self.responses) |kept| {
             kept.deinit();
             self.gpa.destroy(kept);
@@ -309,6 +399,13 @@ pub const Current = struct {
         return self.active.load(.acquire).findSpeeds();
     }
 
+    /// Write down where requests went lately, for the next start.
+    pub fn keepRecent(self: *Current) !void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.active.load(.acquire).keepRecent(self.settings);
+    }
+
     /// Open the bundle again, prepare it beside the one in use, and swap. On
     /// an error the old one goes on serving. Requests never wait for this.
     /// `svc` names the settings to prepare metrics with.
@@ -327,6 +424,10 @@ pub const Current = struct {
             errdefer next.close();
             try next.prepare(svc, self.settings.metric_preload, self.stopping);
             next.bundle.warm(self.settings.lock_hot, self.stopping);
+            // Only a reload replaces the active one, and this is it.
+            const places = try self.active.load(.acquire).recentPlaces(self.settings);
+            defer self.gpa.free(places);
+            try next.warmPlaces(places, self.stopping);
             if (self.stopping.load(.acquire)) return error.Cancelled;
         }
         self.mutex.lock();

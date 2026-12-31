@@ -242,6 +242,16 @@ pub const View = struct {
         return Record.parse(data, index & high_bit != 0, deadline);
     }
 
+    /// Where in the section the chunks with some records are.
+    pub fn chunkSpan(self: View, first: u32, end: u32) !struct { start: usize, len: usize } {
+        if (first >= end or end > self.header.record_count) return error.InvalidColdIndex;
+        const directory = @sizeOf(Header);
+        const from = readInt(u64, self.bytes, directory + first / chunk_size * @sizeOf(u64));
+        const to = readInt(u64, self.bytes, directory + chunkCount(end) * @sizeOf(u64));
+        const chunks = try bounds(self.bytes[self.chunks_start..self.names_start], from, to);
+        return .{ .start = self.chunks_start + @as(usize, @intCast(from)), .len = chunks.len };
+    }
+
     pub fn name(self: View, reference: u32) !Name {
         const id: usize = @as(u31, @truncate(reference));
         if (id >= self.header.name_count) return error.InvalidNameReference;

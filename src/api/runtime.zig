@@ -107,6 +107,7 @@ pub const Runtime = struct {
             opened.metric_bytes = 0;
             opened.response_bytes = 0;
             opened.guide_bytes = 0;
+            opened.recent_places = 0;
         }
         return dataset.Current.init(gpa, opened, workers, self.stop, null);
     }
@@ -146,8 +147,18 @@ pub const Runtime = struct {
         for (self.graphs.items) |region| {
             const pinned = region.datasets.pin(worker);
             defer pinned.release();
-            pinned.dataset.bundle.warm(lock_hot, &self.stopping);
+            var settings = region.datasets.settings;
+            settings.lock_hot = lock_hot;
+            pinned.dataset.warm(settings, &self.stopping) catch |err| std.log.warn("could not read ahead where the last requests went ({t})", .{err});
         }
+    }
+
+    /// Write down where requests went, to read that ahead at the next start.
+    pub fn keepRecent(self: *Runtime) void {
+        for (self.graphs.items) |region| region.datasets.keepRecent() catch |err| {
+            const space = if (region.name.len == 0) "" else " ";
+            std.log.warn("the last places of the graph{s}{s} are not kept for the next start ({t})", .{ space, region.name, err });
+        };
     }
 
     /// Act on SIGHUP. A request that comes during a reload is kept.
@@ -197,5 +208,6 @@ pub fn graphSettings(settings: config.Config.ZigRouting) dataset.Settings {
         .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, (std.Thread.getCpuCount() catch 2) / 2),
         .metric_preload = settings.metric_preload,
         .lock_hot = settings.mlock_hot,
+        .recent_places = settings.recent_places,
     };
 }

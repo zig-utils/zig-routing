@@ -167,6 +167,13 @@ answer is kept with its request and is sent again only if the path, the query, t
 traffic are the same, so it has the very bytes that were computed for it. Requests for the current
 time are never answered that way.
 
+A server that starts reads ahead what the last requests before its stop needed: the streets around
+the last `recent_places` places (64 by default, zero turns this off), after what all requests need.
+For this it writes every five minutes and at its end which parts of the graph were asked for, each
+as the closest crossing to the last place in it and the minute, to `recent-places.bin` in
+`metric_dir` (the bundle by default). A graph that a reload brings gets the places of the one before.
+This needs a bundle built with `--order nested_dissection`.
+
 A destination that is asked for again gets a guide that later routes to it share, whichever worker
 they come to. The search then starts with what the others learned about the way there.
 `guide_cache_bytes` is the memory for these guides (256 MB by default, zero keeps none). Routes and

@@ -437,8 +437,10 @@ fn serve(ctx: *Context) !u8 {
     while (!io.termination_requested.load(.acquire)) : (round += 1) {
         runtime.reload();
         if (round % 5 == 0) runtime.findSpeeds();
+        if (round % 1500 == 1499) runtime.keepRecent();
         io.sleepMs(200);
     }
+    runtime.keepRecent();
     if (@backingInt(app.log_level) >= @backingInt(std.log.Level.info)) {
         std.debug.print("shutting down: draining in-flight requests\n", .{});
     }

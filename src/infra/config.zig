@@ -155,6 +155,9 @@ pub const Config = struct {
         /// its request went.
         server_timing: bool = false,
         mlock_hot: bool = false,
+        /// Places to read ahead when the server starts, those that requests
+        /// asked for last. The list is kept in `metric_dir`. Zero keeps none.
+        recent_places: usize = 64,
         threads: usize = 0,
         request_memory_bytes: usize = (http.Config{}).arena_cap_bytes,
         /// Unused memory that is kept for later requests, which saves

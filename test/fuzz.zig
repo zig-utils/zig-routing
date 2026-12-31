@@ -26,7 +26,8 @@
 //! (stored administrative boundaries), `timezone-geojson`, `timezone-rules`,
 //! `datetime`, `time-domain`, `lane-tags`, `name-tags`, `geocode-bundle` and
 //! `geocode-address`, `geocode-analysis`, `geocode-index` and `geocode-query`,
-//! `dissection-cells` (the nested-dissection cell table), and `metric-files`
+//! `dissection-cells` (the nested-dissection cell table), `recent-places` (where
+//! requests went before a restart), and `metric-files`
 //! (cached metrics, borders of cells and tables between them).
 //!
 //! The contract for every parser: malformed input returns an error, never
@@ -279,6 +280,26 @@ test "fuzz dissection-cells" {
     const tree_seed = try std.mem.concat(a, u8, &.{ &.{ 7, 0, 0, 0, 6, 0, 0, 0 }, std.mem.sliceAsBytes(&tree) });
     const leaf_seed = try std.mem.concat(a, u8, &.{ &.{ 3, 0, 0, 0, 0xff, 0xff, 0xff, 0xff }, std.mem.sliceAsBytes(&leaf) });
     try std.testing.fuzz({}, fuzzDissectionCells, .{ .corpus = try seeds(a, &.{ "", tree_seed, leaf_seed, tree_seed[0 .. tree_seed.len - 1] }) });
+}
+
+fn fuzzRecentPlaces(_: void, s: *Smith) !void {
+    const recent = graph.recent;
+    var buf: [max_input]u8 = undefined;
+    const bytes = draw(s, &buf, 0x7265_6365);
+    const places = recent.parse(std.testing.allocator, bytes) catch return;
+    defer std.testing.allocator.free(places);
+    try std.testing.expect(places.len <= recent.max_places);
+    // Each is a point on the globe that a street can be looked for at.
+    for (places) |place| try std.testing.expect((graph.format.Coordinate{ .lng = place.lng, .lat = place.lat }).toPoint().inRange());
+}
+
+test "fuzz recent-places" {
+    var state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer state.deinit();
+    const a = state.allocator();
+    const places = [_]graph.recent.Place{ .{ .minute = 7, .lat = 520_000_000, .lng = 50_000_000 }, .{ .minute = 6, .lat = -900_000_000, .lng = 1_800_000_000 } };
+    const list = try std.mem.concat(a, u8, &.{ "ZRRECNT1", &.{ 2, 0, 0, 0, 0, 0, 0, 0 }, std.mem.sliceAsBytes(&places) });
+    try std.testing.fuzz({}, fuzzRecentPlaces, .{ .corpus = try seeds(a, &.{ "", list[0..16], list, list[0 .. list.len - 1] }) });
 }
 
 fn fuzzMetricFiles(_: void, s: *Smith) !void {
