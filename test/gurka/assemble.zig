@@ -13348,7 +13348,7 @@ test "live speeds reach a server that began before the feed, and move on to a ne
             const edge = try first(view);
             const key = try view.edge_key_index.?.key(edge);
             var text: [256]u8 = undefined;
-            const line = try std.fmt.bufPrint(&text, "edge_key,speed,observed_at\n\"{d},{d},{d},{s}\",{d},{d}\n", .{ key.way_id, key.begin_node, key.end_node, if (key.flags.reversed) "reverse" else "forward", kph, now });
+            const line = try std.fmt.bufPrint(&text, "edge_key,speed\n\"{d},{d},{d},{s}\",{d}\n", .{ key.way_id, key.begin_node, key.end_node, if (key.flags.reversed) "reverse" else "forward", kph });
             const report = try feeder.apply(testing.allocator, line, .csv, now, .none);
             defer report.deinit(testing.allocator);
             try testing.expectEqual(1, report.applied);
