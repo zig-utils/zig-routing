@@ -382,6 +382,10 @@ const Work = struct {
     edges: std.ArrayList(PathEdge) = .empty,
     filtered: std.ArrayList(PathEdge) = .empty,
     through_ends: std.ArrayList(PathEdge) = .empty,
+    /// See `levelled`. An imported graph keeps to the scores of Valhalla.
+    levels_ties: bool = false,
+    /// How far the streets are, and the connections of stations.
+    distances: [2]std.ArrayList(f64) = .{ .empty, .empty },
 
     fn deinit(self: *Work) void {
         const arena = self.query.arena;
@@ -392,6 +396,7 @@ const Work = struct {
         self.shape.deinit(arena);
         self.eligible.hits.deinit(arena);
         self.fallback.hits.deinit(arena);
+        for (&self.distances) |*list| list.deinit(arena);
     }
 
     fn decode(self: *Work, edge: DirectedEdge) ![]const geo.PointLL {
@@ -410,6 +415,7 @@ const Work = struct {
 
     fn find(self: *Work, index: graph.spatial.View, view: *const graph.reader.View, costing: anytype) !void {
         if (view.snap_bin_index) |bins| return self.findTileBins(bins, view, costing);
+        self.levels_ties = true;
         const q = self.query;
         const limit = graph.spatial.projectionLimit(q.point, q.approx, q.cutoff) + padding;
         var scanned: f64 = -1;
@@ -643,6 +649,7 @@ const Work = struct {
             status.* |= correlated_flag;
         }
         var edge = input;
+        edge.distance = try self.levelled(edge.distance, opposite);
         edge.reach = try self.finder.counts(edge.id, costing);
         const output = if (filtered) &self.filtered else if (edge.node == .end and
             q.location.heading != null and (q.location.type == .through or q.location.type == .break_through))
@@ -650,6 +657,18 @@ const Work = struct {
         else
             &self.edges;
         try output.append(q.arena, edge);
+    }
+
+    /// A street and the connection of a station that runs along it are the
+    /// same way to go, but each has a shape that was rounded by itself. The
+    /// score of a place grows with the square of the distance, so a few
+    /// centimetres would make one of them half a minute dearer.
+    fn levelled(self: *Work, distance: f64, twin: DirectedEdge) !f64 {
+        if (!self.levels_ties) return distance;
+        const own = Batch.kind(twin);
+        for (self.distances[1 - own].items) |other| if (@abs(other - distance) <= padding) return other;
+        try self.distances[own].append(self.query.arena, distance);
+        return distance;
     }
 
     fn correlate(self: *Work, costing: anytype, hit: Hit) !void {
