@@ -327,17 +327,43 @@ const Query = struct {
     }
 };
 
+/// Rounding E7 shape coordinates to the E6 used for projection moves the
+/// whole segment by at most half a microdegree per axis (< 0.08 m).
+const padding = 0.08;
+
 const Batch = struct {
     hits: std.PriorityQueue(Hit, void, Hit.compare) = .initContext({}),
     nearest: ?Hit = null,
+    /// The nearest street, and the nearest connection of a station.
+    kinds: [2]?Hit = .{ null, null },
 
     fn retain(self: *Batch, arena: Allocator, hit: Hit, in_radius: bool) !void {
         if (in_radius) try self.hits.push(arena, hit);
         if (self.nearest == null or Hit.compare({}, hit, self.nearest.?) == .lt) self.nearest = hit;
+        const same = &self.kinds[kind(hit.edge)];
+        if (same.* == null or Hit.compare({}, hit, same.*.?) == .lt) same.* = hit;
     }
 
     fn fillNearest(self: *Batch, arena: Allocator) !void {
-        if (self.hits.peek() == null) if (self.nearest) |nearest| try self.hits.push(arena, nearest);
+        if (self.hits.peek() != null) return;
+        const nearest = self.nearest orelse return;
+        try self.hits.push(arena, nearest);
+        const other = self.kinds[1 - kind(nearest.edge)] orelse return;
+        if (self.runsBeside(other.edge, other.projection.squared)) try self.hits.push(arena, other);
+    }
+
+    /// A station's connection runs along its street, so a place there is as
+    /// near to one as to the other. A trip that had to begin on the
+    /// connection would go back to the junction before it follows the street,
+    /// and one on the street before it comes to the station. An imported
+    /// graph keeps to the one that Valhalla takes.
+    fn runsBeside(self: *const Batch, edge: DirectedEdge, squared: f64) bool {
+        const nearest = self.nearest orelse return false;
+        return nearest.order == .native and kind(nearest.edge) != kind(edge) and @sqrt(squared) <= @sqrt(nearest.projection.squared) + padding;
+    }
+
+    fn kind(edge: DirectedEdge) u1 {
+        return @intFromBool(edge.class.flags.bike_share_connection);
     }
 };
 
@@ -385,9 +411,6 @@ const Work = struct {
     fn find(self: *Work, index: graph.spatial.View, view: *const graph.reader.View, costing: anytype) !void {
         if (view.snap_bin_index) |bins| return self.findTileBins(bins, view, costing);
         const q = self.query;
-        // Rounding E7 shape coordinates to the E6 used for projection moves
-        // the whole segment by at most half a microdegree per axis (< 0.08 m).
-        const padding = 0.08;
         const limit = graph.spatial.projectionLimit(q.point, q.approx, q.cutoff) + padding;
         var scanned: f64 = -1;
         var extent = @min(limit, @max(128, q.radius + padding));
@@ -418,6 +441,7 @@ const Work = struct {
                     // tighten the distance at which an island is discarded.
                     if (!in_radius and self.eligible.nearest != null and
                         projection.squared > self.eligible.nearest.?.projection.squared and
+                        !self.eligible.runsBeside(edge, projection.squared) and
                         (self.fallback.nearest == null or projection.squared >= self.closest_external)) continue;
                     if (q.point.distance(projection.point) > q.cutoff) continue;
                     const hit = try self.orderHit(projection, edge, opposite, forward_allowed, reverse_allowed);
