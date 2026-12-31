@@ -46,6 +46,14 @@ jobs:
       - name: Test on nested-dissection bundles
         run: zig build test -Dtest-order=nested_dissection --summary all
       - run: zig build -Doptimize=ReleaseFast
+      - uses: oven-sh/setup-bun@v2
+      - name: Bun package
+        run: |
+          zig build lib capi-fixture -Doptimize=ReleaseFast
+          cd packages/bun
+          bun install
+          bun run typecheck
+          bun test
       # The mirrors refuse connections now and then. Every file is checked
       # against its pinned SHA-256 again when it is read from the cache.
       - name: Restore pinned extracts
@@ -134,6 +142,23 @@ jobs:
           assert result["steady_state_heap_calls"] == budget["steady_state_heap_calls"], result
           PY
           zig build bench-geocode-reverse -Doptimize=ReleaseFast -- "$work/geocoder"
+          zig-out/bin/zr geocode build "$ORACLE_DATA/liechtenstein/extract.osm.pbf" "$work/geocoder-liechtenstein" --threads 4
+          zig-out/bin/zr geocode index "$work/geocoder-liechtenstein" --threads 4
+          zig-out/bin/zr geocode eval "$work/geocoder" --corpus bench/geocode/luxembourg.jsonl --out "$work/luxembourg.json"
+          zig-out/bin/zr geocode eval "$work/geocoder-liechtenstein" --corpus bench/geocode/liechtenstein.jsonl --out "$work/liechtenstein.json"
+          python3 - "$work" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          budget = json.loads(Path("bench/budgets/geocode.json").read_text())
+          for region, least in budget["regions"].items():
+              found = json.loads(Path(sys.argv[1], f"{region}.json").read_text())["all"]
+              print(f"{region}: {found['top1']:.3f} on top, {found['top3']:.3f} in the first three")
+              for share in ("top1", "top3"):
+                  assert found[share] >= least[share], f"{region} {share}: {found[share]} < {least[share]}"
+              assert found["refused"] == 0, found
+          PY
       - uses: actions/checkout@v6
         if: matrix.os == 'ubuntu-latest'
         with:
@@ -251,7 +276,7 @@ jobs:
       - uses: mlugg/setup-zig@v2
         with:
           version: ${{ env.ZIG_VERSION }}
-      - run: zig fmt --check build.zig build.zig.zon src test packages
+      - run: zig fmt --check build.zig build.zig.zon src test packages tools
       - name: OS access goes through the IO shim only
         run: |
           hits=$(grep -rnE 'std\.(Io\.(Dir|File|net|Clock|Threaded|Kqueue|Uring|Dispatch)|fs\.cwd|time\.Timer|posix\.(socket|accept|mmap))' src --include='*.zig' | grep -v '^src/infra/io.zig:' || true)

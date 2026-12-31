@@ -711,12 +711,13 @@ test "fuzz geocode-index" {
             .{ .first = 1 },
             .{ .first = 1 },
             .{ .first = 1 },
+            .{ .first = 1 },
         },
     };
     const block: GeocodeIndexBlock = .{ .dictionary = 0, .postings = 0, .attr = .{ .terms = 2 } };
     const valid = "\x00" ++ std.mem.asBytes(&header).* ++
         "\x05\x03\x00\x03oak\x01\x09\x02\x01t\x02\x02\x00\x00" ++ std.mem.asBytes(&block).*;
-    const inputs = &.{ "", "\x01ZRGIDX01", valid };
+    const inputs = &.{ "", "\x01ZRGIDX02", valid };
     try std.testing.fuzz({}, fuzzGeocodeIndex, .{ .corpus = try seeds(arena.allocator(), inputs) });
 }
 
@@ -792,6 +793,7 @@ test "fuzz geocode-query" {
                 .{ .first = 1 },
                 .{ .first = 1 },
                 .{ .first = 1 },
+                .{ .first = 1 },
             },
         },
         .dictionary = "\x00\x06garden\x01\x00",
@@ -801,6 +803,7 @@ test "fuzz geocode-query" {
     var engine: geocode.query.Engine = .{
         .bundle = .{ .uuid = @splat(2), .data = data, .mappings = @splat(null) },
         .index = .{ .view = engine_index, .mapping = .{ .bytes = &.{} } },
+        .locales = &.{ .forIso("DE"), .forIso("US") },
         .country_memory = .init(a),
         .regions = &.{.{ .id = @fromBackingInt(1), .iso = "" }},
         .aliases = &.{.{

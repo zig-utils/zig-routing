@@ -205,7 +205,6 @@ pub fn run(a: Allocator, gpa: Allocator, options: Options, cases: []const Case, 
 
 fn writeMiss(gpa: Allocator, out: *std.ArrayList(u8), case: Case, rank: ?usize, found: []const Found, status: u16) Allocator.Error!void {
     var w: JsonWriter = .init(gpa, out);
-    w.setPrecision(0);
     try w.beginObject();
     try w.field("kind", @as([]const u8, @tagName(case.kind)));
     try w.field("q", case.query);
@@ -215,7 +214,7 @@ fn writeMiss(gpa: Allocator, out: *std.ArrayList(u8), case: Case, rank: ?usize, 
     for (found[0..@min(found.len, 3)]) |one| {
         try w.beginObject();
         try w.field("label", one.label);
-        try w.field("metres", one.metres(case));
+        try w.field("metres", @round(one.metres(case)));
         try w.endObject();
     }
     try w.endArray();

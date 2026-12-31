@@ -27,9 +27,9 @@ jobs:
           set -euo pipefail
           case $R in
             liechtenstein|utrecht) oracle/fetch.sh $R; ln -s oracle/data/$R/extract.osm.pbf region.osm.pbf;;
-            luxembourg) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf;;
-            bremen) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/europe/germany/bremen-260101.osm.pbf;;
-            *) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/north-america/us/$R-260101.osm.pbf;;
+            luxembourg) curl -sfL --retry 6 --retry-all-errors --retry-delay 20 -o region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf;;
+            bremen) curl -sfL --retry 6 --retry-all-errors --retry-delay 20 -o region.osm.pbf https://download.geofabrik.de/europe/germany/bremen-260101.osm.pbf;;
+            *) curl -sfL --retry 6 --retry-all-errors --retry-delay 20 -o region.osm.pbf https://download.geofabrik.de/north-america/us/$R-260101.osm.pbf;;
           esac
           echo "SHA $R $(sha256sum < region.osm.pbf | cut -c1-64) $(stat -Lc %s region.osm.pbf)"
           time bun tools/corpus/geocode.ts $R=region.osm.pbf || echo "HARD some hard queries have no place"
@@ -73,7 +73,7 @@ jobs:
       - name: Photon
         run: |
           set -euo pipefail
-          curl -sfL --retry 5 -o photon.jar https://github.com/komoot/photon/releases/download/1.3.0/photon-1.3.0.jar
+          curl -sfL --retry 6 --retry-all-errors --retry-delay 20 -o photon.jar https://github.com/komoot/photon/releases/download/1.3.0/photon-1.3.0.jar
           java=$JAVA_HOME_21_X64/bin/java
           psql -d nominatim -qc 'CREATE INDEX ON placex(country_code)' -c "ALTER USER $USER WITH PASSWORD 'runner'"
           time $java -jar photon.jar import -user $USER -password runner -languages en,de,fr > photon-import.log 2>&1 || { tail -30 photon-import.log; exit 1; }
