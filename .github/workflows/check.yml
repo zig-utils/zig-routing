@@ -1,0 +1,55 @@
+name: Our search quality
+on:
+  push:
+    branches: ['check/ours']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  quality:
+    strategy:
+      fail-fast: false
+      matrix:
+        region: [liechtenstein, luxembourg, bremen, utrecht, district-of-columbia]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      R: ${{ matrix.region }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: quality
+      - uses: oven-sh/setup-bun@v2
+      - name: Data and queries
+        run: |
+          set -euo pipefail
+          case $R in
+            liechtenstein|utrecht) oracle/fetch.sh $R; ln -s oracle/data/$R/extract.osm.pbf region.osm.pbf;;
+            luxembourg) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf;;
+            bremen) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/europe/germany/bremen-260101.osm.pbf;;
+            *) curl -sfL --retry 5 -o region.osm.pbf https://download.geofabrik.de/north-america/us/$R-260101.osm.pbf;;
+          esac
+          echo "SHA $R $(sha256sum < region.osm.pbf | cut -c1-64) $(stat -Lc %s region.osm.pbf)"
+          time bun tools/corpus/geocode.ts $R=region.osm.pbf || echo "HARD some hard queries have no place"
+      - name: Ours
+        run: |
+          set -euo pipefail
+          zig build -Doptimize=ReleaseFast
+          zr=$PWD/zig-out/bin/zr
+          $zr geocode build region.osm.pbf places | tail -3
+          $zr geocode index places | tail -2
+          $zr geocode eval places --corpus bench/geocode/$R.jsonl --out ours.json --misses ours.misses.jsonl
+          echo '{"httpd":{"service":{"listen":"tcp://127.0.0.1:8002"}},"zig_routing":{"geocode_path":"places"}}' > c.json
+          $zr --config c.json serve > serve.log 2>&1 &
+          for i in $(seq 60); do curl -sf localhost:8002/photon/status > /dev/null && break; sleep 1; done
+          $zr geocode eval http://127.0.0.1:8002/nominatim --api nominatim --corpus bench/geocode/$R.jsonl --out ours-nominatim.json
+          python3 -I probe/compare.py $R
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ours-${{ matrix.region }}
+          path: |
+            *.json
+            *.jsonl
