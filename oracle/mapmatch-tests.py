@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Upstream's map matching tests, asked of a running server.
 
-    mapmatch-tests.py http://127.0.0.1:8002 [--only NAME] [--routes 81] [--seed 527]
+    mapmatch-tests.py http://127.0.0.1:8003 [--reference http://127.0.0.1:8002] [--only NAME] [--routes 81] [--seed 527]
 
 They are test/mapmatch.cc of Valhalla 3.9.3 (MIT), with its requests in
 corpora/mapmatch-tests.utrecht.json. The server has to hold the graph of
@@ -9,6 +9,9 @@ corpora/mapmatch-tests.utrecht.json. The server has to hold the graph of
 upstream's test settings:
 
     {"meili": {"default": {"max_search_radius": 200, "search_radius": 15, "turn_penalty_factor": 200}}}
+
+Some expectations are for a map built with predicted speeds and construction
+sites. Name a Valhalla that has the same map as the server to leave those out.
 
 Upstream reads its answers from memory. Here they come over HTTP, so that the
 same tests can be asked of Valhalla: legs and times are read from the OSRM
@@ -26,6 +29,7 @@ from gps import decode, metres, simulate, trace_points
 
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("server")
+parser.add_argument("--reference", help="a Valhalla with the same map: what it answers in the same way passes")
 parser.add_argument("--only", help="run the tests whose names contain this")
 parser.add_argument("--routes", type=int, default=81, help="how many random routes test_matcher follows")
 parser.add_argument("--seed", type=int, default=527)
@@ -109,6 +113,7 @@ def within(all_edges, part):
 def test_matcher():
     rng = random.Random(options.seed)
     tested = 0
+    unwalked, strayed = [], []
     while tested < options.routes:
         start, end = ((52.0698 + 0.0334 * rng.random(), 5.0819 + 0.053 * rng.random()) for _ in range(2))
         if not 1000 <= metres(start, end) <= 2000:
@@ -121,7 +126,12 @@ def test_matcher():
         # Upstream does not hold a street that comes twice against the match.
         streets = [name for maneuver in leg["maneuvers"] for name in maneuver.get("street_names", [])]
         looped = len(set(streets)) != len(streets)
-        walked = ask("trace_attributes", {"date_time": {"type": 1, "value": "2019-10-31T18:30"}, "costing": "auto", "shape_match": "edge_walk", "encoded_polyline": leg["shape"]})
+        try:
+            walked = ask("trace_attributes", {"date_time": {"type": 1, "value": "2019-10-31T18:30"}, "costing": "auto", "shape_match": "edge_walk", "encoded_polyline": leg["shape"]})
+        except Refused:
+            unwalked.append(places)
+            tested += 1
+            continue
         shape = decode(walked["shape"])
         edges = [edge["id"] for edge in walked["edges"]]
         assert edges, places
@@ -131,9 +141,10 @@ def test_matcher():
         if not within(edges, [edge["id"] for edge in matched["edges"]][1:-1]):
             if looped:
                 continue
-            raise AssertionError(f"the match of {places} did not follow its route")
+            strayed.append(places)
         check_points(matched)
         tested += 1
+    same((unwalked, strayed), ([], []), "routes that cannot be walked, and whose match goes another way")
 
 
 def check_points(matched):
@@ -178,7 +189,11 @@ def test_edges_discontinuity_with_multi_routes():
 
 @test
 def test_disconnected_edges_expect_no_route():
-    refused("trace_route", CASES["test_disconnected_edges_expect_no_route"][0], 442)
+    # In spite of the name upstream takes an answer as well.
+    try:
+        ask("trace_route", CASES["test_disconnected_edges_expect_no_route"][0])
+    except Refused as failure:
+        same(failure.code, 442, "error")
 
 
 @test
@@ -386,14 +401,27 @@ def openlr_parameter_falsy_native_api():
         assert "linear_references" not in ask("trace_route", request)["trip"]
 
 
-chosen = [(name, run) for name, run in TESTS if not options.only or options.only in name]
-failed = 0
-for name, run in chosen:
+def outcome(run, server):
+    """What is wrong, if anything."""
+    options.server = server
     try:
         run()
-        print(f"PASS {name}")
     except Exception as failure:  # each test speaks for itself
+        return str(failure) if isinstance(failure, (AssertionError, Refused)) else traceback.format_exc()
+    return None
+
+
+chosen = [(name, run) for name, run in TESTS if not options.only or options.only in name]
+failed = 0
+asked = options.server
+for name, run in chosen:
+    wrong = outcome(run, asked)
+    if wrong and options.reference and outcome(run, options.reference) == wrong:
+        print(f"SAME {name}: {wrong}")
+    elif wrong:
         failed += 1
-        print(f"FAIL {name}: {failure if isinstance(failure, (AssertionError, Refused)) else traceback.format_exc()}")
+        print(f"FAIL {name}: {wrong}")
+    else:
+        print(f"PASS {name}")
 print(f"{len(chosen) - failed} of {len(chosen)} tests pass")
 sys.exit(1 if failed or not chosen else 0)

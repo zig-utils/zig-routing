@@ -165,7 +165,8 @@ pub fn resolve(
 ) ![]const Result {
     try control.check();
     if (trace.len < 2 or trace.len >= core.no_index) return error.InvalidTraceShape;
-    if (!(options.interpolation_distance > 0) or !std.math.isFinite(options.interpolation_distance)) return error.InvalidInterpolationDistance;
+    // With zero only the same place again is no measurement of its own.
+    if (!(options.interpolation_distance >= 0) or !std.math.isFinite(options.interpolation_distance)) return error.InvalidInterpolationDistance;
     if (options.best_paths == 0) return error.InvalidBestPathCount;
     var has_timestamp = false;
     for (trace, 0..) |measurement, i| {
