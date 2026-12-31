@@ -13698,6 +13698,70 @@ test "walk to a station, ride to another one and walk on" {
     try testing.expect(modes[0] != 0 and modes[1] != 0);
 }
 
+test "a place on the street of a station is on the street and on the way to the station" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    var town: OsrmTown = undefined;
+    try town.startWith(a, try gurka.mapToCoordinates(
+        \\          S                    T
+        \\A--------------------B-------------------C
+        \\|                                        |
+        \\D----------------------------------------E
+    , 50), &.{
+        .{ .label = "AB", .tags = road }, .{ .label = "BC", .tags = road },
+        .{ .label = "AD", .tags = road }, .{ .label = "DE", .tags = road },
+        .{ .label = "CE", .tags = road },
+    }, &.{ .{ .label = "S", .tags = station_tags }, .{ .label = "T", .tags = station_tags } }, &.{}, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false, .content = .{ .import_bike_share_stations = true } });
+    defer town.deinit();
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    const west = town.fixture.findNode("A").?.location;
+    const middle = town.fixture.findNode("B").?.location;
+    const east = town.fixture.findNode("C").?.location;
+    const far = town.fixture.findNode("E").?.location;
+    const cost = .{ "trip", "summary", "cost" };
+    const dear = "\"costing_options\":{\"pedestrian\":{\"mode_factor\":1,\"bss_rent_penalty\":3600}}";
+    const free = "\"costing_options\":{\"pedestrian\":{\"mode_factor\":1,\"bss_rent_cost\":0,\"bss_rent_penalty\":0},\"bicycle\":{\"bss_return_cost\":0,\"bss_return_penalty\":0}}";
+    // On both sides of the first station, which is half way.
+    for ([_]f64{ 0.1, 0.3, 0.45, 0.55, 0.7, 0.9 }) |share| {
+        const there: routing.geo.PointLL = .init(west.lng + share * (middle.lng - west.lng), west.lat);
+        errdefer std.debug.print("{d} of the street\n", .{share});
+        for ([_]routing.geo.PointLL{ west, middle, far }) |end| for ([_][2]routing.geo.PointLL{ .{ there, end }, .{ end, there } }) |trip| {
+            var found: [2]f64 = undefined;
+            for ([_][]const u8{ "pedestrian", "bikeshare" }, &found) |mode, *out| {
+                const root = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",{s},\"locations\":{s}}}", .{ mode, dear, try placesJson(a, &trip) }), 200);
+                out.* = number(try dig(.{ .object = root }, cost));
+            }
+            // Each part of a street has a length in whole metres.
+            try testing.expectApproxEqAbs(found[0], found[1], 2);
+        };
+        // The walk to the station does not go by a junction. It costs twice as
+        // much as one along the street, so further on it is not worth it.
+        if (share > 0.6) continue;
+        const ride = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"bikeshare\",{s},\"locations\":{s}}}", .{ free, try placesJson(a, &.{ there, east }) }), 200);
+        var walked: f64 = 0;
+        for ((try dig(.{ .object = ride }, .{ "trip", "legs", 0, "maneuvers" })).array.items) |m| {
+            if (!std.mem.eql(u8, m.object.get("travel_mode").?.string, "pedestrian")) break;
+            walked += 1000 * number(m.object.get("length").?);
+        } else return error.TestNoRide;
+        try testing.expect(walked < @abs(share - 0.476) * west.distance(middle) + 80);
+    }
+
+    // At a station the bicycle is right there, and so is the place to leave it.
+    const ends = [_]routing.geo.PointLL{ town.fixture.findNode("S").?.location, town.fixture.findNode("T").?.location };
+    for ([_][2]routing.geo.PointLL{ ends, .{ ends[1], ends[0] } }) |trip| {
+        const ride = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"bikeshare\",{s},\"locations\":{s}}}", .{ free, try placesJson(a, &trip) }), 200);
+        var metres = [2]f64{ 0, 0 };
+        for ((try dig(.{ .object = ride }, .{ "trip", "legs", 0, "maneuvers" })).array.items) |m|
+            metres[@intFromBool(std.mem.eql(u8, m.object.get("travel_mode").?.string, "bicycle"))] += 1000 * number(m.object.get("length").?);
+        try testing.expectApproxEqAbs(0, metres[0], 1);
+        try testing.expect(metres[1] > 900);
+        const table = try town.endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"bikeshare\",{s},\"sources\":{s},\"targets\":{s}}}", .{ free, try placesJson(a, trip[0..1]), try placesJson(a, trip[1..]) }), 200);
+        try testing.expectApproxEqAbs(metres[1], 1000 * number(try dig(.{ .object = table }, .{ "sources_to_targets", 0, 0, "distance" })), 3);
+    }
+}
+
 /// Add stations beside the streets of a town.
 fn withStations(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, count: usize) !gurka.Dataset {
     var out = town;
@@ -13725,6 +13789,49 @@ fn withFootways(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, one_
     var out = town;
     out.ways = ways;
     return out;
+}
+
+test "a bicycle that nobody has to take makes no trip dearer" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(421);
+    const rng = random.random();
+    var cheaper: usize = 0;
+    var same: usize = 0;
+    for (0..4) |round| {
+        const dataset = try withStations(a, rng, try withFootways(a, rng, try townDataset(a, rng, 12, 12), 3), 40);
+        var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2, .content = .{ .import_bike_share_stations = true } });
+        defer built.deinit();
+        const view = &built.bundle.view;
+        var svc: routing.api.service.Service = .{ .graph = view };
+        svc.register(.route, routing.api.street_route.handle);
+        var endpoint: Endpoint = .init(&svc);
+        defer endpoint.deinit();
+        for (0..60) |i| {
+            // Along a street, and every other time close to a station.
+            var ends: [2]routing.geo.PointLL = undefined;
+            for (&ends) |*end| {
+                const near = if (i % 2 == 0) dataset.nodes[dataset.nodes.len - 1 - rng.uintLessThan(usize, 40)].location else dataset.nodes[rng.uintLessThan(usize, dataset.nodes.len - 40)].location;
+                end.* = .init(near.lng + (rng.float(f64) - 0.5) * 0.0004, near.lat + (rng.float(f64) - 0.5) * 0.0004);
+            }
+            const places = try placesJson(a, &ends);
+            var found: [2]?f64 = undefined;
+            for ([_][]const u8{ "pedestrian", "bikeshare" }, &found) |mode, *out| {
+                const body = try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"costing_options\":{{\"pedestrian\":{{\"mode_factor\":1,\"bss_rent_cost\":{d},\"bss_rent_penalty\":0}}}},\"locations\":{s}}}", .{ mode, 60 * (round % 2), places });
+                const res = try endpoint.ask("/route", &.{}, body);
+                const root = try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{});
+                out.* = if (res.status == 200) number(try dig(root, .{ "trip", "summary", "cost" })) else null;
+            }
+            const on_foot = found[0] orelse continue;
+            errdefer std.debug.print("round {d}, trip {d}: {d} on foot and {any} with the stations, {s}\n", .{ round, i, on_foot, found[1], places });
+            const shared = found[1] orelse return error.TestNoTrip;
+            try testing.expect(shared <= on_foot + 0.5);
+            if (shared < on_foot - 2) cheaper += 1 else same += 1;
+        }
+    }
+    errdefer std.debug.print("{d} trips are cheaper and {d} are not\n", .{ cheaper, same });
+    try testing.expect(cheaper > 20 and same > 20);
 }
 
 /// What the ways between all stations cost in one way to travel. An arrival
