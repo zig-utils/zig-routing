@@ -172,7 +172,7 @@ work = pathlib.Path(options.out).resolve().parent
     "name": "mock", "url": f"http://127.0.0.1:{options.port}/", "attribution": "Nobody", "licence": "CC0-1.0", "every_s": every_s,
     "layout": {"format": "json", "rows": "parts", "openlr": "where", "speed": "kmh", "observed_at": "at", "clock": "unix"}}]}))
 (work / "server.json").write_text(json.dumps({
-    "mjolnir": {"tile_dir": options.bundle}, "httpd": {"service": {"listen": f"tcp://127.0.0.1:{options.port + 1}"}}}))
+    "zig_routing": {"bundle_path": options.bundle}, "httpd": {"service": {"listen": f"tcp://127.0.0.1:{options.port + 1}"}}}))
 reports = work / "feed-reports.jsonl"
 programs = {
     "server": subprocess.Popen([options.zr, "--config", str(work / "server.json"), "serve"], stdout=open(work / "server.log", "w"), stderr=subprocess.STDOUT, start_new_session=True),
@@ -186,7 +186,7 @@ feed.gone = (begin + (until - begin) / 2, begin + (until - begin) / 2 + min(2400
 try:
     time.sleep(20)
     # Long streets that a car follows from one end to the other.
-    probes = []
+    probes, refused = [], collections.Counter()
     for code, metres in sorted(streets, key=lambda one: -one[1]):
         if len(probes) == 12:
             break
@@ -194,12 +194,13 @@ try:
             start, end = ends(code)
             try:
                 length, _ = route(start, end)
-            except OSError:
+            except OSError as error:
+                refused[str(error)] += 1
                 continue
             if abs(length - metres) < 15:
                 probes.append((code, metres, start, end))
     if not probes:
-        faults.append("no street to check")
+        faults.append(f"no street to check, refused: {dict(refused)}")
     while time.time() < until and not faults:
         time.sleep(30)
         for name, program in programs.items():
