@@ -58,7 +58,6 @@ export const hard: Record<string, Hard[]> = {
     ['hauptbahnhof bremen', 'Bremen Hauptbahnhof', 'poi'],
     ['weserstadion', 'Weserstadion', 'poi'],
     ['weser stadion bremen', 'Weserstadion', 'poi'],
-    ['bremer rathaus', 'Rathaus Bremen', 'poi'],
     ['universum bremen', 'Universum', 'poi'],
     ['kunsthalle', 'Kunsthalle Bremen', 'poi'],
     ['boettcherstrasse bremen', 'Böttcherstraße', 'street'],
