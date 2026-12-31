@@ -42,6 +42,8 @@ pub const Settings = struct {
     /// The operator's listener of the server. Without it the server goes on
     /// with the old graph until it is told to reload in another way.
     reload: ?bench.Target = null,
+    /// Names the bundle to a server with several.
+    reload_path: []const u8 = "/reload",
 };
 
 pub const Outcome = enum {
@@ -308,7 +310,7 @@ const Task = struct {
         var client: diff.Client = try .init(address, reload_timeout_ms);
         defer client.deinit(self.gpa);
         // Without a body it would be a GET.
-        const response = try client.exchange(self.gpa, .{ .path = "/reload", .body = "{}", .number = 0 });
+        const response = try client.exchange(self.gpa, .{ .path = self.settings.reload_path, .body = "{}", .number = 0 });
         if (response.status != 200) return error.ReloadRefused;
         const expected = std.fmt.bytesToHex(uuid orelse return, .lower);
         if (std.mem.indexOf(u8, response.body, &expected) == null) return error.OtherGraphServed;
@@ -374,7 +376,7 @@ const Asker = struct {
 
     fn init(gpa: Allocator, base: *const Service, graph: *const dataset.Dataset) Asker {
         var svc = base.*;
-        svc.datasets = null;
+        svc.graphs = &.{};
         graph.apply(&svc);
         return .{ .svc = svc, .arena = .init(gpa, .{}), .scratch = .init(gpa, .{}) };
     }
