@@ -86,7 +86,9 @@ pub const Header = extern struct {
     version: u32,
     edge_count: u32,
     record_count: u32,
-    reserved: u32 = 0,
+    /// How long after the last update the speeds count. Zero leaves it to
+    /// whoever reads them.
+    max_age_seconds: u32 = 0,
     sequence: u64 = 0,
     last_update: u64 = 0,
     live_to_bound_bits: u64 = @bitCast(@as(f64, 1)),
@@ -106,7 +108,7 @@ comptime {
     std.debug.assert(@bitOffsetOf(Record, "congestion1") == 44 and @bitOffsetOf(Record, "has_incidents") == 62);
     std.debug.assert(@sizeOf(Header) == 64 and @alignOf(Header) == 8);
     std.debug.assert(@offsetOf(Header, "dataset_uuid") == 8 and @offsetOf(Header, "version") == 24 and
-        @offsetOf(Header, "edge_count") == 28 and @offsetOf(Header, "record_count") == 32 and @offsetOf(Header, "reserved") == 36);
+        @offsetOf(Header, "edge_count") == 28 and @offsetOf(Header, "record_count") == 32 and @offsetOf(Header, "max_age_seconds") == 36);
     std.debug.assert(@offsetOf(Header, "sequence") == 40 and @offsetOf(Header, "last_update") == 48 and @offsetOf(Header, "live_to_bound_bits") == 56);
     std.debug.assert(@sizeOf(RankBlock) == 16 and @offsetOf(RankBlock, "mask") == 0 and
         @offsetOf(RankBlock, "first") == 8 and @offsetOf(RankBlock, "reserved") == 12);
@@ -145,7 +147,7 @@ pub const View = struct {
     pub fn parse(bytes: []const u8, uuid: format.DatasetUuid, edge_count: usize, deadline: io.Deadline) !View {
         if (deadline.expired()) return error.DeadlineExceeded;
         const view_header = &(try io.typedSlice(Header, bytes, 0, 1))[0];
-        if (!std.mem.eql(u8, &view_header.tag, &magic) or view_header.version != version or view_header.reserved != 0)
+        if (!std.mem.eql(u8, &view_header.tag, &magic) or view_header.version != version)
             return error.InvalidLiveTrafficHeader;
         if (!std.mem.eql(u8, &view_header.dataset_uuid, &uuid)) return error.LiveTrafficDatasetUuidMismatch;
         if (view_header.edge_count != edge_count or view_header.record_count > edge_count)
@@ -232,10 +234,14 @@ pub const Reader = struct {
 pub const Overlays = struct {
     view: ?View = null,
 
-    pub fn init(view: ?View, now: u64, max_age_seconds: u64) Overlays {
+    /// The writer knows better than `default_age_seconds` how often its feeds
+    /// have something new.
+    pub fn init(view: ?View, now: u64, default_age_seconds: u64) Overlays {
         const data = view orelse return .{};
         const state = data.metadata() orelse return .{};
-        if (state.last_update == 0 or state.last_update > now or now - state.last_update > max_age_seconds)
+        const written = @atomicLoad(u32, &data.header.max_age_seconds, .monotonic);
+        const max_age: u64 = if (written == 0) default_age_seconds else written;
+        if (state.last_update == 0 or state.last_update > now or now - state.last_update > max_age)
             return .{};
         return .{ .view = data };
     }
@@ -357,6 +363,12 @@ pub const Writer = struct {
     pub fn close(self: Writer) void {
         self.mapping.unmap();
         self.file.close();
+    }
+
+    /// Tell the readers how long the speeds count without an update.
+    pub fn setMaxAge(self: Writer, seconds: u64) void {
+        const header = @constCast(self.view.header);
+        @atomicStore(u32, &header.max_age_seconds, @intCast(std.math.clamp(seconds, 1, std.math.maxInt(u32))), .monotonic);
     }
 
     /// Publish a bulk update. Repeated entries for an edge are applied in order.

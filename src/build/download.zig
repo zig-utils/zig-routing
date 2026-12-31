@@ -77,27 +77,87 @@ const Hasher = union(enum) {
 
 /// Read a small text, like a checksum.
 pub fn fetchText(a: Allocator, url: []const u8, limits: Limits) ![]const u8 {
-    var body: std.ArrayList(u8) = .empty;
-    errdefer body.deinit(a);
-    const Memory = struct {
-        a: Allocator,
-        body: *std.ArrayList(u8),
-
-        fn write(self: *const @This(), bytes: []const u8) !void {
-            try self.body.appendSlice(self.a, bytes);
-        }
-    };
-    const memory: Memory = .{ .a = a, .body = &body };
+    var memory: Memory = .{ .a = a };
+    errdefer memory.body.deinit(a);
     var attempt: u32 = 1;
     while (true) : (attempt += 1) {
         get(a, url, limits, &memory) catch |err| {
             try pauseAfter(err, attempt, limits);
-            body.clearRetainingCapacity();
+            memory.body.clearRetainingCapacity();
             continue;
         };
-        return body.toOwnedSlice(a);
+        return memory.body.toOwnedSlice(a);
     }
 }
+
+/// What a request says besides its address.
+pub const Ask = struct {
+    /// Only sent to the server of the address itself, not after a redirect to another.
+    headers: []const std.http.Header = &.{},
+    /// What the last answer said, so that the server can say that nothing changed.
+    etag: ?[]const u8 = null,
+    modified: ?[]const u8 = null,
+
+    fn check(self: *const Ask) !void {
+        for (self.headers) |header| {
+            if (header.name.len == 0) return error.InvalidHeader;
+            for (header.name) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_') return error.InvalidHeader;
+            if (!printable(header.value)) return error.InvalidHeader;
+        }
+    }
+};
+
+fn printable(text: []const u8) bool {
+    for (text) |byte| if (byte < ' ' or byte == 0x7f) return false;
+    return true;
+}
+
+/// What an answer says besides its body.
+pub const Told = struct {
+    a: Allocator,
+    /// The document is the same as the last time.
+    unchanged: bool = false,
+    etag: ?[]const u8 = null,
+    modified: ?[]const u8 = null,
+    /// How long the server wants to be left alone, also if it refused.
+    retry_after_s: ?u32 = null,
+    gzip: bool = false,
+
+    fn hear(self: *Told, head: *const Head) !void {
+        var headers = head.iterateHeaders();
+        while (headers.next()) |header| {
+            if (std.ascii.eqlIgnoreCase(header.name, "etag")) {
+                if (printable(header.value)) self.etag = try self.a.dupe(u8, header.value);
+            } else if (std.ascii.eqlIgnoreCase(header.name, "last-modified")) {
+                if (printable(header.value)) self.modified = try self.a.dupe(u8, header.value);
+            } else if (std.ascii.eqlIgnoreCase(header.name, "retry-after")) {
+                // It may be a date too, which nobody has to follow to the second.
+                self.retry_after_s = std.fmt.parseInt(u32, header.value, 10) catch null;
+            }
+        }
+    }
+};
+
+/// Read a document that changes, once and without another attempt. Returns
+/// null if it is the same as the last time. Everything is allocated in `a`,
+/// which has to be an arena.
+pub fn fetchDocument(a: Allocator, url: []const u8, ask: *const Ask, told: *Told, limits: Limits) !?[]const u8 {
+    try ask.check();
+    var memory: Memory = .{ .a = a };
+    try getWith(a, url, ask, told, limits, &memory);
+    if (told.unchanged) return null;
+    if (told.gzip) return try io.inflateGzip(a, memory.body.items, std.math.cast(usize, limits.max_bytes) orelse std.math.maxInt(usize), limits.deadline);
+    return memory.body.items;
+}
+
+const Memory = struct {
+    a: Allocator,
+    body: std.ArrayList(u8) = .empty,
+
+    fn write(self: *Memory, bytes: []const u8) !void {
+        try self.body.appendSlice(self.a, bytes);
+    }
+};
 
 /// Waits, if it makes sense to try again. Otherwise returns the error.
 fn pauseAfter(err: anyerror, attempt: u32, limits: Limits) !void {
@@ -158,24 +218,40 @@ fn fetchOnce(gpa: Allocator, url: []const u8, dir: io.Directory, name: [:0]const
 
 /// Give the body of `url` to `sink.write`, after redirects.
 fn get(gpa: Allocator, url: []const u8, limits: Limits, sink: anytype) !void {
+    return getWith(gpa, url, &.{}, null, limits, sink);
+}
+
+fn getWith(gpa: Allocator, url: []const u8, ask: *const Ask, told: ?*Told, limits: Limits, sink: anytype) !void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
     var next = url;
+    var first: ?Origin = null;
     for (0..max_redirects + 1) |_| {
         const uri = std.Uri.parse(next) catch return error.InvalidSourceAddress;
         const origin = Origin.openUri(a, uri) catch |err| return if (err == error.InvalidBundleOrigin) error.InvalidSourceAddress else err;
         const query = if (uri.query) |part| range_http.component(part) else "";
         for (query) |byte| if (byte <= ' ' or byte >= 0x7f) return error.InvalidSourceAddress;
-        const request = try std.fmt.allocPrint(a, "GET {s}{s}{s} HTTP/1.1\r\nHost: {s}:{d}\r\nUser-Agent: zig-routing\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n", .{
-            if (origin.path.len == 0) "/" else origin.path, if (query.len == 0) "" else "?", query, origin.host, origin.port,
+        var request: std.Io.Writer.Allocating = .init(a);
+        const w = &request.writer;
+        try w.print("GET {s}{s}{s} HTTP/1.1\r\nHost: {s}:{d}\r\nUser-Agent: zig-routing\r\nAccept-Encoding: {s}\r\nConnection: close\r\n", .{
+            if (origin.path.len == 0) "/" else origin.path, if (query.len == 0) "" else "?", query, origin.host, origin.port, if (told == null) "identity" else "gzip",
         });
+        if (first == null) first = origin;
+        // A key for one server is nothing for another.
+        const own = first.?;
+        if (own.port == origin.port and std.ascii.eqlIgnoreCase(own.host, origin.host) and (own.roots == null) == (origin.roots == null)) {
+            for (ask.headers) |header| try w.print("{s}: {s}\r\n", .{ header.name, header.value });
+        }
+        if (ask.etag) |etag| try w.print("If-None-Match: {s}\r\n", .{etag});
+        if (ask.modified) |modified| try w.print("If-Modified-Since: {s}\r\n", .{modified});
+        try w.writeAll("\r\n");
         var socket = try origin.connect(limits.deadline.min(.fromNowMs(limits.idle_ms)));
         defer socket.close();
         socket.deadline = limits.deadline;
         socket.idle_ms = limits.idle_ms;
-        var answer: Answer(@TypeOf(sink)) = .{ .a = a, .max_bytes = limits.max_bytes, .sink = sink };
-        try origin.exchange(socket, request, &answer);
+        var answer: Answer(@TypeOf(sink)) = .{ .a = a, .max_bytes = limits.max_bytes, .sink = sink, .told = told };
+        try origin.exchange(socket, request.written(), &answer);
         const location = answer.location orelse return;
         const to = try resolve(a, uri, origin.port, location);
         // What was asked for in private stays private.
@@ -193,6 +269,8 @@ pub fn Answer(comptime Sink: type) type {
         max_bytes: u64,
         sink: Sink,
         location: ?[]const u8 = null,
+        /// Without it only a plain body is an answer.
+        told: ?*Told = null,
 
         pub fn receive(self: *@This(), connection: anytype) !void {
             var buffer: [max_header]u8 = undefined;
@@ -200,8 +278,14 @@ pub fn Answer(comptime Sink: type) type {
             var http: std.http.Reader = .{ .in = &input.interface, .interface = undefined, .state = .ready, .max_head_len = buffer.len };
             const raw = http.receiveHead() catch |err| return input.failure orelse err;
             const head = try Head.parse(raw);
+            if (self.told) |told| try told.hear(&head);
             switch (head.status) {
                 .ok => {},
+                .not_modified => {
+                    const told = self.told orelse return error.SourceRefused;
+                    told.unchanged = true;
+                    return;
+                },
                 .moved_permanently, .found, .see_other, .temporary_redirect, .permanent_redirect => {
                     self.location = try self.a.dupe(u8, head.location orelse return error.InvalidRedirect);
                     return;
@@ -210,7 +294,11 @@ pub fn Answer(comptime Sink: type) type {
                 .request_timeout, .too_many_requests, .internal_server_error, .bad_gateway, .service_unavailable, .gateway_timeout => return error.SourceBusy,
                 else => return error.SourceRefused,
             }
-            if (head.content_encoding != .identity) return error.UnexpectedEncoding;
+            if (head.content_encoding != .identity) {
+                const told = self.told orelse return error.UnexpectedEncoding;
+                if (head.content_encoding != .gzip) return error.UnexpectedEncoding;
+                told.gzip = true;
+            }
             const length = head.content_length;
             if (length) |size| if (size > self.max_bytes) return error.DownloadTooLarge;
             const chunk = try self.a.alloc(u8, 256 * 1024);
@@ -327,4 +415,42 @@ test "a download keeps its name for complete files" {
             try scratch.dir.deleteFile("it");
         } else |_| try testing.expectEqual(0, left);
     }
+}
+
+test "a document that did not change is not sent again" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const packed_text = try io.deflateGzip(a, "abc", .none);
+    const Case = struct { answer: []const u8, result: anyerror!?[]const u8, etag: ?[]const u8 = null, modified: ?[]const u8 = null, retry_after_s: ?u32 = null };
+    const cases = [_]Case{
+        .{ .answer = "HTTP/1.1 200 OK\r\nETag: W/\"7\"\r\nLast-Modified: Thu, 31 Dec 2026 18:45:07 GMT\r\nContent-Length: 3\r\n\r\nabc", .result = "abc", .etag = "W/\"7\"", .modified = "Thu, 31 Dec 2026 18:45:07 GMT" },
+        .{ .answer = "HTTP/1.1 304 Not Modified\r\nETag: W/\"7\"\r\n\r\n", .result = null, .etag = "W/\"7\"" },
+        .{ .answer = try std.fmt.allocPrint(a, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {d}\r\n\r\n{s}", .{ packed_text.len, packed_text }), .result = "abc" },
+        .{ .answer = "HTTP/1.1 429 Slow down\r\nRetry-After: 120\r\nContent-Length: 0\r\n\r\n", .result = error.SourceBusy, .retry_after_s = 120 },
+        .{ .answer = "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: 3\r\n\r\nabc", .result = error.UnexpectedEncoding },
+        .{ .answer = "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 3\r\n\r\nabc", .result = error.HttpContentEncodingUnsupported },
+        .{ .answer = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc", .result = error.InvalidGzip },
+    };
+    for (cases, 0..) |case, i| {
+        errdefer std.debug.print("case {d}\n", .{i});
+        const listener = try io.Listener.listen(io.Address.loopback(0), .{});
+        defer listener.close();
+        const script: Script = .{ .listener = listener, .answers = &.{case.answer} };
+        const thread = try std.Thread.spawn(.{}, Script.run, .{&script});
+        defer thread.join();
+        const address = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}/feed", .{try listener.port()});
+        var told: Told = .{ .a = a };
+        const got = fetchDocument(a, address, &.{ .headers = &.{.{ .name = "X-Key", .value = "secret" }}, .etag = "W/\"6\"" }, &told, .{ .idle_ms = 10_000, .max_bytes = 4096 });
+        if (case.result) |expected| {
+            const body = try got;
+            if (expected) |text| try testing.expectEqualStrings(text, body.?) else try testing.expectEqual(null, body);
+        } else |err| if (err == error.InvalidGzip) try testing.expect(std.meta.isError(got)) else try testing.expectError(err, got);
+        if (case.etag) |etag| try testing.expectEqualStrings(etag, told.etag.?) else try testing.expectEqual(null, told.etag);
+        if (case.modified) |modified| try testing.expectEqualStrings(modified, told.modified.?) else try testing.expectEqual(null, told.modified);
+        try testing.expectEqual(case.retry_after_s, told.retry_after_s);
+    }
+    var told: Told = .{ .a = a };
+    for ([_]std.http.Header{ .{ .name = "", .value = "x" }, .{ .name = "A b", .value = "x" }, .{ .name = "A", .value = "x\r\nB: y" } }) |header|
+        try testing.expectError(error.InvalidHeader, fetchDocument(a, "http://127.0.0.1:1/", &.{ .headers = &.{header} }, &told, .{}));
 }

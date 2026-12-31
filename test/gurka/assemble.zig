@@ -13009,6 +13009,376 @@ test "a trace with recorded times takes as long as it did" {
     try testing.expectEqual(136, (try endpoint.post(a, "/trace_route", uneven, 400)).get("error_code").?.integer);
 }
 
+/// The code of a line, as a sender with another map would write it.
+fn lineCode(out: *[graph.openlr.max_encoded_bytes]u8, view: *const graph.reader.View, a: std.mem.Allocator, edges: []const format.EdgeId, shift: routing.geo.PointLL) ![]const u8 {
+    var shape: std.ArrayList(routing.geo.PointLL) = .empty;
+    var metres: f64 = 0;
+    for (edges, 0..) |id, i| {
+        const points = try view.shape(id, a);
+        for (points[@intFromBool(i != 0)..]) |c| try shape.append(a, .init(c.toPoint().lng + shift.lng, c.toPoint().lat + shift.lat));
+        metres += @floatFromInt((try view.edge(id)).geom.len_m);
+    }
+    const class = (try view.class((try view.edge(edges[0])).cls.class_id)).category.road_class;
+    return graph.openlr.line(out, shape.items, class, 3, metres, .none);
+}
+
+test "the streets of a town are found by their OpenLR lines" {
+    const feeds = routing.traffic;
+    var random = std.Random.DefaultPrng.init(203);
+    const rng = random.random();
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var built = try Built.assemble(try townDataset(a, rng, 12, 12), 2);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    // On the sender's map everything lies somewhere else by a few metres.
+    for ([_]f64{ 0, 0.00004 }) |off| {
+        var asked: usize = 0;
+        var right: usize = 0;
+        for (view.edges, 0..) |edge, i| {
+            const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+            const class = try view.class(edge.cls.class_id);
+            if (!class.forwardAccess().auto or edge.geom.len_m < 15) continue;
+            asked += 1;
+            var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+            defer arena.deinit();
+            var text: [graph.openlr.max_encoded_bytes]u8 = undefined;
+            const code = try lineCode(&text, view, arena.allocator(), &.{id}, .init((rng.float(f64) * 2 - 1) * off, (rng.float(f64) * 2 - 1) * off));
+            var points: [feeds.openlr.max_points]feeds.openlr.Point = undefined;
+            const found = try feeds.openlr_match.match(arena.allocator(), view, try feeds.openlr.decodeText(code, &points), .{}, .none);
+            if (found != .pieces) continue;
+            // The rounded ends may reach a metre or so into the next streets.
+            var covered: f64 = 0;
+            var other: f64 = 0;
+            for (found.pieces) |piece| {
+                const metres = (piece.end - piece.begin) * @as(f64, @floatFromInt((try view.edge(piece.edge)).geom.len_m));
+                if (piece.edge == id) covered += metres else other += metres;
+            }
+            const slack = 3 + 2 * off * 111_195;
+            if (covered >= @as(f64, @floatFromInt(edge.geom.len_m)) - slack and other <= slack) right += 1;
+        }
+        errdefer std.debug.print("{d} of {d} streets with the map off by {d}\n", .{ right, asked, off });
+        try testing.expect(asked > 300);
+        try testing.expect(right * 100 >= asked * @as(usize, if (off == 0) 99 else 95));
+    }
+}
+
+test "a line with offsets, a one-way street and lines that are nowhere" {
+    const feeds = routing.traffic;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "primary" }};
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\A-----B-----C-----D
+        \\            |
+        \\            E
+    , 50), &.{
+        .{ .label = "AB", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "oneway", .value = "yes" } } },
+        .{ .label = "BC", .tags = road },
+        .{ .label = "CD", .tags = road },
+        .{ .label = "CE", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const way = [_]format.EdgeId{ try directedBetween(view, &fixture, "A", "B"), try directedBetween(view, &fixture, "B", "C"), try directedBetween(view, &fixture, "C", "D") };
+    var text: [graph.openlr.max_encoded_bytes]u8 = undefined;
+    var points: [feeds.openlr.max_points]feeds.openlr.Point = undefined;
+    var line = try feeds.openlr.decodeText(try lineCode(&text, view, a, &way, .init(0, 0)), &points);
+    const whole = (try feeds.openlr_match.match(a, view, line, .{}, .none)).pieces;
+    try testing.expectEqual(3, whole.len);
+    for (way, whole) |id, piece| {
+        try testing.expectEqual(id, piece.edge);
+        try testing.expectApproxEqAbs(0, piece.begin, 0.01);
+        try testing.expectApproxEqAbs(1, piece.end, 0.01);
+    }
+    // Each street has a third of the length.
+    line.start = .{ .share = 0.5 };
+    line.end = .{ .metres = 60 };
+    const middle = (try feeds.openlr_match.match(a, view, line, .{}, .none)).pieces;
+    try testing.expectEqual(2, middle.len);
+    try testing.expectEqual(way[1], middle[0].edge);
+    try testing.expectApproxEqAbs(0.5, middle[0].begin, 0.02);
+    try testing.expectEqual(way[2], middle[1].edge);
+    try testing.expectApproxEqAbs(0.8, middle[1].end, 0.02);
+    line.start = .{ .share = 0.7 };
+    line.end = .{ .share = 0.4 };
+    try testing.expectEqual(.empty, (try feeds.openlr_match.match(a, view, line, .{}, .none)).failure);
+    line.start = .{ .metres = 0 };
+    line.end = .{ .metres = 0 };
+
+    // The sender says that the way is twice as long.
+    points[0].metres *= 2;
+    try testing.expectEqual(.no_way, (try feeds.openlr_match.match(a, view, line, .{}, .none)).failure);
+    points[0].metres /= 2;
+    // Nobody drives it the other way round, because it begins with a one-way street.
+    std.mem.swap(feeds.openlr.Point, &points[0], &points[1]);
+    points[0].metres = points[1].metres;
+    points[0].lowest_class = points[1].lowest_class;
+    try testing.expectEqual(.no_street, (try feeds.openlr_match.match(a, view, line, .{}, .none)).failure);
+    std.mem.swap(feeds.openlr.Point, &points[0], &points[1]);
+    points[0].at.lat += 0.01;
+    try testing.expectEqual(.no_street, (try feeds.openlr_match.match(a, view, line, .{}, .none)).failure);
+}
+
+/// A server that has a new document every few minutes, and trouble in between.
+const MockFeed = struct {
+    codes: []const []const u8,
+    rng: std.Random,
+    now: u64 = 0,
+    /// Of the document that it has now.
+    version: u64 = 0,
+    asked: usize = 0,
+    unchanged: usize = 0,
+    failed: usize = 0,
+    last_ms: u64 = 0,
+    now_ms: u64 = 0,
+    /// The least time between two requests that it saw.
+    least_ms: u64 = std.math.maxInt(u64),
+    /// Nobody answers at all in this time.
+    outage: [2]u64,
+    /// The first street of the last document that was read, and its speed.
+    speed: u32 = 0,
+    observed_at: u64 = 0,
+
+    const Self = @This();
+
+    fn get(context: *anyopaque, a: std.mem.Allocator, _: *const routing.traffic.poll.Feed, ask: *const routing.build.download.Ask, told: *routing.build.download.Told) anyerror!?[]const u8 {
+        const self: *Self = @ptrCast(@alignCast(context));
+        if (self.asked != 0) self.least_ms = @min(self.least_ms, self.now_ms - self.last_ms);
+        self.last_ms = self.now_ms;
+        self.asked += 1;
+        errdefer self.failed += 1;
+        if (self.now >= self.outage[0] and self.now < self.outage[1]) return error.ConnectionRefused;
+        switch (self.rng.uintLessThan(u8, 40)) {
+            0 => return error.DeadlineExceeded,
+            1 => {
+                told.retry_after_s = 300;
+                return error.SourceBusy;
+            },
+            2 => return error.SourceRefused,
+            else => {},
+        }
+        const version = self.now / 180;
+        const etag = try std.fmt.allocPrint(a, "\"{d}\"", .{version});
+        told.etag = etag;
+        if (ask.etag) |known| if (std.mem.eql(u8, known, etag)) {
+            told.unchanged = true;
+            self.unchanged += 1;
+            return null;
+        };
+        var out: std.ArrayList(u8) = .empty;
+        const speed = 5 + self.rng.uintLessThan(u32, 40);
+        const observed_at = version * 180;
+        try out.print(a, "{{\"made\":{d},\"parts\":[", .{observed_at});
+        for (self.codes, 0..) |code, i| {
+            if (i != 0) try out.append(a, ',');
+            try out.print(a, "{{\"where\":\"{s}\",\"kmh\":{d},\"at\":{d}}}", .{ code, if (i == 0) speed else 5 + self.rng.uintLessThan(u32, 40), observed_at });
+        }
+        // Rows that nobody can use, in every document.
+        try out.print(a, ",{{\"where\":\"nonsense\",\"kmh\":10,\"at\":{d}}},{{\"kmh\":10}}]}}", .{observed_at});
+        switch (self.rng.uintLessThan(u8, 30)) {
+            // It broke off, or it is the page of a proxy.
+            0 => return self.broken(out.items[0..self.rng.uintLessThan(usize, out.items.len)]),
+            1 => return self.broken("<html><body>Bad Gateway</body></html>"),
+            2 => return self.broken(""),
+            else => {},
+        }
+        self.speed = speed;
+        self.observed_at = observed_at;
+        return out.items;
+    }
+
+    fn broken(self: *Self, body: []const u8) []const u8 {
+        self.failed += 1;
+        return body;
+    }
+};
+
+test "a feed is asked for a day in which much goes wrong" {
+    const feeds = routing.traffic;
+    var random = std.Random.DefaultPrng.init(24);
+    const rng = random.random();
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var built = try Built.assemble(try townDataset(a, rng, 8, 8), 2);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const dir = try built.root.child("bundle");
+    defer dir.close();
+    defer dir.deleteFile(feeds.live.filename) catch {};
+    defer dir.deleteFile("traffic-expiry.bin") catch {};
+    var feeder = try feeds.feed.Feeder.open(testing.allocator, dir, try view.liveTrafficGraph(), view.edge_key_index.?, 900, .none);
+    defer feeder.close();
+
+    var codes: std.ArrayList([]const u8) = .empty;
+    var first: ?format.EdgeId = null;
+    for (view.edges, 0..) |edge, i| {
+        const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+        if (!(try view.class(edge.cls.class_id)).forwardAccess().auto or edge.geom.len_m < 60) continue;
+        if (first == null) first = id;
+        var text: [graph.openlr.max_encoded_bytes]u8 = undefined;
+        try codes.append(a, try a.dupe(u8, try lineCode(&text, view, a, &.{id}, .init(0, 0))));
+        if (codes.items.len == 50) break;
+    }
+    try testing.expectEqual(50, codes.items.len);
+
+    const config = try feeds.poll.Config.parse(a,
+        \\{"feeds":[{"name":"mock","url":"https://example.org/","attribution":"Nobody","licence":"CC0-1.0","every_s":60,
+        \\"layout":{"format":"json","rows":"parts","openlr":"where","speed":"kmh","observed_at":"at","clock":"unix"}}]}
+    , struct {
+        pub fn get(_: @This(), _: []const u8) ?[]const u8 {
+            return null;
+        }
+    }{});
+    const begin: u64 = 1_798_675_200;
+    var mock: MockFeed = .{ .codes = codes.items, .rng = rng, .outage = .{ begin + 10 * 3600, begin + 12 * 3600 } };
+    const fetcher: feeds.poll.Fetcher = .{ .context = &mock, .get = MockFeed.get };
+    var shared: feeds.poll.Shared = .{ .view = view, .feeder = &feeder };
+    var source = try feeds.poll.Source.open(testing.allocator, &config.feeds[0], 7, .none);
+    defer source.close();
+
+    var fresh: usize = 0;
+    var failures: usize = 0;
+    var known: usize = 0;
+    var seconds: u64 = 0;
+    while (seconds < 24 * 3600) : (seconds += 5) {
+        const now = begin + seconds;
+        const now_ms = seconds * 1000;
+        _ = try shared.expire(now, .none);
+        if (now_ms >= source.schedule.next_ms) {
+            var round: std.heap.ArenaAllocator = .init(testing.allocator);
+            defer round.deinit();
+            mock.now = now;
+            mock.now_ms = now_ms;
+            const report = try source.turn(round.allocator(), &shared, fetcher, now, now_ms, .none);
+            switch (report.result) {
+                .fresh => {
+                    fresh += 1;
+                    try testing.expectEqual(52, report.rows);
+                    try testing.expectEqual(1, report.invalid);
+                    try testing.expectEqual(50, report.matched);
+                    try testing.expectEqual(1, report.unmatched.invalid_code);
+                    try testing.expectEqualStrings("nonsense", report.examples[0]);
+                },
+                .unchanged => {},
+                .failed => failures += 1,
+            }
+        }
+        // What the overlay says is what the last good document said, until that is too old.
+        const speed = feeder.writer.view.record(first.?).?.overallKph();
+        if (mock.observed_at != 0 and now <= mock.observed_at + 900) {
+            known += 1;
+            try testing.expectApproxEqAbs(@as(f64, @floatFromInt(mock.speed)), @as(f64, @floatFromInt(speed)), 2);
+        } else try testing.expectEqual(feeds.live.Record.unknown, feeder.writer.view.record(first.?).?);
+    }
+    errdefer std.debug.print("asked {d}, fresh {d}, unchanged {d}, failed {d} and {d}, least {d} ms, known {d}\n", .{ mock.asked, fresh, mock.unchanged, failures, mock.failed, mock.least_ms, known });
+    try testing.expectEqual(mock.failed, failures);
+    try testing.expectEqual(mock.asked, fresh + mock.unchanged + failures);
+    // Never more often than once a minute, and about once in three for nothing new.
+    try testing.expect(mock.least_ms >= 60_000);
+    try testing.expect(mock.asked > 1000 and mock.asked < 1441);
+    try testing.expect(fresh > 380 and failures > 60 and mock.unchanged > 500);
+    // Unknown is only what it has to be, about the two hours without an answer.
+    try testing.expect(known * 5 > 21 * 3600 and known * 5 < 23 * 3600);
+}
+
+test "live speeds reach a server that began before the feed, and move on to a new graph" {
+    const feeds = routing.traffic;
+    const OwnedFeeder = routing.cli.traffic.OwnedFeeder;
+    const Current = routing.api.dataset.Current;
+    var random = std.Random.DefaultPrng.init(31);
+    const rng = random.random();
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var built: [2]Built = undefined;
+    var ready: usize = 0;
+    defer for (built[0..ready]) |*one| one.deinit();
+    for (&built) |*one| {
+        one.* = try Built.assemble(try townDataset(a, rng, 5, 5), 1);
+        ready += 1;
+    }
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const links = try parent.temporaryChild();
+    defer parent.deleteDir(&links.name) catch {};
+    defer links.dir.close();
+    defer links.dir.deleteFile("current") catch {};
+    var bundles: [2]io.Directory = undefined;
+    var targets: [2][:0]const u8 = undefined;
+    for (&built, &bundles, &targets) |*one, *dir, *target| {
+        dir.* = try one.root.child("bundle");
+        target.* = try std.fmt.allocPrintSentinel(a, "../{s}/bundle", .{one.name}, 0);
+    }
+    defer for (bundles) |dir| {
+        dir.deleteFile(feeds.live.filename) catch {};
+        dir.deleteFile("traffic-expiry.bin") catch {};
+        dir.close();
+    };
+    try links.dir.link(targets[0], "current");
+    const path = try std.fmt.allocPrint(a, "{s}/current", .{links.name});
+
+    var stopping: std.atomic.Value(bool) = .init(false);
+    var current = try Current.init(testing.allocator, .{ .path = path }, 1, &stopping, null);
+    defer current.deinit();
+    try testing.expect(!try current.findSpeeds());
+    const begin: u64 = 1_798_675_200;
+    // A request holds on to the graph that it started with.
+    const early = current.active.load(.acquire).served();
+    try testing.expectEqual(null, early.speedOverlays(begin, 300).view);
+
+    var owned = try OwnedFeeder.open(testing.allocator, path, 900, .none);
+    defer owned.close();
+    try testing.expectEqual(null, owned.newer(testing.allocator));
+    try testing.expect(try current.findSpeeds());
+    try testing.expect(!try current.findSpeeds());
+    const Fed = struct {
+        fn first(view: *const graph.reader.View) !format.EdgeId {
+            for (view.edges, 0..) |edge, i| {
+                if ((try view.class(edge.cls.class_id)).forwardAccess().auto) return @fromBackingInt(@as(u32, @intCast(i)));
+            }
+            return error.TestUnexpectedResult;
+        }
+
+        fn tell(feeder: *feeds.feed.Feeder, view: *const graph.reader.View, kph: u32, now: u64) !format.EdgeId {
+            const edge = try first(view);
+            const key = try view.edge_key_index.?.key(edge);
+            var text: [256]u8 = undefined;
+            const line = try std.fmt.bufPrint(&text, "edge_key,speed,observed_at\n\"{d},{d},{d},{s}\",{d},{d}\n", .{ key.way_id, key.begin_node, key.end_node, if (key.flags.reversed) "reverse" else "forward", kph, now });
+            const report = try feeder.apply(testing.allocator, line, .csv, now, .none);
+            defer report.deinit(testing.allocator);
+            try testing.expectEqual(1, report.applied);
+            return edge;
+        }
+    };
+    const edge = try Fed.tell(&owned.feeder, &owned.bundle.view, 24, begin);
+    const served = current.active.load(.acquire).served();
+    try testing.expectEqual(24, served.speedOverlays(begin, 300).live(edge).?.overall * 2);
+    // The feed says how long its speeds count, whatever the server would do.
+    try testing.expectEqual(24, served.speedOverlays(begin + 900, 300).live(edge).?.overall * 2);
+    try testing.expectEqual(null, served.speedOverlays(begin + 901, 300).view);
+    try testing.expectEqual(null, early.speedOverlays(begin, 300).view);
+
+    // A refresh replaces the graph. Both follow it, in either order.
+    try links.dir.link(targets[1], "current");
+    var report: routing.api.dataset.Report = .{};
+    try current.reload(&.{}, &report);
+    try testing.expect(!try current.findSpeeds());
+    var next = owned.newer(testing.allocator) orelse return error.TestUnexpectedResult;
+    std.mem.swap(OwnedFeeder, &owned, &next);
+    next.close();
+    try testing.expectEqual(null, owned.newer(testing.allocator));
+    try testing.expect(try current.findSpeeds());
+    const other = try Fed.tell(&owned.feeder, &owned.bundle.view, 36, begin + 60);
+    try testing.expectEqual(36, current.active.load(.acquire).served().speedOverlays(begin + 60, 300).live(other).?.overall * 2);
+    // Its incidents are found with it.
+    try testing.expect(current.active.load(.acquire).served().incidents != null);
+}
+
 const traffic_incidents = routing.traffic.incidents;
 
 /// A town whose server reads the live speeds and incidents of a feeder.

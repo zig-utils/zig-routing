@@ -37,7 +37,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *service.Options, 
     if (options.verbose and svc.allow_status_verbose) {
         var views: std.ArrayList(*const View) = try .initCapacity(a, held.pins.len + 1);
         if (svc.graph) |view| views.appendAssumeCapacity(view);
-        for (held.pins) |pinned| views.appendAssumeCapacity(&pinned.dataset.bundle.view);
+        for (held.pins) |pinned| views.appendAssumeCapacity(pinned.dataset.served());
         status.has_tiles = views.items.len != 0;
         status.has_admins = false;
         status.has_timezones = false;
