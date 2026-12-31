@@ -11911,7 +11911,7 @@ fn lineCode(out: *[graph.openlr.max_encoded_bytes]u8, view: *const graph.reader.
     var metres: f64 = 0;
     for (edges, 0..) |id, i| {
         const points = try view.shape(id, a);
-        for (points[@intFromBool(i != 0)..]) |at| try shape.append(a, .init(at.toPoint().lng + shift.lng, at.toPoint().lat + shift.lat));
+        for (points[@intFromBool(i != 0)..]) |c| try shape.append(a, .init(c.toPoint().lng + shift.lng, c.toPoint().lat + shift.lat));
         metres += @floatFromInt((try view.edge(id)).geom.len_m);
     }
     const class = (try view.class((try view.edge(edges[0])).cls.class_id)).category.road_class;
