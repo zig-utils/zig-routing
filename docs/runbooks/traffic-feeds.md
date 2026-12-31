@@ -90,7 +90,14 @@ of the locations.
 - A feed that cannot be had or read is asked less often: the pause doubles, up
   to 15 minutes. `Retry-After` is followed, up to a day. Other feeds go on.
 - Speeds are forgotten after `--max-age` seconds, 300 if left out. A feed that
-  is slower than that needs a higher one.
+  is slower than that needs a higher one. The server goes by the same number: it
+  uses no speeds if nothing was written for so long.
+- The server can be started first. It looks for live speeds every second and
+  writes a line to its log when it has found some.
+- When a [refresh](data-refresh.md) replaces the graph, the poller and
+  `zr traffic serve` go on with the new one after a few seconds. Give them the
+  same path as the server, the link `current`. They ask every feed again for its
+  whole document, no sooner than it is due.
 - `ETag` and `Last-Modified` are sent back, so a document that did not change is
   not sent again. Without `observed_at` its speeds count as new.
 - A document in which no row can be read counts as a failure, and so does a page

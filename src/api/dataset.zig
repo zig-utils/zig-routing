@@ -7,8 +7,10 @@
 const std = @import("std");
 const io = @import("../infra/io.zig");
 const reader = @import("../graph/reader.zig");
+const live = @import("../traffic/live.zig");
 const Blocks = @import("../graph/blocks.zig").Blocks;
 const transit_coverage = @import("../graph/transit_coverage.zig");
+const coverage = @import("../graph/coverage.zig");
 const cache = @import("../accel/cache.zig");
 const kept_guides = @import("../accel/kept.zig");
 const service = @import("service.zig");
@@ -44,13 +46,22 @@ pub const Settings = struct {
 /// because the metrics point into it.
 pub const Dataset = struct {
     gpa: Allocator,
+    /// The bundle's, also when the path leads to another one by now.
+    directory: io.Directory,
     bundle: reader.Bundle,
-    coverage: ?*transit_coverage.Index = null,
+    /// What requests see. It is replaced when live speeds are found.
+    serving: std.atomic.Value(*const reader.View) = undefined,
+    found: ?struct { view: *reader.View, speeds: live.Reader } = null,
+    /// The live speeds could not be read, which is not tried again.
+    refused: bool = false,
+    transit: ?*transit_coverage.Index = null,
     metrics: ?*cache.Cache = null,
     responses: ?*responses.Cache = null,
     guides: ?*kept_guides.Cache = null,
     blocks: *Blocks,
     last_modified: u32,
+    /// Where it has streets, unless it has none.
+    bounds: ?coverage.Bounds = null,
 
     pub fn open(gpa: Allocator, settings: Settings, diagnostic: ?*reader.Diagnostic) !*Dataset {
         const self = try gpa.create(Dataset);
@@ -58,17 +69,23 @@ pub const Dataset = struct {
         const blocks = try gpa.create(Blocks);
         errdefer gpa.destroy(blocks);
         blocks.* = .{ .gpa = gpa };
+        if (diagnostic) |d| d.section = null;
+        const directory = try io.Directory.open(settings.path);
+        errdefer directory.close();
         self.* = .{
             .gpa = gpa,
             .blocks = blocks,
-            .bundle = try reader.Bundle.openDescribed(settings.path, diagnostic),
+            .directory = directory,
+            .bundle = try reader.Bundle.openInDir(directory, diagnostic),
             .last_modified = io.lastModifiedSeconds(settings.path),
         };
         errdefer self.bundle.close();
+        self.serving = .init(&self.bundle.view);
         // The sections are fine. Later errors are not about one of them.
         if (diagnostic) |d| d.section = null;
-        self.coverage = try transit_coverage.Index.init(gpa, self.bundle.view.transit_index, .none);
-        errdefer if (self.coverage) |coverage| gpa.destroy(coverage);
+        self.bounds = if (self.bundle.view.coverage) |records| records[0] else try boundsOf(&self.bundle.view);
+        self.transit = try transit_coverage.Index.init(gpa, self.bundle.view.transit_index, .none);
+        errdefer if (self.transit) |transit| gpa.destroy(transit);
         if (settings.response_bytes != 0) {
             const kept = try gpa.create(responses.Cache);
             kept.* = .{ .gpa = gpa, .max_bytes = settings.response_bytes };
@@ -84,6 +101,13 @@ pub const Dataset = struct {
         errdefer if (self.guides) |guides| gpa.destroy(guides);
         try self.openMetrics(settings);
         return self;
+    }
+
+    /// For a graph from before its bounds were stored.
+    pub fn boundsOf(view: *const reader.View) !?coverage.Bounds {
+        var builder: coverage.Builder = .{};
+        try builder.add(view.coordinates orelse return null, .none);
+        return builder.finish();
     }
 
     fn openMetrics(self: *Dataset, settings: Settings) !void {
@@ -117,21 +141,49 @@ pub const Dataset = struct {
             guides.deinit();
             self.gpa.destroy(guides);
         }
-        if (self.coverage) |coverage| self.gpa.destroy(coverage);
+        if (self.transit) |transit| self.gpa.destroy(transit);
         self.blocks.deinit();
         self.gpa.destroy(self.blocks);
+        if (self.found) |found| {
+            found.speeds.close();
+            self.gpa.destroy(found.view);
+        }
         self.bundle.close();
+        self.directory.close();
         self.gpa.destroy(self);
     }
 
     pub fn apply(self: *const Dataset, svc: *service.Service) void {
-        svc.graph = &self.bundle.view;
+        svc.graph = self.served();
         svc.metrics = self.metrics;
         svc.responses = self.responses;
         svc.guides = self.guides;
         svc.blocks = self.blocks;
-        svc.transit_coverage = self.coverage;
+        svc.transit_coverage = self.transit;
         svc.tileset_last_modified = self.last_modified;
+    }
+
+    /// The graph as requests see it.
+    pub fn served(self: *const Dataset) *const reader.View {
+        return self.serving.load(.acquire);
+    }
+
+    /// Look for live speeds that somebody began to write after the bundle was
+    /// opened. True if there are any now that were not there before. One
+    /// caller at a time.
+    fn findSpeeds(self: *Dataset) !bool {
+        const known = &self.bundle.view;
+        if (known.live_traffic != null or self.found != null or self.refused) return false;
+        errdefer self.refused = true;
+        const speeds = try live.Reader.open(self.directory, known.dataset_uuid, known.edges.len, .none) orelse return false;
+        errdefer speeds.close();
+        // Requests may be reading the view that there is.
+        const next = try self.gpa.create(reader.View);
+        next.* = known.*;
+        next.live_traffic = speeds.view;
+        self.found = .{ .view = next, .speeds = speeds };
+        self.serving.store(next, .release);
+        return true;
     }
 
     /// Have the metrics of all preloaded options, or give up on `stopping`.
@@ -177,6 +229,8 @@ pub const Current = struct {
     /// Replaced, but possibly still in use when the server began to stop.
     retired: ?*Dataset = null,
     reloading: Flag = .init(false),
+    /// Held while the active dataset is replaced or gets live speeds.
+    mutex: io.Mutex = .{},
     /// Makes a reload that is under way give up soon.
     stopping: *const Flag,
     reloads: std.atomic.Value(u64) = .init(0),
@@ -216,6 +270,15 @@ pub const Current = struct {
         }
     }
 
+    /// Use live speeds that are written since the bundle was opened. True if
+    /// there are any now that were not there before. Cheap enough for every
+    /// second.
+    pub fn findSpeeds(self: *Current) !bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.active.load(.acquire).findSpeeds();
+    }
+
     /// Open the bundle again, prepare it beside the one in use, and swap. On
     /// an error the old one goes on serving. Requests never wait for this.
     /// `svc` names the settings to prepare metrics with.
@@ -236,7 +299,9 @@ pub const Current = struct {
             next.bundle.warm(self.settings.lock_hot, self.stopping);
             if (self.stopping.load(.acquire)) return error.Cancelled;
         }
+        self.mutex.lock();
         const old = self.active.swap(next, .seq_cst);
+        self.mutex.unlock();
         _ = self.reloads.fetchAdd(1, .monotonic);
         for (self.pins) |*slot| while (slot.dataset.load(.seq_cst) == old) {
             if (self.stopping.load(.acquire)) {
