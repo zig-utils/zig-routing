@@ -802,6 +802,10 @@ test "the code of a state says how its streets are written" {
         for (case.first) |text| try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&q={s}", .{text}), &.{111});
         for (case.second) |text| try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&q={s}", .{text}), &.{112});
         for (case.house) |text| try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=house&q={s}", .{text}), &.{31});
+        // The street comes before the house on it, and the language of the
+        // answer changes nothing about how its name is read.
+        for (case.first) |text| for ([_][]const u8{ "default", "en", "de" }) |language|
+            try town.expect(try std.fmt.allocPrint(a, "/photon/api?limit=1&lang={s}&q={s}", .{ language, text }), &.{111});
 
         const data = places.data();
         const country = data.streets[0].record.hierarchy.country;
@@ -811,4 +815,53 @@ test "the code of a state says how its streets are written" {
         try testing.expectEqual(country, (try view.lookup(a, .init(1, 1), .none)).country);
         try testing.expectEqual(null, geocode.objects.findRegion(data, 0));
     }
+}
+
+test "a text is read in the languages of all countries" {
+    const testing = std.testing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/countries.osm.pbf", .{temporary.sub_path});
+    const Make = struct {
+        fn country(comptime iso: []const u8, comptime name: []const u8) [4]gurka.Tag {
+            return .{ .{ .key = "boundary", .value = "administrative" }, .{ .key = "admin_level", .value = "2" }, .{ .key = "ISO3166-1:alpha2", .value = iso }, .{ .key = "name", .value = name } };
+        }
+        fn street(comptime name: []const u8) [2]gurka.Tag {
+            return .{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = name } };
+        }
+    };
+    const dataset: gurka.Dataset = .{
+        .nodes = &.{
+            node(1, 0, 0, &.{}),  node(2, 2, 0, &.{}),      node(3, 2, 2, &.{}),  node(4, 0, 2, &.{}),
+            node(5, 4, 0, &.{}),  node(6, 6, 0, &.{}),      node(7, 6, 2, &.{}),  node(8, 4, 2, &.{}),
+            node(21, 1, 1, &.{}), node(22, 1.001, 1, &.{}), node(23, 5, 1, &.{}), node(24, 5.001, 1, &.{}),
+        },
+        .ways = &.{
+            way(101, &.{ 1, 2, 3, 4, 1 }, &.{}),
+            way(102, &.{ 5, 6, 7, 8, 5 }, &.{}),
+            way(111, &.{ 21, 22 }, &Make.street("Mill Street")),
+            way(112, &.{ 23, 24 }, &Make.street("Schulstraße")),
+        },
+        .relations = &.{
+            .{ .id = 201, .members = &.{.{ .kind = .way, .id = 101, .role = "outer" }}, .tags = &Make.country("US", "Quarryland") },
+            .{ .id = 202, .members = &.{.{ .kind = .way, .id = 102, .role = "outer" }}, .tags = &Make.country("DE", "Bergland") },
+        },
+    };
+    try dataset.writePbf(a, source);
+    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/countries", .{temporary.sub_path});
+    _ = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
+    _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
+    var places = try geocode.Geocoder.open(testing.allocator, output, .none);
+    defer places.close();
+    var svc: routing.api.service.Service = .{ .geocoder = &places };
+    const town: Asked = .{ .svc = &svc, .arena = a };
+    for ([_][]const u8{ "Mill+St", "Mill+St.", "Mill+St+Quarryland", "Mill+St,+Quarryland", "Mill+St,+US" }) |text|
+        try town.expect(try std.fmt.allocPrint(a, "/photon/api?q={s}", .{text}), &.{111});
+    for ([_][]const u8{ "Schulstr", "Schulstr.", "Schul+Str.", "Schulstr+Bergland", "Schulstr.,+Bergland", "Schulstr,+DE", "Schulstrsse" }) |text|
+        try town.expect(try std.fmt.allocPrint(a, "/photon/api?lang=en&q={s}", .{text}), &.{112});
+    try town.expectPlaces("/nominatim/search?q=Schulstr.&format=json", &.{112});
+    try testing.expectEqual(2, places.typing.search.languages.len);
 }

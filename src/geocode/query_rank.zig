@@ -121,10 +121,12 @@ pub fn textScore(data: bundle.Data, document: format.Document, text: u32, asked:
         // Its number is a word too, and nobody asked for it.
         return text + share(weights.whole_name, asked.street, words + @intFromBool(!asked.number));
     }
-    if (asked.name == 0) return text;
+    // The kind of a street and its direction count as words of a street.
+    const own = if (document.kind == .street) asked.name + asked.street else asked.name;
+    if (own == 0) return text;
     const words = countWords(try ownName(data, names));
-    const surplus = (weights.name - weights.city) * asked.name;
-    return text - @min(text, surplus - share(surplus, asked.name, words)) + share(weights.whole_name, asked.name, words);
+    const surplus = (weights.name - weights.city) * own;
+    return text - @min(text, surplus - share(surplus, own, words)) + share(weights.whole_name, own, words);
 }
 
 /// The part of `whole` that `asked` of so many words are worth.
