@@ -103,6 +103,26 @@ of the locations.
 - A document in which no row can be read counts as a failure, and so does a page
   of a proxy. What was known stays until it is too old.
 
+## How fast routes are found
+
+A search is guided by what each street costs at least. For routes with a time,
+the server keeps the highest speed of every street: its usual one, the peak of
+its weekly speeds, and any live speed above those that it has seen, with an
+eighth on top. These limits only go up until the graph is replaced. They are kept
+if the server has metrics, and take a byte for each edge.
+
+- The server looks at every update within a second or so. Until then routes are
+  guided by a metric for any speed. They are the same routes, found more slowly.
+- An update that only has jams changes no limit, and the metrics stay in use. One
+  that raises a limit needs new metrics. As with new costing options they are
+  built once two requests have asked for them within a minute.
+- Each set of limits has its own files in the metric directory. The oldest are
+  deleted when `metric_disk_bytes` is reached.
+
+A feed with speeds that no car drives makes the limits, and so the searches,
+worse until the next refresh. `zr_metric_cache_built_total` keeps rising if a
+feed raises limits again and again.
+
 ## Vehicles
 
 A feed of GTFS-realtime says where vehicles are, not how fast a street is.
