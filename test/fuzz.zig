@@ -711,6 +711,7 @@ test "fuzz geocode-index" {
             .{ .first = 1 },
             .{ .first = 1 },
             .{ .first = 1 },
+            .{ .first = 1 },
         },
     };
     const block: GeocodeIndexBlock = .{ .dictionary = 0, .postings = 0, .attr = .{ .terms = 2 } };
@@ -788,6 +789,7 @@ test "fuzz geocode-query" {
             .records = .{ .place = 1 },
             .field_blocks = .{
                 .{ .len = 1 },
+                .{ .first = 1 },
                 .{ .first = 1 },
                 .{ .first = 1 },
                 .{ .first = 1 },

@@ -1,0 +1,720 @@
+{"q":"Josef Murr Weg 4, Mauren","kind":"address","osm":["N354435079"],"street":"Josef Murr Weg","number":"4","box":[9.55073,47.21556,9.55073,47.21556],"within":100}
+{"q":"Peter-Kaiser-Platz 3, 9490 Vaduz","kind":"address","osm":["W243055724"],"street":"Peter-Kaiser-Platz","number":"3","box":[9.5226,47.13766,9.52281,47.13783],"within":100}
+{"q":"Im Alten Riet 143 9494 Schaan","kind":"address","osm":["W122143094"],"street":"Im Alten Riet","number":"143","box":[9.51444,47.17663,9.51521,47.17701],"within":100}
+{"q":"Feldstrasse 34, Triesen","kind":"address","osm":["W192549066"],"street":"Feldstrasse","number":"34","box":[9.527,47.10307,9.52731,47.10322],"within":100}
+{"q":"Gapetschstrasse 25, 9494 Schaan","kind":"address","osm":["N1838733444"],"street":"Gapetschstrasse","number":"25","box":[9.50569,47.16248,9.50569,47.16248],"within":100}
+{"q":"Gapetschstrasse 8, 9494 Schaan","kind":"address","osm":["W157774282"],"street":"Gapetschstrasse","number":"8","box":[9.50438,47.16331,9.50458,47.16352],"within":100}
+{"q":"Töbeleweg 21 Feldkirch","kind":"address","osm":["W256703666"],"street":"Töbeleweg","number":"21","box":[9.57186,47.21756,9.57211,47.21775],"within":100}
+{"q":"Gapetschstrasse 2 Schaan","kind":"address","osm":["W157774260"],"street":"Gapetschstrasse","number":"2","box":[9.50503,47.16375,9.50517,47.16385],"within":100}
+{"q":"alvierweg 12 vaduz","kind":"address","osm":["W320667781"],"street":"Alvierweg","number":"12","box":[9.51641,47.13857,9.51668,47.13879],"within":100}
+{"q":"Landstrasse 19, 9494 Schaan","kind":"address","osm":["N691245686","W54564862"],"street":"Landstrasse","number":"19","box":[9.50936,47.16584,9.51,47.16615],"within":100}
+{"q":"im pardiel 64, 9494 schaan","kind":"address","osm":["W159177240"],"street":"Im Pardiel","number":"64","box":[9.5046,47.16447,9.50475,47.16458],"within":100}
+{"q":"Im Pardiel 57, 9494 Schaan","kind":"address","osm":["W159177214"],"street":"Im Pardiel","number":"57","box":[9.50506,47.16473,9.50538,47.16487],"within":100}
+{"q":"Im Pardiel 1, 9494 Schaan","kind":"address","osm":["W159177241"],"street":"Im Pardiel","number":"1","box":[9.50415,47.16756,9.50434,47.1677],"within":100}
+{"q":"Poststrasse 1 9494 Schaan","kind":"address","osm":["W104847692"],"street":"Poststrasse","number":"1","box":[9.50966,47.16754,9.51024,47.16785],"within":100}
+{"q":"im pardiel 31, 9494 schaan","kind":"address","osm":["W159177238"],"street":"Im Pardiel","number":"31","box":[9.50513,47.16651,9.50537,47.16667],"within":100}
+{"q":"gapetschstrasse 30, 9494 schaan","kind":"address","osm":["W157774291"],"street":"Gapetschstrasse","number":"30","box":[9.50487,47.16208,9.50528,47.1622],"within":100}
+{"q":"Im Pardiel 28, 9494 Schaan","kind":"address","osm":["N1838725266"],"street":"Im Pardiel","number":"28","box":[9.50362,47.16678,9.50362,47.16678],"within":100}
+{"q":"im pardiel 26 schaan","kind":"address","osm":["N1838725265"],"street":"Im Pardiel","number":"26","box":[9.50347,47.16685,9.50347,47.16685],"within":100}
+{"q":"Feldstrasse 32 9495 Triesen","kind":"address","osm":["W192549057"],"street":"Feldstrasse","number":"32","box":[9.52699,47.10275,9.52713,47.10287],"within":100}
+{"q":"Im Pardiel 19 Schaan","kind":"address","osm":["W159177265"],"street":"Im Pardiel","number":"19","box":[9.505,47.16704,9.50518,47.16719],"within":100}
+{"q":"Im Pardiel 36 9494 Schaan","kind":"address","osm":["W159177247"],"street":"Im Pardiel","number":"36","box":[9.50357,47.16606,9.50374,47.16617],"within":100}
+{"q":"Liechtensteiner Straße 141c, Feldkirch","kind":"address","osm":["W342331587"],"street":"Liechtensteiner Straße","number":"141c","box":[9.57115,47.21773,9.57131,47.21782],"within":100}
+{"q":"dr. josef hoop-str. 16, 9492 eschen","kind":"address","osm":["W341018157"],"street":"Dr. Josef Hoop-Str.","number":"16","box":[9.52094,47.21593,9.52114,47.21604],"within":100}
+{"q":"alvierweg 14, 9490 vaduz","kind":"address","osm":["W344745811"],"street":"Alvierweg","number":"14","box":[9.51627,47.13838,9.51655,47.13855],"within":100}
+{"q":"liechtensteiner straße 141b, 6800 feldkirch","kind":"address","osm":["W342331586"],"street":"Liechtensteiner Straße","number":"141b","box":[9.57119,47.21777,9.57135,47.21786],"within":100}
+{"q":"dominik banzer-strasse 11 9495 triesen","kind":"address","osm":["N2972805163"],"street":"Dominik Banzer-Strasse","number":"11","box":[9.52731,47.10551,9.52731,47.10551],"within":100}
+{"q":"Gapetschstrasse 31 9494 Schaan","kind":"address","osm":["W157774273"],"street":"Gapetschstrasse","number":"31","box":[9.5056,47.16198,9.50576,47.16209],"within":100}
+{"q":"Feldkircher Strasse 52, 9494 Schaan","kind":"address","osm":["W306581807"],"street":"Feldkircher Strasse","number":"52","box":[9.51598,47.17021,9.51609,47.17029],"within":100}
+{"q":"Wiesengass 15, 9494 Schaan","kind":"address","osm":["N1838740322"],"street":"Wiesengass","number":"15","box":[9.50653,47.1636,9.50653,47.1636],"within":100}
+{"q":"Im Pardiel 34, Schaan","kind":"address","osm":["W159177290"],"street":"Im Pardiel","number":"34","box":[9.50403,47.1661,9.50435,47.1663],"within":100}
+{"q":"töbeleweg 23, 6800 feldkirch","kind":"address","osm":["W256703668"],"street":"Töbeleweg","number":"23","box":[9.57175,47.21787,9.57195,47.21801],"within":100}
+{"q":"im pardiel 72, schaan","kind":"address","osm":["W159177227"],"street":"Im Pardiel","number":"72","box":[9.5044,47.1643,9.50457,47.16441],"within":100}
+{"q":"Dominik Banzer-Strasse 13, 9495 Triesen","kind":"address","osm":["W213915469"],"street":"Dominik Banzer-Strasse","number":"13","box":[9.52734,47.10518,9.52751,47.10529],"within":100}
+{"q":"Feldkircher Strasse 7, Schaan","kind":"address","osm":["W105205062"],"street":"Feldkircher Strasse","number":"7","box":[9.51041,47.16769,9.51082,47.16803],"within":100}
+{"q":"Im Pardiel 46, 9494 Schaan","kind":"address","osm":["W159177224"],"street":"Im Pardiel","number":"46","box":[9.50434,47.16546,9.50455,47.16558],"within":100}
+{"q":"im pardiel 8, 9494 schaan","kind":"address","osm":["W159177304"],"street":"Im Pardiel","number":"8","box":[9.50327,47.16739,9.50351,47.16756],"within":100}
+{"q":"Schaaner Strasse 79, 9487 Bendern","kind":"address","osm":["W32605313"],"street":"Schaaner Strasse","number":"79","box":[9.50149,47.19898,9.5031,47.20009],"within":100}
+{"q":"Duxgass 57, Schaan","kind":"address","osm":["W313879990"],"street":"Duxgass","number":"57","box":[9.52018,47.16644,9.52038,47.1666],"within":100}
+{"q":"Städtle 32 9490 Vaduz","kind":"address","osm":["W28712148"],"street":"Städtle","number":"32","box":[9.5217,47.13939,9.5225,47.13962],"within":100}
+{"q":"Landstrasse 91 Schaan","kind":"address","osm":["N1209245135"],"street":"Landstrasse","number":"91","box":[9.50886,47.16201,9.50886,47.16201],"within":100}
+{"q":"Brunnenweg 6, Eschen","kind":"address","osm":["W341865728"],"street":"Brunnenweg","number":"6","box":[9.52727,47.21145,9.52754,47.21159],"within":100}
+{"q":"Gapont 2 Triesen","kind":"address","osm":["W213915421"],"street":"Gapont","number":"2","box":[9.52733,47.10749,9.52746,47.1076],"within":100}
+{"q":"liechtensteiner straße 137 6800 feldkirch","kind":"address","osm":["W256703672"],"street":"Liechtensteiner Straße","number":"137","box":[9.57125,47.21829,9.5715,47.21845],"within":100}
+{"q":"Im Pardiel 70, 9494 Schaan","kind":"address","osm":["W159177225"],"street":"Im Pardiel","number":"70","box":[9.50473,47.16418,9.50492,47.1643],"within":100}
+{"q":"wiesengass 17, schaan","kind":"address","osm":["W157774250"],"street":"Wiesengass","number":"17","box":[9.5061,47.16363,9.50626,47.16382],"within":100}
+{"q":"Zollstr. 16, Vaduz","kind":"address","osm":["N929809055"],"street":"Zollstr.","number":"16","box":[9.52073,47.13282,9.52073,47.13282],"within":100}
+{"q":"Im Pardiel 61a, 9494 Schaan","kind":"address","osm":["W159177244"],"street":"Im Pardiel","number":"61a","box":[9.50557,47.16457,9.5059,47.1647],"within":100}
+{"q":"Gapetschstrasse 42 Schaan","kind":"address","osm":["W157774269"],"street":"Gapetschstrasse","number":"42","box":[9.50528,47.16108,9.50537,47.16121],"within":100}
+{"q":"klenn 57 schellenberg","kind":"address","osm":["W48521189"],"street":"Klenn","number":"57","box":[9.54181,47.22992,9.54203,47.23006],"within":100}
+{"q":"wiesengass 29, schaan","kind":"address","osm":["W157774267"],"street":"Wiesengass","number":"29","box":[9.50436,47.16379,9.50452,47.16388],"within":100}
+{"q":"bahnhofstrasse 16 9494 schaan","kind":"address","osm":["W125693906"],"street":"Bahnhofstrasse","number":"16","box":[9.50744,47.16751,9.50781,47.16777],"within":100}
+{"q":"Wiesengasse 27, Schaan","kind":"address","osm":["W157774254"],"street":"Wiesengasse","number":"27","box":[9.50435,47.16357,9.50459,47.16368],"within":100}
+{"q":"oberfresch 6a 6800 feldkirch","kind":"address","osm":["W300942667"],"street":"Oberfresch","number":"6a","box":[9.56402,47.24624,9.56433,47.24648],"within":100}
+{"q":"Im Pardiel 33, Schaan","kind":"address","osm":["W159177259"],"street":"Im Pardiel","number":"33","box":[9.50492,47.16637,9.50512,47.16647],"within":100}
+{"q":"Schulstrasse 1 Triesenberg","kind":"address","osm":["W207114207"],"street":"Schulstrasse","number":"1","box":[9.54646,47.11705,9.54689,47.11733],"within":100}
+{"q":"bergstrasse 119 9497 triesenberg","kind":"address","osm":["W329656307"],"street":"Bergstrasse","number":"119","box":[9.54956,47.11385,9.54975,47.11399],"within":100}
+{"q":"Im Pardiel 63 Schaan","kind":"address","osm":["W159177280"],"street":"Im Pardiel","number":"63","box":[9.50521,47.16433,9.50547,47.16448],"within":100}
+{"q":"im pardiel 7, 9494 schaan","kind":"address","osm":["W159177277"],"street":"Im Pardiel","number":"7","box":[9.50432,47.16716,9.50459,47.16731],"within":100}
+{"q":"städtle 43 9490 vaduz","kind":"address","osm":["N315636837"],"street":"Städtle","number":"43","box":[9.52273,47.13817,9.52273,47.13817],"within":100}
+{"q":"Aeulestrasse 20 9490 Vaduz","kind":"address","osm":["N3366483393"],"street":"Aeulestrasse","number":"20","box":[9.52093,47.13995,9.52093,47.13995],"within":100}
+{"q":"Gapetschstrasse 21, 9494 Schaan","kind":"address","osm":["W157774286"],"street":"Gapetschstrasse","number":"21","box":[9.506,47.1625,9.50617,47.16262],"within":100}
+{"q":"Dorfstrasse 15, Planken","kind":"address","osm":["W141351200"],"street":"Dorfstrasse","number":"15","box":[9.54233,47.18295,9.54258,47.18318],"within":100}
+{"q":"Eschner Strasse 5, 9494 Schaan","kind":"address","osm":["W306581806"],"street":"Eschner Strasse","number":"5","box":[9.5152,47.17037,9.51561,47.17069],"within":100}
+{"q":"under rüttigass 6 9494 schaan","kind":"address","osm":["N1911099986","W48594670"],"street":"Under Rüttigass","number":"6","box":[9.50599,47.15672,9.50644,47.15706],"within":100}
+{"q":"im pardiel 11, 9494 schaan","kind":"address","osm":["W159177223"],"street":"Im Pardiel","number":"11","box":[9.50476,47.16752,9.50492,47.16762],"within":100}
+{"q":"gapetschstrasse 12a, 9494 schaan","kind":"address","osm":["N1838733436"],"street":"Gapetschstrasse","number":"12a","box":[9.505,47.16299,9.505,47.16299],"within":100}
+{"q":"Im Pardiel 38, Schaan","kind":"address","osm":["W159177251"],"street":"Im Pardiel","number":"38","box":[9.50396,47.16597,9.50406,47.16605],"within":100}
+{"q":"Gapetschstrasse 13, Schaan","kind":"address","osm":["W157774279"],"street":"Gapetschstrasse","number":"13","box":[9.50558,47.16316,9.50587,47.16331],"within":100}
+{"q":"Wiesengass 13, Schaan","kind":"address","osm":["N1838740315"],"street":"Wiesengass","number":"13","box":[9.5065,47.16378,9.5065,47.16378],"within":100}
+{"q":"Liechtensteiner Straße 141a Feldkirch","kind":"address","osm":["W256703670"],"street":"Liechtensteiner Straße","number":"141a","box":[9.57123,47.21782,9.57138,47.21791],"within":100}
+{"q":"garlanga 14, mauren","kind":"address","osm":["N1767915939"],"street":"Garlanga","number":"14","box":[9.53663,47.21158,9.53663,47.21158],"within":100}
+{"q":"im pardiel 44, schaan","kind":"address","osm":["W159177282"],"street":"Im Pardiel","number":"44","box":[9.50391,47.16577,9.50408,47.16589],"within":100}
+{"q":"Schaaner Strasse 19, Bendern","kind":"address","osm":["N1844761543"],"street":"Schaaner Strasse","number":"19","box":[9.50369,47.20892,9.50369,47.20892],"within":100}
+{"q":"landstrasse 340 9495 triesen","kind":"address","osm":["N2972805165"],"street":"Landstrasse","number":"340","box":[9.52463,47.10252,9.52463,47.10252],"within":100}
+{"q":"schaanerstrasse 59, 9490 vaduz","kind":"address","osm":["W46953737"],"street":"Schaanerstrasse","number":"59","box":[9.5057,47.15155,9.50592,47.15168],"within":100}
+{"q":"schulgass 5 schaan","kind":"address","osm":["W54564861"],"street":"Schulgass","number":"5","box":[9.50992,47.16565,9.51014,47.16585],"within":100}
+{"q":"Im Pardiel 59 9494 Schaan","kind":"address","osm":["W159177212"],"street":"Im Pardiel","number":"59","box":[9.5055,47.1648,9.50582,47.16493],"within":100}
+{"q":"Im Pardiel 55b 9494 Schaan","kind":"address","osm":["N1838725274"],"street":"Im Pardiel","number":"55b","box":[9.50517,47.16501,9.50517,47.16501],"within":100}
+{"q":"Im Pardiel 66, Schaan","kind":"address","osm":["W159177205"],"street":"Im Pardiel","number":"66","box":[9.50423,47.16452,9.50451,47.16469],"within":100}
+{"q":"landstrasse 85, schaan","kind":"address","osm":["N1209245140"],"street":"Landstrasse","number":"85","box":[9.50874,47.16213,9.50874,47.16213],"within":100}
+{"q":"Gapont 16 Triesen","kind":"address","osm":["W213915478"],"street":"Gapont","number":"16","box":[9.5272,47.10673,9.52743,47.10689],"within":100}
+{"q":"Im Pardiel 39, Schaan","kind":"address","osm":["W159177307"],"street":"Im Pardiel","number":"39","box":[9.50516,47.16623,9.50538,47.16639],"within":100}
+{"q":"feldstrasse 15, triesen","kind":"address","osm":["W192549050"],"street":"Feldstrasse","number":"15","box":[9.52586,47.10319,9.5262,47.10344],"within":100}
+{"q":"im pardiel 69, schaan","kind":"address","osm":["N1838725278"],"street":"Im Pardiel","number":"69","box":[9.50559,47.16413,9.50559,47.16413],"within":100}
+{"q":"Wiesengass 19 Schaan","kind":"address","osm":["W157774263"],"street":"Wiesengass","number":"19","box":[9.5058,47.16376,9.50599,47.16383],"within":100}
+{"q":"im pardiel 53 schaan","kind":"address","osm":["W159177303"],"street":"Im Pardiel","number":"53","box":[9.50543,47.16514,9.50575,47.16528],"within":100}
+{"q":"Feldstrasse 26, Triesen","kind":"address","osm":["W192549063"],"street":"Feldstrasse","number":"26","box":[9.52678,47.10292,9.52694,47.10307],"within":100}
+{"q":"Landstrasse 344 9495 Triesen","kind":"address","osm":["W293684208"],"street":"Landstrasse","number":"344","box":[9.5244,47.1021,9.5247,47.10226],"within":100}
+{"q":"herrengasse 9, 9490 vaduz","kind":"address","osm":["N3514910125"],"street":"Herrengasse","number":"9","box":[9.52034,47.14161,9.52034,47.14161],"within":100}
+{"q":"landstrasse 97, schaan","kind":"address","osm":["N1033439543"],"street":"Landstrasse","number":"97","box":[9.50892,47.16127,9.50892,47.16127],"within":100}
+{"q":"landstrasse 350 9495 triesen","kind":"address","osm":["W341520604"],"street":"Landstrasse","number":"350","box":[9.52423,47.10184,9.52461,47.10203],"within":100}
+{"q":"wiesengass 11, schaan","kind":"address","osm":["N1838740314"],"street":"Wiesengass","number":"11","box":[9.50681,47.16377,9.50681,47.16377],"within":100}
+{"q":"Peter-Kaiser-Platz 1, Vaduz","kind":"address","osm":["W240862251"],"street":"Peter-Kaiser-Platz","number":"1","box":[9.52257,47.13687,9.5229,47.13733],"within":100}
+{"q":"Im Pardiel 47, Schaan","kind":"address","osm":["W159177300"],"street":"Im Pardiel","number":"47","box":[9.50485,47.16541,9.50506,47.16554],"within":100}
+{"q":"Dominik Banzer-Strasse 14, 9495 Triesen","kind":"address","osm":["W44963532"],"street":"Dominik Banzer-Strasse","number":"14","box":[9.52691,47.10421,9.52709,47.10453],"within":100}
+{"q":"liechtensteiner straße 139, 6800 feldkirch","kind":"address","osm":["W256703673"],"street":"Liechtensteiner Straße","number":"139","box":[9.57053,47.21806,9.57101,47.21832],"within":100}
+{"q":"Fürst-Franz-Josef-Strasse 68, Vaduz","kind":"address","osm":["W329852422"],"street":"Fürst-Franz-Josef-Strasse","number":"68","box":[9.51789,47.14583,9.51837,47.14615],"within":100}
+{"q":"gapetschstrasse 15 schaan","kind":"address","osm":["W157774262"],"street":"Gapetschstrasse","number":"15","box":[9.50625,47.16323,9.5064,47.16332],"within":100}
+{"q":"feldstrasse 4, 9495 triesen","kind":"address","osm":["W166816690"],"street":"Feldstrasse","number":"4","box":[9.52545,47.1024,9.52558,47.10255],"within":100}
+{"q":"Oberfresch 7 6800 Feldkirch","kind":"address","osm":["W360764092"],"street":"Oberfresch","number":"7","box":[9.56449,47.24557,9.56482,47.24579],"within":100}
+{"q":"Wiesengass 23a, 9494 Schaan","kind":"address","osm":["N1838740326"],"street":"Wiesengass","number":"23a","box":[9.50561,47.16357,9.50561,47.16357],"within":100}
+{"q":"im pardiel 37 9494 schaan","kind":"address","osm":["W159177197"],"street":"Im Pardiel","number":"37","box":[9.50493,47.16604,9.50521,47.1662],"within":100}
+{"q":"Gapont 6, 9495 Triesen","kind":"address","osm":["N2972805167"],"street":"Gapont","number":"6","box":[9.52736,47.10726,9.52736,47.10726],"within":100}
+{"q":"Gapont 12 Triesen","kind":"address","osm":["N3575025397"],"street":"Gapont","number":"12","box":[9.52712,47.10706,9.52712,47.10706],"within":100}
+{"q":"feldkircher strasse 13, 9494 schaan","kind":"address","osm":["W127213359"],"street":"Feldkircher Strasse","number":"13","box":[9.51057,47.16789,9.51125,47.16822],"within":100}
+{"q":"Liechtensteiner Straße 147 Feldkirch","kind":"address","osm":["W256703667"],"street":"Liechtensteiner Straße","number":"147","box":[9.57159,47.21729,9.57179,47.21748],"within":100}
+{"q":"wiesengass 21, schaan","kind":"address","osm":["W157774264"],"street":"Wiesengass","number":"21","box":[9.50591,47.16354,9.50606,47.16367],"within":100}
+{"q":"Im Pardiel 32, Schaan","kind":"address","osm":["W159177312"],"street":"Im Pardiel","number":"32","box":[9.50358,47.16624,9.5039,47.16643],"within":100}
+{"q":"Bodastrasse 8, 9497 Triesenberg","kind":"address","osm":["W329658774"],"street":"Bodastrasse","number":"8","box":[9.54605,47.11759,9.54623,47.11774],"within":100}
+{"q":"Duxweg 31 9494 Schaan","kind":"address","osm":["W318292118"],"street":"Duxweg","number":"31","box":[9.51847,47.16515,9.5188,47.16536],"within":100}
+{"q":"Rotenboden 162, 9497 Triesenberg","kind":"address","osm":["N1814953879"],"street":"Rotenboden","number":"162","box":[9.53879,47.12878,9.53879,47.12878],"within":100}
+{"q":"gapont 18 triesen","kind":"address","osm":["W213915487"],"street":"Gapont","number":"18","box":[9.52707,47.10641,9.52741,47.10662],"within":100}
+{"q":"gapont 3, 9495 triesen","kind":"address","osm":["N2972805164"],"street":"Gapont","number":"3","box":[9.52752,47.10731,9.52752,47.10731],"within":100}
+{"q":"Gapont 11, Triesen","kind":"address","osm":["W213915436","W213915442"],"street":"Gapont","number":"11","box":[9.52748,47.10689,9.52771,47.10705],"within":100}
+{"q":"landstrasse 347, 9495 triesen","kind":"address","osm":["W166816692"],"street":"Landstrasse","number":"347","box":[9.52495,47.10203,9.52528,47.1022],"within":100}
+{"q":"gewerbeweg 4 vaduz","kind":"address","osm":["N1620850528"],"street":"Gewerbeweg","number":"4","box":[9.52227,47.12621,9.52227,47.12621],"within":100}
+{"q":"im pardiel 15, schaan","kind":"address","osm":["W159177271"],"street":"Im Pardiel","number":"15","box":[9.50465,47.16714,9.50484,47.16725],"within":100}
+{"q":"Wiesengass 25, Schaan","kind":"address","osm":["W157774258"],"street":"Wiesengass","number":"25","box":[9.50472,47.16377,9.50489,47.16387],"within":100}
+{"q":"Liechtensteiner Straße 141e, 6800 Feldkirch","kind":"address","osm":["W342331589"],"street":"Liechtensteiner Straße","number":"141e","box":[9.57108,47.21764,9.57124,47.21773],"within":100}
+{"q":"am schellenberg 17 6800 feldkirch","kind":"address","osm":["W142266497"],"street":"Am Schellenberg","number":"17","box":[9.55486,47.22696,9.55517,47.22719],"within":100}
+{"q":"Gapetschstrasse 12, Schaan","kind":"address","osm":["N1838733432"],"street":"Gapetschstrasse","number":"12","box":[9.50481,47.16296,9.50481,47.16296],"within":100}
+{"q":"Landstrasse 117, 9490 Vaduz","kind":"address","osm":["N3366475693"],"street":"Landstrasse","number":"117","box":[9.51031,47.15493,9.51031,47.15493],"within":100}
+{"q":"Am Schellenberg 20a, Feldkirch","kind":"address","osm":["W340625411"],"street":"Am Schellenberg","number":"20a","box":[9.55516,47.22732,9.5554,47.22749],"within":100}
+{"q":"Wiesengass 26 9494 Schaan","kind":"address","osm":["W159177255"],"street":"Wiesengass","number":"26","box":[9.50576,47.16405,9.50607,47.16417],"within":100}
+{"q":"im pardiel 17, 9494 schaan","kind":"address","osm":["W159177204"],"street":"Im Pardiel","number":"17","box":[9.50441,47.16691,9.50462,47.16703],"within":100}
+{"q":"Gapont 7 9495 Triesen","kind":"address","osm":["N2235603635"],"street":"Gapont","number":"7","box":[9.52758,47.10714,9.52758,47.10714],"within":100}
+{"q":"Im Pardiel 68, 9494 Schaan","kind":"address","osm":["W159177222"],"street":"Im Pardiel","number":"68","box":[9.50396,47.16465,9.50412,47.16478],"within":100}
+{"q":"Liechtensteiner Straße 137a, Feldkirch","kind":"address","osm":["W256705849"],"street":"Liechtensteiner Straße","number":"137a","box":[9.57117,47.21828,9.57131,47.21838],"within":100}
+{"q":"Im Alten Riet 125, 9494 Schaan","kind":"address","osm":["W122143126"],"street":"Im Alten Riet","number":"125","box":[9.51339,47.17676,9.51383,47.17727],"within":100}
+{"q":"Oberfresch 5a, Feldkirch","kind":"address","osm":["W300942537"],"street":"Oberfresch","number":"5a","box":[9.564,47.24661,9.56428,47.2468],"within":100}
+{"q":"Im Pardiel 35 Schaan","kind":"address","osm":["W159177296"],"street":"Im Pardiel","number":"35","box":[9.50466,47.16616,9.50487,47.16627],"within":100}
+{"q":"Duxgass 55 Schaan","kind":"address","osm":["W313882687"],"street":"Duxgass","number":"55","box":[9.51974,47.16662,9.52025,47.16712],"within":100}
+{"q":"Burkatstrasse 5, 9497 Triesenberg","kind":"address","osm":["W330061618"],"street":"Burkatstrasse","number":"5","box":[9.55035,47.11178,9.55048,47.11188],"within":100}
+{"q":"im pardiel 55a 9494 schaan","kind":"address","osm":["N1838725272"],"street":"Im Pardiel","number":"55a","box":[9.50513,47.16515,9.50513,47.16515],"within":100}
+{"q":"Dorfstrasse 100 9498 Planken","kind":"address","osm":["W162492262","W165334601"],"street":"Dorfstrasse","number":"100","box":[9.5458,47.18522,9.5467,47.18598],"within":100}
+{"q":"Bergstrasse 89, 9497 Triesenberg","kind":"address","osm":["W329664846"],"street":"Bergstrasse","number":"89","box":[9.54826,47.11527,9.54862,47.1155],"within":100}
+{"q":"Im Pardiel 10 9494 Schaan","kind":"address","osm":["W159177233"],"street":"Im Pardiel","number":"10","box":[9.5038,47.16725,9.50403,47.16736],"within":100}
+{"q":"Gapetschstrasse 10, 9494 Schaan","kind":"address","osm":["W157774268"],"street":"Gapetschstrasse","number":"10","box":[9.50454,47.16308,9.50472,47.16318],"within":100}
+{"q":"Im Pardiel 24 Schaan","kind":"address","osm":["W159177218"],"street":"Im Pardiel","number":"24","box":[9.50417,47.16642,9.50433,47.16651],"within":100}
+{"q":"Gapetschstrasse 22, 9494 Schaan","kind":"address","osm":["W157774290"],"street":"Gapetschstrasse","number":"22","box":[9.50465,47.16268,9.50492,47.16283],"within":100}
+{"q":"Gapetschstrasse 16, Schaan","kind":"address","osm":["W157774287"],"street":"Gapetschstrasse","number":"16","box":[9.50516,47.16313,9.50532,47.16325],"within":100}
+{"q":"wiesengass 9, schaan","kind":"address","osm":["N1838740334"],"street":"Wiesengass","number":"9","box":[9.50684,47.16369,9.50684,47.16369],"within":100}
+{"q":"Klenn 58, Schellenberg","kind":"address","osm":["W48521273"],"street":"Klenn","number":"58","box":[9.54232,47.23,9.54251,47.23012],"within":100}
+{"q":"Im Pardiel 42, Schaan","kind":"address","osm":["W159177252"],"street":"Im Pardiel","number":"42","box":[9.50364,47.16586,9.5038,47.16597],"within":100}
+{"q":"Gapont 14 Triesen","kind":"address","osm":["W351685837"],"street":"Gapont","number":"14","box":[9.5272,47.10696,9.52736,47.10707],"within":100}
+{"q":"im pardiel 65, schaan","kind":"address","osm":["N1838725275"],"street":"Im Pardiel","number":"65","box":[9.50544,47.16412,9.50544,47.16412],"within":100}
+{"q":"Liechtensteiner Straße 141d Feldkirch","kind":"address","osm":["W342331588"],"street":"Liechtensteiner Straße","number":"141d","box":[9.57112,47.21768,9.57127,47.21777],"within":100}
+{"q":"Gapont 15 9495 Triesen","kind":"address","osm":["W213915471"],"street":"Gapont","number":"15","box":[9.52754,47.10665,9.52772,47.10683],"within":100}
+{"q":"essanestrasse 10, eschen","kind":"address","osm":["W30809988"],"street":"Essanestrasse","number":"10","box":[9.5294,47.20717,9.53092,47.20825],"within":100}
+{"q":"Im Pardiel 5, 9494 Schaan","kind":"address","osm":["W159177237"],"street":"Im Pardiel","number":"5","box":[9.50421,47.16735,9.50435,47.16744],"within":100}
+{"q":"Alte Landstrasse 6 Balzers","kind":"address","osm":["W119025774"],"street":"Alte Landstrasse","number":"6","box":[9.51317,47.07534,9.51429,47.07606],"within":100}
+{"q":"duxgass 59 9494 schaan","kind":"address","osm":["W313879989"],"street":"Duxgass","number":"59","box":[9.52038,47.16664,9.52051,47.16673],"within":100}
+{"q":"Wiesengass 30 9494 Schaan","kind":"address","osm":["W159177245"],"street":"Wiesengass","number":"30","box":[9.50481,47.16397,9.50504,47.16408],"within":100}
+{"q":"Im Pardiel 61, Schaan","kind":"address","osm":["W159177230"],"street":"Im Pardiel","number":"61","box":[9.50564,47.16432,9.50597,47.16445],"within":100}
+{"q":"landstrasse 120, vaduz","kind":"address","osm":["N1937026361"],"street":"Landstrasse","number":"120","box":[9.51079,47.1548,9.51079,47.1548],"within":100}
+{"q":"Wiesengass 23b, Schaan","kind":"address","osm":["N1838740330"],"street":"Wiesengass","number":"23b","box":[9.50566,47.16343,9.50566,47.16343],"within":100}
+{"q":"Landstrasse 48 Schaan","kind":"address","osm":["N1069966292"],"street":"Landstrasse","number":"48","box":[9.5086,47.16442,9.5086,47.16442],"within":100}
+{"q":"Gapetschstrasse 29, Schaan","kind":"address","osm":["W157774274"],"street":"Gapetschstrasse","number":"29","box":[9.50561,47.1622,9.50593,47.16233],"within":100}
+{"q":"gapetschstrasse 17, 9494 schaan","kind":"address","osm":["W157774285"],"street":"Gapetschstrasse","number":"17","box":[9.50566,47.16294,9.50579,47.16306],"within":100}
+{"q":"Dominik Banzer-Strasse 9, 9495 Triesen","kind":"address","osm":["N2972805168"],"street":"Dominik Banzer-Strasse","number":"9","box":[9.52746,47.10547,9.52746,47.10547],"within":100}
+{"q":"oberfresch 7a, 6800 feldkirch","kind":"address","osm":["W300942662"],"street":"Oberfresch","number":"7a","box":[9.56445,47.24567,9.56463,47.2458],"within":100}
+{"q":"Im Pardiel 14, 9494 Schaan","kind":"address","osm":["W159177207"],"street":"Im Pardiel","number":"14","box":[9.50328,47.16714,9.5036,47.16731],"within":100}
+{"q":"Feldkircher Strasse 1 Schaan","kind":"address","osm":["W105205061"],"street":"Feldkircher Strasse","number":"1","box":[9.50974,47.1672,9.51023,47.16756],"within":100}
+{"q":"Im Pardiel 30 9494 Schaan","kind":"address","osm":["W159177246"],"street":"Im Pardiel","number":"30","box":[9.50346,47.16653,9.50363,47.16664],"within":100}
+{"q":"Bergstrasse 25 Triesenberg","kind":"address","osm":["W253291503"],"street":"Bergstrasse","number":"25","box":[9.54505,47.11747,9.54535,47.11775],"within":100}
+{"q":"Wiesengass 23, Schaan","kind":"address","osm":["W157774257"],"street":"Wiesengass","number":"23","box":[9.50557,47.16366,9.50568,47.16383],"within":100}
+{"q":"Postplatz 2, Schaan","kind":"address","osm":["W85744127"],"street":"Postplatz","number":"2","box":[9.50828,47.16749,9.50852,47.16797],"within":100}
+{"q":"Gapetschstrasse 23, Schaan","kind":"address","osm":["N1838733442"],"street":"Gapetschstrasse","number":"23","box":[9.50586,47.16251,9.50586,47.16251],"within":100}
+{"q":"töbeleweg 25, 6800 feldkirch","kind":"address","osm":["W256703669"],"street":"Töbeleweg","number":"25","box":[9.5715,47.21792,9.57173,47.21808],"within":100}
+{"q":"Dominik Banzer-Strasse 16, Triesen","kind":"address","osm":["W192549062"],"street":"Dominik Banzer-Strasse","number":"16","box":[9.52694,47.10394,9.52711,47.10409],"within":100}
+{"q":"Landstrasse 342, 9495 Triesen","kind":"address","osm":["N2972805166"],"street":"Landstrasse","number":"342","box":[9.52463,47.10244,9.52463,47.10244],"within":100}
+{"q":"Heiligkreuz 25, Vaduz","kind":"address","osm":["N326058662"],"street":"Heiligkreuz","number":"25","box":[9.52248,47.13438,9.52248,47.13438],"within":100}
+{"q":"Dominik Banzer-Strasse 3, Triesen","kind":"address","osm":["W213915460"],"street":"Dominik Banzer-Strasse","number":"3","box":[9.52736,47.1058,9.52756,47.10594],"within":100}
+{"q":"Im Pardiel 49, 9494 Schaan","kind":"address","osm":["W159177293"],"street":"Im Pardiel","number":"49","box":[9.50533,47.16541,9.50563,47.16556],"within":100}
+{"q":"Im Pardiel 40 9494 Schaan","kind":"address","osm":["W159177248"],"street":"Im Pardiel","number":"40","box":[9.50417,47.16585,9.50439,47.16599],"within":100}
+{"q":"Feldstrasse 11, 9495 Triesen","kind":"address","osm":["W192549056"],"street":"Feldstrasse","number":"11","box":[9.52567,47.10301,9.52582,47.10318],"within":100}
+{"q":"Im Pardiel 13, Schaan","kind":"address","osm":["W159177267"],"street":"Im Pardiel","number":"13","box":[9.50491,47.16735,9.50507,47.16743],"within":100}
+{"q":"St. Martins-Ring 2, 9492 Eschen","kind":"address","osm":["W272543116"],"street":"St. Martins-Ring","number":"2","box":[9.52347,47.21247,9.52439,47.21283],"within":100}
+{"q":"Im Pardiel 74, Schaan","kind":"address","osm":["W159177220"],"street":"Im Pardiel","number":"74","box":[9.5041,47.16438,9.50428,47.1645],"within":100}
+{"q":"Im Alten Riet 153, 9494 Schaan","kind":"address","osm":["N3191525730","W313261080"],"street":"Im Alten Riet","number":"153","box":[9.5148,47.1772,9.51544,47.17748],"within":100}
+{"q":"landstrasse 323 triesen","kind":"address","osm":["N1767953524"],"street":"Landstrasse","number":"323","box":[9.52513,47.10385,9.52513,47.10385],"within":100}
+{"q":"Gapetschstrasse 20, 9494 Schaan","kind":"address","osm":["W157774289"],"street":"Gapetschstrasse","number":"20","box":[9.50515,47.16269,9.50534,47.1628],"within":100}
+{"q":"Im Pardiel 67 9494 Schaan","kind":"address","osm":["N1838725277"],"street":"Im Pardiel","number":"67","box":[9.50551,47.16413,9.50551,47.16413],"within":100}
+{"q":"am schellenberg 20, 6800 feldkirch","kind":"address","osm":["W340703431"],"street":"Am Schellenberg","number":"20","box":[9.5551,47.22736,9.55534,47.22753],"within":100}
+{"q":"Peter-und-Paul-Strasse 27 Mauren","kind":"address","osm":["W272543355"],"street":"Peter-und-Paul-Strasse","number":"27","box":[9.5422,47.22049,9.54295,47.22074],"within":100}
+{"q":"Am Schellenberg, Feldkirch","kind":"street","osm":["W171512865"],"name":"Am Schellenberg","box":[9.55454,47.22708,9.55857,47.22827],"within":100}
+{"q":"Gapont Triesen","kind":"street","osm":["W44738661"],"name":"Gapont","box":[9.52735,47.10636,9.52752,47.10764],"within":100}
+{"q":"bodastrasse triesenberg","kind":"street","osm":["W43341054"],"name":"Bodastrasse","box":[9.54495,47.11721,9.54619,47.12104],"within":100}
+{"q":"Landstrasse Triesen","kind":"street","osm":["W140678736","W6073221"],"name":"Landstrasse","box":[9.52472,47.09797,9.5251,47.10969],"within":100}
+{"q":"Garlanga Mauren","kind":"street","osm":["W165226078"],"name":"Garlanga","box":[9.53656,47.21148,9.53744,47.21265],"within":100}
+{"q":"Städtle, Vaduz","kind":"street","osm":["W28712147","W297699631","W297699632","W6065800"],"name":"Städtle","box":[9.52107,47.13688,9.52273,47.14109],"within":100}
+{"q":"Wiesengass Schaan","kind":"street","osm":["W173050159","W173050160","W46888976","W46888979"],"name":"Wiesengass","box":[9.50145,47.16377,9.5086,47.16407],"within":100}
+{"q":"heiligkreuz vaduz","kind":"street","osm":["W6065804"],"name":"Heiligkreuz","box":[9.52203,47.13273,9.5223,47.13674],"within":100}
+{"q":"Schulstrasse Triesenberg","kind":"street","osm":["W207114237","W320675765"],"name":"Schulstrasse","box":[9.54688,47.11687,9.54831,47.11974],"within":100}
+{"q":"Gapetschstrasse, Schaan","kind":"street","osm":["W37728991","W47097476","W47097477"],"name":"Gapetschstrasse","box":[9.50462,47.15576,9.50681,47.16392],"within":100}
+{"q":"Under Rüttigass, Schaan","kind":"street","osm":["W39673983","W46888977","W75786163","W75786183"],"name":"Under Rüttigass","box":[9.50157,47.1562,9.5066,47.15717],"within":100}
+{"q":"schulgass schaan","kind":"street","osm":["W46655225"],"name":"Schulgass","box":[9.50916,47.16546,9.51057,47.16594],"within":100}
+{"q":"Liechtensteiner Straße, Feldkirch","kind":"street","osm":["W29455003","W300512405","W9475686"],"name":"Liechtensteiner Straße","box":[9.57038,47.21712,9.57146,47.21859],"within":100}
+{"q":"Feldstrasse, Triesen","kind":"street","osm":["W134212996"],"name":"Feldstrasse","box":[9.52477,47.10269,9.5329,47.10495],"within":100}
+{"q":"Poststrasse, Schaan","kind":"street","osm":["W140062969","W140062970","W258306363","W297737078","W298204931","W305885955","W305885956","W46659067","W46923903"],"name":"Poststrasse","box":[9.50785,47.16507,9.5107,47.16806],"within":100}
+{"q":"Duxweg Schaan","kind":"street","osm":["W46923261","W47006651"],"name":"Duxweg","box":[9.51649,47.16211,9.51977,47.16629],"within":100}
+{"q":"Essanestrasse Eschen","kind":"street","osm":["W240820714","W300089880","W5033625"],"name":"Essanestrasse","box":[9.52434,47.20545,9.53455,47.20884],"within":100}
+{"q":"Duxgass, Schaan","kind":"street","osm":["W297737041","W318350467"],"name":"Duxgass","box":[9.51562,47.16628,9.5237,47.16742],"within":100}
+{"q":"oberfresch feldkirch","kind":"street","osm":["W300942695","W360768141"],"name":"Oberfresch","box":[9.56092,47.24207,9.56686,47.24802],"within":100}
+{"q":"schaanerstrasse vaduz","kind":"street","osm":["W27345645"],"name":"Schaanerstrasse","box":[9.50582,47.14673,9.51099,47.15576],"within":100}
+{"q":"Bergstrasse, Triesenberg","kind":"street","osm":["W142591590","W297699566","W297716038","W297716039","W32702859"],"name":"Bergstrasse","box":[9.54337,47.11364,9.55027,47.1237],"within":100}
+{"q":"bahnhofstrasse, schaan","kind":"street","osm":["W140064806","W298204908","W7960728","W85753074"],"name":"Bahnhofstrasse","box":[9.50725,47.16713,9.50996,47.16753],"within":100}
+{"q":"Dominik Banzer-Strasse Triesen","kind":"street","osm":["W25684486"],"name":"Dominik Banzer-Strasse","box":[9.52696,47.10326,9.52735,47.10636],"within":100}
+{"q":"Dr. Josef Hoop-Str., Eschen","kind":"street","osm":["W299346201","W299346203"],"name":"Dr. Josef Hoop-Str.","box":[9.52229,47.21615,9.52331,47.21648],"within":100}
+{"q":"Burkatstrasse Triesenberg","kind":"street","osm":["W156924699"],"name":"Burkatstrasse","box":[9.5501,47.10969,9.5518,47.11202],"within":100}
+{"q":"st. martins-ring eschen","kind":"street","osm":["W142797296","W297747113","W297747114","W298204937","W35308910","W54264875","W54264879"],"name":"St. Martins-Ring","box":[9.52226,47.2113,9.52442,47.21375],"within":100}
+{"q":"Im Pardiel Schaan","kind":"street","osm":["W37729774"],"name":"Im Pardiel","box":[9.50389,47.16392,9.50525,47.16814],"within":100}
+{"q":"alte landstrasse balzers","kind":"street","osm":["W119025787","W119025797","W297770487","W335043398","W351713270","W75786192"],"name":"Alte Landstrasse","box":[9.51186,47.07562,9.51394,47.07683],"within":100}
+{"q":"Postplatz, Schaan","kind":"street","osm":["W86260080"],"name":"Postplatz","box":[9.50813,47.16741,9.50824,47.16814],"within":100}
+{"q":"fürst-franz-josef-strasse, vaduz","kind":"street","osm":["W246480175","W297716042"],"name":"Fürst-Franz-Josef-Strasse","box":[9.51859,47.14496,9.52229,47.14594],"within":100}
+{"q":"Klenn Schellenberg","kind":"street","osm":["W127555783","W127555787","W299346231","W299346232","W39326611","W39327110"],"name":"Klenn","box":[9.54107,47.2289,9.54453,47.23046],"within":100}
+{"q":"Schaaner Strasse, Bendern","kind":"street","osm":["W142800319","W197064429","W24802747","W60778957"],"name":"Schaaner Strasse","box":[9.50101,47.19423,9.503,47.21075],"within":100}
+{"q":"Dorfstrasse, Planken","kind":"street","osm":["W142596966","W298497525","W4781368","W4904158"],"name":"Dorfstrasse","box":[9.54173,47.18223,9.54958,47.18789],"within":100}
+{"q":"alvierweg vaduz","kind":"street","osm":["W123592371","W123592374"],"name":"Alvierweg","box":[9.51603,47.13784,9.51755,47.14017],"within":100}
+{"q":"Brunnenweg Eschen","kind":"street","osm":["W341865729"],"name":"Brunnenweg","box":[9.52706,47.21117,9.52722,47.21178],"within":100}
+{"q":"gewerbeweg vaduz","kind":"street","osm":["W38866767"],"name":"Gewerbeweg","box":[9.52145,47.12435,9.5229,47.1266],"within":100}
+{"q":"feldkircher strasse, schaan","kind":"street","osm":["W161683833","W161683834","W298204914","W305885954","W38315949","W85753070"],"name":"Feldkircher Strasse","box":[9.51013,47.16718,9.52038,47.17395],"within":100}
+{"q":"landstrasse, vaduz","kind":"street","osm":["W161683835","W161683836"],"name":"Landstrasse","box":[9.5096,47.15369,9.5107,47.1581],"within":100}
+{"q":"Landstrasse Schaan","kind":"street","osm":["W142596972","W27436121","W305885958","W85753067"],"name":"Landstrasse","box":[9.50854,47.1581,9.51013,47.16718],"within":100}
+{"q":"josef murr weg mauren","kind":"street","osm":["W24538706","W299346228"],"name":"Josef Murr Weg","box":[9.55006,47.21553,9.55804,47.22014],"within":100}
+{"q":"im alten riet, schaan","kind":"street","osm":["W255367043","W37728117","W46995977","W46995988"],"name":"Im Alten Riet","box":[9.50911,47.17149,9.51575,47.1779],"within":100}
+{"q":"Oberplanken","kind":"place","osm":["N32011241"],"name":"Oberplanken","box":[9.54502,47.1785,9.54502,47.1785],"within":3000}
+{"q":"Triesenberg","kind":"place","osm":["N240106262"],"name":"Triesenberg","box":[9.54337,47.11862,9.54337,47.11862],"within":3000}
+{"q":"Schaan","kind":"place","osm":["N240079149"],"name":"Schaan","box":[9.51031,47.16634,9.51031,47.16634],"within":3000}
+{"q":"Ebenholz","kind":"place","osm":["N3577169505"],"name":"Ebenholz","box":[9.5138,47.14999,9.5138,47.14999],"within":3000}
+{"q":"Triesen","kind":"place","osm":["N240092661"],"name":"Triesen","box":[9.52749,47.10699,9.52749,47.10699],"within":3000}
+{"q":"Schellenberg","kind":"place","osm":["N240077147"],"name":"Schellenberg","box":[9.5458,47.2312,9.5458,47.2312],"within":3000}
+{"q":"Steg","kind":"place","osm":["N1796218506"],"name":"Steg","box":[9.57657,47.11176,9.57657,47.11176],"within":3000}
+{"q":"Malbun","kind":"place","osm":["N347290636"],"name":"Malbun","box":[9.60839,47.10279,9.60839,47.10279],"within":3000}
+{"q":"Hintertuass","kind":"place","osm":["N3015364759"],"name":"Hintertuass","box":[9.54892,47.07517,9.54892,47.07517],"within":3000}
+{"q":"Mauren","kind":"place","osm":["N3022807520"],"name":"Mauren","box":[9.54181,47.21965,9.54181,47.21965],"within":3000}
+{"q":"Ruggell","kind":"place","osm":["N240120066"],"name":"Ruggell","box":[9.52629,47.23976,9.52629,47.23976],"within":3000}
+{"q":"Gamprin-Bendern","kind":"place","osm":["N240070712"],"name":"Gamprin-Bendern","box":[9.50621,47.21221,9.50621,47.21221],"within":3000}
+{"q":"Gamprin","kind":"place","osm":["N240080206"],"name":"Gamprin","box":[9.51025,47.21909,9.51025,47.21909],"within":3000}
+{"q":"Tuass","kind":"place","osm":["N3015368573"],"name":"Tuass","box":[9.54467,47.07814,9.54467,47.07814],"within":3000}
+{"q":"Rotenboden","kind":"place","osm":["N935278226"],"name":"Rotenboden","box":[9.53872,47.12758,9.53872,47.12758],"within":3000}
+{"q":"Vaduz","kind":"place","osm":["N1932181216"],"name":"Vaduz","box":[9.5228,47.13929,9.5228,47.13929],"within":3000}
+{"q":"Platta","kind":"place","osm":["N3015364764"],"name":"Platta","box":[9.54826,47.08446,9.54826,47.08446],"within":3000}
+{"q":"Nendeln","kind":"place","osm":["N240046176"],"name":"Nendeln","box":[9.54307,47.19738,9.54307,47.19738],"within":3000}
+{"q":"Planken","kind":"place","osm":["N32011242"],"name":"Planken","box":[9.54522,47.18588,9.54522,47.18588],"within":3000}
+{"q":"Eschen","kind":"place","osm":["N3022807519"],"name":"Eschen","box":[9.52332,47.21263,9.52332,47.21263],"within":3000}
+{"q":"Magrüal","kind":"place","osm":["N3015364760"],"name":"Magrüal","box":[9.5359,47.08427,9.5359,47.08427],"within":3000}
+{"q":"Balzers","kind":"place","osm":["N240100249"],"name":"Balzers","box":[9.5,47.06667,9.5,47.06667],"within":3000}
+{"q":"Schaanwald","kind":"place","osm":["N240060684"],"name":"Schaanwald","box":[9.57,47.21654,9.57,47.21654],"within":3000}
+{"q":"Vaduz Parkhaus Marktplatz, Vaduz","kind":"poi","osm":["N1996663020"],"name":"Vaduz Parkhaus Marktplatz","box":[9.51981,47.1387,9.51981,47.1387],"within":100}
+{"q":"Ospelt Metzg, Schaan","kind":"poi","osm":["N1554218453"],"name":"Ospelt Metzg","box":[9.50947,47.16672,9.50947,47.16672],"within":100}
+{"q":"Made in Italy, Vaduz","kind":"poi","osm":["N3366475693","N3439374093"],"name":"Made in Italy","box":[9.51031,47.15458,9.51046,47.15493],"within":100}
+{"q":"Staatsgrenze nächst Tosters Feldkirch","kind":"poi","osm":["N331237607"],"name":"Staatsgrenze nächst Tosters","box":[9.56974,47.21884,9.56974,47.21884],"within":100}
+{"q":"Kosthaus Triesen","kind":"poi","osm":["W44964336"],"name":"Kosthaus","box":[9.52513,47.10615,9.52561,47.10631],"within":100}
+{"q":"Postbank Vaduz","kind":"poi","osm":["N3622547158"],"name":"Postbank","box":[9.5225,47.14045,9.5225,47.14045],"within":100}
+{"q":"Adolf's Bike Shop Triesenberg","kind":"poi","osm":["N1814953879"],"name":"Adolf's Bike Shop","box":[9.53879,47.12878,9.53879,47.12878],"within":100}
+{"q":"TopPharm Apotheke Schaan","kind":"poi","osm":["N1033439543"],"name":"TopPharm Apotheke","box":[9.50892,47.16127,9.50892,47.16127],"within":100}
+{"q":"Denner Schaan Schaan","kind":"poi","osm":["N1554218449"],"name":"Denner Schaan","box":[9.50903,47.16665,9.50903,47.16665],"within":100}
+{"q":"Foto Kaufmann, Schaan","kind":"poi","osm":["N995356739"],"name":"Foto Kaufmann","box":[9.50804,47.16523,9.50804,47.16523],"within":100}
+{"q":"Zeus Schaan","kind":"poi","osm":["N596300078"],"name":"Zeus","box":[9.50865,47.16486,9.50865,47.16486],"within":100}
+{"q":"Garage Konrad AG, Schaan","kind":"poi","osm":["N1417092269"],"name":"Garage Konrad AG","box":[9.50703,47.16638,9.50703,47.16638],"within":100}
+{"q":"Ritter Weine AG Schaan","kind":"poi","osm":["N1409886088"],"name":"Ritter Weine AG","box":[9.50874,47.16611,9.50874,47.16611],"within":100}
+{"q":"Walsermuseum Triesenberg","kind":"poi","osm":["N761534749"],"name":"Walsermuseum","box":[9.54288,47.11848,9.54288,47.11848],"within":100}
+{"q":"Garage Weilenmann AG, Schaan","kind":"poi","osm":["N1366031973"],"name":"Garage Weilenmann AG","box":[9.5097,47.17407,9.5097,47.17407],"within":100}
+{"q":"Edelweiss, Triesenberg","kind":"poi","osm":["N761534815"],"name":"Edelweiss","box":[9.54394,47.11858,9.54394,47.11858],"within":100}
+{"q":"Weiterführende Schule Triesen Triesen","kind":"poi","osm":["W44963524"],"name":"Weiterführende Schule Triesen","box":[9.52585,47.10458,9.52644,47.10522],"within":100}
+{"q":"Fago, Eschen","kind":"poi","osm":["W341864324"],"name":"Fago","box":[9.52246,47.21093,9.52278,47.2112],"within":100}
+{"q":"Demmel Kaffee AG Schaan","kind":"poi","osm":["N1209245140"],"name":"Demmel Kaffee AG","box":[9.50874,47.16213,9.50874,47.16213],"within":100}
+{"q":"uniwash Schaan-Nord, Schaan","kind":"poi","osm":["N1366032394"],"name":"uniwash Schaan-Nord","box":[9.51088,47.17781,9.51088,47.17781],"within":100}
+{"q":"Gasthof Adler Triesen","kind":"poi","osm":["N280014962"],"name":"Gasthof Adler","box":[9.52525,47.10657,9.52525,47.10657],"within":100}
+{"q":"Rathaus Schaan","kind":"poi","osm":["W54564867"],"name":"Rathaus","box":[9.50955,47.16572,9.50994,47.16595],"within":100}
+{"q":"Rotes Haus, Vaduz","kind":"poi","osm":["W351951309"],"name":"Rotes Haus","box":[9.52159,47.14468,9.52205,47.14492],"within":100}
+{"q":"Feuerwache Eschen, Eschen","kind":"poi","osm":["N500020190"],"name":"Feuerwache Eschen","box":[9.52744,47.20741,9.52744,47.20741],"within":100}
+{"q":"Winkelgarage Schaan","kind":"poi","osm":["W122143081"],"name":"Winkelgarage","box":[9.51153,47.17762,9.51187,47.17784],"within":100}
+{"q":"Löwen Vaduz","kind":"poi","osm":["N336434357"],"name":"Löwen","box":[9.5188,47.14274,9.5188,47.14274],"within":100}
+{"q":"Pfarrkirche Triesenberg","kind":"poi","osm":["W330503932"],"name":"Pfarrkirche","box":[9.54361,47.11787,9.54412,47.11812],"within":100}
+{"q":"Gemeinde Schellenberg","kind":"poi","osm":["W127557779"],"name":"Gemeinde","box":[9.54674,47.23185,9.54709,47.23204],"within":100}
+{"q":"Landgasthof Mühle, Vaduz","kind":"poi","osm":["N1937026361"],"name":"Landgasthof Mühle","box":[9.51079,47.1548,9.51079,47.1548],"within":100}
+{"q":"Troya Schaan","kind":"poi","osm":["N592637235"],"name":"Troya","box":[9.50951,47.16722,9.50951,47.16722],"within":100}
+{"q":"Tennishalle Schaan Schaan","kind":"poi","osm":["W47007348"],"name":"Tennishalle Schaan","box":[9.51262,47.17364,9.51365,47.17436],"within":100}
+{"q":"Spielplatz, Schellenberg","kind":"poi","osm":["N1378589877"],"name":"Spielplatz","box":[9.54599,47.23193,9.54599,47.23193],"within":100}
+{"q":"Garage Elmar Falk AG Schaan","kind":"poi","osm":["N1369051337"],"name":"Garage Elmar Falk AG","box":[9.5085,47.17414,9.5085,47.17414],"within":100}
+{"q":"Velo Parkplatz, Schellenberg","kind":"poi","osm":["N1378589882"],"name":"Velo Parkplatz","box":[9.54662,47.23203,9.54662,47.23203],"within":100}
+{"q":"Kita, Vaduz","kind":"poi","osm":["N2121293470"],"name":"Kita","box":[9.51638,47.14176,9.51638,47.14176],"within":100}
+{"q":"b'eat, Schaan","kind":"poi","osm":["N599660052"],"name":"b'eat","box":[9.51198,47.17473,9.51198,47.17473],"within":100}
+{"q":"Schaan-Vaduz, Schaan","kind":"poi","osm":["N413828077"],"name":"Schaan-Vaduz","box":[9.50816,47.16859,9.50816,47.16859],"within":100}
+{"q":"Pfarreizentrum, Schaan","kind":"poi","osm":["N693323564"],"name":"Pfarreizentrum","box":[9.51137,47.16697,9.51137,47.16697],"within":100}
+{"q":"Azzurro Pizza & Kebap Vaduz","kind":"poi","osm":["N3366483393","N3439376693"],"name":"Azzurro Pizza & Kebap","box":[9.52093,47.13995,9.52119,47.14019],"within":100}
+{"q":"Evangelische Kirche Vaduz","kind":"poi","osm":["W183330561"],"name":"Evangelische Kirche","box":[9.51301,47.1515,9.51329,47.15169],"within":100}
+{"q":"Städtle Vaduz","kind":"poi","osm":["N1381608917"],"name":"Städtle","box":[9.52203,47.1399,9.52203,47.1399],"within":100}
+{"q":"Liechtensteinisches Landesspital Vaduz","kind":"poi","osm":["N326058662"],"name":"Liechtensteinisches Landesspital","box":[9.52248,47.13438,9.52248,47.13438],"within":100}
+{"q":"Roxy Markt Balzers Balzers","kind":"poi","osm":["N2356412188"],"name":"Roxy Markt Balzers","box":[9.51208,47.07542,9.51208,47.07542],"within":100}
+{"q":"Rebera-Süd Schaan","kind":"poi","osm":["N597898803"],"name":"Rebera-Süd","box":[9.5115,47.16553,9.5115,47.16553],"within":100}
+{"q":"Landesbibliothek, Vaduz","kind":"poi","osm":["N315636966"],"name":"Landesbibliothek","box":[9.52077,47.13579,9.52077,47.13579],"within":100}
+{"q":"Musikhaus Gusti Foser AG Schaan","kind":"poi","osm":["N1395428776"],"name":"Musikhaus Gusti Foser AG","box":[9.51017,47.16741,9.51017,47.16741],"within":100}
+{"q":"Bike Garage Anstalt, Triesen","kind":"poi","osm":["N1767953524"],"name":"Bike Garage Anstalt","box":[9.52513,47.10385,9.52513,47.10385],"within":100}
+{"q":"Schäfe, Triesen","kind":"poi","osm":["N570116991"],"name":"Schäfe","box":[9.52496,47.10829,9.52496,47.10829],"within":100}
+{"q":"Lindahof, Schaan","kind":"poi","osm":["W54935234"],"name":"Lindahof","box":[9.50946,47.16616,9.50978,47.16642],"within":100}
+{"q":"Pur, Schaan","kind":"poi","osm":["N687031273"],"name":"Pur","box":[9.5097,47.16651,9.5097,47.16651],"within":100}
+{"q":"Dux, Schaan","kind":"poi","osm":["W318292118"],"name":"Dux","box":[9.51847,47.16515,9.5188,47.16536],"within":100}
+{"q":"Vaduz VP Bank, Vaduz","kind":"poi","osm":["N931520401"],"name":"Vaduz VP Bank","box":[9.52066,47.14064,9.52066,47.14064],"within":100}
+{"q":"TaK (Theater am Kirchplatz) Schaan","kind":"poi","osm":["N693323586"],"name":"TaK (Theater am Kirchplatz)","box":[9.51167,47.16736,9.51167,47.16736],"within":100}
+{"q":"Hermann Quaderer Autoelektrik Schaan","kind":"poi","osm":["N3358834800"],"name":"Hermann Quaderer Autoelektrik","box":[9.51546,47.17053,9.51546,47.17053],"within":100}
+{"q":"Resch, Schaan","kind":"poi","osm":["W47200215"],"name":"Resch","box":[9.51462,47.16565,9.51673,47.16686],"within":100}
+{"q":"Dorfzentrum Triesenberg","kind":"poi","osm":["N761534836"],"name":"Dorfzentrum","box":[9.54359,47.11851,9.54359,47.11851],"within":100}
+{"q":"Private Universität im Fürstentum Liechtenstein (UFL) Triesen","kind":"poi","osm":["N280027827"],"name":"Private Universität im Fürstentum Liechtenstein (UFL)","box":[9.52633,47.10807,9.52633,47.10807],"within":100}
+{"q":"Restaurant Hotel Linde, Schaan","kind":"poi","osm":["N1395428838"],"name":"Restaurant Hotel Linde","box":[9.50985,47.16743,9.50985,47.16743],"within":100}
+{"q":"Gmeiner Multimedia Anstalt Schaan","kind":"poi","osm":["N1209245135"],"name":"Gmeiner Multimedia Anstalt","box":[9.50886,47.16201,9.50886,47.16201],"within":100}
+{"q":"Düner Vaduz","kind":"poi","osm":["N1937026419"],"name":"Düner","box":[9.51037,47.15585,9.51037,47.15585],"within":100}
+{"q":"Metzgerei Schädler, Triesenberg","kind":"poi","osm":["W332250426"],"name":"Metzgerei Schädler","box":[9.54384,47.11955,9.54404,47.11969],"within":100}
+{"q":"Rathaus Vaduz Vaduz","kind":"poi","osm":["W28712183"],"name":"Rathaus Vaduz","box":[9.52171,47.14057,9.52208,47.14084],"within":100}
+{"q":"Herrengasse Vaduz","kind":"poi","osm":["N336434586"],"name":"Herrengasse","box":[9.51969,47.14242,9.51969,47.14242],"within":100}
+{"q":"DoMuS, Schaan","kind":"poi","osm":["N691245686"],"name":"DoMuS","box":[9.50937,47.16605,9.50937,47.16605],"within":100}
+{"q":"LGT Vaduz","kind":"poi","osm":["N3514910126"],"name":"LGT","box":[9.52033,47.14193,9.52033,47.14193],"within":100}
+{"q":"Fahrradabstellanlage überdacht Schaan","kind":"poi","osm":["N2472277028"],"name":"Fahrradabstellanlage überdacht","box":[9.50932,47.16599,9.50932,47.16599],"within":100}
+{"q":"Central, Schaan","kind":"poi","osm":["N592637236"],"name":"Central","box":[9.50948,47.16747,9.50948,47.16747],"within":100}
+{"q":"Minigolfclub, Vaduz","kind":"poi","osm":["W46953738"],"name":"Minigolfclub","box":[9.50504,47.15168,9.50584,47.15248],"within":100}
+{"q":"Maltelti Wald Triesenberg","kind":"poi","osm":["N1808927152"],"name":"Maltelti Wald","box":[9.54896,47.11156,9.54896,47.11156],"within":100}
+{"q":"Kaufin Schaan","kind":"poi","osm":["W47309629"],"name":"Kaufin","box":[9.50929,47.16517,9.50967,47.16582],"within":100}
+{"q":"Schloss Apotheke Vaduz","kind":"poi","osm":["N1107468612"],"name":"Schloss Apotheke","box":[9.52148,47.1386,9.52148,47.1386],"within":100}
+{"q":"Waffen Nigg Schaan","kind":"poi","osm":["N1395428840"],"name":"Waffen Nigg","box":[9.50828,47.16732,9.50828,47.16732],"within":100}
+{"q":"Wenaweser Zweiradcenter Schaan","kind":"poi","osm":["N1317176699"],"name":"Wenaweser Zweiradcenter","box":[9.50403,47.16687,9.50403,47.16687],"within":100}
+{"q":"Mini Mercado Barraida, Schaan","kind":"poi","osm":["N597898758"],"name":"Mini Mercado Barraida","box":[9.50865,47.16371,9.50865,47.16371],"within":100}
+{"q":"Liecht. Post Schellenberg","kind":"poi","osm":["N819167271"],"name":"Liecht. Post","box":[9.53877,47.22909,9.53877,47.22909],"within":100}
+{"q":"Denner, Triesenberg","kind":"poi","osm":["N761534771"],"name":"Denner","box":[9.54323,47.11835,9.54323,47.11835],"within":100}
+{"q":"Landtag Vaduz","kind":"poi","osm":["N935278222"],"name":"Landtag","box":[9.52266,47.13771,9.52266,47.13771],"within":100}
+{"q":"Gasthaus Hirschen Planken","kind":"poi","osm":["N1547268338"],"name":"Gasthaus Hirschen","box":[9.54243,47.18301,9.54243,47.18301],"within":100}
+{"q":"Restaurant Schlössle Mahal, Vaduz","kind":"poi","osm":["N3369927793"],"name":"Restaurant Schlössle Mahal","box":[9.51752,47.1466,9.51752,47.1466],"within":100}
+{"q":"St. Peter, Schaan","kind":"poi","osm":["W104857472"],"name":"St. Peter","box":[9.50917,47.16364,9.50948,47.16376],"within":100}
+{"q":"Kleinspielfeld Vaduz","kind":"poi","osm":["W104862480"],"name":"Kleinspielfeld","box":[9.50519,47.15104,9.50557,47.15129],"within":100}
+{"q":"Ratskeller, Vaduz","kind":"poi","osm":["N315636971"],"name":"Ratskeller","box":[9.52249,47.14078,9.52249,47.14078],"within":100}
+{"q":"Tiefgarage SAL / Lindaplatz Schaan","kind":"poi","osm":["N1001399875"],"name":"Tiefgarage SAL / Lindaplatz","box":[9.50892,47.16668,9.50892,47.16668],"within":100}
+{"q":"Glend Schellenberg","kind":"poi","osm":["N2423138731"],"name":"Glend","box":[9.5441,47.22962,9.5441,47.22962],"within":100}
+{"q":"Lazo Lipovac Gemüsecenter Schaan","kind":"poi","osm":["N1209264617"],"name":"Lazo Lipovac Gemüsecenter","box":[9.50775,47.16549,9.50775,47.16549],"within":100}
+{"q":"Coop Schaan, Schaan","kind":"poi","osm":["W98241067"],"name":"Coop Schaan","box":[9.5095,47.17503,9.50985,47.17549],"within":100}
+{"q":"Sigis Velo-Shop Anstalt Balzers (FL)","kind":"poi","osm":["N1395171725"],"name":"Sigis Velo-Shop Anstalt","box":[9.51199,47.07826,9.51199,47.07826],"within":100}
+{"q":"Kreuz Schellenberg","kind":"poi","osm":["N819181573"],"name":"Kreuz","box":[9.54694,47.22962,9.54694,47.22962],"within":100}
+{"q":"Marktplatz, Vaduz","kind":"poi","osm":["N1378081835","N315636886"],"name":"Marktplatz","box":[9.52076,47.1375,9.5208,47.1382],"within":100}
+{"q":"Volksbank Schaan","kind":"poi","osm":["W55139303"],"name":"Volksbank","box":[9.51069,47.16746,9.51114,47.16775],"within":100}
+{"q":"Ländle Markt Schaan, Schaan","kind":"poi","osm":["N1212383406"],"name":"Ländle Markt Schaan","box":[9.50407,47.1686,9.50407,47.1686],"within":100}
+{"q":"Uniwash Balzers Balzers","kind":"poi","osm":["N1395365327"],"name":"Uniwash Balzers","box":[9.51243,47.07831,9.51243,47.07831],"within":100}
+{"q":"Gästeparkplatz Restaurant Hotel Linde Schaan","kind":"poi","osm":["W273593711"],"name":"Gästeparkplatz Restaurant Hotel Linde","box":[9.50968,47.16749,9.51009,47.16775],"within":100}
+{"q":"GMG Buchhandlung Harlekin AG, Schaan","kind":"poi","osm":["N1409885997"],"name":"GMG Buchhandlung Harlekin AG","box":[9.50884,47.16561,9.50884,47.16561],"within":100}
+{"q":"Black Pearl, Schaan","kind":"poi","osm":["N592637238"],"name":"Black Pearl","box":[9.50911,47.16747,9.50911,47.16747],"within":100}
+{"q":"Römerstrasse Schaan","kind":"poi","osm":["W46923264"],"name":"Römerstrasse","box":[9.5118,47.1683,9.51188,47.16841],"within":100}
+{"q":"Beck Frommelt Triesen","kind":"poi","osm":["N570116970"],"name":"Beck Frommelt","box":[9.5253,47.10833,9.5253,47.10833],"within":100}
+{"q":"Lourdes Grotte Bendern","kind":"poi","osm":["N1703386379"],"name":"Lourdes Grotte","box":[9.50338,47.2117,9.50338,47.2117],"within":100}
+{"q":"Real Vaduz","kind":"poi","osm":["N315636968"],"name":"Real","box":[9.52291,47.1403,9.52291,47.1403],"within":100}
+{"q":"Privatplatz des Fürstenhauses, Vaduz","kind":"poi","osm":["W83758657"],"name":"Privatplatz des Fürstenhauses","box":[9.52461,47.13692,9.52499,47.13728],"within":100}
+{"q":"Schwimmbad Mühleholz, Vaduz","kind":"poi","osm":["W46953725"],"name":"Schwimmbad Mühleholz","box":[9.50593,47.15123,9.50752,47.15374],"within":100}
+{"q":"Schloss Vaduz Vaduz","kind":"poi","osm":["N49872651"],"name":"Schloss Vaduz","box":[9.52506,47.13937,9.52506,47.13937],"within":100}
+{"q":"Residence Vaduz","kind":"poi","osm":["N315636967"],"name":"Residence","box":[9.52286,47.13999,9.52286,47.13999],"within":100}
+{"q":"Cafe Frommelt Triesen","kind":"poi","osm":["N570116974"],"name":"Cafe Frommelt","box":[9.52531,47.1083,9.52531,47.1083],"within":100}
+{"q":"Brunharthaus, Schaan","kind":"poi","osm":["W297737040"],"name":"Brunharthaus","box":[9.51164,47.16752,9.51195,47.1677],"within":100}
+{"q":"Torkel, Vaduz","kind":"poi","osm":["N326059436"],"name":"Torkel","box":[9.51957,47.14418,9.51957,47.14418],"within":100}
+{"q":"Oberbendern, Bendern","kind":"poi","osm":["N1846244767"],"name":"Oberbendern","box":[9.50485,47.21243,9.50485,47.21243],"within":100}
+{"q":"Skaterpark Vaduz Vaduz","kind":"poi","osm":["W104862481"],"name":"Skaterpark Vaduz","box":[9.50546,47.15113,9.50602,47.15151],"within":100}
+{"q":"Finnenbahn Schaan","kind":"poi","osm":["W47303533"],"name":"Finnenbahn","box":[9.52389,47.1656,9.52556,47.16682],"within":100}
+{"q":"maps Triesen","kind":"poi","osm":["N570116969"],"name":"maps","box":[9.5246,47.10658,9.5246,47.10658],"within":100}
+{"q":"Vogelparadies Birka Mauren","kind":"poi","osm":["N354435079"],"name":"Vogelparadies Birka","box":[9.55073,47.21556,9.55073,47.21556],"within":100}
+{"q":"Apotheke am Postplatz, Schaan","kind":"poi","osm":["N995356599"],"name":"Apotheke am Postplatz","box":[9.50849,47.16778,9.50849,47.16778],"within":100}
+{"q":"La Piazza, Schaan","kind":"poi","osm":["N691565872"],"name":"La Piazza","box":[9.51004,47.16692,9.51004,47.16692],"within":100}
+{"q":"LLB Geschäftsstelle Schaan, Schaan","kind":"poi","osm":["N995356593"],"name":"LLB Geschäftsstelle Schaan","box":[9.50861,47.16515,9.50861,47.16515],"within":100}
+{"q":"Tiefgarage Bushof Schaan","kind":"poi","osm":["N1033391132"],"name":"Tiefgarage Bushof","box":[9.50935,47.16799,9.50935,47.16799],"within":100}
+{"q":"KiTa Bahnhofstrasse Schaan","kind":"poi","osm":["N1417092270"],"name":"KiTa Bahnhofstrasse","box":[9.50737,47.16733,9.50737,47.16733],"within":100}
+{"q":"Hochschule Liechtenstein (Aussenstelle) Schaan","kind":"poi","osm":["W47003798"],"name":"Hochschule Liechtenstein (Aussenstelle)","box":[9.50621,47.15588,9.50644,47.1562],"within":100}
+{"q":"Burg (castle), Schellenberg","kind":"poi","osm":["N819239004"],"name":"Burg (castle)","box":[9.54294,47.23276,9.54294,47.23276],"within":100}
+{"q":"Primarschule Triesen Triesen","kind":"poi","osm":["W44963556"],"name":"Primarschule Triesen","box":[9.52634,47.10465,9.52716,47.1061],"within":100}
+{"q":"Heimatmuseum Triesenberg","kind":"poi","osm":["W297716054"],"name":"Heimatmuseum","box":[9.54402,47.11722,9.5442,47.11734],"within":100}
+{"q":"Der Optiker Schaan","kind":"poi","osm":["N1409885996"],"name":"Der Optiker","box":[9.5089,47.16581,9.5089,47.16581],"within":100}
+{"q":"Restaurant Kainer Triesenberg","kind":"poi","osm":["W298497572"],"name":"Restaurant Kainer","box":[9.54343,47.11726,9.54361,47.11741],"within":100}
+{"q":"Olympia, Schaan","kind":"poi","osm":["N592637237"],"name":"Olympia","box":[9.50769,47.16732,9.50769,47.16732],"within":100}
+{"q":"Haus der Wirtschaft, Schaan","kind":"poi","osm":["W104847692"],"name":"Haus der Wirtschaft","box":[9.50966,47.16754,9.51024,47.16785],"within":100}
+{"q":"Postmuseum, Vaduz","kind":"poi","osm":["W29599096"],"name":"Postmuseum","box":[9.52265,47.13873,9.52288,47.13908],"within":100}
+{"q":"Schaanerhof Schaan","kind":"poi","osm":["N599736794"],"name":"Schaanerhof","box":[9.51335,47.16411,9.51335,47.16411],"within":100}
+{"q":"SCHLÖSSLE MAHAL Vaduz","kind":"poi","osm":["N3439370593"],"name":"SCHLÖSSLE MAHAL","box":[9.51802,47.14631,9.51802,47.14631],"within":100}
+{"q":"Triesen VP Bank, Triesen","kind":"poi","osm":["N931520275"],"name":"Triesen VP Bank","box":[9.52423,47.12303,9.52423,47.12303],"within":100}
+{"q":"Jugendherberge Schaan-Vaduz, Schaan","kind":"poi","osm":["N1911099986"],"name":"Jugendherberge Schaan-Vaduz","box":[9.50618,47.15694,9.50618,47.15694],"within":100}
+{"q":"Hallenbad Resch, Schaan","kind":"poi","osm":["W47200211"],"name":"Hallenbad Resch","box":[9.51487,47.16604,9.51529,47.16634],"within":100}
+{"q":"Café Gassner, Vaduz","kind":"poi","osm":["N1278195630"],"name":"Café Gassner","box":[9.50951,47.1562,9.50951,47.1562],"within":100}
+{"q":"Botschaft, Vaduz","kind":"poi","osm":["W183330536"],"name":"Botschaft","box":[9.50995,47.15635,9.51064,47.15654],"within":100}
+{"q":"Sunna Markt Triesen","kind":"poi","osm":["N570116985"],"name":"Sunna Markt","box":[9.52545,47.10881,9.52545,47.10881],"within":100}
+{"q":"Bäckerei Gassner, Vaduz","kind":"poi","osm":["N1278195628"],"name":"Bäckerei Gassner","box":[9.50959,47.15628,9.50959,47.15628],"within":100}
+{"q":"Censor Park, Vaduz","kind":"poi","osm":["W183330563"],"name":"Censor Park","box":[9.51247,47.15189,9.51287,47.15242],"within":100}
+{"q":"Primary school Schellenberg","kind":"poi","osm":["N819173772"],"name":"Primary school","box":[9.54628,47.23186,9.54628,47.23186],"within":100}
+{"q":"Kleinschule Planken, Planken","kind":"poi","osm":["W165334601"],"name":"Kleinschule Planken","box":[9.5458,47.18522,9.5467,47.18598],"within":100}
+{"q":"Restaurant Forum Schaan","kind":"poi","osm":["N592627190"],"name":"Restaurant Forum","box":[9.50707,47.1571,9.50707,47.1571],"within":100}
+{"q":"Liechtensteinische Landesbank, Vaduz","kind":"poi","osm":["N326058720"],"name":"Liechtensteinische Landesbank","box":[9.52216,47.13821,9.52216,47.13821],"within":100}
+{"q":"Burgruinie Unterer Schellenberg Schellenberg","kind":"poi","osm":["W300245374","W62033426"],"name":"Burgruinie Unterer Schellenberg","box":[9.54203,47.23298,9.54265,47.23335],"within":100}
+{"q":"Vaduz, Gastankstelle Vaduz","kind":"poi","osm":["N984721479"],"name":"Vaduz, Gastankstelle","box":[9.52039,47.12548,9.52039,47.12548],"within":100}
+{"q":"Gasthof Sonne Triesen","kind":"poi","osm":["N570117004"],"name":"Gasthof Sonne","box":[9.52564,47.10917,9.52564,47.10917],"within":100}
+{"q":"Sankt Florin Vaduz","kind":"poi","osm":["W28712150"],"name":"Sankt Florin","box":[9.52261,47.13609,9.52316,47.13631],"within":100}
+{"q":"Restaurant Rössle Schaan","kind":"poi","osm":["N1069966292"],"name":"Restaurant Rössle","box":[9.5086,47.16442,9.5086,47.16442],"within":100}
+{"q":"Schlosswald Vaduz","kind":"poi","osm":["N761534839"],"name":"Schlosswald","box":[9.52596,47.13842,9.52596,47.13842],"within":100}
+{"q":"TaK, Schaan","kind":"poi","osm":["W55139301"],"name":"TaK","box":[9.51089,47.16714,9.51166,47.16765],"within":100}
+{"q":"Liechtenstein Center, Vaduz","kind":"poi","osm":["N315636836"],"name":"Liechtenstein Center","box":[9.5226,47.13848,9.5226,47.13848],"within":100}
+{"q":"Kulturzentrum Gasometer Triesen","kind":"poi","osm":["N280027783"],"name":"Kulturzentrum Gasometer","box":[9.52647,47.10802,9.52647,47.10802],"within":100}
+{"q":"dp druckpartner, Schaan","kind":"poi","osm":["N1417092335"],"name":"dp druckpartner","box":[9.50657,47.16593,9.50657,47.16593],"within":100}
+{"q":"St. Laurentiuskirche Schaan","kind":"poi","osm":["W47307298"],"name":"St. Laurentiuskirche","box":[9.51166,47.16627,9.51222,47.16662],"within":100}
+{"q":"Damage, Schaan","kind":"poi","osm":["W105205712"],"name":"Damage","box":[9.5039,47.16818,9.50404,47.16831],"within":100}
+{"q":"Orient Café & Restaurant Schaan","kind":"poi","osm":["N995386798"],"name":"Orient Café & Restaurant","box":[9.50914,47.16818,9.50914,47.16818],"within":100}
+{"q":"Harlekin Computer Anstalt, Schaan","kind":"poi","osm":["N1409885998"],"name":"Harlekin Computer Anstalt","box":[9.50872,47.16564,9.50872,47.16564],"within":100}
+{"q":"Streetside 9, Vaduz","kind":"poi","osm":["N3514910125"],"name":"Streetside 9","box":[9.52034,47.14161,9.52034,47.14161],"within":100}
+{"q":"LKW Elektrofachhandel, Schaan","kind":"poi","osm":["N1409885999"],"name":"LKW Elektrofachhandel","box":[9.50869,47.16535,9.50869,47.16535],"within":100}
+{"q":"Lett, Vaduz","kind":"poi","osm":["N336434254"],"name":"Lett","box":[9.52026,47.14083,9.52026,47.14083],"within":100}
+{"q":"Bendern, Bendern","kind":"poi","osm":["N1557374993"],"name":"Bendern","box":[9.50299,47.2104,9.50299,47.2104],"within":100}
+{"q":"Mittlerer Schellenberg Schellenberg","kind":"poi","osm":["N2423138732"],"name":"Mittlerer Schellenberg","box":[9.54668,47.23098,9.54668,47.23098],"within":100}
+{"q":"Elma Handels Est, Mauren","kind":"poi","osm":["N2422738268"],"name":"Elma Handels Est","box":[9.54666,47.21939,9.54666,47.21939],"within":100}
+{"q":"Musikschule, Eschen","kind":"poi","osm":["N500020192"],"name":"Musikschule","box":[9.52799,47.20723,9.52799,47.20723],"within":100}
+{"q":"formatio Privatschule, Triesen","kind":"poi","osm":["N280027006"],"name":"formatio Privatschule","box":[9.5262,47.10767,9.5262,47.10767],"within":100}
+{"q":"MüKo Gartengestaltung, Mauren","kind":"poi","osm":["W237982147"],"name":"MüKo Gartengestaltung","box":[9.53339,47.21409,9.53491,47.215],"within":100}
+{"q":"Cesare Vaduz","kind":"poi","osm":["N315636972"],"name":"Cesare","box":[9.5228,47.14056,9.5228,47.14056],"within":100}
+{"q":"Schlössle Mahal Vaduz","kind":"poi","osm":["W329852422"],"name":"Schlössle Mahal","box":[9.51789,47.14583,9.51837,47.14615],"within":100}
+{"q":"Mühleholzmarkt Vaduz","kind":"poi","osm":["W124048257"],"name":"Mühleholzmarkt","box":[9.50929,47.15445,9.51043,47.15502],"within":100}
+{"q":"Bendern Post Bendern","kind":"poi","osm":["W51266246"],"name":"Bendern Post","box":[9.50259,47.21052,9.50306,47.2107],"within":100}
+{"q":"Wasserpark Walserbünt Schaan","kind":"poi","osm":["W46777141"],"name":"Wasserpark Walserbünt","box":[9.50517,47.16629,9.50655,47.16756],"within":100}
+{"q":"Brauhaus, Schaan","kind":"poi","osm":["N1595630109"],"name":"Brauhaus","box":[9.50395,47.16891,9.50395,47.16891],"within":100}
+{"q":"Herbert Thöny Getränkehandel, Schaan","kind":"poi","osm":["W105205062"],"name":"Herbert Thöny Getränkehandel","box":[9.51041,47.16769,9.51082,47.16803],"within":100}
+{"q":"Volksbank AG Schaan","kind":"poi","osm":["N1408615638"],"name":"Volksbank AG","box":[9.51038,47.16725,9.51038,47.16725],"within":100}
+{"q":"UNIKUM, Schaan","kind":"poi","osm":["N1845461205"],"name":"UNIKUM","box":[9.51573,47.17039,9.51573,47.17039],"within":100}
+{"q":"Primarschule Triesenberg Triesenberg","kind":"poi","osm":["N761534832"],"name":"Primarschule Triesenberg","box":[9.54751,47.11714,9.54751,47.11714],"within":100}
+{"q":"Rathaus, Triesenberg","kind":"poi","osm":["W297699576"],"name":"Rathaus","box":[9.54358,47.11813,9.54376,47.11825],"within":100}
+{"q":"Pfarkirche Triesen, Triesen","kind":"poi","osm":["W44932036"],"name":"Pfarkirche Triesen","box":[9.53009,47.10602,9.53048,47.1065],"within":100}
+{"q":"Hofkellerei, Vaduz","kind":"poi","osm":["W124047850"],"name":"Hofkellerei","box":[9.51627,47.14478,9.517,47.14525],"within":100}
+{"q":"Jugendherberge Schaan, Schaan","kind":"poi","osm":["N1269689237"],"name":"Jugendherberge Schaan","box":[9.50619,47.1569,9.50619,47.1569],"within":100}
+{"q":"Gasometer Kulturzentrum Triesen, Triesen","kind":"poi","osm":["N1565426277"],"name":"Gasometer Kulturzentrum Triesen","box":[9.52665,47.10784,9.52665,47.10784],"within":100}
+{"q":"Switcher Shop Schaan","kind":"poi","osm":["N1554218456"],"name":"Switcher Shop","box":[9.50891,47.1666,9.50891,47.1666],"within":100}
+{"q":"Fahrrad-Parkplatz überdacht, Schaan","kind":"poi","osm":["W266789612"],"name":"Fahrrad-Parkplatz überdacht","box":[9.50869,47.16793,9.50884,47.16797],"within":100}
+{"q":"Landhaus am Giessen Vaduz","kind":"poi","osm":["N929809055"],"name":"Landhaus am Giessen","box":[9.52073,47.13282,9.52073,47.13282],"within":100}
+{"q":"Kunstmuseum Liechtenstein Vaduz","kind":"poi","osm":["W28712148"],"name":"Kunstmuseum Liechtenstein","box":[9.5217,47.13939,9.5225,47.13962],"within":100}
+{"q":"Migroll, Schaan","kind":"poi","osm":["N3358834799"],"name":"Migroll","box":[9.51603,47.17025,9.51603,47.17025],"within":100}
+{"q":"Gymnasium Sportplatz, Vaduz","kind":"poi","osm":["W46953730"],"name":"Gymnasium Sportplatz","box":[9.50041,47.15235,9.50107,47.15276],"within":100}
+{"q":"Ebaholz Vaduz","kind":"poi","osm":["N336434938"],"name":"Ebaholz","box":[9.51501,47.1488,9.51501,47.1488],"within":100}
+{"q":"Kirche Bendern","kind":"poi","osm":["N1844761542"],"name":"Kirche","box":[9.50403,47.21148,9.50403,47.21148],"within":100}
+{"q":"Krone, Schellenberg","kind":"poi","osm":["N819181353"],"name":"Krone","box":[9.54684,47.23137,9.54684,47.23137],"within":100}
+{"q":"Möbel Thöny, Schaan","kind":"poi","osm":["N1395428777"],"name":"Möbel Thöny","box":[9.50764,47.16758,9.50764,47.16758],"within":100}
+{"q":"TAKino, Schaan","kind":"poi","osm":["N592633047"],"name":"TAKino","box":[9.50573,47.16794,9.50573,47.16794],"within":100}
+{"q":"Skaterpark, Vaduz","kind":"poi","osm":["W46953739"],"name":"Skaterpark","box":[9.50511,47.15093,9.50604,47.15152],"within":100}
+{"q":"Ha Long Schaan","kind":"poi","osm":["N595803942"],"name":"Ha Long","box":[9.50411,47.16796,9.50411,47.16796],"within":100}
+{"q":"Skimuseum, Vaduz","kind":"poi","osm":["N326059163"],"name":"Skimuseum","box":[9.5171,47.1488,9.5171,47.1488],"within":100}
+{"q":"Café Guflina, Triesenberg","kind":"poi","osm":["N960563008"],"name":"Café Guflina","box":[9.54398,47.11942,9.54398,47.11942],"within":100}
+{"q":"Liechtensteinische Musikschule Vaduz","kind":"poi","osm":["N3577175472"],"name":"Liechtensteinische Musikschule","box":[9.52317,47.13672,9.52317,47.13672],"within":100}
+{"q":"Balzers (FL) Oerlikon Balzers AG Balzers (FL)","kind":"poi","osm":["N335557523"],"name":"Balzers (FL) Oerlikon Balzers AG","box":[9.49786,47.06644,9.49786,47.06644],"within":100}
+{"q":"Post Schaan, Schaan","kind":"poi","osm":["N995356578"],"name":"Post Schaan","box":[9.50842,47.16758,9.50842,47.16758],"within":100}
+{"q":"Altherr AG Schaan, Schaan","kind":"poi","osm":["N1595630107"],"name":"Altherr AG Schaan","box":[9.50321,47.16908,9.50321,47.16908],"within":100}
+{"q":"Vaduz Vaduz","kind":"poi","osm":["N326058701"],"name":"Vaduz","box":[9.52209,47.13864,9.52209,47.13864],"within":100}
+{"q":"Restaurant Da Dona Schaan","kind":"poi","osm":["N1278195629"],"name":"Restaurant Da Dona","box":[9.5094,47.15789,9.5094,47.15789],"within":100}
+{"q":"Lindaplatz Schaan","kind":"poi","osm":["W47205709"],"name":"Lindaplatz","box":[9.50887,47.16622,9.50981,47.16693],"within":100}
+{"q":"Mühleholz I Schaan","kind":"poi","osm":["W47008547"],"name":"Mühleholz I","box":[9.50296,47.15467,9.50446,47.1557],"within":100}
+{"q":"Hotel Oberland, Triesenberg","kind":"poi","osm":["W253291503"],"name":"Hotel Oberland","box":[9.54505,47.11747,9.54535,47.11775],"within":100}
+{"q":"Turnhalle Triesen","kind":"poi","osm":["W44964127"],"name":"Turnhalle","box":[9.52585,47.10559,9.52623,47.10598],"within":100}
+{"q":"Eschen Eschen","kind":"poi","osm":["N413771331"],"name":"Eschen","box":[9.52343,47.21233,9.52343,47.21233],"within":100}
+{"q":"Coop Vaduz","kind":"poi","osm":["N315636896"],"name":"Coop","box":[9.52083,47.1401,9.52083,47.1401],"within":100}
+{"q":"Liechtensteinisches Landesmuseum Vaduz Vaduz","kind":"poi","osm":["N315636837"],"name":"Liechtensteinisches Landesmuseum Vaduz","box":[9.52273,47.13817,9.52273,47.13817],"within":100}
+{"q":"Guflina Triesenberg","kind":"poi","osm":["W332250425"],"name":"Guflina","box":[9.5438,47.11923,9.5441,47.11953],"within":100}
+{"q":"Central-Garage, Schaan","kind":"poi","osm":["N592637234"],"name":"Central-Garage","box":[9.50919,47.16765,9.50919,47.16765],"within":100}
+{"q":"9490","kind":"postcode","postcode":"9490","box":[9.5057,47.12621,9.5229,47.15493],"within":500}
+{"q":"9489","kind":"postcode","postcode":"9489","box":[9.52073,47.13282,9.52073,47.13282],"within":500}
+{"q":"9496 Balzers","kind":"postcode","postcode":"9496","box":[9.51317,47.07534,9.51429,47.07606],"within":500}
+{"q":"9487","kind":"postcode","postcode":"9487","box":[9.50149,47.19898,9.50369,47.20892],"within":500}
+{"q":"6800","kind":"postcode","postcode":"6800","box":[9.55486,47.21729,9.57211,47.2468],"within":500}
+{"q":"9488 Schellenberg","kind":"postcode","postcode":"9488","box":[9.54181,47.22992,9.54251,47.23012],"within":500}
+{"q":"9492 Eschen","kind":"postcode","postcode":"9492","box":[9.52094,47.20717,9.53092,47.21604],"within":500}
+{"q":"9493 Mauren","kind":"postcode","postcode":"9493","box":[9.53339,47.21158,9.55073,47.22074],"within":500}
+{"q":"9494 Schaan","kind":"postcode","postcode":"9494","box":[9.50327,47.15672,9.52051,47.17748],"within":500}
+{"q":"9497","kind":"postcode","postcode":"9497","box":[9.53879,47.11178,9.55048,47.12878],"within":500}
+{"q":"9498 Planken","kind":"postcode","postcode":"9498","box":[9.54233,47.18295,9.5467,47.18598],"within":500}
+{"q":"9495","kind":"postcode","postcode":"9495","box":[9.52423,47.10184,9.52772,47.1076],"within":500}
+{"q":"Pdimary school, Schellenberg","kind":"misspelt","osm":["N819173772"],"name":"Primary school","box":[9.54628,47.23186,9.54628,47.23186],"within":100}
+{"q":"Pfarkirche Tripsen, Triesen","kind":"misspelt","osm":["W44932036"],"name":"Pfarkirche Triesen","box":[9.53009,47.10602,9.53048,47.1065],"within":100}
+{"q":"Roxy Markt Balrers, Balzers","kind":"misspelt","osm":["N2356412188"],"name":"Roxy Markt Balzers","box":[9.51208,47.07542,9.51208,47.07542],"within":100}
+{"q":"Lndstrasse, Schaan","kind":"misspelt","osm":["W142596972","W27436121","W305885958","W85753067"],"name":"Landstrasse","box":[9.50854,47.1581,9.51013,47.16718],"within":100}
+{"q":"Essanhstrasse, Eschen","kind":"misspelt","osm":["W240820714","W300089880","W5033625"],"name":"Essanestrasse","box":[9.52434,47.20545,9.53455,47.20884],"within":100}
+{"q":"Vaduz Parkaus Marktplatz, Vaduz","kind":"misspelt","osm":["N1996663020"],"name":"Vaduz Parkhaus Marktplatz","box":[9.51981,47.1387,9.51981,47.1387],"within":100}
+{"q":"Mühlehozl I, Schaan","kind":"misspelt","osm":["W47008547"],"name":"Mühleholz I","box":[9.50296,47.15467,9.50446,47.1557],"within":100}
+{"q":"dp druckkpartner, Schaan","kind":"misspelt","osm":["N1417092335"],"name":"dp druckpartner","box":[9.50657,47.16593,9.50657,47.16593],"within":100}
+{"q":"Megrüal","kind":"misspelt","osm":["N3015364760"],"name":"Magrüal","box":[9.5359,47.08427,9.5359,47.08427],"within":3000}
+{"q":"Herbert Thöny Gertänkehandel, Schaan","kind":"misspelt","osm":["W105205062"],"name":"Herbert Thöny Getränkehandel","box":[9.51041,47.16769,9.51082,47.16803],"within":100}
+{"q":"Hemiatmuseum, Triesenberg","kind":"misspelt","osm":["W297716054"],"name":"Heimatmuseum","box":[9.54402,47.11722,9.5442,47.11734],"within":100}
+{"q":"Mablun","kind":"misspelt","osm":["N347290636"],"name":"Malbun","box":[9.60839,47.10279,9.60839,47.10279],"within":3000}
+{"q":"Heiligkruez, Vaduz","kind":"misspelt","osm":["W6065804"],"name":"Heiligkreuz","box":[9.52203,47.13273,9.5223,47.13674],"within":100}
+{"q":"Ratkseller, Vaduz","kind":"misspelt","osm":["N315636971"],"name":"Ratskeller","box":[9.52249,47.14078,9.52249,47.14078],"within":100}
+{"q":"Eschhen","kind":"misspelt","osm":["N3022807519"],"name":"Eschen","box":[9.52332,47.21263,9.52332,47.21263],"within":3000}
+{"q":"Gdsthaus Hirschen, Planken","kind":"misspelt","osm":["N1547268338"],"name":"Gasthaus Hirschen","box":[9.54243,47.18301,9.54243,47.18301],"within":100}
+{"q":"Maarktplatz, Vaduz","kind":"misspelt","osm":["N1378081835","N315636886"],"name":"Marktplatz","box":[9.52076,47.1375,9.5208,47.1382],"within":100}
+{"q":"Wxnkelgarage, Schaan","kind":"misspelt","osm":["W122143081"],"name":"Winkelgarage","box":[9.51153,47.17762,9.51187,47.17784],"within":100}
+{"q":"Rathuas Vaduz, Vaduz","kind":"misspelt","osm":["W28712183"],"name":"Rathaus Vaduz","box":[9.52171,47.14057,9.52208,47.14084],"within":100}
+{"q":"Finnenbaahn, Schaan","kind":"misspelt","osm":["W47303533"],"name":"Finnenbahn","box":[9.52389,47.1656,9.52556,47.16682],"within":100}
+{"q":"Hokellerei, Vaduz","kind":"misspelt","osm":["W124047850"],"name":"Hofkellerei","box":[9.51627,47.14478,9.517,47.14525],"within":100}
+{"q":"Private Universität im Fürstentum Liiechtenstein (UFL), Triesen","kind":"misspelt","osm":["N280027827"],"name":"Private Universität im Fürstentum Liechtenstein (UFL)","box":[9.52633,47.10807,9.52633,47.10807],"within":100}
+{"q":"Liechtentseiner Straße, Feldkirch","kind":"misspelt","osm":["W29455003","W300512405","W9475686"],"name":"Liechtensteiner Straße","box":[9.57038,47.21712,9.57146,47.21859],"within":100}
+{"q":"Dominik Bnazer-Strasse, Triesen","kind":"misspelt","osm":["W25684486"],"name":"Dominik Banzer-Strasse","box":[9.52696,47.10326,9.52735,47.10636],"within":100}
+{"q":"Mltelti Wald, Triesenberg","kind":"misspelt","osm":["N1808927152"],"name":"Maltelti Wald","box":[9.54896,47.11156,9.54896,47.11156],"within":100}
+{"q":"Nndeln","kind":"misspelt","osm":["N240046176"],"name":"Nendeln","box":[9.54307,47.19738,9.54307,47.19738],"within":3000}
+{"q":"Turnhallle, Triesen","kind":"misspelt","osm":["W44964127"],"name":"Turnhalle","box":[9.52585,47.10559,9.52623,47.10598],"within":100}
+{"q":"Skaterprak Vaduz, Vaduz","kind":"misspelt","osm":["W104862481"],"name":"Skaterpark Vaduz","box":[9.50546,47.15113,9.50602,47.15151],"within":100}
+{"q":"TaK (Theater am Kirchplauz), Schaan","kind":"misspelt","osm":["N693323586"],"name":"TaK (Theater am Kirchplatz)","box":[9.51167,47.16736,9.51167,47.16736],"within":100}
+{"q":"Scchaan","kind":"misspelt","osm":["N240079149"],"name":"Schaan","box":[9.51031,47.16634,9.51031,47.16634],"within":3000}
+{"q":"TopPharm Apothheke, Schaan","kind":"misspelt","osm":["N1033439543"],"name":"TopPharm Apotheke","box":[9.50892,47.16127,9.50892,47.16127],"within":100}
+{"q":"Lawdhaus am Giessen, Vaduz","kind":"misspelt","osm":["N929809055"],"name":"Landhaus am Giessen","box":[9.52073,47.13282,9.52073,47.13282],"within":100}
+{"q":"Walseruseum, Triesenberg","kind":"misspelt","osm":["N761534749"],"name":"Walsermuseum","box":[9.54288,47.11848,9.54288,47.11848],"within":100}
+{"q":"Beck Frommmelt, Triesen","kind":"misspelt","osm":["N570116970"],"name":"Beck Frommelt","box":[9.5253,47.10833,9.5253,47.10833],"within":100}
+{"q":"Gamrin-Bendern","kind":"misspelt","osm":["N240070712"],"name":"Gamprin-Bendern","box":[9.50621,47.21221,9.50621,47.21221],"within":3000}
+{"q":"Dorfstrdsse, Planken","kind":"misspelt","osm":["W142596966","W298497525","W4781368","W4904158"],"name":"Dorfstrasse","box":[9.54173,47.18223,9.54958,47.18789],"within":100}
+{"q":"Städttle, Vaduz","kind":"misspelt","osm":["W28712147","W297699631","W297699632","W6065800"],"name":"Städtle","box":[9.52107,47.13688,9.52273,47.14109],"within":100}
+{"q":"Sielplatz, Schellenberg","kind":"misspelt","osm":["N1378589877"],"name":"Spielplatz","box":[9.54599,47.23193,9.54599,47.23193],"within":100}
+{"q":"Gymnsium Sportplatz, Vaduz","kind":"misspelt","osm":["W46953730"],"name":"Gymnasium Sportplatz","box":[9.50041,47.15235,9.50107,47.15276],"within":100}
+{"q":"Schuostrasse, Triesenberg","kind":"misspelt","osm":["W207114237","W320675765"],"name":"Schulstrasse","box":[9.54688,47.11687,9.54831,47.11974],"within":100}
+{"q":"Landstrsse, Triesen","kind":"misspelt","osm":["W140678736","W6073221"],"name":"Landstrasse","box":[9.52472,47.09797,9.5251,47.10969],"within":100}
+{"q":"Mekzgerei Schädler, Triesenberg","kind":"misspelt","osm":["W332250426"],"name":"Metzgerei Schädler","box":[9.54384,47.11955,9.54404,47.11969],"within":100}
+{"q":"Gewebeweg, Vaduz","kind":"misspelt","osm":["W38866767"],"name":"Gewerbeweg","box":[9.52145,47.12435,9.5229,47.1266],"within":100}
+{"q":"Gapetschstarsse, Schaan","kind":"misspelt","osm":["W37728991","W47097476","W47097477"],"name":"Gapetschstrasse","box":[9.50462,47.15576,9.50681,47.16392],"within":100}
+{"q":"Schulxass, Schaan","kind":"misspelt","osm":["W46655225"],"name":"Schulgass","box":[9.50916,47.16546,9.51057,47.16594],"within":100}
+{"q":"Tennishalle Schaaan, Schaan","kind":"misspelt","osm":["W47007348"],"name":"Tennishalle Schaan","box":[9.51262,47.17364,9.51365,47.17436],"within":100}
+{"q":"Gathof Adler, Triesen","kind":"misspelt","osm":["N280014962"],"name":"Gasthof Adler","box":[9.52525,47.10657,9.52525,47.10657],"within":100}
+{"q":"Benddern Post, Bendern","kind":"misspelt","osm":["W51266246"],"name":"Bendern Post","box":[9.50259,47.21052,9.50306,47.2107],"within":100}
+{"q":"Burg (catsle), Schellenberg","kind":"misspelt","osm":["N819239004"],"name":"Burg (castle)","box":[9.54294,47.23276,9.54294,47.23276],"within":100}
+{"q":"Bergstasse, Triesenberg","kind":"misspelt","osm":["W142591590","W297699566","W297716038","W297716039","W32702859"],"name":"Bergstrasse","box":[9.54337,47.11364,9.55027,47.1237],"within":100}
+{"q":"Under Rüttigpss, Schaan","kind":"misspelt","osm":["W39673983","W46888977","W75786163","W75786183"],"name":"Under Rüttigass","box":[9.50157,47.1562,9.5066,47.15717],"within":100}
+{"q":"Torkeel, Vaduz","kind":"misspelt","osm":["N326059436"],"name":"Torkel","box":[9.51957,47.14418,9.51957,47.14418],"within":100}
+{"q":"Rugggell","kind":"misspelt","osm":["N240120066"],"name":"Ruggell","box":[9.52629,47.23976,9.52629,47.23976],"within":3000}
+{"q":"Beendern, Bendern","kind":"misspelt","osm":["N1557374993"],"name":"Bendern","box":[9.50299,47.2104,9.50299,47.2104],"within":100}
+{"q":"Schhlössle Mahal, Vaduz","kind":"misspelt","osm":["W329852422"],"name":"Schlössle Mahal","box":[9.51789,47.14583,9.51837,47.14615],"within":100}
+{"q":"Apotheke am Postpltz, Schaan","kind":"misspelt","osm":["N995356599"],"name":"Apotheke am Postplatz","box":[9.50849,47.16778,9.50849,47.16778],"within":100}
+{"q":"MüKo Garengestaltung, Mauren","kind":"misspelt","osm":["W237982147"],"name":"MüKo Gartengestaltung","box":[9.53339,47.21409,9.53491,47.215],"within":100}
+{"q":"Posumuseum, Vaduz","kind":"misspelt","osm":["W29599096"],"name":"Postmuseum","box":[9.52265,47.13873,9.52288,47.13908],"within":100}
+{"q":"Posplatz, Schaan","kind":"misspelt","osm":["W86260080"],"name":"Postplatz","box":[9.50813,47.16741,9.50824,47.16814],"within":100}
+{"q":"Kircche, Bendern","kind":"misspelt","osm":["N1844761542"],"name":"Kirche","box":[9.50403,47.21148,9.50403,47.21148],"within":100}
+{"q":"Cafe Froomelt, Triesen","kind":"misspelt","osm":["N570116974"],"name":"Cafe Frommelt","box":[9.52531,47.1083,9.52531,47.1083],"within":100}
+{"q":"Brauhas, Schaan","kind":"misspelt","osm":["N1595630109"],"name":"Brauhaus","box":[9.50395,47.16891,9.50395,47.16891],"within":100}
+{"q":"Schaaan-Vaduz, Schaan","kind":"misspelt","osm":["N413828077"],"name":"Schaan-Vaduz","box":[9.50816,47.16859,9.50816,47.16859],"within":100}
+{"q":"Restaurant Kaiiner, Triesenberg","kind":"misspelt","osm":["W298497572"],"name":"Restaurant Kainer","box":[9.54343,47.11726,9.54361,47.11741],"within":100}
+{"q":"Azurro Pizza & Kebap, Vaduz","kind":"misspelt","osm":["N3366483393","N3439376693"],"name":"Azzurro Pizza & Kebap","box":[9.52093,47.13995,9.52119,47.14019],"within":100}
+{"q":"Tiefgaage SAL / Lindaplatz, Schaan","kind":"misspelt","osm":["N1001399875"],"name":"Tiefgarage SAL / Lindaplatz","box":[9.50892,47.16668,9.50892,47.16668],"within":100}
+{"q":"Schaanwalld","kind":"misspelt","osm":["N240060684"],"name":"Schaanwald","box":[9.57,47.21654,9.57,47.21654],"within":3000}
+{"q":"Balezrs","kind":"misspelt","osm":["N240100249"],"name":"Balzers","box":[9.5,47.06667,9.5,47.06667],"within":3000}
+{"q":"Lndesbibliothek, Vaduz","kind":"misspelt","osm":["N315636966"],"name":"Landesbibliothek","box":[9.52077,47.13579,9.52077,47.13579],"within":100}
+{"q":"Lourdse Grotte, Bendern","kind":"misspelt","osm":["N1703386379"],"name":"Lourdes Grotte","box":[9.50338,47.2117,9.50338,47.2117],"within":100}
+{"q":"Post Sckaan, Schaan","kind":"misspelt","osm":["N995356578"],"name":"Post Schaan","box":[9.50842,47.16758,9.50842,47.16758],"within":100}
+{"q":"Liechtensteinische Lqndesbank, Vaduz","kind":"misspelt","osm":["N326058720"],"name":"Liechtensteinische Landesbank","box":[9.52216,47.13821,9.52216,47.13821],"within":100}
+{"q":"Herann Quaderer Autoelektrik, Schaan","kind":"misspelt","osm":["N3358834800"],"name":"Hermann Quaderer Autoelektrik","box":[9.51546,47.17053,9.51546,47.17053],"within":100}
+{"q":"Rbera-Süd, Schaan","kind":"misspelt","osm":["N597898803"],"name":"Rebera-Süd","box":[9.5115,47.16553,9.5115,47.16553],"within":100}
+{"q":"Fürst-Franz-Josef-Srasse, Vaduz","kind":"misspelt","osm":["W246480175","W297716042"],"name":"Fürst-Franz-Josef-Strasse","box":[9.51859,47.14496,9.52229,47.14594],"within":100}
+{"q":"Fldkircher Strasse, Schaan","kind":"misspelt","osm":["W161683833","W161683834","W298204914","W305885954","W38315949","W85753070"],"name":"Feldkircher Strasse","box":[9.51013,47.16718,9.52038,47.17395],"within":100}
+{"q":"Posttsrasse, Schaan","kind":"misspelt","osm":["W140062969","W140062970","W258306363","W297737078","W298204931","W305885955","W305885956","W46659067","W46923903"],"name":"Poststrasse","box":[9.50785,47.16507,9.5107,47.16806],"within":100}
+{"q":"formatio Privatschulle, Triesen","kind":"misspelt","osm":["N280027006"],"name":"formatio Privatschule","box":[9.5262,47.10767,9.5262,47.10767],"within":100}
+{"q":"Hotel Oburland, Triesenberg","kind":"misspelt","osm":["W253291503"],"name":"Hotel Oberland","box":[9.54505,47.11747,9.54535,47.11775],"within":100}
+{"q":"Plaaken","kind":"misspelt","osm":["N32011242"],"name":"Planken","box":[9.54522,47.18588,9.54522,47.18588],"within":3000}
+{"q":"Kleifschule Planken, Planken","kind":"misspelt","osm":["W165334601"],"name":"Kleinschule Planken","box":[9.5458,47.18522,9.5467,47.18598],"within":100}
+{"q":"Trieesn VP Bank, Triesen","kind":"misspelt","osm":["N931520275"],"name":"Triesen VP Bank","box":[9.52423,47.12303,9.52423,47.12303],"within":100}
+{"q":"Kuturzentrum Gasometer, Triesen","kind":"misspelt","osm":["N280027783"],"name":"Kulturzentrum Gasometer","box":[9.52647,47.10802,9.52647,47.10802],"within":100}
+{"q":"Gemende, Schellenberg","kind":"misspelt","osm":["W127557779"],"name":"Gemeinde","box":[9.54674,47.23185,9.54709,47.23204],"within":100}
+{"q":"Feuerwawhe Eschen, Eschen","kind":"misspelt","osm":["N500020190"],"name":"Feuerwache Eschen","box":[9.52744,47.20741,9.52744,47.20741],"within":100}
+{"q":"Migrolll, Schaan","kind":"misspelt","osm":["N3358834799"],"name":"Migroll","box":[9.51603,47.17025,9.51603,47.17025],"within":100}
+{"q":"Schanaerhof, Schaan","kind":"misspelt","osm":["N599736794"],"name":"Schaanerhof","box":[9.51335,47.16411,9.51335,47.16411],"within":100}
+{"q":"Wiessengass, Schaan","kind":"misspelt","osm":["W173050159","W173050160","W46888976","W46888979"],"name":"Wiesengass","box":[9.50145,47.16377,9.5086,47.16407],"within":100}
+{"q":"Herrenggasse, Vaduz","kind":"misspelt","osm":["N336434586"],"name":"Herrengasse","box":[9.51969,47.14242,9.51969,47.14242],"within":100}
+{"q":"Kauufin, Schaan","kind":"misspelt","osm":["W47309629"],"name":"Kaufin","box":[9.50929,47.16517,9.50967,47.16582],"within":100}
+{"q":"Uniwash Balzeers, Balzers","kind":"misspelt","osm":["N1395365327"],"name":"Uniwash Balzers","box":[9.51243,47.07831,9.51243,47.07831],"within":100}
+{"q":"Velo Parrkplatz, Schellenberg","kind":"misspelt","osm":["N1378589882"],"name":"Velo Parkplatz","box":[9.54662,47.23203,9.54662,47.23203],"within":100}
+{"q":"Römestrasse, Schaan","kind":"misspelt","osm":["W46923264"],"name":"Römerstrasse","box":[9.5118,47.1683,9.51188,47.16841],"within":100}
+{"q":"Städlte, Vaduz","kind":"misspelt","osm":["N1381608917"],"name":"Städtle","box":[9.52203,47.1399,9.52203,47.1399],"within":100}
+{"q":"Im Pradiel, Schaan","kind":"misspelt","osm":["W37729774"],"name":"Im Pardiel","box":[9.50389,47.16392,9.50525,47.16814],"within":100}
+{"q":"Daamge, Schaan","kind":"misspelt","osm":["W105205712"],"name":"Damage","box":[9.5039,47.16818,9.50404,47.16831],"within":100}
+{"q":"Edelwweiss, Triesenberg","kind":"misspelt","osm":["N761534815"],"name":"Edelweiss","box":[9.54394,47.11858,9.54394,47.11858],"within":100}
+{"q":"Burkatsttrasse, Triesenberg","kind":"misspelt","osm":["W156924699"],"name":"Burkatstrasse","box":[9.5501,47.10969,9.5518,47.11202],"within":100}
+{"q":"Escchen, Eschen","kind":"misspelt","osm":["N413771331"],"name":"Eschen","box":[9.52343,47.21233,9.52343,47.21233],"within":100}
+{"q":"Ländle Markt Schhaan, Schaan","kind":"misspelt","osm":["N1212383406"],"name":"Ländle Markt Schaan","box":[9.50407,47.1686,9.50407,47.1686],"within":100}
+{"q":"Hintertulss","kind":"misspelt","osm":["N3015364759"],"name":"Hintertuass","box":[9.54892,47.07517,9.54892,47.07517],"within":3000}
+{"q":"Garage Weilenman AG, Schaan","kind":"misspelt","osm":["N1366031973"],"name":"Garage Weilenmann AG","box":[9.5097,47.17407,9.5097,47.17407],"within":100}
+{"q":"Renidence, Vaduz","kind":"misspelt","osm":["N315636967"],"name":"Residence","box":[9.52286,47.13999,9.52286,47.13999],"within":100}
+{"q":"Rlstaurant Rössle, Schaan","kind":"misspelt","osm":["N1069966292"],"name":"Restaurant Rössle","box":[9.5086,47.16442,9.5086,47.16442],"within":100}
+{"q":"Demmel Kafaee AG, Schaan","kind":"misspelt","osm":["N1209245140"],"name":"Demmel Kaffee AG","box":[9.50874,47.16213,9.50874,47.16213],"within":100}
+{"q":"Farrad-Parkplatz überdacht, Schaan","kind":"misspelt","osm":["W266789612"],"name":"Fahrrad-Parkplatz überdacht","box":[9.50869,47.16793,9.50884,47.16797],"within":100}
+{"q":"Burgruinie Untrer Schellenberg, Schellenberg","kind":"misspelt","osm":["W300245374","W62033426"],"name":"Burgruinie Unterer Schellenberg","box":[9.54203,47.23298,9.54265,47.23335],"within":100}
+{"q":"Primarschule Trieen, Triesen","kind":"misspelt","osm":["W44963556"],"name":"Primarschule Triesen","box":[9.52634,47.10465,9.52716,47.1061],"within":100}
+{"q":"St. Laurentiuskirhce, Schaan","kind":"misspelt","osm":["W47307298"],"name":"St. Laurentiuskirche","box":[9.51166,47.16627,9.51222,47.16662],"within":100}
+{"q":"Rotenboedn","kind":"misspelt","osm":["N935278226"],"name":"Rotenboden","box":[9.53872,47.12758,9.53872,47.12758],"within":3000}
+{"q":"Siwtcher Shop, Schaan","kind":"misspelt","osm":["N1554218456"],"name":"Switcher Shop","box":[9.50891,47.1666,9.50891,47.1666],"within":100}
+{"q":"Shloss Apotheke, Vaduz","kind":"misspelt","osm":["N1107468612"],"name":"Schloss Apotheke","box":[9.52148,47.1386,9.52148,47.1386],"within":100}
+{"q":"Dorfxentrum, Triesenberg","kind":"misspelt","osm":["N761534836"],"name":"Dorfzentrum","box":[9.54359,47.11851,9.54359,47.11851],"within":100}
+{"q":"Schaanner Strasse, Bendern","kind":"misspelt","osm":["W142800319","W197064429","W24802747","W60778957"],"name":"Schaaner Strasse","box":[9.50101,47.19423,9.503,47.21075],"within":100}
+{"q":"Mühleholzmmarkt, Vaduz","kind":"misspelt","osm":["W124048257"],"name":"Mühleholzmarkt","box":[9.50929,47.15445,9.51043,47.15502],"within":100}
+{"q":"Jugendherberge Sohaan, Schaan","kind":"misspelt","osm":["N1269689237"],"name":"Jugendherberge Schaan","box":[9.50619,47.1569,9.50619,47.1569],"within":100}
+{"q":"Lazo Lipovac Gemsecenter, Schaan","kind":"misspelt","osm":["N1209264617"],"name":"Lazo Lipovac Gemüsecenter","box":[9.50775,47.16549,9.50775,47.16549],"within":100}
+{"q":"Gasomcter Kulturzentrum Triesen, Triesen","kind":"misspelt","osm":["N1565426277"],"name":"Gasometer Kulturzentrum Triesen","box":[9.52665,47.10784,9.52665,47.10784],"within":100}
+{"q":"Orrient Café & Restaurant, Schaan","kind":"misspelt","osm":["N995386798"],"name":"Orient Café & Restaurant","box":[9.50914,47.16818,9.50914,47.16818],"within":100}
+{"q":"GMG Buchhandlung Harlqkin AG, Schaan","kind":"misspelt","osm":["N1409885997"],"name":"GMG Buchhandlung Harlekin AG","box":[9.50884,47.16561,9.50884,47.16561],"within":100}
+{"q":"Bdoastrasse, Triesenberg","kind":"misspelt","osm":["W43341054"],"name":"Bodastrasse","box":[9.54495,47.11721,9.54619,47.12104],"within":100}
+{"q":"Rathus, Triesenberg","kind":"misspelt","osm":["W297699576"],"name":"Rathaus","box":[9.54358,47.11813,9.54376,47.11825],"within":100}
+{"q":"Gmeiner Muliimedia Anstalt, Schaan","kind":"misspelt","osm":["N1209245135"],"name":"Gmeiner Multimedia Anstalt","box":[9.50886,47.16201,9.50886,47.16201],"within":100}
+{"q":"Pfarerizentrum, Schaan","kind":"misspelt","osm":["N693323564"],"name":"Pfarreizentrum","box":[9.51137,47.16697,9.51137,47.16697],"within":100}
+{"q":"Fahrradabstellanage überdacht, Schaan","kind":"misspelt","osm":["N2472277028"],"name":"Fahrradabstellanlage überdacht","box":[9.50932,47.16599,9.50932,47.16599],"within":100}
+{"q":"Volsbank, Schaan","kind":"misspelt","osm":["W55139303"],"name":"Volksbank","box":[9.51069,47.16746,9.51114,47.16775],"within":100}
+{"q":"Hochschule Liechtenstein (Aussensteelle), Schaan","kind":"misspelt","osm":["W47003798"],"name":"Hochschule Liechtenstein (Aussenstelle)","box":[9.50621,47.15588,9.50644,47.1562],"within":100}
+{"q":"Olyympia, Schaan","kind":"misspelt","osm":["N592637237"],"name":"Olympia","box":[9.50769,47.16732,9.50769,47.16732],"within":100}
+{"q":"Dfnner, Triesenberg","kind":"misspelt","osm":["N761534771"],"name":"Denner","box":[9.54323,47.11835,9.54323,47.11835],"within":100}
+{"q":"Triesenbreg","kind":"misspelt","osm":["N240106262"],"name":"Triesenberg","box":[9.54337,47.11862,9.54337,47.11862],"within":3000}
+{"q":"Feldstrrasse, Triesen","kind":"misspelt","osm":["W134212996"],"name":"Feldstrasse","box":[9.52477,47.10269,9.5329,47.10495],"within":100}
+{"q":"Coop Schan, Schaan","kind":"misspelt","osm":["W98241067"],"name":"Coop Schaan","box":[9.5095,47.17503,9.50985,47.17549],"within":100}
+{"q":"Triesne","kind":"misspelt","osm":["N240092661"],"name":"Triesen","box":[9.52749,47.10699,9.52749,47.10699],"within":3000}
+{"q":"Oberplnaken","kind":"misspelt","osm":["N32011241"],"name":"Oberplanken","box":[9.54502,47.1785,9.54502,47.1785],"within":3000}
+{"q":"Musikschuule, Eschen","kind":"misspelt","osm":["N500020192"],"name":"Musikschule","box":[9.52799,47.20723,9.52799,47.20723],"within":100}
+{"q":"Volksabnk AG, Schaan","kind":"misspelt","osm":["N1408615638"],"name":"Volksbank AG","box":[9.51038,47.16725,9.51038,47.16725],"within":100}
+{"q":"Ebenhozl","kind":"misspelt","osm":["N3577169505"],"name":"Ebenholz","box":[9.5138,47.14999,9.5138,47.14999],"within":3000}
+{"q":"Ceensor Park, Vaduz","kind":"misspelt","osm":["W183330563"],"name":"Censor Park","box":[9.51247,47.15189,9.51287,47.15242],"within":100}
+{"q":"Haus der Wirtchaft, Schaan","kind":"misspelt","osm":["W104847692"],"name":"Haus der Wirtschaft","box":[9.50966,47.16754,9.51024,47.16785],"within":100}
+{"q":"Wenaweser Zweiradenter, Schaan","kind":"misspelt","osm":["N1317176699"],"name":"Wenaweser Zweiradcenter","box":[9.50403,47.16687,9.50403,47.16687],"within":100}
+{"q":"Landjasthof Mühle, Vaduz","kind":"misspelt","osm":["N1937026361"],"name":"Landgasthof Mühle","box":[9.51079,47.1548,9.51079,47.1548],"within":100}
+{"q":"Liechtentseinisches Landesspital, Vaduz","kind":"misspelt","osm":["N326058662"],"name":"Liechtensteinisches Landesspital","box":[9.52248,47.13438,9.52248,47.13438],"within":100}
+{"q":"Liechtensten Center, Vaduz","kind":"misspelt","osm":["N315636836"],"name":"Liechtenstein Center","box":[9.5226,47.13848,9.5226,47.13848],"within":100}
+{"q":"Minigolfcldb, Vaduz","kind":"misspelt","osm":["W46953738"],"name":"Minigolfclub","box":[9.50504,47.15168,9.50584,47.15248],"within":100}
+{"q":"Osppelt Metzg, Schaan","kind":"misspelt","osm":["N1554218453"],"name":"Ospelt Metzg","box":[9.50947,47.16672,9.50947,47.16672],"within":100}
+{"q":"Central-Garrage, Schaan","kind":"misspelt","osm":["N592637234"],"name":"Central-Garage","box":[9.50919,47.16765,9.50919,47.16765],"within":100}
+{"q":"Garge Elmar Falk AG, Schaan","kind":"misspelt","osm":["N1369051337"],"name":"Garage Elmar Falk AG","box":[9.5085,47.17414,9.5085,47.17414],"within":100}
+{"q":"Duxgaes, Schaan","kind":"misspelt","osm":["W297737041","W318350467"],"name":"Duxgass","box":[9.51562,47.16628,9.5237,47.16742],"within":100}
+{"q":"Wffen Nigg, Schaan","kind":"misspelt","osm":["N1395428840"],"name":"Waffen Nigg","box":[9.50828,47.16732,9.50828,47.16732],"within":100}
+{"q":"La Piazma, Schaan","kind":"misspelt","osm":["N691565872"],"name":"La Piazza","box":[9.51004,47.16692,9.51004,47.16692],"within":100}
+{"q":"Evangelischhe Kirche, Vaduz","kind":"misspelt","osm":["W183330561"],"name":"Evangelische Kirche","box":[9.51301,47.1515,9.51329,47.15169],"within":100}
+{"q":"Reskaurant Hotel Linde, Schaan","kind":"misspelt","osm":["N1395428838"],"name":"Restaurant Hotel Linde","box":[9.50985,47.16743,9.50985,47.16743],"within":100}
+{"q":"Landsstrasse, Vaduz","kind":"misspelt","osm":["W161683835","W161683836"],"name":"Landstrasse","box":[9.5096,47.15369,9.5107,47.1581],"within":100}
+{"q":"Rahaus, Schaan","kind":"misspelt","osm":["W54564867"],"name":"Rathaus","box":[9.50955,47.16572,9.50994,47.16595],"within":100}
+{"q":"Centrla, Schaan","kind":"misspelt","osm":["N592637236"],"name":"Central","box":[9.50948,47.16747,9.50948,47.16747],"within":100}
+{"q":"Maurn","kind":"misspelt","osm":["N3022807520"],"name":"Mauren","box":[9.54181,47.21965,9.54181,47.21965],"within":3000}
+{"q":"Bäckeeri Gassner, Vaduz","kind":"misspelt","osm":["N1278195628"],"name":"Bäckerei Gassner","box":[9.50959,47.15628,9.50959,47.15628],"within":100}
+{"q":"Gapnot, Triesen","kind":"misspelt","osm":["W44738661"],"name":"Gapont","box":[9.52735,47.10636,9.52752,47.10764],"within":100}
+{"q":"Mini Mercaado Barraida, Schaan","kind":"misspelt","osm":["N597898758"],"name":"Mini Mercado Barraida","box":[9.50865,47.16371,9.50865,47.16371],"within":100}
+{"q":"Rnstaurant Schlössle Mahal, Vaduz","kind":"misspelt","osm":["N3369927793"],"name":"Restaurant Schlössle Mahal","box":[9.51752,47.1466,9.51752,47.1466],"within":100}
+{"q":"Lieht. Post, Schellenberg","kind":"misspelt","osm":["N819167271"],"name":"Liecht. Post","box":[9.53877,47.22909,9.53877,47.22909],"within":100}
+{"q":"Kunstmuseum Liechtesntein, Vaduz","kind":"misspelt","osm":["W28712148"],"name":"Kunstmuseum Liechtenstein","box":[9.5217,47.13939,9.5225,47.13962],"within":100}
+{"q":"Bahnhofstasse, Schaan","kind":"misspelt","osm":["W140064806","W298204908","W7960728","W85753074"],"name":"Bahnhofstrasse","box":[9.50725,47.16713,9.50996,47.16753],"within":100}
+{"q":"Tiefgargae Bushof, Schaan","kind":"misspelt","osm":["N1033391132"],"name":"Tiefgarage Bushof","box":[9.50935,47.16799,9.50935,47.16799],"within":100}
+{"q":"Wasserrpark Walserbünt, Schaan","kind":"misspelt","osm":["W46777141"],"name":"Wasserpark Walserbünt","box":[9.50517,47.16629,9.50655,47.16756],"within":100}
+{"q":"Schaaanerstrasse, Vaduz","kind":"misspelt","osm":["W27345645"],"name":"Schaanerstrasse","box":[9.50582,47.14673,9.51099,47.15576],"within":100}
+{"q":"Vaduz, Gastabkstelle, Vaduz","kind":"misspelt","osm":["N984721479"],"name":"Vaduz, Gastankstelle","box":[9.52039,47.12548,9.52039,47.12548],"within":100}
+{"q":"Der Opitker, Schaan","kind":"misspelt","osm":["N1409885996"],"name":"Der Optiker","box":[9.5089,47.16581,9.5089,47.16581],"within":100}
+{"q":"Musiikhaus Gusti Foser AG, Schaan","kind":"misspelt","osm":["N1395428776"],"name":"Musikhaus Gusti Foser AG","box":[9.51017,47.16741,9.51017,47.16741],"within":100}
+{"q":"Brunarthaus, Schaan","kind":"misspelt","osm":["W297737040"],"name":"Brunharthaus","box":[9.51164,47.16752,9.51195,47.1677],"within":100}
+{"q":"Oberfrresch, Feldkirch","kind":"misspelt","osm":["W300942695","W360768141"],"name":"Oberfresch","box":[9.56092,47.24207,9.56686,47.24802],"within":100}
+{"q":"LKW Elekteofachhandel, Schaan","kind":"misspelt","osm":["N1409885999"],"name":"LKW Elektrofachhandel","box":[9.50869,47.16535,9.50869,47.16535],"within":100}
+{"q":"Am Scchellenberg, Feldkirch","kind":"misspelt","osm":["W171512865"],"name":"Am Schellenberg","box":[9.55454,47.22708,9.55857,47.22827],"within":100}
+{"q":"Schellenbreg","kind":"misspelt","osm":["N240077147"],"name":"Schellenberg","box":[9.5458,47.2312,9.5458,47.2312],"within":3000}
+{"q":"Cessare, Vaduz","kind":"misspelt","osm":["N315636972"],"name":"Cesare","box":[9.5228,47.14056,9.5228,47.14056],"within":100}
+{"q":"Botchaft, Vaduz","kind":"misspelt","osm":["W183330536"],"name":"Botschaft","box":[9.50995,47.15635,9.51064,47.15654],"within":100}
+{"q":"Garage Koonrad AG, Schaan","kind":"misspelt","osm":["N1417092269"],"name":"Garage Konrad AG","box":[9.50703,47.16638,9.50703,47.16638],"within":100}
+{"q":"UINKUM, Schaan","kind":"misspelt","osm":["N1845461205"],"name":"UNIKUM","box":[9.51573,47.17039,9.51573,47.17039],"within":100}
+{"q":"Brunnecweg, Eschen","kind":"misspelt","osm":["W341865729"],"name":"Brunnenweg","box":[9.52706,47.21117,9.52722,47.21178],"within":100}
+{"q":"Vogelpaaradies Birka, Mauren","kind":"misspelt","osm":["N354435079"],"name":"Vogelparadies Birka","box":[9.55073,47.21556,9.55073,47.21556],"within":100}
+{"q":"Malbu","kind":"partial","osm":["N347290636"],"name":"Malbun","box":[9.60839,47.10279,9.60839,47.10279],"within":3000}
+{"q":"Schaaner Stras","kind":"partial","osm":["W142800319","W197064429","W24802747","W60778957"],"name":"Schaaner Strasse","box":[9.50101,47.19423,9.503,47.21075],"within":100}
+{"q":"Duxgas","kind":"partial","osm":["W297737041","W318350467"],"name":"Duxgass","box":[9.51562,47.16628,9.5237,47.16742],"within":100}
+{"q":"Oberfres","kind":"partial","osm":["W300942695","W360768141"],"name":"Oberfresch","box":[9.56092,47.24207,9.56686,47.24802],"within":100}
+{"q":"Maure","kind":"partial","osm":["N3022807520"],"name":"Mauren","box":[9.54181,47.21965,9.54181,47.21965],"within":3000}
+{"q":"Städtl","kind":"partial","osm":["W28712147","W297699631","W297699632","W6065800"],"name":"Städtle","box":[9.52107,47.13688,9.52273,47.14109],"within":100}
+{"q":"Essanestra","kind":"partial","osm":["W240820714","W300089880","W5033625"],"name":"Essanestrasse","box":[9.52434,47.20545,9.53455,47.20884],"within":100}
+{"q":"Feldstrass","kind":"partial","osm":["W134212996"],"name":"Feldstrasse","box":[9.52477,47.10269,9.5329,47.10495],"within":100}
+{"q":"Brunnen","kind":"partial","osm":["W341865729"],"name":"Brunnenweg","box":[9.52706,47.21117,9.52722,47.21178],"within":100}
+{"q":"Schulstra","kind":"partial","osm":["W207114237","W320675765"],"name":"Schulstrasse","box":[9.54688,47.11687,9.54831,47.11974],"within":100}
+{"q":"Alte Landstras","kind":"partial","osm":["W119025787","W119025797","W297770487","W335043398","W351713270","W75786192"],"name":"Alte Landstrasse","box":[9.51186,47.07562,9.51394,47.07683],"within":100}
+{"q":"Gewerbe","kind":"partial","osm":["W38866767"],"name":"Gewerbeweg","box":[9.52145,47.12435,9.5229,47.1266],"within":100}
+{"q":"Triesenb","kind":"partial","osm":["N240106262"],"name":"Triesenberg","box":[9.54337,47.11862,9.54337,47.11862],"within":3000}
+{"q":"Wiesenga","kind":"partial","osm":["W173050159","W173050160","W46888976","W46888979"],"name":"Wiesengass","box":[9.50145,47.16377,9.5086,47.16407],"within":100}
+{"q":"Planke","kind":"partial","osm":["N32011242"],"name":"Planken","box":[9.54522,47.18588,9.54522,47.18588],"within":3000}
+{"q":"Burkatstra","kind":"partial","osm":["W156924699"],"name":"Burkatstrasse","box":[9.5501,47.10969,9.5518,47.11202],"within":100}
+{"q":"Liechtensteiner","kind":"partial","osm":["W29455003","W300512405","W9475686"],"name":"Liechtensteiner Straße","box":[9.57038,47.21712,9.57146,47.21859],"within":100}
+{"q":"St. Martins-R","kind":"partial","osm":["W142797296","W297747113","W297747114","W298204937","W35308910","W54264875","W54264879"],"name":"St. Martins-Ring","box":[9.52226,47.2113,9.52442,47.21375],"within":100}
+{"q":"Im Alten Rie","kind":"partial","osm":["W255367043","W37728117","W46995977","W46995988"],"name":"Im Alten Riet","box":[9.50911,47.17149,9.51575,47.1779],"within":100}
+{"q":"Tuas","kind":"partial","osm":["N3015368573"],"name":"Tuass","box":[9.54467,47.07814,9.54467,47.07814],"within":3000}
+{"q":"Esch","kind":"partial","osm":["N3022807519"],"name":"Eschen","box":[9.52332,47.21263,9.52332,47.21263],"within":3000}
+{"q":"Dr. Josef Hoop-St","kind":"partial","osm":["W299346201","W299346203"],"name":"Dr. Josef Hoop-Str.","box":[9.52229,47.21615,9.52331,47.21648],"within":100}
+{"q":"Oberplank","kind":"partial","osm":["N32011241"],"name":"Oberplanken","box":[9.54502,47.1785,9.54502,47.1785],"within":3000}
+{"q":"Josef Murr W","kind":"partial","osm":["W24538706","W299346228"],"name":"Josef Murr Weg","box":[9.55006,47.21553,9.55804,47.22014],"within":100}
+{"q":"Gapetschstra","kind":"partial","osm":["W37728991","W47097476","W47097477"],"name":"Gapetschstrasse","box":[9.50462,47.15576,9.50681,47.16392],"within":100}
+{"q":"Postpl","kind":"partial","osm":["W86260080"],"name":"Postplatz","box":[9.50813,47.16741,9.50824,47.16814],"within":100}
+{"q":"Duxwe","kind":"partial","osm":["W46923261","W47006651"],"name":"Duxweg","box":[9.51649,47.16211,9.51977,47.16629],"within":100}
+{"q":"Nendel","kind":"partial","osm":["N240046176"],"name":"Nendeln","box":[9.54307,47.19738,9.54307,47.19738],"within":3000}
+{"q":"Fürst-Franz-Josef-Str","kind":"partial","osm":["W246480175","W297716042"],"name":"Fürst-Franz-Josef-Strasse","box":[9.51859,47.14496,9.52229,47.14594],"within":100}
+{"q":"Bodastrass","kind":"partial","osm":["W43341054"],"name":"Bodastrasse","box":[9.54495,47.11721,9.54619,47.12104],"within":100}
+{"q":"Gamprin-Bende","kind":"partial","osm":["N240070712"],"name":"Gamprin-Bendern","box":[9.50621,47.21221,9.50621,47.21221],"within":3000}
+{"q":"Gapon","kind":"partial","osm":["W44738661"],"name":"Gapont","box":[9.52735,47.10636,9.52752,47.10764],"within":100}
+{"q":"Dominik Banzer-Str","kind":"partial","osm":["W25684486"],"name":"Dominik Banzer-Strasse","box":[9.52696,47.10326,9.52735,47.10636],"within":100}
+{"q":"Schellenb","kind":"partial","osm":["N240077147"],"name":"Schellenberg","box":[9.5458,47.2312,9.5458,47.2312],"within":3000}
+{"q":"Am Schellenbe","kind":"partial","osm":["W171512865"],"name":"Am Schellenberg","box":[9.55454,47.22708,9.55857,47.22827],"within":100}
+{"q":"Im Pardie","kind":"partial","osm":["W37729774"],"name":"Im Pardiel","box":[9.50389,47.16392,9.50525,47.16814],"within":100}
+{"q":"Platt","kind":"partial","osm":["N3015364764"],"name":"Platta","box":[9.54826,47.08446,9.54826,47.08446],"within":3000}
+{"q":"Hintertuas","kind":"partial","osm":["N3015364759"],"name":"Hintertuass","box":[9.54892,47.07517,9.54892,47.07517],"within":3000}
+{"q":"Schaanerstras","kind":"partial","osm":["W27345645"],"name":"Schaanerstrasse","box":[9.50582,47.14673,9.51099,47.15576],"within":100}
+{"q":"Poststrass","kind":"partial","osm":["W140062969","W140062970","W258306363","W297737078","W298204931","W305885955","W305885956","W46659067","W46923903"],"name":"Poststrasse","box":[9.50785,47.16507,9.5107,47.16806],"within":100}
+{"q":"Bahnhofstra","kind":"partial","osm":["W140064806","W298204908","W7960728","W85753074"],"name":"Bahnhofstrasse","box":[9.50725,47.16713,9.50996,47.16753],"within":100}
+{"q":"Klen","kind":"partial","osm":["W127555783","W127555787","W299346231","W299346232","W39326611","W39327110"],"name":"Klenn","box":[9.54107,47.2289,9.54453,47.23046],"within":100}
+{"q":"Dorfstr","kind":"partial","osm":["W142596966","W298497525","W4781368","W4904158"],"name":"Dorfstrasse","box":[9.54173,47.18223,9.54958,47.18789],"within":100}
+{"q":"Magrüa","kind":"partial","osm":["N3015364760"],"name":"Magrüal","box":[9.5359,47.08427,9.5359,47.08427],"within":3000}
+{"q":"Schaanw","kind":"partial","osm":["N240060684"],"name":"Schaanwald","box":[9.57,47.21654,9.57,47.21654],"within":3000}
+{"q":"Heiligkre","kind":"partial","osm":["W6065804"],"name":"Heiligkreuz","box":[9.52203,47.13273,9.5223,47.13674],"within":100}
+{"q":"Feldkircher S","kind":"partial","osm":["W161683833","W161683834","W298204914","W305885954","W38315949","W85753070"],"name":"Feldkircher Strasse","box":[9.51013,47.16718,9.52038,47.17395],"within":100}
+{"q":"Bergstras","kind":"partial","osm":["W142591590","W297699566","W297716038","W297716039","W32702859"],"name":"Bergstrasse","box":[9.54337,47.11364,9.55027,47.1237],"within":100}
+{"q":"Schulga","kind":"partial","osm":["W46655225"],"name":"Schulgass","box":[9.50916,47.16546,9.51057,47.16594],"within":100}
+{"q":"Under Rüttigas","kind":"partial","osm":["W39673983","W46888977","W75786163","W75786183"],"name":"Under Rüttigass","box":[9.50157,47.1562,9.5066,47.15717],"within":100}
+{"q":"Rugge","kind":"partial","osm":["N240120066"],"name":"Ruggell","box":[9.52629,47.23976,9.52629,47.23976],"within":3000}
+{"q":"Garlan","kind":"partial","osm":["W165226078"],"name":"Garlanga","box":[9.53656,47.21148,9.53744,47.21265],"within":100}
+{"q":"Rotenbode","kind":"partial","osm":["N935278226"],"name":"Rotenboden","box":[9.53872,47.12758,9.53872,47.12758],"within":3000}
+{"q":"Alvierwe","kind":"partial","osm":["W123592371","W123592374"],"name":"Alvierweg","box":[9.51603,47.13784,9.51755,47.14017],"within":100}
+{"q":"vaduz","kind":"hard","osm":["N1932181216"],"name":"Vaduz","box":[9.5228,47.13929,9.5228,47.13929],"within":3000}
+{"q":"VADUZ","kind":"hard","osm":["N1932181216"],"name":"Vaduz","box":[9.5228,47.13929,9.5228,47.13929],"within":3000}
+{"q":"fl-9490 vaduz","kind":"hard","osm":["N1932181216"],"name":"Vaduz","box":[9.5228,47.13929,9.5228,47.13929],"within":3000}
+{"q":"schaan liechtenstein","kind":"hard","osm":["N240079149"],"name":"Schaan","box":[9.51031,47.16634,9.51031,47.16634],"within":3000}
+{"q":"schloss vaduz","kind":"hard","osm":["N49872651"],"name":"Schloss Vaduz","box":[9.52506,47.13937,9.52506,47.13937],"within":200}
+{"q":"vaduz castle","kind":"hard","osm":["N49872651"],"name":"Schloss Vaduz","box":[9.52506,47.13937,9.52506,47.13937],"within":200}
+{"q":"burg gutenberg","kind":"hard","osm":["N50075428","W121559548"],"name":"Schloss Gutenberg","box":[9.50008,47.06509,9.50093,47.06577],"within":200}
+{"q":"gutenberg balzers","kind":"hard","osm":["N50075428","W121559548"],"name":"Schloss Gutenberg","box":[9.50008,47.06509,9.50093,47.06577],"within":200}
+{"q":"landesmuseum","kind":"hard","osm":["N315636837"],"name":"Liechtensteinisches Landesmuseum Vaduz","box":[9.52273,47.13817,9.52273,47.13817],"within":200}
+{"q":"landesmuseum vaduz","kind":"hard","osm":["N315636837"],"name":"Liechtensteinisches Landesmuseum Vaduz","box":[9.52273,47.13817,9.52273,47.13817],"within":200}
+{"q":"kunstmuseum vaduz","kind":"hard","osm":["W28712148"],"name":"Kunstmuseum Liechtenstein","box":[9.5217,47.13939,9.5225,47.13962],"within":200}
+{"q":"rheinpark stadion","kind":"hard","osm":["W320911509"],"name":"Rheinparkstadion","box":[9.50945,47.14,9.51073,47.14109],"within":200}
+{"q":"rheinparkstadion","kind":"hard","osm":["W320911509"],"name":"Rheinparkstadion","box":[9.50945,47.14,9.51073,47.14109],"within":200}
+{"q":"universitaet liechtenstein","kind":"hard","osm":["N1937026360"],"name":"Universität Liechtenstein","box":[9.51655,47.14942,9.51655,47.14942],"within":200}
+{"q":"uni liechtenstein","kind":"hard","osm":["N1937026360"],"name":"Universität Liechtenstein","box":[9.51655,47.14942,9.51655,47.14942],"within":200}
+{"q":"malbun","kind":"hard","osm":["N347290636"],"name":"Malbun","box":[9.60839,47.10279,9.60839,47.10279],"within":3000}
+{"q":"trisenberg","kind":"hard","osm":["N240106262"],"name":"Triesenberg","box":[9.54337,47.11862,9.54337,47.11862],"within":3000}
+{"q":"trieesen","kind":"hard","osm":["N240092661"],"name":"Triesen","box":[9.52749,47.10699,9.52749,47.10699],"within":3000}
