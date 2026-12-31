@@ -5,6 +5,7 @@ const zig_config = @import("zig_config");
 const io = @import("io.zig");
 const http = @import("../server/http.zig");
 const service = @import("../api/service.zig");
+const regions = @import("../api/regions.zig");
 const OrderingKind = @import("../graph/format.zig").OrderingKind;
 
 pub const Diagnostic = zig_config.Diagnostic;
@@ -122,16 +123,27 @@ pub const Config = struct {
         corpus: ?[]const u8 = null,
         /// The share of them that must be answered alike.
         corpus_share: f32 = 0.9,
+        /// Which of the server's `bundles` this one is.
+        bundle: ?[]const u8 = null,
         /// How long the servers with the sources may stay silent.
         idle_seconds: u32 = 60,
     };
 
     pub const Checksum = enum { md5, sha256 };
 
+    /// One of several graphs that a server has.
+    pub const Bundle = struct { name: []const u8, path: []const u8 };
+
     pub const ZigRouting = struct {
         build: Build = .{},
         refresh: Refresh = .{},
         bundle_path: ?[]const u8 = null,
+        /// A folder of `zr geocode build` and `zr geocode index`, to search
+        /// places in.
+        geocode_path: ?[]const u8 = null,
+        /// Instead of `bundle_path`, graphs of several regions. A request goes
+        /// to the first that has all of its places.
+        bundles: []const Bundle = &.{},
         /// Where an operator can ask for a reload, in the form of
         /// `httpd.service.listen`, and read `/metrics`. Off by default.
         admin_listen: ?[]const u8 = null,
@@ -298,6 +310,13 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
     _ = try config.httpConfig();
     if (!(config.zig_routing.log_requests >= 0 and config.zig_routing.log_requests <= 1)) return error.InvalidLogShare;
     if (!(config.zig_routing.refresh.corpus_share >= 0 and config.zig_routing.refresh.corpus_share <= 1)) return error.InvalidCorpusShare;
+    const bundles = config.zig_routing.bundles;
+    if (bundles.len > regions.most or (bundles.len != 0 and config.zig_routing.bundle_path != null)) return error.InvalidBundles;
+    for (bundles, 0..) |bundle, i| {
+        if (!regions.isName(bundle.name)) return error.InvalidBundleName;
+        for (bundles[0..i]) |other| if (std.mem.eql(u8, bundle.name, other.name)) return error.InvalidBundleName;
+    }
+    if (config.zig_routing.refresh.bundle) |name| if (!regions.isName(name)) return error.InvalidBundleName;
     if (config.loki.actions.len == 0 or std.mem.indexOfScalar(service.Action, config.loki.actions, .no_action) != null)
         return error.InvalidLokiActions;
     if (!std.math.isFinite(config.service_limits.skadi.min_resample) or config.service_limits.skadi.min_resample <= 0)
@@ -433,6 +452,15 @@ test "environment overrides file, which overrides typed defaults" {
     try testing.expectError(error.InvalidNodeSnapTolerance, decode(state.allocator(),
         \\{"loki":{"service_defaults":{"node_snap_tolerance":-1}}}
     , "", null, null));
+    for ([_][]const u8{
+        "\"bundle_path\":\"a\",\"bundles\":[{\"name\":\"us\",\"path\":\"b\"}]",
+        "\"bundles\":[{\"name\":\"us\",\"path\":\"a\"},{\"name\":\"us\",\"path\":\"b\"}]",
+        "\"bundles\":[{\"name\":\"../us\",\"path\":\"a\"}]",
+        "\"refresh\":{\"bundle\":\"a&b\"}",
+    }, [_]anyerror{ error.InvalidBundles, error.InvalidBundleName, error.InvalidBundleName, error.InvalidBundleName }) |text, expected| {
+        const whole = try std.fmt.allocPrint(state.allocator(), "{{\"zig_routing\":{{{s}}}}}", .{text});
+        try testing.expectError(expected, decode(state.allocator(), whole, "", null, null));
+    }
     try testing.expectError(error.InvalidSkadiMinResample, decode(state.allocator(),
         \\{"service_limits":{"skadi":{"min_resample":0}}}
     , "", null, null));

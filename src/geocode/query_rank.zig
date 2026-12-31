@@ -6,6 +6,7 @@ const address_format = @import("address_format.zig");
 const bundle = @import("bundle.zig");
 const format = @import("index_model.zig");
 const model = @import("model.zig");
+const place = @import("place.zig");
 const retrieve = @import("query_retrieve.zig");
 const Allocator = std.mem.Allocator;
 const weights = retrieve.weights;
@@ -30,11 +31,21 @@ pub const Bounds = struct {
     }
 };
 
+/// How `near` weighs against the importance of a place. Neither can be more
+/// than by default, which the bounds of a search rely on.
+pub const Pull = struct {
+    near: f32 = weights.near,
+    scale_m: f64 = weights.near_scale_m,
+    importance: f32 = 1,
+};
+
 pub const Filters = struct {
     language: []const u8 = "",
     near: ?geo.PointLL = null,
+    pull: Pull = .{},
     bounds: ?Bounds = null,
     layers: std.EnumSet(format.Kind) = .full,
+    rules: ?*const place.Rules = null,
 };
 
 pub const Result = struct {
@@ -100,8 +111,13 @@ pub fn maxBonus(filters: Filters) u32 {
         @as(u32, if (filters.language.len != 0) weights.language else 0);
 }
 
-pub fn nearBonus(distance: f64) u32 {
-    return @intFromFloat(weights.near / (1.0 + distance / weights.near_scale_m));
+pub fn nearBonus(pull: Pull, distance: f64) u32 {
+    return @intFromFloat(pull.near / (1.0 + distance / pull.scale_m));
+}
+
+fn weighed(pull: Pull, raw: u16) u32 {
+    const full = importance(raw);
+    return if (pull.importance == 1) full else @intFromFloat(pull.importance * @as(f32, @floatFromInt(full)));
 }
 
 pub fn evaluate(
@@ -119,8 +135,9 @@ pub fn evaluate(
     if (country != .unknown and feature.hierarchy.country != country) return null;
     const point = feature.coordinate.toPoint();
     if (filters.bounds) |bounds| if (!bounds.contains(point)) return null;
-    var score = text_score + importance(hit.importance) + weights.layers[@backingInt(document.kind)];
-    if (filters.near) |near| score += nearBonus(near.distance(point));
+    if (filters.rules) |rules| if (!try rules.allow(data, document)) return null;
+    var score = text_score + weighed(filters.pull, hit.importance) + weights.layers[@backingInt(document.kind)];
+    if (filters.near) |near| score += nearBonus(filters.pull, near.distance(point));
     if (filters.language.len != 0 and (try selectName(data, feature.names, filters.language, deadline)).preferred)
         score += weights.language;
     return .{ .hit = hit, .document = document, .score = score };
@@ -150,9 +167,13 @@ fn baseLanguage(tag: []const u8) []const u8 {
     return tag[0 .. std.mem.indexOfScalar(u8, tag, '-') orelse tag.len];
 }
 
+pub fn nameOf(data: bundle.Data, span: model.Span, language: []const u8, deadline: io.Deadline) ![]const u8 {
+    return (try selectName(data, span, language, deadline)).text;
+}
+
 pub fn adminName(data: bundle.Data, id: model.AdminId, language: []const u8, deadline: io.Deadline) ![]const u8 {
     const admin = try data.admin(id) orelse return "";
-    return (try selectName(data, admin.names, language, deadline)).text;
+    return nameOf(data, admin.names, language, deadline);
 }
 
 pub fn assembleAll(a: Allocator, data: bundle.Data, top: Top, language: []const u8, deadline: io.Deadline) ![]Result {

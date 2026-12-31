@@ -22,14 +22,18 @@ and otherwise leaves the request's wish out without an error.
 | `osm_changeset` | integer | The dataset ID of the graph. Missing without one. |
 | `bbox` | object | The extent of the graph as GeoJSON. |
 | `attributions` | array | Credits that the graph's data asks for, besides OpenStreetMap's. |
+| `bundles` | array | With several graphs, the `name`, `tileset_last_modified`, `osm_changeset` and `bbox` of each. |
 | `warnings` | array | Parts of the request that were ignored or changed. |
 
+A server with several graphs tells what any of them has, their boxes together,
+and the age of the oldest. It leaves out the `osm_changeset` beside them.
+
 `"format": "pbf"` gives the same as Valhalla's `Status` message, which has no
-place for `attributions`. Every other format gives JSON.
+place for `attributions` and `bundles`. Every other format gives JSON.
 
 ## Differences from Valhalla
 
 - `bbox` is a collection of one box, or of two across the antimeridian.
   Valhalla draws the outline of its tiles there and gives each connected part a
   colour.
-- `attributions` is our own.
+- `attributions` and `bundles` are our own.
