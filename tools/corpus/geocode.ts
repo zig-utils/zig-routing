@@ -272,15 +272,20 @@ function build(name: string, path: string): Case[] {
     return answer('partial', target, target.city ? 100 : 3000, text)
   })
 
+  const missing = new Set<string>()
   for (const [q, meant, kind] of hard[name] ?? []) {
     const of = { street: streets, poi: [...pois, ...collect(named.filter(isPoi), () => 'any', 1000)], place: places }[kind]
     const target = of.find(one => one.name === meant)
     if (!target) {
       const word = meant.split(/\P{L}+/u).sort((a, b) => b.length - a.length)[0]
-      throw new Error(`${name}: no ${kind} "${meant}", but ${of.filter(one => one.name.includes(word)).slice(0, 12).map(one => `"${one.name}"`).join(', ') || 'nothing like it'}`)
+      const near = new Set(named.filter(one => one.tags.name.includes(word)).slice(0, 12).map(one => `"${one.tags.name}" (${one.id})`))
+      missing.add(`no ${kind} "${meant}", but ${[...near].join(', ') || 'nothing like it'}`)
+      continue
     }
     cases.push({ ...answer('place', target, kind === 'place' ? 3000 : 200, q), kind: 'hard' })
   }
+  if (missing.size !== 0)
+    throw new Error(`${name}:\n${[...missing].join('\n')}`)
   return cases
 }
 
