@@ -8,6 +8,7 @@ const std = @import("std");
 const io = @import("../infra/io.zig");
 const reader = @import("../graph/reader.zig");
 const live = @import("../traffic/live.zig");
+const Limits = @import("../traffic/limits.zig").Limits;
 const Blocks = @import("../graph/blocks.zig").Blocks;
 const transit_coverage = @import("../graph/transit_coverage.zig");
 const coverage = @import("../graph/coverage.zig");
@@ -56,6 +57,8 @@ pub const Dataset = struct {
     refused: bool = false,
     transit: ?*transit_coverage.Index = null,
     metrics: ?*cache.Cache = null,
+    /// Only with metrics, and with live or predicted speeds.
+    limits: ?*Limits = null,
     responses: ?*responses.Cache = null,
     guides: ?*kept_guides.Cache = null,
     blocks: *Blocks,
@@ -99,6 +102,9 @@ pub const Dataset = struct {
             self.guides = guides;
         }
         errdefer if (self.guides) |guides| gpa.destroy(guides);
+        errdefer self.dropLimits();
+        if (settings.metric_bytes != 0 and (self.bundle.view.live_traffic != null or self.bundle.view.predicted_traffic != null))
+            try self.limitSpeeds(&self.bundle.view);
         try self.openMetrics(settings);
         return self;
     }
@@ -108,6 +114,25 @@ pub const Dataset = struct {
         var builder: coverage.Builder = .{};
         try builder.add(view.coordinates orelse return null, .none);
         return builder.finish();
+    }
+
+    /// Before requests see the view.
+    fn limitSpeeds(self: *Dataset, view: *reader.View) !void {
+        if (view.contraction == null) return;
+        if (self.limits == null) {
+            const limits = try self.gpa.create(Limits);
+            errdefer self.gpa.destroy(limits);
+            limits.* = try .init(self.gpa, view.edges, view.predicted_traffic);
+            self.limits = limits;
+        }
+        if (view.live_traffic) |speeds| self.limits.?.follow(speeds);
+        view.speed_limits = self.limits;
+    }
+
+    fn dropLimits(self: *Dataset) void {
+        const limits = self.limits orelse return;
+        limits.deinit();
+        self.gpa.destroy(limits);
     }
 
     fn openMetrics(self: *Dataset, settings: Settings) !void {
@@ -133,6 +158,7 @@ pub const Dataset = struct {
             metrics.deinit();
             self.gpa.destroy(metrics);
         }
+        self.dropLimits();
         if (self.responses) |kept| {
             kept.deinit();
             self.gpa.destroy(kept);
@@ -169,9 +195,10 @@ pub const Dataset = struct {
     }
 
     /// Look for live speeds that somebody began to write after the bundle was
-    /// opened. True if there are any now that were not there before. One
-    /// caller at a time.
+    /// opened, and at new ones from whoever writes them. True if there are any
+    /// now that were not there before. One caller at a time.
     fn findSpeeds(self: *Dataset) !bool {
+        if (self.limits) |limits| if (self.served().live_traffic) |speeds| limits.follow(speeds);
         const known = &self.bundle.view;
         if (known.live_traffic != null or self.found != null or self.refused) return false;
         errdefer self.refused = true;
@@ -179,9 +206,11 @@ pub const Dataset = struct {
         errdefer speeds.close();
         // Requests may be reading the view that there is.
         const next = try self.gpa.create(reader.View);
+        errdefer self.gpa.destroy(next);
         next.* = known.*;
         next.live_traffic = speeds.view;
         next.incidents = .{ .dir = self.directory, .uuid = known.dataset_uuid, .edge_count = known.edges.len };
+        if (self.metrics != null) try self.limitSpeeds(next);
         self.found = .{ .view = next, .speeds = speeds };
         self.serving.store(next, .release);
         return true;

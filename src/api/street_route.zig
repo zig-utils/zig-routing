@@ -572,7 +572,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
     const control = call.control;
     const K = @TypeOf(kernel);
     if (call.reach) |query| return isochrone_action.expand(call, kernel, query);
-    const settings: guide.Settings = .{ .speeds = ceiling(kernel, options) };
+    const settings: guide.Settings = .{ .speeds = ceiling(view, kernel, options) };
     const key = if (call.metrics != null) metric_file.keyOf(kernel, settings) else undefined;
     if (call.prepare) {
         try call.metrics.?.want(view, kernel, settings, key, true);
@@ -717,8 +717,11 @@ fn recosted(call: Call, path: multi.Route, leg: multi.Leg) ![]const []const mode
 }
 
 /// The fastest speeds this request can see on an edge.
-fn ceiling(kernel: anytype, options: *const request.Options) graph.speed.Ceiling {
+fn ceiling(view: *const graph.reader.View, kernel: anytype, options: *const request.Options) graph.speed.Ceiling {
     // Walking and cycling do not follow traffic.
     if (!@hasField(@TypeOf(kernel), "traffic") or options.date_time_type == .no_time) return .untimed;
-    return if (kernel.traffic.observations.view != null or kernel.traffic.forecasts != null) .traffic else .timed;
+    const speeds = kernel.traffic.observations.view;
+    if (speeds == null and kernel.traffic.forecasts == null) return .timed;
+    if (view.speed_limits) |limits| if (limits.known(speeds)) |known| return .{ .known = known };
+    return .traffic;
 }

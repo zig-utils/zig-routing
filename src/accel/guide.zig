@@ -43,7 +43,7 @@ const greatest_share = 1024;
 pub fn boundShare(view: *const graph.reader.View, asked: anytype, known: @TypeOf(asked), settings: [2]Settings) f64 {
     const classes = view.classes orelse return 0;
     const prices = [2]*const compiled.Compiled{ asked.tables, known.tables };
-    if (!std.meta.eql(settings[0], settings[1]) or prices[0].class_factor.len != classes.len or prices[1].class_factor.len != classes.len) return 0;
+    if (settings[0].fold_turns != settings[1].fold_turns or !settings[1].speeds.covers(settings[0].speeds) or prices[0].class_factor.len != classes.len or prices[1].class_factor.len != classes.len) return 0;
     if (asked.profile.may_allow_edges and !known.profile.may_allow_edges) return 0;
     const masks = [2]u16{ prices[0].node_access_mask, prices[1].node_access_mask };
     if (masks[1] != 0 and (masks[0] == 0 or masks[0] & ~masks[1] != 0)) return 0;
