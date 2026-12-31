@@ -118,15 +118,20 @@ pub fn textScore(data: bundle.Data, document: format.Document, text: u32, asked:
     const names = retrieve.record(data, document).names;
     if (document.kind == .address and data.addresses[document.row].street.len != 0 and asked.name == 0) {
         const words = countWords(try data.addresses[document.row].street.get(data.text));
-        // Its number is a word too, and nobody asked for it.
-        return text + share(weights.whole_name, asked.street, words + @intFromBool(!asked.number));
+        // Its number is a word too, if nobody asked for it.
+        return wholeness(text, weights.street, asked.street, words + @intFromBool(!asked.number));
     }
     // The kind of a street and its direction count as words of a street.
     const own = if (document.kind == .street) asked.name + asked.street else asked.name;
     if (own == 0) return text;
-    const words = countWords(try ownName(data, names));
-    const surplus = (weights.name - weights.city) * own;
-    return text - @min(text, surplus - share(surplus, own, words)) + share(weights.whole_name, own, words);
+    return wholeness(text, weights.name, own, countWords(try ownName(data, names)));
+}
+
+/// The score `text` when `asked` words of a name with so many were asked for,
+/// each worth `weight` as part of the whole name and a city's word otherwise.
+fn wholeness(text: u32, weight: u32, asked: u32, words: u32) u32 {
+    const surplus = (weight - weights.city) * asked;
+    return text - @min(text, surplus - share(surplus, asked, words)) + share(weights.whole_name, asked, words);
 }
 
 /// The part of `whole` that `asked` of so many words are worth.
