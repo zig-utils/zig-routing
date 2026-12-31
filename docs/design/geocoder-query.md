@@ -48,6 +48,7 @@ finds the street that way.
 | Latin alias | Deduct 10 |
 | Each edit | Deduct 40 |
 | Whole name | 48, or its share if the name has more words |
+| Name token of a longer name | Its share of the 43 points over a city token |
 | County or state token | 45 |
 | Word that goes on after what was typed | Deduct 12 |
 | Importance | One per 128, capped at 64 |

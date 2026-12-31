@@ -352,8 +352,8 @@ pub const Engine = struct {
         try matches.start(deadline);
         while (try matches.next(deadline)) |match| {
             if (!top.canImprove(upper + rank.importance(match.hit.importance))) return;
-            const whole = try rank.wholeName(data, counts.document(match.hit.id).?, match.name_words);
-            if (try rank.evaluate(data, counts, match.hit, match.text_score + whole + scope.country_score, scope.country, filters, deadline)) |candidate|
+            const text = try rank.textScore(data, counts.document(match.hit.id).?, match.text_score, match.asked);
+            if (try rank.evaluate(data, counts, match.hit, text + scope.country_score, scope.country, filters, deadline)) |candidate|
                 top.add(candidate);
         }
     }
