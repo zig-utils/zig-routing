@@ -106,6 +106,13 @@ nearby, such as density and whether a street leads anywhere, therefore counts on
 check every payload checksum, `--edge ID` or `--node ID` to print a record, and `--json` for
 machine-readable output.
 
+### Use it without a server
+
+`zig build lib -Doptimize=ReleaseFast` makes a shared and a static library with a
+C interface, for programs that ask for routes themselves. See
+[docs/api/c.md](docs/api/c.md). [packages/bun](packages/bun/README.md) wraps it for
+Bun.
+
 ## Configuration
 
 `zr serve --config valhalla.json` reads Valhalla JSON settings. Use
@@ -125,6 +132,7 @@ URI form. `timeout_seconds` sets the processing deadline (`-1` disables it), and
 `request_memory_bytes`, `max_header_bytes` and `max_body_bytes` set the corresponding
 server limits. `spare_memory_bytes` (128 MiB) is how much unused memory the server keeps for the threads
 of later matrices and isochrones. `bundle_path` names the graph.
+`geocode_path` names a geocoding dataset to answer clients of [Photon](docs/api/photon.md) and [Nominatim](docs/api/nominatim.md) from.
 
 A bundle built with `--order nested_dissection` has a hierarchy that guides the search. A set of
 costing options needs a metric for it, which is built in the background once the options repeat
@@ -172,6 +180,20 @@ serving and the reason is logged and returned. Put the new bundle in a directory
 `bundle_path` a symbolic link that you replace: files that are being served must never be written
 to. During a change both bundles are open, and each has its own `metric_cache_bytes`,
 `response_cache_bytes` and `guide_cache_bytes`.
+
+One server can have the graphs of several regions, listed in `bundles` instead of `bundle_path`:
+
+```json
+{"zig_routing": {"bundles": [{"name": "us", "path": "/var/lib/zr/us/current"}, {"name": "dach", "path": "/var/lib/zr/dach/current"}]}}
+```
+
+A request goes to the first graph that has all of its places. Where the regions overlap, a place
+belongs to the graph with the closest street. No route leads from one graph to another: such a
+request gets error 170, so build one bundle of both regions where that matters. Each has metrics,
+kept answers and guides of its own, and the limits for their memory apply to each. With a
+`metric_dir`, each has a directory of its name in it. SIGHUP and `POST /reload` open all of them
+again, one after the other, and `POST /reload?bundle=us` only that one. Requests on the others go on
+as before.
 
 `zr refresh` does all of that with newer map data: it downloads the extracts, builds and checks the
 bundle, replaces the link and has the server reload. `zr refresh --rollback` goes back.
