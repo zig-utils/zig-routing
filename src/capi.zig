@@ -75,7 +75,6 @@ pub const Engine = struct {
         const settings = loaded.config.zig_routing;
         // One more than the actors, for the warm-up.
         try self.runtime.openGraph(settings, @as(usize, max_actors) + 1, true);
-        try self.runtime.openGeocoder(settings.geocode_path);
         try self.runtime.preload(settings.metric_preload);
         self.runtime.startWarmup(max_actors, settings.mlock_hot);
         return self;
