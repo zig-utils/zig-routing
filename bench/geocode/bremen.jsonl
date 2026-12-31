@@ -278,246 +278,246 @@
 {"q":"am mariannenhof 15i, 28357 bremen","kind":"address","osm":["W313818213"],"street":"Am Mariannenhof","number":"15i","box":[8.90286,53.10827,8.9031,53.10842],"within":100}
 {"q":"Morgenlandstraße 50, 28237 Bremen","kind":"address","osm":["N2480331426"],"street":"Morgenlandstraße","number":"50","box":[8.76351,53.11689,8.76351,53.11689],"within":100}
 {"q":"zollstraße 36a 28757 bremen","kind":"address","osm":["W1018800090"],"street":"Zollstraße","number":"36A","box":[8.62357,53.17692,8.62367,53.17703],"within":100}
-{"q":"fröbelstraße, bremerhaven","kind":"street","osm":["W1294969501","W28478867"],"name":"Fröbelstraße","box":[8.58429,53.57341,8.5847,53.57688],"within":100}
-{"q":"Lilienthalstraße Bremerhaven","kind":"street","osm":["W36272682"],"name":"Lilienthalstraße","box":[8.59247,53.5305,8.59611,53.53111],"within":100}
-{"q":"teneverstraße, oyten","kind":"street","osm":["W172650019","W23562309"],"name":"Teneverstraße","box":[8.96409,53.05966,8.96658,53.06214],"within":100}
-{"q":"Marschenhausweg, Bremerhaven","kind":"street","osm":["W33994601","W33994608","W34605267","W478702182","W480156821"],"name":"Marschenhausweg","box":[8.57556,53.58794,8.58465,53.59182],"within":100}
-{"q":"Schnoor Bremen","kind":"street","osm":["W15515629"],"name":"Schnoor","box":[8.80882,53.07252,8.81049,53.07312],"within":100}
+{"q":"keplerstraße, bremerhaven","kind":"street","osm":["W28478853"],"name":"Keplerstraße","box":[8.58565,53.57345,8.58603,53.57681],"within":100}
+{"q":"Am Alten Vorhafen Bremerhaven","kind":"street","osm":["W1381621306","W36272591","W36272607"],"name":"Am Alten Vorhafen","box":[8.57729,53.53651,8.58024,53.53824],"within":100}
+{"q":"teneverstraße, bremen","kind":"street","osm":["W172650018","W23562307"],"name":"Teneverstraße","box":[8.96327,53.05793,8.96409,53.05966],"within":100}
+{"q":"Rudolf-Kinau-Straße, Geestland","kind":"street","osm":["W33994472"],"name":"Rudolf-Kinau-Straße","box":[8.53253,53.60517,8.53484,53.60612],"within":100}
+{"q":"Stavendamm Bremen","kind":"street","osm":["W15515627","W15515630","W256459811","W26288600"],"name":"Stavendamm","box":[8.80812,53.07247,8.80882,53.07312],"within":100}
 {"q":"am klemißberg, bremen","kind":"street","osm":["W23165331","W23165335","W23165728","W23165735","W23165736","W23165738"],"name":"Am Klemißberg","box":[8.91401,53.03902,8.91678,53.04032],"within":100}
 {"q":"Robert-Bunsen-Straße Bremen","kind":"street","osm":["W179905790","W4710166","W4714606","W660108107","W660108108"],"name":"Robert-Bunsen-Straße","box":[8.88484,53.10015,8.89289,53.10241],"within":100}
-{"q":"kötnerweide bremen","kind":"street","osm":["W46907230"],"name":"Kötnerweide","box":[8.72956,53.04121,8.73139,53.04313],"within":100}
-{"q":"Wilhelm-Böhmert-Straße, Bremen","kind":"street","osm":["W127686544"],"name":"Wilhelm-Böhmert-Straße","box":[8.91423,53.09022,8.91517,53.09133],"within":100}
-{"q":"wullweide, bremen","kind":"street","osm":["W27386581"],"name":"Wullweide","box":[8.94003,53.08088,8.941,53.08095],"within":100}
+{"q":"eyterweg bremen","kind":"street","osm":["W46907229"],"name":"Eyterweg","box":[8.74351,53.04449,8.74456,53.04518],"within":100}
+{"q":"Lesumer Heerstraße, Bremen","kind":"street","osm":["W128665014","W140645178","W140645179","W140645180","W205641865","W312989048","W367491613","W385988503","W446195331","W448055675","W485459796","W891213327"],"name":"Lesumer Heerstraße","box":[8.66569,53.17104,8.68616,53.17543],"within":100}
+{"q":"friedrich-forster-weg, bremen","kind":"street","osm":["W27377846"],"name":"Friedrich-Forster-Weg","box":[8.91893,53.09311,8.91959,53.09381],"within":100}
 {"q":"Lobbendorfer Flur Bremen","kind":"street","osm":["W142281821"],"name":"Lobbendorfer Flur","box":[8.6036,53.17854,8.60404,53.17914],"within":100}
-{"q":"auf dem wummenstück bremen","kind":"street","osm":["W81011949"],"name":"Auf dem Wummenstück","box":[8.8474,53.10436,8.84876,53.10447],"within":100}
+{"q":"littweg bremerhaven","kind":"street","osm":["W1279057137","W79009618"],"name":"Littweg","box":[8.62254,53.50339,8.62293,53.50476],"within":100}
 {"q":"Stuhrer Landstraße, Bremen","kind":"street","osm":["W13644372","W29120144","W851623144"],"name":"Stuhrer Landstraße","box":[8.72958,53.03354,8.73576,53.03426],"within":100}
-{"q":"frederikshavner straße, bremerhaven","kind":"street","osm":["W251409361","W258979965","W634025784"],"name":"Frederikshavner Straße","box":[8.62172,53.49618,8.62471,53.49648],"within":100}
-{"q":"siedkämpe, bremen","kind":"street","osm":["W24907785"],"name":"Siedkämpe","box":[8.69802,53.15551,8.6991,53.15718],"within":100}
-{"q":"luisenstraße, bremen","kind":"street","osm":["W20463527"],"name":"Luisenstraße","box":[8.82249,53.07194,8.82351,53.07208],"within":100}
-{"q":"Richtsteig, Bremen","kind":"street","osm":["W23165330","W380952818"],"name":"Richtsteig","box":[8.91651,53.03904,8.9181,53.03962],"within":100}
-{"q":"Köperstraße Bremerhaven","kind":"street","osm":["W23825326"],"name":"Köperstraße","box":[8.58228,53.5344,8.58471,53.53578],"within":100}
+{"q":"frederikshavner straße, bremerhaven","kind":"street","osm":["W251409361","W258977767","W258977772","W258979965","W4723597","W634025784","W634025791"],"name":"Frederikshavner Straße","box":[8.60316,53.48737,8.62471,53.49648],"within":100}
+{"q":"auf der fredewisch, bremen","kind":"street","osm":["W24907778"],"name":"Auf der Fredewisch","box":[8.69715,53.15591,8.69926,53.15819],"within":100}
+{"q":"bernhardstraße, bremen","kind":"street","osm":["W20463437"],"name":"Bernhardstraße","box":[8.82238,53.07225,8.82341,53.07238],"within":100}
+{"q":"Fischkamp, Bremen","kind":"street","osm":["W23165327"],"name":"Fischkamp","box":[8.91243,53.03908,8.91271,53.04161],"within":100}
+{"q":"Hartwigstraße Bremerhaven","kind":"street","osm":["W1370967000","W172521148","W23825261","W23825262","W340141413","W346285016","W346285017","W630050498","W630050499"],"name":"Hartwigstraße","box":[8.60064,53.53146,8.60129,53.53633],"within":100}
 {"q":"grüner hof, bremerhaven","kind":"street","osm":["W263676937"],"name":"Grüner Hof","box":[8.57599,53.55828,8.57661,53.55838],"within":100}
 {"q":"Dresdener Straße, Bremen","kind":"street","osm":["W122677251","W143541062","W285935017"],"name":"Dresdener Straße","box":[8.81441,53.09333,8.81816,53.09552],"within":100}
-{"q":"am hansastadion, bremen","kind":"street","osm":["W4422711"],"name":"Am Hansastadion","box":[8.82603,53.04505,8.82745,53.04528],"within":100}
-{"q":"Rückertstraße, Bremen","kind":"street","osm":["W4718280","W4718281"],"name":"Rückertstraße","box":[8.79919,53.07074,8.80092,53.0718],"within":100}
+{"q":"heinrich-gross-straße, bremen","kind":"street","osm":["W118932720","W118932721","W4422709","W75070851"],"name":"Heinrich-Gross-Straße","box":[8.81981,53.04056,8.82182,53.04191],"within":100}
+{"q":"Rolandstraße, Bremen","kind":"street","osm":["W24942326","W4718279"],"name":"Rolandstraße","box":[8.79848,53.07104,8.80139,53.07246],"within":100}
 {"q":"Büchnerstraße, Bremen","kind":"street","osm":["W4293108"],"name":"Büchnerstraße","box":[8.84121,53.05112,8.84369,53.05139],"within":100}
 {"q":"Hans-Hackmack-Straße Bremen","kind":"street","osm":["W26799993","W26799995","W26799996","W4287323","W4287324","W4287325","W4287327","W864272674","W864272675","W935519443","W935519444"],"name":"Hans-Hackmack-Straße","box":[8.82994,53.02762,8.8338,53.03318],"within":100}
-{"q":"siebenbergensweg, bremerhaven","kind":"street","osm":["W33968153","W33968231","W33970528","W43991278","W43991279","W478702183"],"name":"Siebenbergensweg","box":[8.57886,53.59027,8.59209,53.59286],"within":100}
+{"q":"anton-biehl-straße, bremerhaven","kind":"street","osm":["W33967947","W34604238"],"name":"Anton-Biehl-Straße","box":[8.59205,53.57527,8.59719,53.57536],"within":100}
 {"q":"brautstraße bremen","kind":"street","osm":["W23209629"],"name":"Brautstraße","box":[8.79966,53.07291,8.80096,53.07351],"within":100}
-{"q":"gerhard-hellmers-weg bremen","kind":"street","osm":["W27495905"],"name":"Gerhard-Hellmers-Weg","box":[8.92631,53.09495,8.92751,53.09527],"within":100}
-{"q":"verenmoor, bremen","kind":"street","osm":["W123937393","W26838303","W447028634"],"name":"Verenmoor","box":[8.93828,53.14865,8.94802,53.15328],"within":100}
+{"q":"rassowweg bremen","kind":"street","osm":["W27494872"],"name":"Rassowweg","box":[8.9223,53.09404,8.92272,53.09467],"within":100}
+{"q":"lesumer brink, bremen","kind":"street","osm":["W26837861","W26837869"],"name":"Lesumer Brink","box":[8.6904,53.16928,8.69164,53.16987],"within":100}
 {"q":"Schleswiger Straße, Bremerhaven","kind":"street","osm":["W1043097776","W629236770","W629236772"],"name":"Schleswiger Straße","box":[8.57999,53.54178,8.58202,53.54388],"within":100}
-{"q":"Rockwinkeler Landstraße Bremen","kind":"street","osm":["W1060579986","W1351017424","W1351017425","W156864920","W156864921","W156864923","W156864925","W222508823","W222508824","W23402151","W27418630","W29310126","W383316975","W843913438","W888640668","W888640669"],"name":"Rockwinkeler Landstraße","box":[8.92804,53.07479,8.94234,53.08906],"within":100}
-{"q":"Auf der Lucht, Bremen","kind":"street","osm":["W23370656"],"name":"Auf der Lucht","box":[8.76282,53.11044,8.76387,53.11107],"within":100}
-{"q":"windmühlenstraße, bremen","kind":"street","osm":["W26195855","W27438404","W35050281"],"name":"Windmühlenstraße","box":[8.65244,53.17184,8.65972,53.17234],"within":100}
-{"q":"Juiststraße Bremen","kind":"street","osm":["W4619884","W54035181","W54035895"],"name":"Juiststraße","box":[8.7967,53.08916,8.79808,53.09058],"within":100}
-{"q":"mühlenstraße, bremerhaven","kind":"street","osm":["W18654420","W249505299","W260113874"],"name":"Mühlenstraße","box":[8.57706,53.54424,8.57977,53.54523],"within":100}
+{"q":"Anna-Wegener-Weg Bremen","kind":"street","osm":["W23401644","W362484651","W362484652","W91884539"],"name":"Anna-Wegener-Weg","box":[8.88927,53.11516,8.89089,53.1163],"within":100}
+{"q":"Luchtbergstraße, Bremen","kind":"street","osm":["W23370654","W371209716","W371209717","W55263097","W55263102","W55263103","W55263104"],"name":"Luchtbergstraße","box":[8.76159,53.10967,8.76546,53.11262],"within":100}
+{"q":"steingutstraße, bremen","kind":"street","osm":["W26195633"],"name":"Steingutstraße","box":[8.6479,53.17112,8.65435,53.17128],"within":100}
+{"q":"Borgfelder Straße Bremen","kind":"street","osm":["W262143989","W4619813","W4619814","W4619840"],"name":"Borgfelder Straße","box":[8.80743,53.09155,8.81087,53.09439],"within":100}
+{"q":"kirchenstraße, bremerhaven","kind":"street","osm":["W1093929233","W18654378","W22906766","W22906767","W28291039","W309222462","W309222464","W403684190","W41768232","W628415218","W629236773","W629236774","W856813553","W863522038","W993482561"],"name":"Kirchenstraße","box":[8.57694,53.54283,8.58152,53.54454],"within":100}
 {"q":"eckernfeldstraße, bremerhaven","kind":"street","osm":["W22876835"],"name":"Eckernfeldstraße","box":[8.5884,53.57557,8.59204,53.57574],"within":100}
 {"q":"Hohentorsheerstraße, Bremen","kind":"street","osm":["W317589359","W4245283","W461208792","W4741342","W709379931","W709379937","W84005853","W95598449"],"name":"Hohentorsheerstraße","box":[8.78049,53.06806,8.78915,53.07312],"within":100}
 {"q":"Pastorenweg Bremen","kind":"street","osm":["W145685168","W796479895"],"name":"Pastorenweg","box":[8.75643,53.10966,8.76796,53.11405],"within":100}
 {"q":"herzberger straße, bremen","kind":"street","osm":["W153957575"],"name":"Herzberger Straße","box":[8.84881,53.06588,8.84984,53.06781],"within":100}
-{"q":"Bütteler Straße, Bremerhaven","kind":"street","osm":["W27566426","W27566460","W27567404","W27664741","W27664777"],"name":"Bütteler Straße","box":[8.57869,53.56245,8.58627,53.56362],"within":100}
-{"q":"Kuhhirtenweg, Bremen","kind":"street","osm":["W4741714","W4741715"],"name":"Kuhhirtenweg","box":[8.82001,53.06345,8.82046,53.06384],"within":100}
-{"q":"Debstedter Weg Bremerhaven","kind":"street","osm":["W1183446686","W1227006565","W1227006566","W22649818","W4086758","W758257352","W870442857","W870464725"],"name":"Debstedter Weg","box":[8.59716,53.58972,8.6106,53.596],"within":100}
-{"q":"Kleiner Blink Bremerhaven","kind":"street","osm":["W1355923154","W1355923155","W23027099","W23196152"],"name":"Kleiner Blink","box":[8.59318,53.57305,8.59577,53.5796],"within":100}
-{"q":"Auf dem Reuterhamm, Bremerhaven","kind":"street","osm":["W18659188","W289269377","W289269378","W898557225"],"name":"Auf dem Reuterhamm","box":[8.59533,53.55486,8.59904,53.55881],"within":100}
+{"q":"Jahnstraße, Bremerhaven","kind":"street","osm":["W1267907576","W129586751","W156486385","W273014478","W27566373","W27664890","W28478924","W28487920","W478702173","W629583888"],"name":"Jahnstraße","box":[8.57745,53.56079,8.58373,53.57789],"within":100}
+{"q":"Kuhhirtenweg, Bremen","kind":"street","osm":["W4741714","W4741715","W4741725"],"name":"Kuhhirtenweg","box":[8.81135,53.06345,8.82046,53.06838],"within":100}
+{"q":"Debstedter Weg Bremerhaven","kind":"street","osm":["W1183446686","W1227006565","W1227006566","W1283253877","W22649818","W28487723","W39139134","W4086758","W478706154","W478706155","W628148048","W628148049","W758257352","W870442857","W870464725"],"name":"Debstedter Weg","box":[8.59716,53.58972,8.62574,53.60543],"within":100}
+{"q":"Carsten-Börger-Straße Bremerhaven","kind":"street","osm":["W1415911110","W1422461345","W23027063","W717328557"],"name":"Carsten-Börger-Straße","box":[8.59905,53.49199,8.59974,53.49568],"within":100}
+{"q":"Wilhelm-Kaisen-Platz, Bremerhaven","kind":"street","osm":["W18658428","W360507409","W442533602"],"name":"Wilhelm-Kaisen-Platz","box":[8.59073,53.5545,8.59311,53.55613],"within":100}
 {"q":"Westertill Bremen","kind":"street","osm":["W12856500","W372126205"],"name":"Westertill","box":[8.72935,53.05485,8.72985,53.05612],"within":100}
-{"q":"Auf dem Pickkamp Bremen","kind":"street","osm":["W23580817"],"name":"Auf dem Pickkamp","box":[8.78377,53.10026,8.78583,53.10181],"within":100}
+{"q":"Geestemünder Straße Bremen","kind":"street","osm":["W23580816"],"name":"Geestemünder Straße","box":[8.78318,53.09924,8.7866,53.10051],"within":100}
 {"q":"Braaklandsweg, Bremen","kind":"street","osm":["W1349806419","W4929052","W4929053","W4929054"],"name":"Braaklandsweg","box":[8.71543,53.05114,8.71874,53.05384],"within":100}
-{"q":"Hodenberger Straße, Bremen","kind":"street","osm":["W24798488","W27388933","W999921228"],"name":"Hodenberger Straße","box":[8.94294,53.08687,8.95253,53.09486],"within":100}
-{"q":"uhlandstraße bremerhaven","kind":"street","osm":["W224355456","W262373385","W27566358"],"name":"Uhlandstraße","box":[8.57831,53.55686,8.58475,53.55726],"within":100}
-{"q":"Worphauser Straße Bremen","kind":"street","osm":["W24599341"],"name":"Worphauser Straße","box":[8.90409,53.09925,8.90813,53.10042],"within":100}
+{"q":"Auf der Heide, Bremen","kind":"street","osm":["W1302273447","W24798487","W279497877","W29310133","W407489826","W407489829","W411082018"],"name":"Auf der Heide","box":[8.93992,53.08036,8.94224,53.08625],"within":100}
+{"q":"geibelstraße bremerhaven","kind":"street","osm":["W27566262"],"name":"Geibelstraße","box":[8.57599,53.55691,8.576,53.55879],"within":100}
+{"q":"Rütenhöfe Bremen","kind":"street","osm":["W24599340","W27515804","W42370352","W42370357"],"name":"Rütenhöfe","box":[8.90616,53.09811,8.91059,53.09915],"within":100}
 {"q":"Metzer Straße, Bremen","kind":"street","osm":["W211207426","W230371049","W5978296"],"name":"Metzer Straße","box":[8.84159,53.08109,8.84295,53.08313],"within":100}
-{"q":"Kücksberg, Bremen","kind":"street","osm":["W23879581","W23879587","W86761911","W947418463"],"name":"Kücksberg","box":[8.63746,53.16906,8.64236,53.17248],"within":100}
-{"q":"vier ruten, bremen","kind":"street","osm":["W23368337","W23368343","W23368360","W547013265"],"name":"Vier Ruten","box":[8.90167,53.11957,8.90502,53.1212],"within":100}
-{"q":"bernburger weg bremen","kind":"street","osm":["W25483471","W285935013"],"name":"Bernburger Weg","box":[8.81687,53.09367,8.8192,53.09466],"within":100}
+{"q":"Friedrichsdorfer Straße, Bremen","kind":"street","osm":["W23879547","W86761917"],"name":"Friedrichsdorfer Straße","box":[8.63596,53.16679,8.63759,53.17131],"within":100}
+{"q":"harm-schleper-weg, bremen","kind":"street","osm":["W23368289","W23368290","W897475035"],"name":"Harm-Schleper-Weg","box":[8.90003,53.11956,8.90204,53.12083],"within":100}
+{"q":"hermann-entholt-straße bremen","kind":"street","osm":["W25466949"],"name":"Hermann-Entholt-Straße","box":[8.82871,53.03422,8.82887,53.03525],"within":100}
 {"q":"Kulmbacher Straße Bremen","kind":"street","osm":["W4598543"],"name":"Kulmbacher Straße","box":[8.80196,53.09458,8.8033,53.0963],"within":100}
-{"q":"Beckersweide Bremen","kind":"street","osm":["W26794426"],"name":"Beckersweide","box":[8.70301,53.17106,8.70494,53.17136],"within":100}
-{"q":"Flensburger Straße Bremerhaven","kind":"street","osm":["W28929373","W28929380"],"name":"Flensburger Straße","box":[8.59533,53.52162,8.59563,53.52529],"within":100}
+{"q":"Heidkruger Weg Bremen","kind":"street","osm":["W26792210"],"name":"Heidkruger Weg","box":[8.71159,53.05701,8.71963,53.05764],"within":100}
+{"q":"Bestmannsweg Bremerhaven","kind":"street","osm":["W28929335"],"name":"Bestmannsweg","box":[8.59415,53.52032,8.59471,53.52173],"within":100}
 {"q":"Letzte Schlachtpforte Bremen","kind":"street","osm":["W4692793"],"name":"Letzte Schlachtpforte","box":[8.79911,53.07827,8.79945,53.07851],"within":100}
-{"q":"Uppe Angst Bremen","kind":"street","osm":["W23566043"],"name":"Uppe Angst","box":[8.89612,53.0974,8.89985,53.09846],"within":100}
-{"q":"am grohner schulhof, bremen","kind":"street","osm":["W25117861","W504450446"],"name":"Am Grohner Schulhof","box":[8.63469,53.16744,8.63718,53.16847],"within":100}
-{"q":"Alfeshof, Bremen","kind":"street","osm":["W51301608"],"name":"Alfeshof","box":[8.8219,53.04424,8.82232,53.04469],"within":100}
+{"q":"An den Wühren Bremen","kind":"street","osm":["W23566041","W27516250"],"name":"An den Wühren","box":[8.89936,53.10404,8.90383,53.10462],"within":100}
+{"q":"weserstraße, bremen","kind":"street","osm":["W1276404174","W25117592","W25893031","W25893033"],"name":"Weserstraße","box":[8.60974,53.17003,8.62171,53.17326],"within":100}
+{"q":"Ahrensstraße, Bremen","kind":"street","osm":["W1353904243","W1353904244","W51301342","W51510444"],"name":"Ahrensstraße","box":[8.74506,53.08383,8.74889,53.08566],"within":100}
 {"q":"Carl-Linde-Straße Bremen","kind":"street","osm":["W246318595"],"name":"Carl-Linde-Straße","box":[8.89093,53.10122,8.89155,53.10137],"within":100}
-{"q":"Labradorstraße, Bremerhaven","kind":"street","osm":["W1149941636","W33617332","W823009692"],"name":"Labradorstraße","box":[8.58483,53.49736,8.58764,53.50621],"within":100}
-{"q":"Hans-Thoma-Straße Bremen","kind":"street","osm":["W4755627"],"name":"Hans-Thoma-Straße","box":[8.83457,53.08744,8.83779,53.08866],"within":100}
+{"q":"Friedrich-Albert-Pust-Platz, Bremerhaven","kind":"street","osm":["W1231917009","W33617310","W777480243"],"name":"Friedrich-Albert-Pust-Platz","box":[8.57906,53.52245,8.57978,53.52306],"within":100}
+{"q":"Arnold-Böcklin-Straße Bremen","kind":"street","osm":["W4755626"],"name":"Arnold-Böcklin-Straße","box":[8.83299,53.0871,8.83642,53.08857],"within":100}
 {"q":"Am Heidbergbad, Bremen","kind":"street","osm":["W233987738","W240802917","W240802919","W281142241","W281142242","W281142243","W312962337","W313283182","W941046234"],"name":"Am Heidbergbad","box":[8.69905,53.17198,8.70148,53.17374],"within":100}
-{"q":"Schützenplatz, Schwanewede","kind":"street","osm":["W26969649"],"name":"Schützenplatz","box":[8.59324,53.18577,8.59718,53.18599],"within":100}
+{"q":"Utrechter Straße, Bremen","kind":"street","osm":["W26950246"],"name":"Utrechter Straße","box":[8.73288,53.03916,8.73518,53.04146],"within":100}
 {"q":"Westerstraße Bremen","kind":"street","osm":["W189469266","W240728422","W240728427","W250182719","W250182720","W251239212","W251239213","W329063309","W4714070","W4714085","W4714097","W4714102","W4741365","W4741366"],"name":"Westerstraße","box":[8.79179,53.07281,8.79959,53.07507],"within":100}
-{"q":"Wismarer Straße Bremen","kind":"street","osm":["W23371170","W240411785"],"name":"Wismarer Straße","box":[8.75625,53.12222,8.75783,53.123],"within":100}
-{"q":"benbeckenstraße, bremen","kind":"street","osm":["W23422865","W301403908"],"name":"Benbeckenstraße","box":[8.68349,53.16525,8.68584,53.16689],"within":100}
-{"q":"sudwalder straße, bremen","kind":"street","osm":["W22136218"],"name":"Sudwalder Straße","box":[8.94821,53.05582,8.95429,53.05616],"within":100}
+{"q":"Klitzenburg Bremen","kind":"street","osm":["W23371141","W240501733","W371209715","W55625988","W55625989"],"name":"Klitzenburg","box":[8.75719,53.12302,8.76355,53.126],"within":100}
+{"q":"barg up, bremen","kind":"street","osm":["W23422857"],"name":"Barg up","box":[8.68092,53.16481,8.68144,53.16607],"within":100}
+{"q":"eichengrund, bremen","kind":"street","osm":["W22136179"],"name":"Eichengrund","box":[8.94356,53.05528,8.94396,53.05657],"within":100}
 {"q":"Ernst-Toller-Weg Bremen","kind":"street","osm":["W278688424","W52118455"],"name":"Ernst-Toller-Weg","box":[8.8459,53.04115,8.84826,53.04118],"within":100}
-{"q":"zeppelinstraße bremerhaven","kind":"street","osm":["W27664464"],"name":"Zeppelinstraße","box":[8.57474,53.54932,8.57491,53.55101],"within":100}
+{"q":"gildemeisterstraße bremerhaven","kind":"street","osm":["W27664447"],"name":"Gildemeisterstraße","box":[8.57025,53.55277,8.57331,53.55473],"within":100}
 {"q":"Stralsunder Straße, Bremen","kind":"street","osm":["W1102854232","W240411781","W58418078"],"name":"Stralsunder Straße","box":[8.75756,53.11999,8.7595,53.12154],"within":100}
-{"q":"Stintbrücke Bremen","kind":"street","osm":["W4424247"],"name":"Stintbrücke","box":[8.80608,53.07559,8.80642,53.07582],"within":100}
-{"q":"diedrich-steilen-straße bremen","kind":"street","osm":["W25892715"],"name":"Diedrich-Steilen-Straße","box":[8.61289,53.18133,8.61916,53.18223],"within":100}
-{"q":"Robinsbalje Bremen","kind":"street","osm":["W12856503","W331239830","W331239831"],"name":"Robinsbalje","box":[8.72942,53.05466,8.73351,53.05672],"within":100}
-{"q":"Holsteiner Straße, Bremen","kind":"street","osm":["W216085833","W26839071","W4620724","W4639274","W805403291"],"name":"Holsteiner Straße","box":[8.79396,53.09966,8.79466,53.10478],"within":100}
-{"q":"Friedrich-Behrens-Weg Bremen","kind":"street","osm":["W27387405","W27387428"],"name":"Friedrich-Behrens-Weg","box":[8.94846,53.08737,8.95028,53.08822],"within":100}
+{"q":"Marktstraße Bremen","kind":"street","osm":["W250182705","W250182706","W291827419","W4424234"],"name":"Marktstraße","box":[8.8071,53.07444,8.80794,53.075],"within":100}
+{"q":"pezelstraße bremen","kind":"street","osm":["W25892712"],"name":"Pezelstraße","box":[8.61624,53.18138,8.61652,53.18418],"within":100}
+{"q":"Bergener Straße Bremen","kind":"street","osm":["W1432657445","W1432657446","W568526494","W609153361"],"name":"Bergener Straße","box":[8.90092,53.02542,8.90835,53.03139],"within":100}
+{"q":"Theodorstraße, Bremen","kind":"street","osm":["W4620722"],"name":"Theodorstraße","box":[8.79099,53.10017,8.79399,53.10038],"within":100}
+{"q":"H.-C.-Junge-Weg Bremen","kind":"street","osm":["W27387330"],"name":"H.-C.-Junge-Weg","box":[8.94523,53.08642,8.94633,53.08706],"within":100}
 {"q":"Anna-Stiegler-Straße Bremen","kind":"street","osm":["W26268256","W316073886","W316073887","W4392701","W59262570","W59262571","W717794411"],"name":"Anna-Stiegler-Straße","box":[8.82552,53.03619,8.82894,53.0419],"within":100}
 {"q":"Rasingstraße, Bremen","kind":"street","osm":["W4294893"],"name":"Rasingstraße","box":[8.79395,53.06363,8.79621,53.06498],"within":100}
-{"q":"Eggestedter Straße Bremen","kind":"street","osm":["W1425691226","W26407895"],"name":"Eggestedter Straße","box":[8.56233,53.1887,8.56795,53.19219],"within":100}
-{"q":"striekenkamp bremen","kind":"street","osm":["W23899209","W26430931","W29120992","W29181422"],"name":"Striekenkamp","box":[8.54148,53.18957,8.55748,53.19616],"within":100}
-{"q":"Georgstraße, Bremerhaven","kind":"street","osm":["W1208731905","W1232837454","W1435100061","W318509334","W328227470","W328322931","W328322932","W328327122","W328327124","W328327125","W328327126","W328327127","W328327128","W328327129","W328327130","W328327132","W328327133","W328327135","W328327137","W328327139","W34628220","W360035614","W360035615","W360035616","W360035617","W360035618","W360035619","W360035620","W360035621","W360035622","W44456402","W497739933","W63950305","W831378861","W83249234"],"name":"Georgstraße","box":[8.58845,53.52209,8.5903,53.53477],"within":100}
-{"q":"auf der bark bremerhaven","kind":"street","osm":["W23945635","W930122453"],"name":"Auf der Bark","box":[8.59774,53.54537,8.60392,53.54621],"within":100}
-{"q":"Anna-Seghers-Straße, Bremen","kind":"street","osm":["W224554636","W231200026","W241718793","W241718794","W241718796","W241718797","W241718798","W25814553","W51306152","W56069365","W56069366","W56069370","W56069372","W56069373","W56069374","W56069376","W59209060"],"name":"Anna-Seghers-Straße","box":[8.846,53.04345,8.85086,53.04542],"within":100}
-{"q":"Achterdiek Bremen","kind":"street","osm":["W1226418955","W1305318093","W1305318094","W222508745","W222508747","W26215088","W272264221","W272264222","W272264223","W273284141","W27458693","W27458694","W28028592","W28028617","W28029831","W28029847","W4381534","W459012030","W4819126","W62213203","W62213206","W701409172","W701409173","W701409174","W701409175","W707388211","W863004823","W863004824","W953991706"],"name":"Achterdiek","box":[8.89249,53.07611,8.91361,53.09714],"within":100}
+{"q":"Rüdelskamp Bremen","kind":"street","osm":["W1120983497","W26407798","W27521464"],"name":"Rüdelskamp","box":[8.56252,53.18968,8.56845,53.19321],"within":100}
+{"q":"am dillenkamp bremen","kind":"street","osm":["W23899018"],"name":"Am Dillenkamp","box":[8.54743,53.18953,8.54931,53.19129],"within":100}
+{"q":"Grauwallring, Bremerhaven","kind":"street","osm":["W1271174844","W174884503","W175208810","W34605484","W359226355","W359226357","W40933694"],"name":"Grauwallring","box":[8.5549,53.58864,8.56817,53.59717],"within":100}
+{"q":"rotdornpfad bremen","kind":"street","osm":["W209326478","W23945588","W245117364","W245117365","W26184101"],"name":"Rotdornpfad","box":[8.89667,53.09462,8.90236,53.09632],"within":100}
+{"q":"Habenhauser Windmühlenberg, Bremen","kind":"street","osm":["W120592313","W224481360","W25813014","W296688210"],"name":"Habenhauser Windmühlenberg","box":[8.85729,53.04489,8.85846,53.04881],"within":100}
+{"q":"Achterdiek Bremen","kind":"street","osm":["W1226418955","W1305318093","W1305318094","W204133615","W222508745","W222508747","W26215088","W272264221","W272264222","W272264223","W273284141","W27458693","W27458694","W28028592","W28028617","W28029831","W28029847","W4381534","W459012030","W4819126","W62213203","W62213206","W701409172","W701409173","W701409174","W701409175","W707388211","W863004823","W863004824","W953991706"],"name":"Achterdiek","box":[8.89249,53.07137,8.91647,53.09714],"within":100}
 {"q":"rudolf-alexander-schröder-straße, bremen","kind":"street","osm":["W1029696670","W1201701799","W1201701808","W123377222","W181770577","W181770581","W194944350","W197499272","W231567167","W231567168","W249979422"],"name":"Rudolf-Alexander-Schröder-Straße","box":[8.81508,53.09979,8.82134,53.10213],"within":100}
-{"q":"Krumhörnweg, Bremen","kind":"street","osm":["W23158429","W35571741"],"name":"Krumhörnweg","box":[8.75986,53.0539,8.76198,53.05906],"within":100}
-{"q":"lerchenweg bremen","kind":"street","osm":["W5411260"],"name":"Lerchenweg","box":[8.80658,53.10877,8.80939,53.10877],"within":100}
-{"q":"Fraunhoferstraße, Bremen","kind":"street","osm":["W23372042","W28256370","W28256373","W310138985"],"name":"Fraunhoferstraße","box":[8.89681,53.1155,8.89883,53.11671],"within":100}
-{"q":"Schmiedeweg, Bremen","kind":"street","osm":["W27011645","W27011646"],"name":"Schmiedeweg","box":[8.70761,53.17147,8.70911,53.1717],"within":100}
-{"q":"salbacher straße, bremen","kind":"street","osm":["W22136086"],"name":"Salbacher Straße","box":[8.91311,53.05364,8.9141,53.05616],"within":100}
-{"q":"Friedrich-Wilhelm-Straße Bremen","kind":"street","osm":["W17940638","W4741338"],"name":"Friedrich-Wilhelm-Straße","box":[8.78647,53.07049,8.78949,53.07242],"within":100}
-{"q":"Hermann-Wegener-Straße, Bremen","kind":"street","osm":["W1184821703","W25117406","W361786569"],"name":"Hermann-Wegener-Straße","box":[8.63202,53.1671,8.63228,53.1696],"within":100}
-{"q":"huder straße, bremen","kind":"street","osm":["W24219453"],"name":"Huder Straße","box":[8.77427,53.07765,8.77615,53.07962],"within":100}
-{"q":"Anna-Klara-Fischer-Straße Bremen","kind":"street","osm":["W24748586"],"name":"Anna-Klara-Fischer-Straße","box":[8.82485,53.03887,8.82577,53.04014],"within":100}
+{"q":"Harlinger Straße, Bremen","kind":"street","osm":["W23158427","W23158458"],"name":"Harlinger Straße","box":[8.76179,53.05386,8.76554,53.05465],"within":100}
+{"q":"peter-henlein-straße bremen","kind":"street","osm":["W217503887","W5411258"],"name":"Peter-Henlein-Straße","box":[8.89209,53.11227,8.89461,53.11433],"within":100}
+{"q":"Höger Weg, Bremen","kind":"street","osm":["W23372027","W62216950"],"name":"Höger Weg","box":[8.89392,53.11423,8.89609,53.11524],"within":100}
+{"q":"Camminer Straße, Bremen","kind":"street","osm":["W27011642"],"name":"Camminer Straße","box":[8.70927,53.17034,8.71236,53.17068],"within":100}
+{"q":"reisweilerstraße, bremen","kind":"street","osm":["W22136084"],"name":"Reisweilerstraße","box":[8.91421,53.05362,8.91518,53.05615],"within":100}
+{"q":"Lahnstraße Bremen","kind":"street","osm":["W255535021","W292955373","W4741337","W55887843","W794545356","W794545357","W858837097"],"name":"Lahnstraße","box":[8.78733,53.06764,8.79552,53.07206],"within":100}
+{"q":"Friedrich-Klippert-Straße, Bremen","kind":"street","osm":["W205641784","W236664293","W236664382","W25117396","W26482198","W272390552","W314108851","W32963661","W47458179","W47502442","W47855063","W888674815","W914834965"],"name":"Friedrich-Klippert-Straße","box":[8.62683,53.16706,8.63123,53.16981],"within":100}
+{"q":"delmenhorster straße, bremen","kind":"street","osm":["W24219452"],"name":"Delmenhorster Straße","box":[8.77477,53.07736,8.77672,53.07941],"within":100}
+{"q":"Grenzweg Ritterhude","kind":"street","osm":["W24737301"],"name":"Grenzweg","box":[8.71368,53.18232,8.71432,53.18335],"within":100}
 {"q":"Blanker Hans Bremen","kind":"street","osm":["W12857092"],"name":"Blanker Hans","box":[8.73928,53.05722,8.74175,53.05979],"within":100}
-{"q":"nordernfeldstraße, bremerhaven","kind":"street","osm":["W23962440"],"name":"Nordernfeldstraße","box":[8.59274,53.51559,8.59626,53.5165],"within":100}
-{"q":"Am Twischkamp, Bremerhaven","kind":"street","osm":["W1209363794","W43991309","W515456709","W629583885","W91604259"],"name":"Am Twischkamp","box":[8.57649,53.56597,8.58615,53.56682],"within":100}
-{"q":"weideweg bremen","kind":"street","osm":["W23904882"],"name":"Weideweg","box":[8.82054,53.06279,8.83444,53.06561],"within":100}
-{"q":"Saarlauterner Straße Bremen","kind":"street","osm":["W4820913"],"name":"Saarlauterner Straße","box":[8.84476,53.07868,8.84761,53.07961],"within":100}
-{"q":"krummacherweg bremen","kind":"street","osm":["W27418985"],"name":"Krummacherweg","box":[8.92347,53.09111,8.92882,53.09297],"within":100}
-{"q":"Hartwigstraße, Bremerhaven","kind":"street","osm":["W1370967000","W172521148","W23825261","W23825262","W340141413","W346285016","W346285017","W630050498","W630050499"],"name":"Hartwigstraße","box":[8.60064,53.53146,8.60129,53.53633],"within":100}
+{"q":"memeler straße, bremerhaven","kind":"street","osm":["W1193325357","W23962437"],"name":"Memeler Straße","box":[8.5933,53.51462,8.59751,53.51587],"within":100}
+{"q":"Am Strom, Bremerhaven","kind":"street","osm":["W1210302564","W43722569","W693931827","W693931828"],"name":"Am Strom","box":[8.57396,53.53811,8.57953,53.54235],"within":100}
+{"q":"mittelweg bremen","kind":"street","osm":["W23904880","W364219927"],"name":"Mittelweg","box":[8.82075,53.06246,8.83365,53.06503],"within":100}
+{"q":"Verdunstraße Bremen","kind":"street","osm":["W179630777","W179630780","W211207558","W211207559","W4820863"],"name":"Verdunstraße","box":[8.84308,53.07794,8.84522,53.08098],"within":100}
+{"q":"höpkenweg bremen","kind":"street","osm":["W27418978"],"name":"Höpkenweg","box":[8.9313,53.09446,8.93234,53.0951],"within":100}
+{"q":"Johann-Ganten-Straße, Bremerhaven","kind":"street","osm":["W23804076"],"name":"Johann-Ganten-Straße","box":[8.59895,53.54072,8.59963,53.54074],"within":100}
 {"q":"Regensburger Straße Bremen","kind":"street","osm":["W1144338169","W1144338170","W237395807","W85877167","W85877386"],"name":"Regensburger Straße","box":[8.79909,53.0945,8.80734,53.09802],"within":100}
 {"q":"Henrich-Focke-Straße Bremen","kind":"street","osm":["W368954113","W4274390"],"name":"Henrich-Focke-Straße","box":[8.78111,53.05366,8.78247,53.05501],"within":100}
 {"q":"Weg zum Krähenberg, Bremen","kind":"street","osm":["W1137883884","W356856460","W356856461","W4741712","W4770664"],"name":"Weg zum Krähenberg","box":[8.81991,53.05903,8.835,53.06358],"within":100}
-{"q":"osterwiesenweg, bremerhaven","kind":"street","osm":["W36906058","W914712202"],"name":"Osterwiesenweg","box":[8.62253,53.50182,8.62506,53.50499],"within":100}
-{"q":"Nolteniusweg Bremen","kind":"street","osm":["W267420652","W4631861"],"name":"Nolteniusweg","box":[8.82033,53.10108,8.82654,53.10304],"within":100}
+{"q":"höllenhammsweg, bremerhaven","kind":"street","osm":["W36902309","W99871722"],"name":"Höllenhammsweg","box":[8.62478,53.53956,8.62689,53.55021],"within":100}
+{"q":"Kissinger Straße Bremen","kind":"street","osm":["W181651450","W187717639","W207822299","W216601600","W237395797","W237396289","W4631723"],"name":"Kissinger Straße","box":[8.8032,53.10102,8.81126,53.1023],"within":100}
 {"q":"Deichstraße Bremerhaven","kind":"street","osm":["W1207259727","W130221775","W170931395","W261398667","W261398668","W261518807","W261518808","W308551264","W4722891","W65371400","W92433445","W994086419"],"name":"Deichstraße","box":[8.57944,53.53934,8.58593,53.54913],"within":100}
-{"q":"Grohner Gartenweg, Bremen","kind":"street","osm":["W23698611"],"name":"Grohner Gartenweg","box":[8.63612,53.16447,8.63817,53.16498],"within":100}
-{"q":"wilhelm-karmann-straße bremen","kind":"street","osm":["W25556109","W293323796"],"name":"Wilhelm-Karmann-Straße","box":[8.69688,53.13752,8.69834,53.13776],"within":100}
-{"q":"upsalastraße, bremen","kind":"street","osm":["W1356001216","W27046009","W871936946"],"name":"Upsalastraße","box":[8.7139,53.17709,8.71671,53.1788],"within":100}
-{"q":"Sandfahrel Bremerhaven","kind":"street","osm":["W120864365","W28928712"],"name":"Sandfahrel","box":[8.59771,53.5071,8.60944,53.50939],"within":100}
-{"q":"martin-buber-straße bremen","kind":"street","osm":["W21245343"],"name":"Martin-Buber-Straße","box":[8.8413,53.03547,8.84479,53.03826],"within":100}
+{"q":"Tidemanstraße, Bremen","kind":"street","osm":["W23698600","W33081891"],"name":"Tidemanstraße","box":[8.63328,53.16445,8.63355,53.16712],"within":100}
+{"q":"pajekenweg bremen","kind":"street","osm":["W25553871"],"name":"Pajekenweg","box":[8.92394,53.09447,8.92437,53.0951],"within":100}
+{"q":"malmöstraße, bremen","kind":"street","osm":["W27045943"],"name":"Malmöstraße","box":[8.71659,53.17398,8.71902,53.17578],"within":100}
+{"q":"Speckbacherstraße Bremerhaven","kind":"street","osm":["W28928706","W28928713"],"name":"Speckbacherstraße","box":[8.60591,53.50359,8.60857,53.50502],"within":100}
+{"q":"stammstraße bremen","kind":"street","osm":["W21245334"],"name":"Stammstraße","box":[8.84418,53.03549,8.8444,53.03691],"within":100}
 {"q":"Zwischen Dorpen, Bremen","kind":"street","osm":["W307724782","W307724787","W4929437","W4929440","W4929540","W808754470"],"name":"Zwischen Dorpen","box":[8.73086,53.04737,8.73378,53.04877],"within":100}
 {"q":"Papendieckstraße, Bremen","kind":"street","osm":["W4004130"],"name":"Papendieckstraße","box":[8.8753,53.08281,8.87687,53.08298],"within":100}
-{"q":"Oskar-Schulze-Straße Achim","kind":"street","osm":["W27289359"],"name":"Oskar-Schulze-Straße","box":[8.9774,53.04279,8.97856,53.04404],"within":100}
-{"q":"Max-Eyth-Straße Bremen","kind":"street","osm":["W26791845"],"name":"Max-Eyth-Straße","box":[8.81912,53.05428,8.82022,53.0558],"within":100}
-{"q":"Am Kapellenberg, Bremen","kind":"street","osm":["W23900040","W685138655","W685138656"],"name":"Am Kapellenberg","box":[8.66181,53.16176,8.66555,53.16426],"within":100}
-{"q":"Buchenweg Bremerhaven","kind":"street","osm":["W31199682"],"name":"Buchenweg","box":[8.6226,53.60028,8.62536,53.60167],"within":100}
-{"q":"Sonnenkamp, Bremen","kind":"street","osm":["W23229984"],"name":"Sonnenkamp","box":[8.64082,53.16678,8.6428,53.1681],"within":100}
+{"q":"Vinnenweg Bremen","kind":"street","osm":["W1081403810","W27283518"],"name":"Vinnenweg","box":[8.93239,53.07939,8.93887,53.08102],"within":100}
+{"q":"Seesenthom Bremen","kind":"street","osm":["W26791837"],"name":"Seesenthom","box":[8.81764,53.0553,8.81875,53.05698],"within":100}
+{"q":"An der Amtsweide, Bremen","kind":"street","osm":["W23899469","W776716922"],"name":"An der Amtsweide","box":[8.53327,53.19324,8.53746,53.1949],"within":100}
+{"q":"Elsasser Straße Bremen","kind":"street","osm":["W201373982","W201408178","W30385921"],"name":"Elsasser Straße","box":[8.83352,53.07794,8.84522,53.07957],"within":100}
+{"q":"Wilhelm-Boelsche-Straße, Bremen","kind":"street","osm":["W23229983","W23230009","W23879399"],"name":"Wilhelm-Boelsche-Straße","box":[8.64236,53.16508,8.64414,53.16906],"within":100}
 {"q":"Fitgerstraße Bremen","kind":"street","osm":["W4755697"],"name":"Fitgerstraße","box":[8.83133,53.09062,8.83456,53.09159],"within":100}
-{"q":"Beim Plate-Busch-Hof Bremen","kind":"street","osm":["W23572188","W242391154","W242398798"],"name":"Beim Plate-Busch-Hof","box":[8.93452,53.07706,8.93755,53.07841],"within":100}
-{"q":"Remscheider Straße, Bremen","kind":"street","osm":["W23429341"],"name":"Remscheider Straße","box":[8.9326,53.07071,8.93379,53.07273],"within":100}
-{"q":"Am Becketal, Bremen","kind":"street","osm":["W25894119","W25894124","W25927710","W265890511","W26742301","W27520281"],"name":"Am Becketal","box":[8.60616,53.18696,8.61877,53.18876],"within":100}
-{"q":"Sankt-Remberti-Stift, Bremen","kind":"street","osm":["W52713235","W52713242","W52713246","W52713248"],"name":"Sankt-Remberti-Stift","box":[8.8178,53.07885,8.81994,53.07966],"within":100}
-{"q":"Wetterungsweg, Bremen","kind":"street","osm":["W4001239"],"name":"Wetterungsweg","box":[8.83641,53.10632,8.84145,53.10752],"within":100}
-{"q":"lindhornstraße, bremen","kind":"street","osm":["W4761790"],"name":"Lindhornstraße","box":[8.83331,53.07448,8.83353,53.07575],"within":100}
-{"q":"Seilerstraße Bremerhaven","kind":"street","osm":["W17021250","W28928943","W525232752","W525232753"],"name":"Seilerstraße","box":[8.60629,53.52241,8.61098,53.53032],"within":100}
-{"q":"Ulrichs Helgen, Bremen","kind":"street","osm":["W25893088","W25893094","W25927691","W25927692"],"name":"Ulrichs Helgen","box":[8.60353,53.17295,8.60937,53.1756],"within":100}
-{"q":"Zum Tick Bremen","kind":"street","osm":["W23165351","W23165725"],"name":"Zum Tick","box":[8.92605,53.03838,8.92651,53.04026],"within":100}
+{"q":"Klever Straße Bremen","kind":"street","osm":["W23572182"],"name":"Klever Straße","box":[8.93377,53.07501,8.93455,53.07682],"within":100}
+{"q":"Oberhauser Straße, Bremen","kind":"street","osm":["W23429338"],"name":"Oberhauser Straße","box":[8.93024,53.07199,8.93025,53.07239],"within":100}
+{"q":"Milchstraße, Bremen","kind":"street","osm":["W25893998"],"name":"Milchstraße","box":[8.61748,53.19226,8.61908,53.19279],"within":100}
+{"q":"Bei den Drei Pfählen, Bremen","kind":"street","osm":["W248805574","W248805575","W251917343","W273297226","W283270394","W52513230","W52513389","W52513390","W52513391"],"name":"Bei den Drei Pfählen","box":[8.85059,53.07044,8.85618,53.0712],"within":100}
+{"q":"Wetterungsweg, Bremen","kind":"street","osm":["W24274437","W249509364","W249509365","W4001239","W860199909"],"name":"Wetterungsweg","box":[8.82081,53.10632,8.84145,53.11205],"within":100}
+{"q":"wernerstraße, bremen","kind":"street","osm":["W4761789"],"name":"Wernerstraße","box":[8.83434,53.07437,8.83449,53.0756],"within":100}
+{"q":"Oppenheimerstraße Bremen","kind":"street","osm":["W16945380"],"name":"Oppenheimerstraße","box":[8.96107,53.03721,8.96555,53.03797],"within":100}
+{"q":"Kimmstraße, Bremen","kind":"street","osm":["W25892992","W25893040"],"name":"Kimmstraße","box":[8.61661,53.17174,8.61773,53.173],"within":100}
+{"q":"Zum Mal Bremen","kind":"street","osm":["W23165350"],"name":"Zum Mal","box":[8.9265,53.0384,8.92698,53.04027],"within":100}
 {"q":"Hermann-Funk-Straße Bremen","kind":"street","osm":["W11991138"],"name":"Hermann-Funk-Straße","box":[8.88028,53.05305,8.88286,53.05671],"within":100}
-{"q":"wummensiede bremen","kind":"street","osm":["W34947990","W79965106"],"name":"Wummensiede","box":[8.7571,53.15762,8.77725,53.16256],"within":100}
-{"q":"Borkener Straße Bremen","kind":"street","osm":["W23429369"],"name":"Borkener Straße","box":[8.91925,53.07499,8.91926,53.07613],"within":100}
-{"q":"fuldastraße, bremen","kind":"street","osm":["W4741721"],"name":"Fuldastraße","box":[8.8054,53.06952,8.80749,53.07043],"within":100}
-{"q":"Bahnhofsgang, Bremen","kind":"street","osm":["W23281525","W294641878"],"name":"Bahnhofsgang","box":[8.94523,53.03768,8.94563,53.03876],"within":100}
+{"q":"an der mühle bremerhaven","kind":"street","osm":["W1193117307","W1370934168","W1370934169","W261830417","W261830418","W327991755","W328327119","W328327120","W345995110","W346285011","W346285013","W346285014","W34653317","W34653331","W360035608","W361557847","W361557848","W361557849","W361557850","W44529535","W44529552","W450026625","W919688433","W919777149"],"name":"An der Mühle","box":[8.5896,53.52933,8.60129,53.53153],"within":100}
+{"q":"Gladbecker Straße Bremen","kind":"street","osm":["W23429366","W23429368","W942043560"],"name":"Gladbecker Straße","box":[8.91793,53.07496,8.91993,53.07618],"within":100}
+{"q":"werrastraße, bremen","kind":"street","osm":["W4741720"],"name":"Werrastraße","box":[8.805,53.06987,8.80692,53.07073],"within":100}
+{"q":"Hutberger Straße, Bremen","kind":"street","osm":["W23281524"],"name":"Hutberger Straße","box":[8.94586,53.03748,8.94702,53.03814],"within":100}
 {"q":"Kleine Annenstraße, Bremen","kind":"street","osm":["W250182704","W4718282"],"name":"Kleine Annenstraße","box":[8.798,53.07134,8.79998,53.07214],"within":100}
-{"q":"Olof-Palme-Straße, Bremen","kind":"street","osm":["W27045582","W301552655"],"name":"Olof-Palme-Straße","box":[8.71732,53.17146,8.71869,53.17296],"within":100}
-{"q":"Hildegard-von-Bingen-Straße, Bremen","kind":"street","osm":["W51884848","W62213154"],"name":"Hildegard-von-Bingen-Straße","box":[8.84877,53.10158,8.85409,53.10351],"within":100}
-{"q":"Am Lister Tief, Bremerhaven","kind":"street","osm":["W28929232","W28929302"],"name":"Am Lister Tief","box":[8.59281,53.51911,8.59963,53.52088],"within":100}
-{"q":"gustav-bodensieck-weg bremen","kind":"street","osm":["W38724959","W38738489","W38770616"],"name":"Gustav-Bodensieck-Weg","box":[8.90599,53.11863,8.90819,53.11906],"within":100}
-{"q":"Ahlhorner Weg, Stuhr","kind":"street","osm":["W13644403"],"name":"Ahlhorner Weg","box":[8.72876,53.03291,8.73045,53.03368],"within":100}
-{"q":"nebelthaustraße bremen","kind":"street","osm":["W4005872"],"name":"Nebelthaustraße","box":[8.85013,53.08909,8.8509,53.08938],"within":100}
+{"q":"Burgdammer Mühlenberg, Bremen","kind":"street","osm":["W27045397","W27045398","W27045402"],"name":"Burgdammer Mühlenberg","box":[8.70918,53.16879,8.71218,53.16922],"within":100}
+{"q":"Erich-Koch-Weser-Platz, Bremerhaven","kind":"street","osm":["W443528456","W51849981","W966810585"],"name":"Erich-Koch-Weser-Platz","box":[8.5814,53.53964,8.58255,53.54012],"within":100}
+{"q":"Gagelstraße, Bremerhaven","kind":"street","osm":["W100146909","W28929023","W329100714"],"name":"Gagelstraße","box":[8.62689,53.53026,8.62963,53.53956],"within":100}
+{"q":"himbeerweg bremen","kind":"street","osm":["W38684601","W38703470"],"name":"Himbeerweg","box":[8.81481,53.0343,8.81665,53.03498],"within":100}
+{"q":"Am Hexendeich, Stuhr","kind":"street","osm":["W13644398"],"name":"Am Hexendeich","box":[8.72749,53.03299,8.72872,53.03522],"within":100}
+{"q":"reinthalerstraße bremen","kind":"street","osm":["W4005871"],"name":"Reinthalerstraße","box":[8.85098,53.08703,8.85268,53.0881],"within":100}
 {"q":"Schierenbeckstraße, Bremen","kind":"street","osm":["W4293118"],"name":"Schierenbeckstraße","box":[8.85226,53.05124,8.85388,53.05173],"within":100}
 {"q":"Trinidadstraße, Bremen","kind":"street","osm":["W171670054","W171670055","W4642704","W4642705"],"name":"Trinidadstraße","box":[8.89066,53.0599,8.89249,53.06085],"within":100}
-{"q":"Steller Straße Bremen","kind":"street","osm":["W46907232"],"name":"Steller Straße","box":[8.73749,53.04144,8.73937,53.04207],"within":100}
-{"q":"Mittelstraße Bremerhaven","kind":"street","osm":["W102457826","W1080945526","W1334688299","W249356858","W256573528","W27568791"],"name":"Mittelstraße","box":[8.58018,53.54249,8.58347,53.54396],"within":100}
+{"q":"Buddeskamp Bremen","kind":"street","osm":["W46907231"],"name":"Buddeskamp","box":[8.73023,53.04246,8.73168,53.04295],"within":100}
+{"q":"Bürgermeister-Martin-Donandt-Platz Bremerhaven","kind":"street","osm":["W27568621","W27664426","W63946744"],"name":"Bürgermeister-Martin-Donandt-Platz","box":[8.57254,53.5498,8.57491,53.55277],"within":100}
 {"q":"wehrstraße, bremen","kind":"street","osm":["W123038105","W156492633","W189184489","W4290299","W4290300","W4290301","W4290359","W4290364"],"name":"Wehrstraße","box":[8.85826,53.04881,8.86882,53.05761],"within":100}
-{"q":"colmarer straße, bremen","kind":"street","osm":["W24930759"],"name":"Colmarer Straße","box":[8.83896,53.07882,8.84336,53.08064],"within":100}
-{"q":"Bochumer Straße Bremen","kind":"street","osm":["W23189828","W34512091","W39992072","W39992093"],"name":"Bochumer Straße","box":[8.77741,53.05602,8.78493,53.06006],"within":100}
-{"q":"körnerstraße bremerhaven","kind":"street","osm":["W1267917910","W27664815"],"name":"Körnerstraße","box":[8.5782,53.55496,8.57856,53.56103],"within":100}
+{"q":"kiepelbergplatz, ritterhude","kind":"street","osm":["W177688315","W177688316","W177688317","W24916378"],"name":"Kiepelbergplatz","box":[8.73049,53.17612,8.73149,53.17687],"within":100}
+{"q":"Hammer Straße Bremen","kind":"street","osm":["W23189826"],"name":"Hammer Straße","box":[8.77914,53.05806,8.78142,53.05881],"within":100}
+{"q":"pestalozzistraße bremerhaven","kind":"street","osm":["W1346143379","W1346143380","W1346143381","W1346143382","W1350360111","W1350360112","W1355522245","W1360763737","W1416063239","W156486389","W254870779","W254870780","W256057960","W27664665","W361711160","W361711161","W361711162","W43991308"],"name":"Pestalozzistraße","box":[8.57278,53.55123,8.58111,53.56032],"within":100}
 {"q":"Friedrich-Mißler-Straße, Bremen","kind":"street","osm":["W292980091","W4373254"],"name":"Friedrich-Mißler-Straße","box":[8.86305,53.08763,8.87067,53.0902],"within":100}
 {"q":"Klugkiststraße, Bremen","kind":"street","osm":["W4318882"],"name":"Klugkiststraße","box":[8.84085,53.08589,8.84226,53.08823],"within":100}
-{"q":"Heimatstraße Bremen","kind":"street","osm":["W24003078","W283527126","W283527127"],"name":"Heimatstraße","box":[8.77582,53.09297,8.77859,53.09444],"within":100}
-{"q":"Bückeburger Straße, Bremen","kind":"street","osm":["W4766037"],"name":"Bückeburger Straße","box":[8.84339,53.07009,8.84433,53.07188],"within":100}
+{"q":"An der Reling Bremen","kind":"street","osm":["W24003074","W24050207","W59859374","W860199895"],"name":"An der Reling","box":[8.77596,53.10019,8.77749,53.10226],"within":100}
+{"q":"Mindener Straße, Bremen","kind":"street","osm":["W4766036"],"name":"Mindener Straße","box":[8.84261,53.07022,8.8436,53.07212],"within":100}
 {"q":"Dresdener Straße Bremerhaven","kind":"street","osm":["W156486376","W524775761"],"name":"Dresdener Straße","box":[8.57161,53.55519,8.57581,53.55556],"within":100}
-{"q":"heinrich-drewes-straße, bremen","kind":"street","osm":["W24936332"],"name":"Heinrich-Drewes-Straße","box":[8.84924,53.02657,8.85081,53.02754],"within":100}
-{"q":"borchershof, bremen","kind":"street","osm":["W4924146"],"name":"Borchershof","box":[8.72382,53.05333,8.72421,53.05422],"within":100}
-{"q":"strobiling, bremen","kind":"street","osm":["W26791958","W300874014","W371435952"],"name":"Strobiling","box":[8.7539,53.06336,8.75551,53.06374],"within":100}
-{"q":"Wardamm Bremen","kind":"street","osm":["W246537763","W321092417","W321092418","W321092419","W322873143","W4926911","W4926912","W857572036"],"name":"Wardamm","box":[8.74108,53.06277,8.75276,53.0655],"within":100}
-{"q":"Max-und-Moritz-Weg, Bremen","kind":"street","osm":["W19197180"],"name":"Max-und-Moritz-Weg","box":[8.90746,53.07284,8.90749,53.074],"within":100}
+{"q":"gorsemannstraße, bremen","kind":"street","osm":["W204059115","W204059116","W238869736","W238869738","W238869740","W24934003","W250155082","W315315380","W37284033"],"name":"Gorsemannstraße","box":[8.82551,53.03418,8.82886,53.03609],"within":100}
+{"q":"alter dorfweg, bremen","kind":"street","osm":["W1330886444","W1330886446","W23507232","W23512137","W372126109","W4924145","W793948398"],"name":"Alter Dorfweg","box":[8.73999,53.04816,8.74195,53.05169],"within":100}
+{"q":"vehrels, bremen","kind":"street","osm":["W26791953","W26792033","W26792036","W26792042","W26792045"],"name":"Vehrels","box":[8.75604,53.06255,8.76439,53.06523],"within":100}
+{"q":"Zum Huchtinger Bahnhof Bremen","kind":"street","osm":["W115412883","W115412890","W4926910","W580600848","W857572039","W940112026"],"name":"Zum Huchtinger Bahnhof","box":[8.73626,53.05771,8.74108,53.06277],"within":100}
+{"q":"Tobias-Knopp-Weg, Bremen","kind":"street","osm":["W19197179"],"name":"Tobias-Knopp-Weg","box":[8.90833,53.07392,8.90834,53.07507],"within":100}
 {"q":"Vlissinger Straße Bremen","kind":"street","osm":["W4924067"],"name":"Vlissinger Straße","box":[8.72429,53.04453,8.72541,53.0454],"within":100}
-{"q":"Marßel Bremen","kind":"street","osm":["W1356001215","W243245735","W24900002","W27049739","W27049740","W28142503","W28142504","W447962427"],"name":"Marßel","box":[8.71236,53.1691,8.73424,53.17342],"within":100}
+{"q":"Im Freien Meer Bremen","kind":"street","osm":["W24898269"],"name":"Im Freien Meer","box":[8.77129,53.10781,8.7745,53.10816],"within":100}
 {"q":"Friedrich-Freudenthal-Straße, Bremen","kind":"street","osm":["W295607854"],"name":"Friedrich-Freudenthal-Straße","box":[8.81632,53.05226,8.81694,53.05268],"within":100}
-{"q":"Vor Platjenwerbe Bremen","kind":"street","osm":["W24667419"],"name":"Vor Platjenwerbe","box":[8.68884,53.17673,8.68891,53.17706],"within":100}
+{"q":"Vor dem Heisterbusch Bremen","kind":"street","osm":["W24667382"],"name":"Vor dem Heisterbusch","box":[8.68538,53.1769,8.69159,53.17734],"within":100}
 {"q":"Grazer Straße Bremen","kind":"street","osm":["W170098124"],"name":"Grazer Straße","box":[8.86594,53.10623,8.8672,53.10762],"within":100}
 {"q":"Findorffstraße, Bremen","kind":"street","osm":["W1023927937","W117738450","W182025399","W208496501","W237395792","W30594447","W306385437","W47108126","W4755113","W800804154"],"name":"Findorffstraße","box":[8.80624,53.08713,8.81358,53.09038],"within":100}
-{"q":"wolgaster straße, bremen","kind":"street","osm":["W27044781"],"name":"Wolgaster Straße","box":[8.71176,53.17285,8.7146,53.17354],"within":100}
+{"q":"burgdammer kirchweg, bremen","kind":"street","osm":["W27044771"],"name":"Burgdammer Kirchweg","box":[8.70918,53.1712,8.71506,53.17271],"within":100}
 {"q":"Europaallee Bremen","kind":"street","osm":["W1348129361","W1348129363","W1432657444","W1432657447","W1432657448","W1432657449","W16414696","W16421049","W16421052","W16421058","W217602513","W291099136","W29118701","W29118704","W29118710","W315525091","W315525092","W315525994","W443442827","W443448829","W443545092","W4608550","W490567264","W490567265","W609153362","W68210794","W889606815","W889606816"],"name":"Europaallee","box":[8.87808,53.02989,8.91032,53.03562],"within":100}
 {"q":"Fleetrade Bremen","kind":"street","osm":["W1334820139","W154696168","W191913997","W891528810","W89362702","W9714518"],"name":"Fleetrade","box":[8.86064,53.06308,8.868,53.06618],"within":100}
-{"q":"Tüchtener Straße Bremen","kind":"street","osm":["W23330896"],"name":"Tüchtener Straße","box":[8.94666,53.06006,8.94823,53.06057],"within":100}
-{"q":"Kromestraße Bremen","kind":"street","osm":["W23165390"],"name":"Kromestraße","box":[8.92208,53.04169,8.92257,53.0434],"within":100}
-{"q":"quelkhorner straße bremen","kind":"street","osm":["W23330897"],"name":"Quelkhorner Straße","box":[8.94432,53.06097,8.94688,53.06126],"within":100}
-{"q":"august-dreeke-straße bremen","kind":"street","osm":["W23436350","W266957792"],"name":"August-Dreeke-Straße","box":[8.72947,53.13314,8.73013,53.13425],"within":100}
-{"q":"Weihenstraße, Bremen","kind":"street","osm":["W22136129"],"name":"Weihenstraße","box":[8.91824,53.05585,8.91844,53.05813],"within":100}
-{"q":"willy-brandt-platz, bremen","kind":"street","osm":["W207621657","W23044579","W23044580","W23215496","W247868045","W31973009","W31973014","W373751765"],"name":"Willy-Brandt-Platz","box":[8.81447,53.08398,8.81585,53.08479],"within":100}
-{"q":"Wilhelm-Leuschner-Straße Bremerhaven","kind":"street","osm":["W22701188"],"name":"Wilhelm-Leuschner-Straße","box":[8.61793,53.59067,8.62061,53.59233],"within":100}
+{"q":"Lindheimer Straße Bremen","kind":"street","osm":["W23330893"],"name":"Lindheimer Straße","box":[8.9464,53.05935,8.94732,53.06203],"within":100}
+{"q":"Heisiusstraße Bremen","kind":"street","osm":["W23165387","W23165724","W270009490"],"name":"Heisiusstraße","box":[8.91799,53.03889,8.92144,53.04354],"within":100}
+{"q":"tüchtener straße bremen","kind":"street","osm":["W23330896"],"name":"Tüchtener Straße","box":[8.94666,53.06006,8.94823,53.06057],"within":100}
+{"q":"kölner straße bremen","kind":"street","osm":["W23429411","W23562134"],"name":"Kölner Straße","box":[8.9293,53.07448,8.93045,53.07817],"within":100}
+{"q":"Stößerstraße, Bremen","kind":"street","osm":["W22136128"],"name":"Stößerstraße","box":[8.91656,53.05629,8.91715,53.05822],"within":100}
+{"q":"claudius-dornier-straße, bremen","kind":"street","osm":["W227016325","W227016326","W23033248"],"name":"Claudius-Dornier-Straße","box":[8.78954,53.05472,8.79523,53.05773],"within":100}
+{"q":"August-Bebel-Straße Bremerhaven","kind":"street","osm":["W22701187"],"name":"August-Bebel-Straße","box":[8.61792,53.59051,8.62138,53.59351],"within":100}
 {"q":"emil-waldmann-straße, bremen","kind":"street","osm":["W4856977"],"name":"Emil-Waldmann-Straße","box":[8.81487,53.08006,8.81616,53.08043],"within":100}
-{"q":"Am Leher Markt Bremerhaven","kind":"street","osm":["W1227686410","W331548433"],"name":"Am Leher Markt","box":[8.58582,53.5658,8.58848,53.566],"within":100}
+{"q":"Plivierweg Bremen","kind":"street","osm":["W52118454"],"name":"Plivierweg","box":[8.84693,53.04035,8.84699,53.04151],"within":100}
 {"q":"tietjenstraße bremen","kind":"street","osm":["W4276977"],"name":"Tietjenstraße","box":[8.86417,53.0991,8.86823,53.10292],"within":100}
 {"q":"Bayreuther Straße Bremen","kind":"street","osm":["W170014056","W4598617"],"name":"Bayreuther Straße","box":[8.79657,53.09524,8.79711,53.09726],"within":100}
-{"q":"Walter-Geerdes-Straße Bremen","kind":"street","osm":["W16945353"],"name":"Walter-Geerdes-Straße","box":[8.96036,53.04667,8.96176,53.04857],"within":100}
-{"q":"neuwieder straße bremen","kind":"street","osm":["W23562273","W23562274","W329946740","W329946741"],"name":"Neuwieder Straße","box":[8.9594,53.0669,8.96168,53.07035],"within":100}
-{"q":"Auf der Heide Bremen","kind":"street","osm":["W1302273447","W24798487","W279497877","W29310133","W407489826","W407489829","W411082018"],"name":"Auf der Heide","box":[8.93992,53.08036,8.94224,53.08625],"within":100}
+{"q":"An Krietes Park Bremen","kind":"street","osm":["W16945349"],"name":"An Krietes Park","box":[8.96494,53.05179,8.96519,53.0532],"within":100}
+{"q":"tessiner straße bremen","kind":"street","osm":["W23562255","W62249389"],"name":"Tessiner Straße","box":[8.9456,53.06418,8.94979,53.06822],"within":100}
+{"q":"Mittelsbüren Bremen","kind":"street","osm":["W24764235","W380389592","W70118655"],"name":"Mittelsbüren","box":[8.65281,53.12826,8.65936,53.12917],"within":100}
 {"q":"Chemnitzer Straße, Bremen","kind":"street","osm":["W143540893","W184898980"],"name":"Chemnitzer Straße","box":[8.814,53.09157,8.81529,53.09254],"within":100}
-{"q":"Hasberger Straße, Bremen","kind":"street","osm":["W41195353"],"name":"Hasberger Straße","box":[8.71194,53.05361,8.71208,53.05433],"within":100}
+{"q":"Yperner Straße, Bremen","kind":"street","osm":["W41195350"],"name":"Yperner Straße","box":[8.70897,53.0516,8.71001,53.05172],"within":100}
 {"q":"Grazer Straße Bremerhaven","kind":"street","osm":["W1045111589","W1187895729","W18654476","W27664553","W72903030"],"name":"Grazer Straße","box":[8.5737,53.54495,8.57897,53.55039],"within":100}
 {"q":"Vollmersstraße Bremen","kind":"street","osm":["W4620726"],"name":"Vollmersstraße","box":[8.79224,53.10025,8.79263,53.1021],"within":100}
-{"q":"Mellumweg Bremen","kind":"street","osm":["W24395102"],"name":"Mellumweg","box":[8.75938,53.08247,8.76165,53.08479],"within":100}
-{"q":"freesenkamp bremen","kind":"street","osm":["W254475217","W26657222","W26657223","W26657224"],"name":"Freesenkamp","box":[8.68407,53.17435,8.68562,53.17549],"within":100}
+{"q":"Burhaver Straße Bremen","kind":"street","osm":["W24395099","W24395100"],"name":"Burhaver Straße","box":[8.7608,53.08191,8.76215,53.0831],"within":100}
+{"q":"alwinenstraße bremen","kind":"street","osm":["W26641941"],"name":"Alwinenstraße","box":[8.83107,53.0727,8.83163,53.07429],"within":100}
 {"q":"würtjen bremen","kind":"street","osm":["W296688231","W4280220"],"name":"Würtjen","box":[8.85486,53.04168,8.85528,53.04537],"within":100}
 {"q":"Maler-Klecksel-Weg, Bremen","kind":"street","osm":["W19197187","W19206291"],"name":"Maler-Klecksel-Weg","box":[8.91195,53.0719,8.91196,53.07288],"within":100}
-{"q":"zepperstraße, bremen","kind":"street","osm":["W26415331"],"name":"Zepperstraße","box":[8.57241,53.18711,8.57437,53.18793],"within":100}
-{"q":"Kurfürstenstraße Bremerhaven","kind":"street","osm":["W232858506"],"name":"Kurfürstenstraße","box":[8.57886,53.55033,8.58049,53.55085],"within":100}
-{"q":"lloydpassage, bremen","kind":"street","osm":["W111562899","W245335377","W4857004"],"name":"Lloydpassage","box":[8.80463,53.07711,8.80707,53.07827],"within":100}
-{"q":"ostrampe, bremerhaven","kind":"street","osm":["W180920197","W28934196","W318513716","W318513717","W360035625","W36893805"],"name":"Ostrampe","box":[8.58347,53.52111,8.58943,53.52386],"within":100}
-{"q":"Burchardstraße Bremen","kind":"street","osm":["W1092137670","W370268193","W4620720","W803749015"],"name":"Burchardstraße","box":[8.78755,53.09864,8.7906,53.0996],"within":100}
-{"q":"Rolandstraße Bremen","kind":"street","osm":["W24942326","W4718279"],"name":"Rolandstraße","box":[8.79848,53.07104,8.80139,53.07246],"within":100}
-{"q":"An der Fuchtelkuhle, Bremen","kind":"street","osm":["W52170765","W54621268","W943602560"],"name":"An der Fuchtelkuhle","box":[8.72883,53.1342,8.72955,53.13587],"within":100}
+{"q":"heidbleek, bremen","kind":"street","osm":["W26415061"],"name":"Heidbleek","box":[8.57051,53.18621,8.57103,53.18842],"within":100}
+{"q":"Georgstraße Bremerhaven","kind":"street","osm":["W1208731905","W1232837454","W1355923147","W1422461347","W1422461348","W1435100061","W151857256","W151857257","W151857261","W180739412","W318509334","W318513714","W328227470","W328322931","W328322932","W328327122","W328327124","W328327125","W328327126","W328327127","W328327128","W328327129","W328327130","W328327132","W328327133","W328327135","W328327137","W328327139","W34628220","W360035614","W360035615","W360035616","W360035617","W360035618","W360035619","W360035620","W360035621","W360035622","W44456402","W497739933","W63950305","W831378861","W83249234","W86614690"],"name":"Georgstraße","box":[8.58845,53.52112,8.5903,53.53477],"within":100}
+{"q":"frühlingstraße, bremen","kind":"street","osm":["W4856983"],"name":"Frühlingstraße","box":[8.81532,53.07981,8.81599,53.08034],"within":100}
+{"q":"talstraße, bremerhaven","kind":"street","osm":["W28930584","W630061117","W630061118"],"name":"Talstraße","box":[8.59145,53.52689,8.59194,53.52863],"within":100}
+{"q":"Norderneystraße Bremen","kind":"street","osm":["W4619886","W4619887"],"name":"Norderneystraße","box":[8.7942,53.09058,8.79628,53.09226],"within":100}
+{"q":"Schulstraße Bremen","kind":"street","osm":["W369444244","W369444245","W4718277","W746411867","W872311999"],"name":"Schulstraße","box":[8.79643,53.06899,8.79848,53.07104],"within":100}
+{"q":"Sonnemannstraße, Bremen","kind":"street","osm":["W1205657157","W1205657158","W305957382","W52170763","W917117555"],"name":"Sonnemannstraße","box":[8.74448,53.12831,8.74883,53.13027],"within":100}
 {"q":"Georg-Gröning-Straße, Bremen","kind":"street","osm":["W170235772","W4318694"],"name":"Georg-Gröning-Straße","box":[8.82767,53.08302,8.84716,53.08701],"within":100}
 {"q":"Täublingsweg, Bremen","kind":"street","osm":["W19831827"],"name":"Täublingsweg","box":[8.89753,53.0701,8.90001,53.07029],"within":100}
-{"q":"Schlachthofstraße, Bremerhaven","kind":"street","osm":["W18659551","W360507365","W823009695","W900440932","W93453124"],"name":"Schlachthofstraße","box":[8.59295,53.55851,8.60329,53.55903],"within":100}
-{"q":"im kohlenmoor bremerhaven","kind":"street","osm":["W36891926","W36891940"],"name":"Im Kohlenmoor","box":[8.63385,53.52178,8.63612,53.52544],"within":100}
-{"q":"Hagedornweg Bremerhaven","kind":"street","osm":["W39137562"],"name":"Hagedornweg","box":[8.63349,53.60104,8.63549,53.60125],"within":100}
-{"q":"Richard-Wagner-Straße Bremerhaven","kind":"street","osm":["W23946063"],"name":"Richard-Wagner-Straße","box":[8.5926,53.54301,8.59387,53.54411],"within":100}
-{"q":"Preßburger Straße, Bremerhaven","kind":"street","osm":["W27568102","W27568141"],"name":"Preßburger Straße","box":[8.575,53.54629,8.57703,53.54697],"within":100}
-{"q":"Gollnower Weg Bremen","kind":"street","osm":["W26794434"],"name":"Gollnower Weg","box":[8.70836,53.17402,8.70913,53.17448],"within":100}
-{"q":"Schönhausenstraße, Bremen","kind":"street","osm":["W4761785"],"name":"Schönhausenstraße","box":[8.82716,53.07689,8.83177,53.07724],"within":100}
+{"q":"Auf dem Reuterhamm, Bremerhaven","kind":"street","osm":["W18659188","W289269377","W289269378","W898557225"],"name":"Auf dem Reuterhamm","box":[8.59533,53.55486,8.59904,53.55881],"within":100}
+{"q":"benzstraße bremerhaven","kind":"street","osm":["W36891303"],"name":"Benzstraße","box":[8.60394,53.51369,8.60469,53.51645],"within":100}
+{"q":"Warnkeweg Bremen","kind":"street","osm":["W38984776"],"name":"Warnkeweg","box":[8.80409,53.0554,8.80508,53.05595],"within":100}
+{"q":"Arndtstraße Bremerhaven","kind":"street","osm":["W23945909"],"name":"Arndtstraße","box":[8.58551,53.53292,8.58919,53.53322],"within":100}
+{"q":"Wilhelm-Busch-Straße, Bremerhaven","kind":"street","osm":["W1034602105","W27567845"],"name":"Wilhelm-Busch-Straße","box":[8.58036,53.55028,8.58194,53.55056],"within":100}
+{"q":"Pölitzer Straße Bremen","kind":"street","osm":["W26794432","W26794436","W27049704"],"name":"Pölitzer Straße","box":[8.7068,53.17429,8.70941,53.17556],"within":100}
+{"q":"Wielandstraße, Bremen","kind":"street","osm":["W4761670"],"name":"Wielandstraße","box":[8.82707,53.073,8.8277,53.0748],"within":100}
 {"q":"Altenwall Bremen","kind":"street","osm":["W1041736156","W1117640147","W1117640150","W1117640151","W1117640152","W1117640154","W1117640155","W1326286280","W1326286281","W1328468670","W1328468671","W223817349","W40734881","W4305831","W52524035","W662880875","W662880880","W662900466","W662900468","W77037784","W77037787","W77041268","W77199902","W77199903"],"name":"Altenwall","box":[8.81056,53.07176,8.81305,53.07335],"within":100}
-{"q":"Beppener Straße Bremen","kind":"street","osm":["W24936335"],"name":"Beppener Straße","box":[8.81781,53.02518,8.81969,53.02577],"within":100}
-{"q":"erhard-rudolph-weg bremen","kind":"street","osm":["W38770625"],"name":"Erhard-Rudolph-Weg","box":[8.90629,53.11796,8.90699,53.11863],"within":100}
-{"q":"Storchenweg Bremen","kind":"street","osm":["W26925097","W42310061","W42310062","W858837100"],"name":"Storchenweg","box":[8.76055,53.06406,8.76733,53.06898],"within":100}
+{"q":"Heinrich-Drewes-Straße Bremen","kind":"street","osm":["W24936332"],"name":"Heinrich-Drewes-Straße","box":[8.84924,53.02657,8.85081,53.02754],"within":100}
+{"q":"rudolf-schulze-weg bremen","kind":"street","osm":["W1328513651","W1328513783","W1328513814","W38768881","W51293164"],"name":"Rudolf-Schulze-Weg","box":[8.89118,53.12612,8.89423,53.12778],"within":100}
+{"q":"Am Mühlenbruch Bremen","kind":"street","osm":["W26840935","W305902345"],"name":"Am Mühlenbruch","box":[8.69676,53.16967,8.69986,53.17106],"within":100}
 {"q":"osterfeuerberger ring bremen","kind":"street","osm":["W1091289871","W1091540053","W1091540656","W1091544570","W1157665705","W23661292","W249303783","W249303786","W257708102","W27091406","W27091408","W4073980","W4610863","W825405157","W970989133","W970989134","W971109249","W971109250"],"name":"Osterfeuerberger Ring","box":[8.78605,53.10256,8.79922,53.10345],"within":100}
 {"q":"Bei den Vier Linden Bremen","kind":"street","osm":["W4752470","W77218373","W77218375","W77218376"],"name":"Bei den Vier Linden","box":[8.86199,53.06564,8.86341,53.06726],"within":100}
 {"q":"Elbestraße, Bremerhaven","kind":"street","osm":["W103580090","W1070832867","W120834310","W1301075245","W1429503322","W1429503323","W1429503324","W159223568","W171855424","W20538161","W291417177","W346871418","W359226352","W359740692","W362026098","W362026099","W362026100","W362026101","W362026102","W362026104","W362026105","W83253267","W929627368","W950190625","W950190626"],"name":"Elbestraße","box":[8.58827,53.53596,8.59379,53.54684],"within":100}
-{"q":"tauwerkstraße bremen","kind":"street","osm":["W25117512"],"name":"Tauwerkstraße","box":[8.63657,53.16476,8.64011,53.16529],"within":100}
+{"q":"auf dem berge bremen","kind":"street","osm":["W25117504"],"name":"Auf dem Berge","box":[8.6345,53.16331,8.63915,53.16401],"within":100}
 {"q":"osterstraße, bremen","kind":"street","osm":["W109294955","W232988056","W262282666","W369444241","W4714110","W4714111","W4857068","W712524513","W746418999"],"name":"Osterstraße","box":[8.79957,53.06848,8.80181,53.07293],"within":100}
-{"q":"heinrich-gross-straße bremen","kind":"street","osm":["W118932720","W118932721","W4422709","W75070851"],"name":"Heinrich-Gross-Straße","box":[8.81981,53.04056,8.82182,53.04191],"within":100}
+{"q":"wanfrieder straße bremen","kind":"street","osm":["W869286112"],"name":"Wanfrieder Straße","box":[8.80392,53.09789,8.80711,53.09884],"within":100}
 {"q":"Franziusstraße, Bremen","kind":"street","osm":["W4755703"],"name":"Franziusstraße","box":[8.82893,53.08753,8.83219,53.08843],"within":100}
 {"q":"Contrescarpe, Bremen","kind":"street","osm":["W1051769853","W1122155187","W123038042","W123038044","W185980886","W188411413","W202072767","W229620173","W23183901","W24883276","W26549758","W286377609","W287051319","W317353488","W40731270","W4645525","W693971666","W80034940","W823875275"],"name":"Contrescarpe","box":[8.79768,53.07246,8.81685,53.0836],"within":100}
 {"q":"alter fährweg bremen","kind":"street","osm":["W108894182","W1236288452","W142894517","W142894518"],"name":"Alter Fährweg","box":[8.563,53.56024,8.56451,53.56055],"within":100}
-{"q":"vetter-franz-weg bremen","kind":"street","osm":["W19197183"],"name":"Vetter-Franz-Weg","box":[8.91021,53.0729,8.91024,53.0739],"within":100}
-{"q":"korbhauser weg, bremen","kind":"street","osm":["W24931523","W24931524","W4290987","W4290988"],"name":"Korbhauser Weg","box":[8.85172,53.03041,8.85959,53.03156],"within":100}
-{"q":"Fährstraße Bremerhaven","kind":"street","osm":["W155719712","W18657749","W296702744","W344862694","W525063781","W99570665"],"name":"Fährstraße","box":[8.58258,53.54029,8.58585,53.54119],"within":100}
+{"q":"onkel-fritz-weg bremen","kind":"street","osm":["W19197181"],"name":"Onkel-Fritz-Weg","box":[8.91291,53.0728,8.91295,53.07396],"within":100}
+{"q":"korbhauser weg, bremen","kind":"street","osm":["W24931523","W24931524","W4290983","W4290987","W4290988"],"name":"Korbhauser Weg","box":[8.85172,53.03041,8.8617,53.03208],"within":100}
+{"q":"Nordstraße Bremerhaven","kind":"street","osm":["W1060310153","W1349220625","W1355271256","W18656650","W22884571","W257013652","W359874195","W41776636","W496367746","W524528103","W524528105"],"name":"Nordstraße","box":[8.58962,53.56613,8.59558,53.5719],"within":100}
 {"q":"Am Vorfeld Bremen","kind":"street","osm":["W1081007872","W4969940","W580600849"],"name":"Am Vorfeld","box":[8.75704,53.0602,8.76754,53.0621],"within":100}
 {"q":"Händelstraße Bremen","kind":"street","osm":["W4611055"],"name":"Händelstraße","box":[8.83767,53.0859,8.83956,53.08635],"within":100}
-{"q":"wilde rodung bremen","kind":"street","osm":["W27519912"],"name":"Wilde Rodung","box":[8.64955,53.1768,8.65676,53.17774],"within":100}
+{"q":"am lindenberg bremen","kind":"street","osm":["W27519461"],"name":"Am Lindenberg","box":[8.66311,53.17599,8.6655,53.17693],"within":100}
 {"q":"jakobistraße bremen","kind":"street","osm":["W369444232","W369444233","W4711223"],"name":"Jakobistraße","box":[8.80059,53.07977,8.80254,53.07999],"within":100}
-{"q":"Auf dem Ewer, Bremerhaven","kind":"street","osm":["W23945685"],"name":"Auf dem Ewer","box":[8.60015,53.54652,8.60233,53.54665],"within":100}
-{"q":"süntelstraße bremen","kind":"street","osm":["W23165319"],"name":"Süntelstraße","box":[8.90892,53.03976,8.91065,53.0446],"within":100}
-{"q":"Tagpfauenaugeweg Bremen","kind":"street","osm":["W1305318091","W19197092"],"name":"Tagpfauenaugeweg","box":[8.90634,53.0794,8.90992,53.07943],"within":100}
-{"q":"An'n Graaben, Bremen","kind":"street","osm":["W19801301","W64166707"],"name":"An'n Graaben","box":[8.71402,53.15406,8.71529,53.1565],"within":100}
-{"q":"Auf der Eeke Bremerhaven","kind":"street","osm":["W27917052"],"name":"Auf der Eeke","box":[8.60087,53.56876,8.61229,53.56991],"within":100}
+{"q":"Auf der Kogge, Bremerhaven","kind":"street","osm":["W23945643"],"name":"Auf der Kogge","box":[8.60352,53.54441,8.60487,53.54772],"within":100}
+{"q":"sollingstraße bremen","kind":"street","osm":["W23165317","W23165318","W23165719","W23165729"],"name":"Sollingstraße","box":[8.91176,53.04237,8.91279,53.04438],"within":100}
+{"q":"Nachtpfauenaugeweg Bremen","kind":"street","osm":["W19197086"],"name":"Nachtpfauenaugeweg","box":[8.90646,53.07982,8.90978,53.07986],"within":100}
+{"q":"Auf dem Salzstock, Bremen","kind":"street","osm":["W19801300","W65253177"],"name":"Auf dem Salzstock","box":[8.71373,53.1565,8.71487,53.15707],"within":100}
+{"q":"Schwaneweder Straße Bremen","kind":"street","osm":["W1349124608","W1349506805","W142754033","W27800882","W27800883","W32974117"],"name":"Schwaneweder Straße","box":[8.5717,53.19614,8.58527,53.21596],"within":100}
 {"q":"Karlshafener Straße, Bremen","kind":"street","osm":["W143263153"],"name":"Karlshafener Straße","box":[8.8098,53.09365,8.81196,53.09533],"within":100}
-{"q":"Thulesiusstraße, Bremen","kind":"street","osm":["W16595315"],"name":"Thulesiusstraße","box":[8.87203,53.06761,8.87354,53.06783],"within":100}
-{"q":"Sommerdeich Bremen","kind":"street","osm":["W372056047"],"name":"Sommerdeich","box":[8.83952,53.06215,8.84928,53.06482],"within":100}
-{"q":"Karl-Söhle-Weg, Bremen","kind":"street","osm":["W32616834"],"name":"Karl-Söhle-Weg","box":[8.63901,53.18962,8.63958,53.1904],"within":100}
-{"q":"emil-sommer-straße, bremen","kind":"street","osm":["W1134258130","W1134258131","W19196987","W27848319"],"name":"Emil-Sommer-Straße","box":[8.88315,53.0791,8.88511,53.08108],"within":100}
-{"q":"schüsselkorb, bremen","kind":"street","osm":["W1377081158","W188806185","W188806193","W201185859","W250182709","W251068120","W251068121","W77228033"],"name":"Schüsselkorb","box":[8.80876,53.07698,8.80995,53.07837],"within":100}
-{"q":"Hagensstraße, Bremen","kind":"street","osm":["W4660863"],"name":"Hagensstraße","box":[8.82804,53.08124,8.82905,53.08239],"within":100}
-{"q":"georg-droste-straße bremen","kind":"street","osm":["W27298270","W371435921","W45683320"],"name":"Georg-Droste-Straße","box":[8.81318,53.05026,8.81768,53.05266],"within":100}
+{"q":"Zum Sebaldsbrücker Bahnhof, Bremen","kind":"street","osm":["W16595310","W205147582","W205147583","W205147584","W218549508","W29118717","W372136861","W372136862"],"name":"Zum Sebaldsbrücker Bahnhof","box":[8.88278,53.06151,8.88646,53.06339],"within":100}
+{"q":"Sommerdeich Bremen","kind":"street","osm":["W24249759","W372056047","W372056048"],"name":"Sommerdeich","box":[8.83952,53.06215,8.85146,53.06482],"within":100}
+{"q":"Stolper Straße, Bremerhaven","kind":"street","osm":["W32520239"],"name":"Stolper Straße","box":[8.61284,53.51878,8.61471,53.52159],"within":100}
+{"q":"henri-dunant-straße, bremen","kind":"street","osm":["W19196986"],"name":"Henri-Dunant-Straße","box":[8.88035,53.0791,8.88207,53.08246],"within":100}
+{"q":"am leher tor, bremerhaven","kind":"street","osm":["W1164476777","W73064189"],"name":"Am Leher Tor","box":[8.57815,53.55145,8.58063,53.55261],"within":100}
+{"q":"Virchowstraße, Bremen","kind":"street","osm":["W4660861"],"name":"Virchowstraße","box":[8.8852,53.06354,8.88789,53.06462],"within":100}
+{"q":"klaus-groth-straße bremen","kind":"street","osm":["W1388308195","W27297896"],"name":"Klaus-Groth-Straße","box":[8.82386,53.04916,8.82561,53.04965],"within":100}
 {"q":"Farge","kind":"place","osm":["N253042611"],"name":"Farge","box":[8.52889,53.20016,8.52889,53.20016],"within":3000}
 {"q":"Heimatviertel","kind":"place","osm":["N9811459419"],"name":"Heimatviertel","box":[8.77659,53.09419,8.77659,53.09419],"within":3000}
 {"q":"Marßel","kind":"place","osm":["N4982439754"],"name":"Marßel","box":[8.72623,53.17278,8.72623,53.17278],"within":3000}
@@ -893,191 +893,191 @@
 {"q":"27809 Lemwerder","kind":"postcode","postcode":"27809","box":[8.61744,53.16324,8.62164,53.16627],"within":500}
 {"q":"28259 Bremen","kind":"postcode","postcode":"28259","box":[8.70774,53.03372,8.76956,53.07018],"within":500}
 {"q":"Physiotherapie Gudheus, Bremerhaven","kind":"misspelt","osm":["N4599511176"],"name":"Physiotherapie Gudehus","box":[8.5762,53.54523,8.5762,53.54523],"within":100}
-{"q":"Wilhecm Fricke GmbH & Co. KG, Bremerhaven","kind":"misspelt","osm":["W120860867"],"name":"Wilhelm Fricke GmbH & Co. KG","box":[8.59687,53.4867,8.59746,53.48693],"within":100}
-{"q":"La Flaaneur, Bremen","kind":"misspelt","osm":["N2575443028"],"name":"La Flaneur","box":[8.77815,53.09555,8.77815,53.09555],"within":100}
-{"q":"Upper East Spiellothek, Bremen","kind":"misspelt","osm":["N10226084244"],"name":"Upper East Spielothek","box":[8.89172,53.11154,8.89172,53.11154],"within":100}
-{"q":"minna wuunderlich, Bremen","kind":"misspelt","osm":["N11824558475"],"name":"minna wunderlich","box":[8.84417,53.06865,8.84417,53.06865],"within":100}
-{"q":"Katteneschr Weg, Bremen","kind":"misspelt","osm":["W119335397","W204812675","W24684988","W26679344","W4381237","W4381238","W4381240","W4381241","W4385229"],"name":"Kattenescher Weg","box":[8.80905,53.02709,8.81821,53.03176],"within":100}
-{"q":"Dr. med. dent. H.-J. Strhoschein, Bremen","kind":"misspelt","osm":["N417771014"],"name":"Dr. med. dent. H.-J. Strohschein","box":[8.88609,53.0795,8.88609,53.0795],"within":100}
-{"q":"SeitennWeise, Bremen","kind":"misspelt","osm":["N7149869900"],"name":"SeitenWeise","box":[8.69911,53.16839,8.69911,53.16839],"within":100}
-{"q":"DKV-Residenz in der Contrescapre, Bremen","kind":"misspelt","osm":["W284909499"],"name":"DKV-Residenz in der Contrescarpe","box":[8.80063,53.08205,8.80266,53.08294],"within":100}
-{"q":"Sedansraße, Bremen","kind":"misspelt","osm":["W241781499","W4281055","W4281056"],"name":"Sedanstraße","box":[8.79776,53.06399,8.80316,53.06702],"within":100}
-{"q":"Afrika Service Schiffarhts-Agentur, Bremen","kind":"misspelt","osm":["N11196639461"],"name":"Afrika Service Schiffahrts-Agentur","box":[8.80473,53.07564,8.80473,53.07564],"within":100}
-{"q":"Weißenburger Stdaße, Bremerhaven","kind":"misspelt","osm":["W23825390"],"name":"Weißenburger Straße","box":[8.59532,53.53206,8.5965,53.53512],"within":100}
-{"q":"Selstedter Weg, Bremerhaven","kind":"misspelt","osm":["W101514313","W101514314","W101514315","W101514318","W101514319","W101514320","W41336966","W41336979","W78805490"],"name":"Sellstedter Weg","box":[8.63249,53.53896,8.64148,53.5424],"within":100}
-{"q":"Biergatren Mama Leone, Bremen","kind":"misspelt","osm":["N1909833820"],"name":"Biergarten Mama Leone","box":[8.70455,53.16754,8.70455,53.16754],"within":100}
-{"q":"Obershule an der Carl-Goerdeler-Straße, Bremen","kind":"misspelt","osm":["W123385234"],"name":"Oberschule an der Carl-Goerdeler-Straße","box":[8.89448,53.07554,8.8979,53.07682],"within":100}
-{"q":"St. Johanes Arsten, Bremen","kind":"misspelt","osm":["W163219379"],"name":"St. Johannes Arsten","box":[8.8512,53.03146,8.85168,53.0316],"within":100}
-{"q":"Ftines LOFT, Bremen","kind":"misspelt","osm":["W251673803"],"name":"Fitnes LOFT","box":[8.80889,53.05736,8.80959,53.05779],"within":100}
+{"q":"Paros Taveran 2, Bremen","kind":"misspelt","osm":["N668105698"],"name":"Paros Taverna 2","box":[8.88627,53.06125,8.88627,53.06125],"within":100}
+{"q":"Kindertagesstätte Colubmus-Center, Bremerhaven","kind":"misspelt","osm":["N9922297007"],"name":"Kindertagesstätte Columbus-Center","box":[8.57722,53.5431,8.57722,53.5431],"within":100}
+{"q":"Wöhlersstraße, Bremen","kind":"misspelt","osm":["W28005488"],"name":"Wöhlerstraße","box":[8.89546,53.1085,8.89551,53.10966],"within":100}
+{"q":"antakes apotheke, Bremen","kind":"misspelt","osm":["N4719062460"],"name":"antares apotheke","box":[8.88569,53.05218,8.88569,53.05218],"within":100}
+{"q":"K&S Sjniorenresidenz Bremen-Oberneuland, Bremen","kind":"misspelt","osm":["N5767452630"],"name":"K&S Seniorenresidenz Bremen-Oberneuland","box":[8.93863,53.08762,8.93863,53.08762],"within":100}
+{"q":"Edisonsttraße, Bremen","kind":"misspelt","osm":["W242746237","W242844341","W4712430"],"name":"Edisonstraße","box":[8.88922,53.10896,8.89326,53.11177],"within":100}
+{"q":"Jürgen Puschert (Ihn. Axel Styusina), Bremen","kind":"misspelt","osm":["N9608375059"],"name":"Jürgen Puschert (Ihn. Axel Strusina)","box":[8.79964,53.07167,8.79964,53.07167],"within":100}
+{"q":"Roland Umshlag, Bremen","kind":"misspelt","osm":["W198428680"],"name":"Roland Umschlag","box":[8.71841,53.08565,8.71953,53.087],"within":100}
+{"q":"Schwwachhauser Heer, Bremen","kind":"misspelt","osm":["N4778216558"],"name":"Schwachhauser Heer","box":[8.84954,53.08491,8.84954,53.08491],"within":100}
+{"q":"Neuenladn","kind":"misspelt","osm":["N26739829"],"name":"Neuenland","box":[8.78294,53.05968,8.78294,53.05968],"within":3000}
+{"q":"Kita Feuereufelchen, Bremen","kind":"misspelt","osm":["N10962441557"],"name":"Kita Feuerteufelchen","box":[8.75676,53.11758,8.75676,53.11758],"within":100}
+{"q":"Hintre dem Neuen Kamp, Bremen","kind":"misspelt","osm":["W27147724"],"name":"Hinter dem Neuen Kamp","box":[8.80668,53.1112,8.80777,53.11247],"within":100}
+{"q":"Pfarrarten, Bremen","kind":"misspelt","osm":["W163219377"],"name":"Pfarrgarten","box":[8.85184,53.03053,8.85257,53.03143],"within":100}
+{"q":"Knider- und Familienzentrum Auf den Hunnen, Bremen","kind":"misspelt","osm":["W251394362"],"name":"Kinder- und Familienzentrum Auf den Hunnen","box":[8.72736,53.13628,8.7294,53.13736],"within":100}
 {"q":"Café Hasator, Bremen","kind":"misspelt","osm":["N2199504644"],"name":"Café Hansator","box":[8.78528,53.08901,8.78528,53.08901],"within":100}
 {"q":"Frauenärztliche Gemeinschaftspraxis Zibrvogel / Kaal / Pahl, Bremen","kind":"misspelt","osm":["N2671799793"],"name":"Frauenärztliche Gemeinschaftspraxis Ziervogel / Kaal / Pahl","box":[8.8675,53.09083,8.8675,53.09083],"within":100}
 {"q":"Am Brahmkarp, Bremen","kind":"misspelt","osm":["W4006418"],"name":"Am Brahmkamp","box":[8.87203,53.09929,8.87479,53.1013],"within":100}
-{"q":"Abnussi Orvent-Teppich, Bremen","kind":"misspelt","osm":["N8715574958"],"name":"Abnussi Orient-Teppich","box":[8.81506,53.0774,8.81506,53.0774],"within":100}
+{"q":"Plankton Prvject Management, Bremen","kind":"misspelt","osm":["N8709707267"],"name":"Plankton Project Management","box":[8.77334,53.09119,8.77334,53.09119],"within":100}
 {"q":"Fähhrer Löschplatz, Bremen","kind":"misspelt","osm":["N5118403519"],"name":"Fährer Löschplatz","box":[8.60859,53.17245,8.60859,53.17245],"within":100}
 {"q":"Hausarztpraxis Veegsack, Bremen","kind":"misspelt","osm":["N295211252"],"name":"Hausarztpraxis Vegesack","box":[8.61928,53.17254,8.61928,53.17254],"within":100}
 {"q":"Lustige Flittzmäuse e.V., Bremen","kind":"misspelt","osm":["N3303334565"],"name":"Lustige Flitzmäuse e.V.","box":[8.80389,53.10024,8.80389,53.10024],"within":100}
-{"q":"Juwelier Dieetze, Bremerhaven","kind":"misspelt","osm":["N9624735737"],"name":"Juwelier Dietze","box":[8.58027,53.54208,8.58027,53.54208],"within":100}
-{"q":"Kunstverein Humobldt & Schlüter, Bremen","kind":"misspelt","osm":["N13327684902"],"name":"Kunstverein Humboldt & Schlüter","box":[8.82733,53.07469,8.82733,53.07469],"within":100}
+{"q":"La Grappperia, Bremerhaven","kind":"misspelt","osm":["N9624735736"],"name":"La Grapperia","box":[8.58035,53.54201,8.58035,53.54201],"within":100}
+{"q":"Schnitzelwerk Brmeen, Bremen","kind":"misspelt","osm":["N13326731668"],"name":"Schnitzelwerk Bremen","box":[8.80658,53.06484,8.80658,53.06484],"within":100}
 {"q":"Tabakwaren Presse Wilhlm Zickert & Schmidt, Bremen","kind":"misspelt","osm":["N1128535522"],"name":"Tabakwaren Presse Wilhelm Zickert & Schmidt","box":[8.74828,53.12505,8.74828,53.12505],"within":100}
 {"q":"Würth Niederlassung Brqmen-Walle, Bremen","kind":"misspelt","osm":["N2944683887"],"name":"Würth Niederlassung Bremen-Walle","box":[8.80033,53.11151,8.80033,53.11151],"within":100}
-{"q":"BOITA, Bremerhaven","kind":"misspelt","osm":["N9718669545"],"name":"BONITA","box":[8.57742,53.54332,8.57742,53.54332],"within":100}
-{"q":"Café Rmeberti, Bremen","kind":"misspelt","osm":["N12837076828"],"name":"Café Remberti","box":[8.81882,53.07923,8.81882,53.07923],"within":100}
+{"q":"Veriss Mein Nicht, Bremen","kind":"misspelt","osm":["N9715626429"],"name":"Vergiss Mein Nicht","box":[8.73928,53.13487,8.73928,53.13487],"within":100}
+{"q":"Cafe Kingge 1889, Bremen","kind":"misspelt","osm":["N2306467751"],"name":"Cafe Knigge 1889","box":[8.84714,53.09168,8.84714,53.09168],"within":100}
 {"q":"HUaTOP, Bremen","kind":"misspelt","osm":["N3560504833"],"name":"HaUTOP","box":[8.80741,53.07824,8.80741,53.07824],"within":100}
-{"q":"Dr. med Anette Munz-Wdjaja, Dr. med. Dirk Ahrens, Bremen","kind":"misspelt","osm":["N4532628992"],"name":"Dr. med Anette Munz-Widjaja, Dr. med. Dirk Ahrens","box":[8.7994,53.06543,8.7994,53.06543],"within":100}
+{"q":"Diallo Inernational Foods, Bremen","kind":"misspelt","osm":["N4526201940"],"name":"Diallo International Foods","box":[8.79396,53.07313,8.79396,53.07313],"within":100}
 {"q":"Siegburger Srtaße, Bremen","kind":"misspelt","osm":["W23562174","W23572181"],"name":"Siegburger Straße","box":[8.93251,53.07677,8.9339,53.07736],"within":100}
-{"q":"Ortsamt Vegescak, Bremen","kind":"misspelt","osm":["N9403063809"],"name":"Ortsamt Vegesack","box":[8.61597,53.17322,8.61597,53.17322],"within":100}
-{"q":"Fachärztezentrmu am Klinikum Nord, Bremen","kind":"misspelt","osm":["N2457529816"],"name":"Fachärztezentrum am Klinikum Nord","box":[8.59394,53.18384,8.59394,53.18384],"within":100}
+{"q":"Bauamt Bremne-Nord, Bremen","kind":"misspelt","osm":["N9403063808"],"name":"Bauamt Bremen-Nord","box":[8.61592,53.1732,8.61592,53.1732],"within":100}
+{"q":"Beatro‘s Beauty, Bremen","kind":"misspelt","osm":["N2459683407"],"name":"Beator‘s Beauty","box":[8.90464,53.07916,8.90464,53.07916],"within":100}
 {"q":"Actioon, Bremerhaven","kind":"misspelt","osm":["N4777492921"],"name":"Action","box":[8.58887,53.53798,8.58887,53.53798],"within":100}
-{"q":"An der Lobbendofer Mühle, Bremen","kind":"misspelt","osm":["W35049638"],"name":"An der Lobbendorfer Mühle","box":[8.59634,53.17664,8.59794,53.17833],"within":100}
-{"q":"Sicherheitshaus Kannape, Bremerhaven","kind":"misspelt","osm":["N10831652153"],"name":"Sicherheitshaus Kannapee","box":[8.59667,53.533,8.59667,53.533],"within":100}
-{"q":"Antja Balies, Bremen","kind":"misspelt","osm":["N9742090200"],"name":"Antja Balsies","box":[8.90262,53.12609,8.90262,53.12609],"within":100}
-{"q":"Spiel Coolissse, Bremen","kind":"misspelt","osm":["N667237415"],"name":"Spiel Coolisse","box":[8.95982,53.05221,8.95982,53.05221],"within":100}
-{"q":"Crhistophoruskirche, Bremen","kind":"misspelt","osm":["W225780901"],"name":"Christophoruskirche","box":[8.61225,53.18338,8.61297,53.18362],"within":100}
-{"q":"Sankt-Moitz-Straße, Bremen","kind":"misspelt","osm":["W23562201"],"name":"Sankt-Moritz-Straße","box":[8.94535,53.07481,8.94537,53.07534],"within":100}
-{"q":"Ricardostraaße, Bremen","kind":"misspelt","osm":["W16945361","W301212632"],"name":"Ricardostraße","box":[8.96986,53.04162,8.97374,53.04275],"within":100}
-{"q":"Am Rofandsgraben, Lilienthal","kind":"misspelt","osm":["W17669231"],"name":"Am Rolandsgraben","box":[8.90844,53.13372,8.91001,53.13481],"within":100}
-{"q":"Gramvker Heerstraße, Bremen","kind":"misspelt","osm":["W11852577","W140673656","W140676460","W141641327","W141641330","W141641335","W205641817","W230554374","W96910933"],"name":"Grambker Heerstraße","box":[8.7078,53.14111,8.71821,53.15222],"within":100}
-{"q":"Dnaustraße, Bremen","kind":"misspelt","osm":["W4727247","W4727248"],"name":"Donaustraße","box":[8.78813,53.06695,8.79209,53.0695],"within":100}
-{"q":"Atlantic Hotel Aiport, Bremen","kind":"misspelt","osm":["N6205883364"],"name":"Atlantic Hotel Airport","box":[8.78702,53.05265,8.78702,53.05265],"within":100}
-{"q":"Südkaelle, Bremen","kind":"misspelt","osm":["W262608932"],"name":"Südkapelle","box":[8.92015,53.06266,8.92034,53.06278],"within":100}
-{"q":"Freiwilligenagentur Bremmerhaven, Bremerhaven","kind":"misspelt","osm":["N6754105294"],"name":"Freiwilligenagentur Bremerhaven","box":[8.57467,53.54837,8.57467,53.54837],"within":100}
-{"q":"Beckstrafe, Bremen","kind":"misspelt","osm":["W24904471"],"name":"Beckstraße","box":[8.61267,53.18803,8.61745,53.19229],"within":100}
-{"q":"Kondorstrßae, Bremen","kind":"misspelt","osm":["W22144820"],"name":"Kondorstraße","box":[8.91715,53.05813,8.91974,53.05822],"within":100}
-{"q":"Mülller Optik, Bremen","kind":"misspelt","osm":["N685996605"],"name":"Müller Optik","box":[8.74315,53.13015,8.74315,53.13015],"within":100}
-{"q":"Denker & Soizen, Bremen","kind":"misspelt","osm":["N9551919962"],"name":"Denker & Sozien","box":[8.61522,53.17384,8.61522,53.17384],"within":100}
-{"q":"Auf dem Hlelen, Bremen","kind":"misspelt","osm":["W23165321"],"name":"Auf dem Hellen","box":[8.9059,53.04031,8.90792,53.04341],"within":100}
-{"q":"Wichmanns Hofladden, Bremen","kind":"misspelt","osm":["N3698616565"],"name":"Wichmanns Hofladen","box":[8.85198,53.08613,8.85198,53.08613],"within":100}
-{"q":"Orthopdäieschuhtechnik R. Frerichs, Bremen","kind":"misspelt","osm":["N2010647072"],"name":"Orthopädieschuhtechnik R. Frerichs","box":[8.83192,53.07438,8.83192,53.07438],"within":100}
-{"q":"Soprtplatz Auf dem Heidberg, Bremen","kind":"misspelt","osm":["W263447014"],"name":"Sportplatz Auf dem Heidberg","box":[8.69364,53.17058,8.69612,53.17228],"within":100}
+{"q":"Flethead, Bremen","kind":"misspelt","osm":["W35049565"],"name":"Flethepad","box":[8.56622,53.18299,8.56813,53.18326],"within":100}
+{"q":"Engelbrecht - Gutes von getsern, Bremerhaven","kind":"misspelt","osm":["N9955297558"],"name":"Engelbrecht - Gutes von gestern","box":[8.60506,53.52349,8.60506,53.52349],"within":100}
+{"q":"Kuiath, Bremen","kind":"misspelt","osm":["N3679753431"],"name":"Kunath","box":[8.84196,53.06875,8.84196,53.06875],"within":100}
+{"q":"Malersttraße, Bremen","kind":"misspelt","osm":["W190851946","W205147521","W205147522","W205147523","W222508807","W241562992","W241562995","W242363673","W242364682","W252008989","W31546901","W318634691","W318745302","W318745303","W318745304","W318745305","W318745306","W318746011","W329599668","W329599671","W329599673","W38121296","W4747783","W659874300","W89477516"],"name":"Malerstraße","box":[8.86727,53.06197,8.8724,53.06747],"within":100}
+{"q":"Sdmmerstraße, Bremen","kind":"misspelt","osm":["W1156400008","W1426382058","W4604997"],"name":"Sommerstraße","box":[8.80888,53.08913,8.81076,53.09072],"within":100}
+{"q":"Karl-Büccher-Straße, Bremen","kind":"misspelt","osm":["W16945377"],"name":"Karl-Bücher-Straße","box":[8.95976,53.03631,8.9611,53.03762],"within":100}
+{"q":"Utbremer Strcße, Bremen","kind":"misspelt","osm":["W183822371","W183822401","W196872836","W224680363","W232556546","W232556547","W233434886","W233434887","W233434888","W237073577","W242484000","W242547902","W24708893","W24839690","W24839691","W255596197","W255596278","W303554885","W303554886","W303554889","W303554890","W305643848","W305643855","W323565295","W371282647","W377564035","W4073982","W4217904","W802173768","W802173769"],"name":"Utbremer Straße","box":[8.7899,53.08751,8.79863,53.09676],"within":100}
+{"q":"Kafuunger Weg, Bremen","kind":"misspelt","osm":["W23165316"],"name":"Kaufunger Weg","box":[8.9068,53.04479,8.90751,53.0472],"within":100}
+{"q":"Tomke Claußne, Bremerhaven","kind":"misspelt","osm":["N3578691942"],"name":"Tomke Claußen","box":[8.63263,53.52868,8.63263,53.52868],"within":100}
+{"q":"Am Geestkaamp, Bremen","kind":"misspelt","osm":["W19801288","W19801517"],"name":"Am Geestkamp","box":[8.7114,53.14742,8.71566,53.14894],"within":100}
+{"q":"Farbleitsyctem, Bremen","kind":"misspelt","osm":["N1895010429"],"name":"Farbleitsystem","box":[8.78515,53.07509,8.78515,53.07509],"within":100}
+{"q":"Friseeur-Team Bielefeld, Bremen","kind":"misspelt","osm":["N4103692093"],"name":"Friseur-Team Bielefeld","box":[8.73155,53.03742,8.73155,53.03742],"within":100}
+{"q":"Grambker Kicrhe, Bremen","kind":"misspelt","osm":["N253810106"],"name":"Grambker Kirche","box":[8.71649,53.14273,8.71649,53.14273],"within":100}
+{"q":"Salon Chloewa, Bremen","kind":"misspelt","osm":["W179969054"],"name":"Salon Cholewa","box":[8.54305,53.18973,8.54327,53.18986],"within":100}
+{"q":"Buger King, Geestland","kind":"misspelt","osm":["W136787726"],"name":"Burger King","box":[8.59805,53.59476,8.59853,53.59495],"within":100}
+{"q":"Agentur für Arbeit Btemen-Ost, Bremen","kind":"misspelt","osm":["N4183632045"],"name":"Agentur für Arbeit Bremen-Ost","box":[8.92487,53.05899,8.92487,53.05899],"within":100}
+{"q":"Sprotsdome, Bremen","kind":"misspelt","osm":["N3224914256"],"name":"Sportsdome","box":[8.76981,53.06446,8.76981,53.06446],"within":100}
+{"q":"Oednwaldstraße, Bremen","kind":"misspelt","osm":["W23165320"],"name":"Odenwaldstraße","box":[8.90764,53.04015,8.90917,53.04051],"within":100}
+{"q":"Bremer KartenKonttor, Bremen","kind":"misspelt","osm":["N3698318509"],"name":"Bremer KartenKontor","box":[8.62512,53.16787,8.62512,53.16787],"within":100}
+{"q":"Diara, Bremen","kind":"misspelt","osm":["N4716641431"],"name":"Dilara","box":[8.78864,53.06913,8.78864,53.06913],"within":100}
+{"q":"Friedhofskapelle Wotlmershausen, Bremen","kind":"misspelt","osm":["W266305870"],"name":"Friedhofskapelle Woltmershausen","box":[8.76161,53.08662,8.76189,53.08678],"within":100}
 {"q":"Tahnhäuser, Bremen","kind":"misspelt","osm":["N1095009356"],"name":"Tannhäuser","box":[8.84696,53.06899,8.84696,53.06899],"within":100}
-{"q":"Cinemma im Ostertor, Bremen","kind":"misspelt","osm":["W241755160"],"name":"Cinema im Ostertor","box":[8.82275,53.07258,8.82303,53.07285],"within":100}
+{"q":"Rotes Kreuz Krankenhaaus, Bremen","kind":"misspelt","osm":["W241190060"],"name":"Rotes Kreuz Krankenhaus","box":[8.80141,53.06836,8.80458,53.06987],"within":100}
 {"q":"Am Speiher XI, Bremen","kind":"misspelt","osm":["W230913811","W23290544","W23290566","W241559234","W241559235","W27540928","W290995391","W463727179","W996855241"],"name":"Am Speicher XI","box":[8.76659,53.09558,8.77204,53.09894],"within":100}
-{"q":"Radiescheen - Kaffee und Erinnerungen, Bremen","kind":"misspelt","osm":["N2073192934"],"name":"Radieschen - Kaffee und Erinnerungen","box":[8.80391,53.0664,8.80391,53.0664],"within":100}
-{"q":"GEW Bermen, Bremen","kind":"misspelt","osm":["N9806899139"],"name":"GEW Bremen","box":[8.81442,53.08103,8.81442,53.08103],"within":100}
-{"q":"ApperlathCüpper, Bremen","kind":"misspelt","osm":["N2286232753"],"name":"AppelrathCüpper","box":[8.80339,53.07839,8.80339,53.07839],"within":100}
+{"q":"Bremeer Anzeiger GmbH, Bremen","kind":"misspelt","osm":["N2073742434"],"name":"Bremer Anzeiger GmbH","box":[8.80445,53.07596,8.80445,53.07596],"within":100}
+{"q":"Jusitzprüfungsamt, Bremen","kind":"misspelt","osm":["N9806513351"],"name":"Justizprüfungsamt","box":[8.81263,53.07459,8.81263,53.07459],"within":100}
+{"q":"Vainlla Instinct, Bremen","kind":"misspelt","osm":["N2286232754"],"name":"Vanilla Instinct","box":[8.80412,53.07803,8.80412,53.07803],"within":100}
 {"q":"Piano Schfäer, Bremen","kind":"misspelt","osm":["N2753039601"],"name":"Piano Schäfer","box":[8.84451,53.07166,8.84451,53.07166],"within":100}
 {"q":"Dr. med Gabriela Sxler, Bremen","kind":"misspelt","osm":["N8420788488"],"name":"Dr. med Gabriela Saxler","box":[8.86962,53.09802,8.86962,53.09802],"within":100}
 {"q":"Ludwig Roelius Museum, Bremen","kind":"misspelt","osm":["N1759737089"],"name":"Ludwig Roselius Museum","box":[8.80579,53.075,8.80579,53.075],"within":100}
-{"q":"Lesumstrße, Bremen","kind":"misspelt","osm":["W26628617"],"name":"Lesumstraße","box":[8.64132,53.16226,8.64414,53.16508],"within":100}
-{"q":"Stegnacker, Bremen","kind":"misspelt","osm":["W26602294","W26602296"],"name":"Steinacker","box":[8.68259,53.17155,8.68415,53.17246],"within":100}
-{"q":"Vgeesacker Rasselbande, Bremen","kind":"misspelt","osm":["W197492566"],"name":"Vegesacker Rasselbande","box":[8.59718,53.17771,8.59774,53.17798],"within":100}
-{"q":"Paff Marities, Bremerhaven","kind":"misspelt","osm":["N9624735738"],"name":"Paff Maritimes","box":[8.57933,53.54303,8.57933,53.54303],"within":100}
-{"q":"Rathenyuweg, Bremen","kind":"misspelt","osm":["W12630464"],"name":"Rathenauweg","box":[8.83878,53.09142,8.83967,53.09238],"within":100}
+{"q":"Im Föhrenbok, Bremen","kind":"misspelt","osm":["W1052732085","W26602652","W69795820","W69799124","W69799317"],"name":"Im Föhrenbrok","box":[8.70483,53.14665,8.71058,53.15154],"within":100}
+{"q":"Up Willgannsland, Bremen","kind":"misspelt","osm":["W119433655","W26602255","W96425599"],"name":"Up Willmannsland","box":[8.67325,53.17146,8.67956,53.17303],"within":100}
+{"q":"filegendes Perlhuhn, Lilienthal","kind":"misspelt","osm":["W197310662"],"name":"fliegendes Perlhuhn","box":[8.8981,53.13468,8.89838,53.13484],"within":100}
+{"q":"Juwelier Diete, Bremerhaven","kind":"misspelt","osm":["N9624735737"],"name":"Juwelier Dietze","box":[8.58027,53.54208,8.58027,53.54208],"within":100}
+{"q":"Wycksyraße, Bremen","kind":"misspelt","osm":["W12630463"],"name":"Wyckstraße","box":[8.83975,53.08994,8.84271,53.09104],"within":100}
 {"q":"Euuronet, Bremen","kind":"misspelt","osm":["N2293897576"],"name":"Euronet","box":[8.84796,53.04624,8.84796,53.04624],"within":100}
-{"q":"Loroit, Bremen","kind":"misspelt","osm":["N5522181090"],"name":"Loriot","box":[8.809,53.07979,8.809,53.07979],"within":100}
+{"q":"Landbäkcerei zur Horst, Bremerhaven","kind":"misspelt","osm":["N5518349904"],"name":"Landbäckerei zur Horst","box":[8.58667,53.53888,8.58667,53.53888],"within":100}
 {"q":"Schiesseer, Bremerhaven","kind":"misspelt","osm":["N2574589528"],"name":"Schiesser","box":[8.5748,53.54191,8.5748,53.54191],"within":100}
-{"q":"Bratwurst Kuenike, Bremen","kind":"misspelt","osm":["W373751678"],"name":"Bratwurst Keunike","box":[8.74736,53.11046,8.74748,53.11055],"within":100}
-{"q":"Vereinsheim Wassersporvterein Gröpelingen e. V., Bremen","kind":"misspelt","osm":["W98683230"],"name":"Vereinsheim Wassersportverein Gröpelingen e. V.","box":[8.76153,53.13811,8.76178,53.13829],"within":100}
-{"q":"Steubenstrraße, Bremerhaven","kind":"misspelt","osm":["W1011682620","W155698494","W25578868","W359233262"],"name":"Steubenstraße","box":[8.55108,53.55878,8.55848,53.57143],"within":100}
+{"q":"Pizza Bevnenuti, Bremen","kind":"misspelt","osm":["W373751658"],"name":"Pizza Benvenuti","box":[8.81467,53.08385,8.81488,53.08397],"within":100}
+{"q":"Park & Ride Bahnohf Farge, Bremen","kind":"misspelt","osm":["W98546520"],"name":"Park & Ride Bahnhof Farge","box":[8.51631,53.20526,8.51704,53.20562],"within":100}
+{"q":"Lohmannstrraße, Bremerhaven","kind":"misspelt","osm":["W1391152511","W155686728","W155686732","W155686735","W155698486","W25578867","W479739060","W525602760","W628600966","W694139339","W694139340","W694139341","W866670001","W966427447"],"name":"Lohmannstraße","box":[8.56126,53.54541,8.57093,53.55513],"within":100}
 {"q":"Union-Braugasthus, Bremen","kind":"misspelt","osm":["N3907439485"],"name":"Union-Braugasthaus","box":[8.79295,53.10043,8.79295,53.10043],"within":100}
-{"q":"Nettelbeeck Apotheke, Bremen","kind":"misspelt","osm":["N929190133"],"name":"Nettelbeck Apotheke","box":[8.80517,53.06176,8.80517,53.06176],"within":100}
-{"q":"Solller Multi-Service, Bremen","kind":"misspelt","osm":["W293323786"],"name":"Soller Multi-Service","box":[8.70235,53.14162,8.70634,53.14343],"within":100}
-{"q":"Auf den Wüdden, Bremen","kind":"misspelt","osm":["W24395106","W24395107","W24395114","W24395115"],"name":"Auf den Würden","box":[8.75795,53.08544,8.75923,53.08787],"within":100}
-{"q":"Afroidt, Bremen","kind":"misspelt","osm":["N6276289483"],"name":"Afrodit","box":[8.82776,53.07264,8.82776,53.07264],"within":100}
-{"q":"Der Senator für Fiannzen, Bremen","kind":"misspelt","osm":["N11247816529"],"name":"Der Senator für Finanzen","box":[8.76765,53.07434,8.76765,53.07434],"within":100}
-{"q":"Bremer Starße, Bremerhaven","kind":"misspelt","osm":["W1200631394","W23403092","W27795381","W28930168","W683499789"],"name":"Bremer Straße","box":[8.60087,53.49843,8.60352,53.50468],"within":100}
+{"q":"Ralf Vogel Aquaristtik, Bremen","kind":"misspelt","osm":["N929190138"],"name":"Ralf Vogel Aquaristik","box":[8.80546,53.06155,8.80546,53.06155],"within":100}
+{"q":"Heckmann Metaall- und Maschinenbau GmbH, Bremen","kind":"misspelt","osm":["W293323745"],"name":"Heckmann Metall- und Maschinenbau GmbH","box":[8.69721,53.14076,8.69839,53.14129],"within":100}
+{"q":"Kampdofer Damm, Bremen","kind":"misspelt","osm":["W24395104","W267420626","W371435924","W939056279"],"name":"Kamphofer Damm","box":[8.75748,53.08177,8.7602,53.08798],"within":100}
+{"q":"Rudlof Fritz Gmbh, Bremen","kind":"misspelt","osm":["N6274770734"],"name":"Rudolf Fritz Gmbh","box":[8.8662,53.07001,8.8662,53.07001],"within":100}
+{"q":"Shiva Breemrhaven, Bremerhaven","kind":"misspelt","osm":["N11242751537"],"name":"Shiva Bremerhaven","box":[8.57801,53.55441,8.57801,53.55441],"within":100}
+{"q":"Bucthstraße, Bremerhaven","kind":"misspelt","osm":["W1157758422","W23402894"],"name":"Buchtstraße","box":[8.59116,53.53291,8.5978,53.53413],"within":100}
 {"q":"Hugo Altenug, Bremen","kind":"misspelt","osm":["N2367030951"],"name":"Hugo Altgenug","box":[8.81966,53.0732,8.81966,53.0732],"within":100}
-{"q":"Hmpenweg, Bremen","kind":"misspelt","osm":["W24219450"],"name":"Hempenweg","box":[8.77157,53.07905,8.77341,53.08101],"within":100}
+{"q":"Aazienstraße, Bremen","kind":"misspelt","osm":["W216172334","W216172335","W24219449"],"name":"Akazienstraße","box":[8.77828,53.07621,8.7803,53.0783],"within":100}
 {"q":"Selin Feinkot, Bremen","kind":"misspelt","osm":["N2466680176"],"name":"Selin Feinkost","box":[8.82356,53.07644,8.82356,53.07644],"within":100}
 {"q":"Chvysanthemenweg, Bremen","kind":"misspelt","osm":["W4779541"],"name":"Chrysanthemenweg","box":[8.80427,53.10371,8.80789,53.104],"within":100}
 {"q":"Schierker Staße, Bremen","kind":"misspelt","osm":["W4757775","W4764038","W893945470"],"name":"Schierker Straße","box":[8.84585,53.06646,8.84676,53.06833],"within":100}
-{"q":"Iris Bleer, Bremen","kind":"misspelt","osm":["N469848999"],"name":"Iris Bleyer","box":[8.85397,53.08272,8.85397,53.08272],"within":100}
-{"q":"Astrid-Lindgen-Straße, Bremen","kind":"misspelt","osm":["W4631869"],"name":"Astrid-Lindgren-Straße","box":[8.82232,53.09929,8.82388,53.10006],"within":100}
-{"q":"Millstätter Stpaße, Bremen","kind":"misspelt","osm":["W220316143","W220316144","W61226703"],"name":"Millstätter Straße","box":[8.86094,53.09967,8.86417,53.10258],"within":100}
-{"q":"Posatgentur, Ritterhude","kind":"misspelt","osm":["N619458426"],"name":"Postagentur","box":[8.68739,53.17921,8.68739,53.17921],"within":100}
-{"q":"Onkel Ba's Streetkicthen, Bremen","kind":"misspelt","osm":["N10267063181"],"name":"Onkel Ba's Streetkitchen","box":[8.8304,53.08549,8.8304,53.08549],"within":100}
-{"q":"Bremer Loggenhaus, Bremen","kind":"misspelt","osm":["N2809637950"],"name":"Bremer Logenhaus","box":[8.84133,53.08112,8.84133,53.08112],"within":100}
-{"q":"Kantstrßae, Bremerhaven","kind":"misspelt","osm":["W1213985487"],"name":"Kantstraße","box":[8.56703,53.55848,8.56746,53.55855],"within":100}
-{"q":"Hifischbecken, Bremen","kind":"misspelt","osm":["N293216704"],"name":"Haifischbecken","box":[8.83081,53.07155,8.83081,53.07155],"within":100}
-{"q":"Dr. Jan von Lübce, Bremen","kind":"misspelt","osm":["N6007601625"],"name":"Dr. Jan von Lübcke","box":[8.87964,53.10272,8.87964,53.10272],"within":100}
-{"q":"Edebsa Grill, Bremerhaven","kind":"misspelt","osm":["N4711874048"],"name":"Edessa Grill","box":[8.58625,53.56076,8.58625,53.56076],"within":100}
-{"q":"Heinrmch-Seekamp-Straße, Bremen","kind":"misspelt","osm":["W27047879"],"name":"Heinrich-Seekamp-Straße","box":[8.71222,53.17352,8.71298,53.1742],"within":100}
-{"q":"Der Böse (Granti de bleu de Vivre), Bremen","kind":"misspelt","osm":["N1761370891"],"name":"Der Böse (Granit de bleu de Vivre)","box":[8.81049,53.08094,8.81049,53.08094],"within":100}
-{"q":"Togostrraße, Bremen","kind":"misspelt","osm":["N7500989818"],"name":"Togostraße","box":[8.74158,53.12592,8.74158,53.12592],"within":100}
-{"q":"Weiigel, Bremerhaven","kind":"misspelt","osm":["N4068186372"],"name":"Weigel","box":[8.59364,53.55475,8.59364,53.55475],"within":100}
-{"q":"Hanna-Kunnath-Straße, Bremen","kind":"misspelt","osm":["W262279265","W262279266","W262279267","W317309351","W35447715","W35447717","W4274388","W4274389","W4274392","W4274393","W4274394"],"name":"Hanna-Kunath-Straße","box":[8.77548,53.05259,8.78306,53.05518],"within":100}
-{"q":"Bistro Cafe Remberii 66, Bremen","kind":"misspelt","osm":["N12387463723"],"name":"Bistro Cafe Remberti 66","box":[8.81757,53.07967,8.81757,53.07967],"within":100}
-{"q":"Siemens Betriebkrankenkasse, Bremen","kind":"misspelt","osm":["N764900899"],"name":"Siemens Betriebskrankenkasse","box":[8.859,53.1032,8.859,53.1032],"within":100}
-{"q":"Kleintierpraxis Dr. Susanne Vennefroone, Bremen","kind":"misspelt","osm":["N1306129963"],"name":"Kleintierpraxis Dr. Susanne Vennefrohne","box":[8.84403,53.03447,8.84403,53.03447],"within":100}
-{"q":"Formagerie...und mehr, Bremen","kind":"misspelt","osm":["N12133402125"],"name":"Fromagerie...und mehr","box":[8.81816,53.07224,8.81816,53.07224],"within":100}
-{"q":"Rittterkamp, Bremen","kind":"misspelt","osm":["W1019513614","W25749622"],"name":"Ritterkamp","box":[8.62537,53.17539,8.62854,53.17613],"within":100}
-{"q":"Cafe Bügerhaus, Bremen","kind":"misspelt","osm":["N295151015"],"name":"Cafe Bürgerhaus","box":[8.61731,53.1742,8.61731,53.1742],"within":100}
-{"q":"Postlank Finanzberatung, Bremen","kind":"misspelt","osm":["N11497584020"],"name":"Postbank Finanzberatung","box":[8.57114,53.19565,8.57114,53.19565],"within":100}
-{"q":"Schäerheide, Bremen","kind":"misspelt","osm":["W27438272"],"name":"Schäferheide","box":[8.6511,53.17168,8.65129,53.17253],"within":100}
-{"q":"Else Hirscheld, Bremen","kind":"misspelt","osm":["N2366946635"],"name":"Else Hirschfeld","box":[8.80221,53.07938,8.80221,53.07938],"within":100}
-{"q":"Decihweg, Bremen","kind":"misspelt","osm":["W1148207658","W1189998951","W23422195","W23422196","W23422208","W23422211","W38090582"],"name":"Deichweg","box":[8.69067,53.15812,8.70397,53.16733],"within":100}
-{"q":"Grundschule Buurgdamm, Bremen","kind":"misspelt","osm":["W27049653"],"name":"Grundschule Burgdamm","box":[8.70774,53.17155,8.70941,53.1728],"within":100}
-{"q":"Dsitelkampsweg, Bremen","kind":"misspelt","osm":["W23368368","W291469501"],"name":"Distelkampsweg","box":[8.8985,53.1182,8.90343,53.11988],"within":100}
-{"q":"Lampehxf, Bremen","kind":"misspelt","osm":["W111588056","W111588057","W111588058","W111588059","W111588060","W111588061","W202425838","W52108078","W810572490"],"name":"Lampehof","box":[8.72594,53.05399,8.73107,53.05543],"within":100}
-{"q":"Rüdeelskamp, Bremen","kind":"misspelt","osm":["W1120983497","W26407798","W27521464"],"name":"Rüdelskamp","box":[8.56252,53.18968,8.56845,53.19321],"within":100}
-{"q":"Rosket's, Bremen","kind":"misspelt","osm":["N2854222751"],"name":"Rocket's","box":[8.75485,53.1193,8.75485,53.1193],"within":100}
-{"q":"Am Scahufenster, Bremerhaven","kind":"misspelt","osm":["W1047662186","W1279305539","W190499324","W28934217","W4432958","W71181659","W71181661","W71181664"],"name":"Am Schaufenster","box":[8.58518,53.52102,8.58787,53.52295],"within":100}
-{"q":"Haus Mittelsbürn, Bremen","kind":"misspelt","osm":["W162241218"],"name":"Haus Mittelsbüren","box":[8.86594,53.09274,8.86623,53.09302],"within":100}
-{"q":"Oslebshaauser Café, Bremen","kind":"misspelt","osm":["N825244285"],"name":"Oslebshauser Café","box":[8.73941,53.13291,8.73941,53.13291],"within":100}
-{"q":"Gartenaldee, Bremen","kind":"misspelt","osm":["W146980587"],"name":"Gartenallee","box":[8.89246,53.09422,8.89308,53.09457],"within":100}
-{"q":"Osteopathie am Mühlenviertel Praxis Glser, Bremen","kind":"misspelt","osm":["N8420717578"],"name":"Osteopathie am Mühlenviertel Praxis Gläser","box":[8.8767,53.10162,8.8767,53.10162],"within":100}
-{"q":"Fleming’s Braserie & Wine Bar, Bremen","kind":"misspelt","osm":["N2547255001"],"name":"Fleming’s Brasserie & Wine Bar","box":[8.81413,53.08231,8.81413,53.08231],"within":100}
-{"q":"Useddmstraße, Bremen","kind":"misspelt","osm":["W24693371"],"name":"Usedomstraße","box":[8.69762,53.18133,8.70263,53.18303],"within":100}
+{"q":"Caaser's, Bremen","kind":"misspelt","osm":["N2854222753"],"name":"Caeser's","box":[8.77034,53.11046,8.77034,53.11046],"within":100}
+{"q":"Linden-Apohteke, Bremen","kind":"misspelt","osm":["N3326850324"],"name":"Linden-Apotheke","box":[8.74253,53.12995,8.74253,53.12995],"within":100}
+{"q":"Schulturnhallle Heuen, Bremen","kind":"misspelt","osm":["W245116451"],"name":"Schulturnhalle Heuen","box":[8.72908,53.13369,8.72938,53.13403],"within":100}
+{"q":"Rbert-Koch-Apotheke, Bremen","kind":"misspelt","osm":["N296134504"],"name":"Robert-Koch-Apotheke","box":[8.82224,53.04064,8.82224,53.04064],"within":100}
+{"q":"NGG Regin Bremen-Weser-Elbe, Bremen","kind":"misspelt","osm":["N9366819221"],"name":"NGG Region Bremen-Weser-Elbe","box":[8.81465,53.081,8.81465,53.081],"within":100}
+{"q":"Am Kapellenerg, Bremen","kind":"misspelt","osm":["W23900040","W685138655","W685138656"],"name":"Am Kapellenberg","box":[8.66181,53.16176,8.66555,53.16426],"within":100}
+{"q":"Bilestraße, Bremen","kind":"misspelt","osm":["W23187019"],"name":"Bilsestraße","box":[8.8009,53.08384,8.8021,53.08451],"within":100}
+{"q":"Bewgeungsbad, Bremen","kind":"misspelt","osm":["N1958624547"],"name":"Bewegungsbad","box":[8.80241,53.06972,8.80241,53.06972],"within":100}
+{"q":"Park Richarddson, Bremen","kind":"misspelt","osm":["W27789721"],"name":"Park Richardson","box":[8.66008,53.16449,8.66169,53.16708],"within":100}
+{"q":"Claus-Albert-Addix-Brunnnen, Bremen","kind":"misspelt","osm":["N2024585957"],"name":"Claus-Albert-Addix-Brunnen","box":[8.8227,53.09291,8.8227,53.09291],"within":100}
+{"q":"Schmalzred, Bremerhaven","kind":"misspelt","osm":["W120838111","W120838281"],"name":"Schmalzried","box":[8.59311,53.54763,8.59383,53.54913],"within":100}
+{"q":"Weißgesichtsseidenaffe, Köhleruchildkröte und Grüner Leguan, Bremerhaven","kind":"misspelt","osm":["W360421800"],"name":"Weißgesichtsseidenaffe, Köhlerschildkröte und Grüner Leguan","box":[8.57068,53.54462,8.57078,53.54471],"within":100}
+{"q":"An Hackflds Park, Bremen","kind":"misspelt","osm":["W323730491","W35051839","W35403660"],"name":"An Hackfelds Park","box":[8.65855,53.17286,8.66309,53.17344],"within":100}
+{"q":"Rocet's, Bremen","kind":"misspelt","osm":["N2854222751"],"name":"Rocket's","box":[8.75485,53.1193,8.75485,53.1193],"within":100}
+{"q":"Sutbbmann + Rupprecht, Bremen","kind":"misspelt","osm":["N7056482186"],"name":"Stubbmann + Rupprecht","box":[8.8214,53.07487,8.8214,53.07487],"within":100}
+{"q":"Dr. G. Mehler, A.Stößxr, Bremen","kind":"misspelt","osm":["N7997562457"],"name":"Dr. G. Mehler, A.Stößer","box":[8.78783,53.07029,8.78783,53.07029],"within":100}
+{"q":"Schhule an der Glockenstraße, Bremen","kind":"misspelt","osm":["W42044258"],"name":"Schule an der Glockenstraße","box":[8.8881,53.0548,8.88951,53.05591],"within":100}
+{"q":"Ansar-Säule, Bremen","kind":"misspelt","osm":["N1269992397"],"name":"Ansgar-Säule","box":[8.80308,53.07882,8.80308,53.07882],"within":100}
+{"q":"Sporthalle SV Werker, Bremen","kind":"misspelt","osm":["W89957281"],"name":"Sporthalle SV Werder","box":[8.84061,53.07127,8.84158,53.0717],"within":100}
+{"q":"Johann-Wischhhsen-Weg, Bremen","kind":"misspelt","osm":["W189818756","W23371798","W28979261","W28979262"],"name":"Johann-Wischhusen-Weg","box":[8.89995,53.1254,8.90172,53.12604],"within":100}
+{"q":"Freie Tankstele im Hansa Carré, Bremen","kind":"misspelt","osm":["N1337213432"],"name":"Freie Tankstelle im Hansa Carré","box":[8.87133,53.0632,8.87133,53.0632],"within":100}
+{"q":"Thulstraße, Bremerhaven","kind":"misspelt","osm":["W1197454383","W28928684"],"name":"Thunstraße","box":[8.59826,53.50608,8.61122,53.50844],"within":100}
+{"q":"Bohlken und Engellhardt, Bremen","kind":"misspelt","osm":["N5109225825"],"name":"Bohlken und Engelhardt","box":[8.8565,53.09037,8.8565,53.09037],"within":100}
+{"q":"Phhysiomed Bremen, Bremen","kind":"misspelt","osm":["N8553157849"],"name":"Physiomed Bremen","box":[8.78559,53.09569,8.78559,53.09569],"within":100}
+{"q":"Nehlssen GmbH & Co. KG, Bremen","kind":"misspelt","osm":["W25664400","W26482371"],"name":"Nehlsen GmbH & Co. KG","box":[8.63996,53.1693,8.64071,53.16989],"within":100}
+{"q":"Bughtstraße, Bremen","kind":"misspelt","osm":["W271787793","W329063282","W4386952","W486426339","W486426340"],"name":"Buchtstraße","box":[8.81126,53.07358,8.81191,53.07495],"within":100}
+{"q":"Hellfish Tatteo, Bremen","kind":"misspelt","osm":["N4738196912"],"name":"Hellfish Tattoo","box":[8.77282,53.09093,8.77282,53.09093],"within":100}
+{"q":"Konssul-Smidt-Straße, Bremen","kind":"misspelt","osm":["W1023941230","W188546631","W188546633","W188546635","W189848298","W23209820","W23290648","W249303779","W249303781","W290995423","W327178839","W33741177","W33741178","W472166664","W62271422","W62271433","W66344311","W66344312","W66461647","W802173770","W94173445","W946033685","W946033686"],"name":"Konsul-Smidt-Straße","box":[8.7599,53.08696,8.78279,53.09826],"within":100}
+{"q":"Polizeikommissariaat Nord, Bremen","kind":"misspelt","osm":["W1453073257"],"name":"Polizeikommissariat Nord","box":[8.62745,53.16846,8.62823,53.16892],"within":100}
+{"q":"Orktampsweg, Bremen","kind":"misspelt","osm":["W305902360","W4432931","W4923972"],"name":"Ortkampsweg","box":[8.72162,53.05696,8.72377,53.0603],"within":100}
+{"q":"Villa Schüte, Bremen","kind":"misspelt","osm":["W162134564"],"name":"Villa Schütte","box":[8.87394,53.09074,8.87438,53.09095],"within":100}
+{"q":"Oslebshaauser Kiosk, Bremen","kind":"misspelt","osm":["N825244789"],"name":"Oslebshauser Kiosk","box":[8.73947,53.13287,8.73947,53.13287],"within":100}
+{"q":"Erlingpldtz, Bremen","kind":"misspelt","osm":["W146980584"],"name":"Erlingplatz","box":[8.78185,53.09372,8.7822,53.094],"within":100}
+{"q":"Physiotherapie Schütte, Kösling & Patner, Bremen","kind":"misspelt","osm":["N8419210831"],"name":"Physiotherapie Schütte, Kösling & Partner","box":[8.8715,53.09964,8.8715,53.09964],"within":100}
+{"q":"Theaergarage, Bremerhaven","kind":"misspelt","osm":["N2542120289"],"name":"Theatergarage","box":[8.58119,53.54003,8.58119,53.54003],"within":100}
+{"q":"Heddeweg, Ritterhude","kind":"misspelt","osm":["W24693340"],"name":"Heideweg","box":[8.70071,53.18333,8.70293,53.18411],"within":100}
 {"q":"Atlenburger Straße, Bremen","kind":"misspelt","osm":["W4757767","W893946834"],"name":"Altenburger Straße","box":[8.84696,53.06868,8.84927,53.06908],"within":100}
-{"q":"Die Bremre Stadtmusikanten, Bremen","kind":"misspelt","osm":["N268618473"],"name":"Die Bremer Stadtmusikanten","box":[8.80753,53.07621,8.80753,53.07621],"within":100}
+{"q":"TRYP Bremne Airport, Bremen","kind":"misspelt","osm":["N268685745"],"name":"TRYP Bremen Airport","box":[8.78751,53.06284,8.78751,53.06284],"within":100}
 {"q":"Hardenbeergstraße, Bremen","kind":"misspelt","osm":["W216495509","W253196123","W253196124","W262149631","W32058476","W371435922","W4281033","W4281034","W4812637","W8113508"],"name":"Hardenbergstraße","box":[8.80374,53.05943,8.81119,53.06509],"within":100}
-{"q":"KiTa Hemeingen, Bremen","kind":"misspelt","osm":["N12041976233"],"name":"KiTa Hemelingen","box":[8.88812,53.05575,8.88812,53.05575],"within":100}
-{"q":"Wilhesm-Focke-Oberschule, Bremen","kind":"misspelt","osm":["W244609332"],"name":"Wilhelm-Focke-Oberschule","box":[8.89628,53.10869,8.89834,53.1106],"within":100}
-{"q":"Kinder- und Familientzentrum Burgdammer Srraße, Bremen","kind":"misspelt","osm":["W1339587656"],"name":"Kinder- und Familientzentrum Burgdammer Straße","box":[8.7115,53.16983,8.7124,53.17019],"within":100}
+{"q":"Begegnugsstätte Bürgerpark Süd, Bremerhaven","kind":"misspelt","osm":["N12039753394"],"name":"Begegnungsstätte Bürgerpark Süd","box":[8.61542,53.53022,8.61542,53.53022],"within":100}
+{"q":"Gymnasism Vegesack, Bremen","kind":"misspelt","osm":["W244609314"],"name":"Gymnasium Vegesack","box":[8.62117,53.17528,8.6231,53.17696],"within":100}
 {"q":"Phyysio Vital Findorff, Bremen","kind":"misspelt","osm":["N356518774"],"name":"Physio Vital Findorff","box":[8.79943,53.09476,8.79943,53.09476],"within":100}
 {"q":"Befortstraße, Bremen","kind":"misspelt","osm":["W23313391"],"name":"Belfortstraße","box":[8.85061,53.08002,8.85178,53.08142],"within":100}
-{"q":"Am Pumpewrk, Bremerhaven","kind":"misspelt","osm":["W1325197578","W28929814","W28941969"],"name":"Am Pumpwerk","box":[8.58735,53.52155,8.58808,53.52237],"within":100}
-{"q":"Spiten Gebel, Bremen","kind":"misspelt","osm":["N2401681929"],"name":"Spitzen Gebel","box":[8.80658,53.07516,8.80658,53.07516],"within":100}
-{"q":"Autoplege Jakob Paustian, Bremerhaven","kind":"misspelt","osm":["N800925473"],"name":"Autopflege Jakob Paustian","box":[8.60127,53.57001,8.60127,53.57001],"within":100}
-{"q":"Kigchi, Bremen","kind":"misspelt","osm":["N292955588"],"name":"Kimchi","box":[8.83478,53.07401,8.83478,53.07401],"within":100}
-{"q":"Üebrseering, Bremerhaven","kind":"misspelt","osm":["W10898519","W182513590"],"name":"Überseering","box":[8.54481,53.59271,8.54966,53.59743],"within":100}
-{"q":"Kindergarrten Sternschnuppe, Bremen","kind":"misspelt","osm":["W252210792"],"name":"Kindergarten Sternschnuppe","box":[8.91091,53.10235,8.9116,53.10262],"within":100}
-{"q":"westphhalia Autowäsche, Bremerhaven","kind":"misspelt","osm":["W258530490"],"name":"westphalia Autowäsche","box":[8.59453,53.56516,8.59462,53.56525],"within":100}
-{"q":"Oberbzockland, Bremen","kind":"misspelt","osm":["W36130711"],"name":"Oberblockland","box":[8.84627,53.13002,8.86412,53.14333],"within":100}
-{"q":"Charlotrenstraße, Bremen","kind":"misspelt","osm":["W20603967"],"name":"Charlottenstraße","box":[8.81797,53.07318,8.81993,53.07378],"within":100}
-{"q":"Autocenter Weher, Bremen","kind":"misspelt","osm":["N6905530389"],"name":"Autocenter Weyher","box":[8.78284,53.07507,8.78284,53.07507],"within":100}
-{"q":"Radeemacher Metallbau, Bremen","kind":"misspelt","osm":["N2720952093"],"name":"Rademacher Metallbau","box":[8.75427,53.12532,8.75427,53.12532],"within":100}
-{"q":"Yogazenturm Bremen, Bremen","kind":"misspelt","osm":["N4940829193"],"name":"Yogazentrum Bremen","box":[8.85079,53.08674,8.85079,53.08674],"within":100}
-{"q":"Sonnestraße, Bremerhaven","kind":"misspelt","osm":["W1350371398","W27568573","W27575484"],"name":"Sonnenstraße","box":[8.57303,53.54832,8.57627,53.54905],"within":100}
-{"q":"Iqtermezzo, Bremen","kind":"misspelt","osm":["W374371057"],"name":"Intermezzo","box":[8.80932,53.0751,8.80965,53.07529],"within":100}
-{"q":"Freie Mssikschule Bremen-Nord, Bremen","kind":"misspelt","osm":["N12159359635"],"name":"Freie Musikschule Bremen-Nord","box":[8.61785,53.17525,8.61785,53.17525],"within":100}
-{"q":"Felllomenal, Bremen","kind":"misspelt","osm":["N7467367042"],"name":"Fellomenal","box":[8.89594,53.05914,8.89594,53.05914],"within":100}
-{"q":"Brhmische Landesmedienanstalt, Bremen","kind":"misspelt","osm":["N338168435"],"name":"Bremische Landesmedienanstalt","box":[8.81348,53.07811,8.81348,53.07811],"within":100}
-{"q":"Sanddra Reineking Frisuren, Bremen","kind":"misspelt","osm":["N3421365431"],"name":"Sandra Reineking Frisuren","box":[8.90981,53.03878,8.90981,53.03878],"within":100}
-{"q":"Jugendcwub Fockengrund, Bremen","kind":"misspelt","osm":["N8579444869"],"name":"Jugendclub Fockengrund","box":[8.71522,53.15106,8.71522,53.15106],"within":100}
+{"q":"Klsuhof","kind":"misspelt","osm":["N9186813540"],"name":"Klushof","box":[8.59096,53.56058,8.59096,53.56058],"within":3000}
+{"q":"Sitzzendes Paar, Bremen","kind":"misspelt","osm":["N1773906842"],"name":"Sitzendes Paar","box":[8.79691,53.06919,8.79691,53.06919],"within":100}
+{"q":"Pumwperk Bayernstraße, Bremen","kind":"misspelt","osm":["N2187028317"],"name":"Pumpwerk Bayernstraße","box":[8.80435,53.1047,8.80435,53.1047],"within":100}
+{"q":"Bei Herrzogs, Bremen","kind":"misspelt","osm":["N663468580"],"name":"Bei Herzogs","box":[8.81082,53.09535,8.81082,53.09535],"within":100}
+{"q":"Haus Hradenberg, Bremen","kind":"misspelt","osm":["W256567330"],"name":"Haus Hardenberg","box":[8.7655,53.07945,8.76619,53.07974],"within":100}
+{"q":"Moorhöffe, Bremerhaven","kind":"misspelt","osm":["W23403160","W36891362"],"name":"Moorhöfe","box":[8.60973,53.51071,8.61,53.51395],"within":100}
+{"q":"Farger Strße, Bremen","kind":"misspelt","osm":["W1248915806","W1349124612","W1387058493","W1387058494","W189145753","W189145754","W189145756","W234173589","W234241306","W24715173","W261298992","W28142813","W28145840","W28145841","W301729242","W323961072","W323961073","W324118012","W447243829","W447243830","W46577727","W4769937","W60176730","W810518548","W851623150","W966430362"],"name":"Farger Straße","box":[8.51475,53.19266,8.53457,53.20675],"within":100}
+{"q":"Loraewg, Bremen","kind":"misspelt","osm":["W23904217"],"name":"Loraweg","box":[8.81966,53.05996,8.81995,53.06082],"within":100}
+{"q":"Pit Stop Autoserviec, Bremen","kind":"misspelt","osm":["N1448996614"],"name":"Pit Stop Autoservice","box":[8.8725,53.09983,8.8725,53.09983],"within":100}
+{"q":"Diamond Jewelllery, Bremerhaven","kind":"misspelt","osm":["N2426962254"],"name":"Diamond Jewellery","box":[8.57691,53.54554,8.57691,53.54554],"within":100}
+{"q":"Drydae, Bremen","kind":"misspelt","osm":["N2362874614"],"name":"Dryade","box":[8.80758,53.07525,8.80758,53.07525],"within":100}
+{"q":"Börges Gesundes Stzen, Bremerhaven","kind":"misspelt","osm":["N4715194843"],"name":"Börges Gesundes Sitzen","box":[8.58999,53.5653,8.58999,53.5653],"within":100}
+{"q":"Romberg / Bllasse, Bremen","kind":"misspelt","osm":["N849099460"],"name":"Romberg / Blasse","box":[8.81318,53.10216,8.81318,53.10216],"within":100}
+{"q":"Yadrstick Robotics, Bremen","kind":"misspelt","osm":["N12566221376"],"name":"Yardstick Robotics","box":[8.8608,53.10391,8.8608,53.10391],"within":100}
+{"q":"Ilse Hirschfeyd, Bremen","kind":"misspelt","osm":["N2366946634"],"name":"Ilse Hirschfeld","box":[8.80221,53.07938,8.80221,53.07938],"within":100}
+{"q":"Carl-Ronning-Strhße, Bremen","kind":"misspelt","osm":["W4277200"],"name":"Carl-Ronning-Straße","box":[8.80676,53.07797,8.8076,53.07855],"within":100}
+{"q":"Steinmetzeenweg, Bremen","kind":"misspelt","osm":["W15958600","W19831845","W19831846","W19832590"],"name":"Steinmetzenweg","box":[8.91432,53.05979,8.9173,53.06266],"within":100}
+{"q":"Zum Ghünen Jäger, Bremen","kind":"misspelt","osm":["N338793987"],"name":"Zum Grünen Jäger","box":[8.52379,53.20344,8.52379,53.20344],"within":100}
+{"q":"Assmaann GmbH, Bremen","kind":"misspelt","osm":["N3421365429"],"name":"Assmann GmbH","box":[8.90993,53.03909,8.90993,53.03909],"within":100}
+{"q":"Muttwr mit Kind, Bremen","kind":"misspelt","osm":["N8571766772"],"name":"Mutter mit Kind","box":[8.72181,53.1765,8.72181,53.1765],"within":100}
 {"q":"Nordstern Spielobhek, Bremen","kind":"misspelt","osm":["N2528495579"],"name":"Nordstern Spielothek","box":[8.81004,53.0956,8.81004,53.0956],"within":100}
-{"q":"Gorch-Fock-Staße, Bremerhaven","kind":"misspelt","osm":["W28313418"],"name":"Gorch-Fock-Straße","box":[8.58415,53.55536,8.58667,53.55598],"within":100}
-{"q":"Madame & Monssieur, Bremen","kind":"misspelt","osm":["N7267095612"],"name":"Madame & Monsieur","box":[8.78933,53.09289,8.78933,53.09289],"within":100}
-{"q":"Fleischer Innug Bremen, Bremen","kind":"misspelt","osm":["N10833983807"],"name":"Fleischer Innung Bremen","box":[8.74593,53.13577,8.74593,53.13577],"within":100}
+{"q":"Ufestraße, Bremerhaven","kind":"misspelt","osm":["W28291772","W929282571","W929282572"],"name":"Uferstraße","box":[8.57975,53.54673,8.58095,53.54761],"within":100}
+{"q":"Taubeentraum, Bremen","kind":"misspelt","osm":["N7267020476"],"name":"Taubentraum","box":[8.78796,53.09384,8.78796,53.09384],"within":100}
+{"q":"Brita's Salon, Bremerhaven","kind":"misspelt","osm":["N10831668006"],"name":"Britta's Salon","box":[8.59769,53.53323,8.59769,53.53323],"within":100}
 {"q":"Wilhelm-Kleemann-Streße, Bremen","kind":"misspelt","osm":["W4287330"],"name":"Wilhelm-Kleemann-Straße","box":[8.83036,53.03032,8.83097,53.03157],"within":100}
-{"q":"Feuerwehr- und Rettungsleitstelle Bremn, Bremen","kind":"misspelt","osm":["N5740497613"],"name":"Feuerwehr- und Rettungsleitstelle Bremen","box":[8.80145,53.08357,8.80145,53.08357],"within":100}
-{"q":"ASB – Ambulante Pfnege, Bremen","kind":"misspelt","osm":["N10597350051"],"name":"ASB – Ambulante Pflege","box":[8.84353,53.06904,8.84353,53.06904],"within":100}
-{"q":"Info-Point Vegseack, Bremen","kind":"misspelt","osm":["N11811359756"],"name":"Info-Point Vegesack","box":[8.62604,53.16741,8.62604,53.16741],"within":100}
-{"q":"Sicherheitsfachgesphäft Pätsch, Bremen","kind":"misspelt","osm":["N3971486755"],"name":"Sicherheitsfachgeschäft Pätsch","box":[8.78959,53.09681,8.78959,53.09681],"within":100}
-{"q":"Georg-Büchhner-Straße, Bremerhaven","kind":"misspelt","osm":["W105517697","W1134263818","W22907220","W340427214","W73104037","W822782134","W822782135","W822866852","W833139390","W991473346"],"name":"Georg-Büchner-Straße","box":[8.61343,53.52919,8.61524,53.53572],"within":100}
+{"q":"Krankengymnastik und Massae, Bremen","kind":"misspelt","osm":["N5737266595"],"name":"Krankengymnastik und Massage","box":[8.70359,53.17184,8.70359,53.17184],"within":100}
+{"q":"Monsen, Bremen","kind":"misspelt","osm":["N10597350049"],"name":"Mohsen","box":[8.84298,53.06914,8.84298,53.06914],"within":100}
+{"q":"Privaztimmer am Werdersee, Bremen","kind":"misspelt","osm":["N11799400919"],"name":"Privatzimmer am Werdersee","box":[8.81066,53.06216,8.81066,53.06216],"within":100}
+{"q":"ServiceCenper BremerhavenBus, Bremerhaven","kind":"misspelt","osm":["N3966736875"],"name":"ServiceCenter BremerhavenBus","box":[8.59807,53.53481,8.59807,53.53481],"within":100}
+{"q":"Rückerttstraße, Bremerhaven","kind":"misspelt","osm":["W1168956920","W22907200"],"name":"Rückertstraße","box":[8.60246,53.52513,8.60489,53.52565],"within":100}
 {"q":"Ehemaliges Haputpostamt, Bremen","kind":"misspelt","osm":["N2228517035"],"name":"Ehemaliges Hauptpostamt","box":[8.8095,53.07443,8.8095,53.07443],"within":100}
-{"q":"Ostqrhop, Bremen","kind":"misspelt","osm":["W37114471"],"name":"Osterhop","box":[8.90522,53.04632,8.9059,53.04703],"within":100}
-{"q":"Osmerholzer Dorfweg, Bremen","kind":"misspelt","osm":["W37348466"],"name":"Osterholzer Dorfweg","box":[8.9422,53.05577,8.94333,53.05645],"within":100}
-{"q":"Quarantäen, Bremerhaven","kind":"misspelt","osm":["W1161456287"],"name":"Quarantäne","box":[8.57267,53.54583,8.57294,53.54594],"within":100}
-{"q":"Dr. med. Gerald Kbboschek, Bremen","kind":"misspelt","osm":["N6601084780"],"name":"Dr. med. Gerald Kuboschek","box":[8.88555,53.10061,8.88555,53.10061],"within":100}
-{"q":"Johanniter-Unfall-Hilfe e.V., Regionalverband Bremn-Verden, Bremen","kind":"misspelt","osm":["N12636051984"],"name":"Johanniter-Unfall-Hilfe e.V., Regionalverband Bremen-Verden","box":[8.78105,53.05603,8.78105,53.05603],"within":100}
-{"q":"Augenäzrte am Sendesaal, Bremen","kind":"misspelt","osm":["N4986882620"],"name":"Augenärzte am Sendesaal","box":[8.8741,53.0834,8.8741,53.0834],"within":100}
-{"q":"Atrikel 22, Bremen","kind":"misspelt","osm":["W283270488"],"name":"Artikel 22","box":[8.88365,53.09405,8.88367,53.09416],"within":100}
-{"q":"Gotlieb-Daimler-Straße, Stuhr","kind":"misspelt","osm":["W199057263"],"name":"Gottlieb-Daimler-Straße","box":[8.80853,53.02412,8.81581,53.02612],"within":100}
+{"q":"KlimaWekStadt, Bremen","kind":"misspelt","osm":["N5501463083"],"name":"KlimaWerkStadt","box":[8.79575,53.07378,8.79575,53.07378],"within":100}
+{"q":"ÖokMarkt Neustadt, Bremen","kind":"misspelt","osm":["N6194261401"],"name":"ÖkoMarkt Neustadt","box":[8.7912,53.06767,8.7912,53.06767],"within":100}
+{"q":"Whidkey and More, Bremerhaven","kind":"misspelt","osm":["N2574589560"],"name":"Whiskey and More","box":[8.57584,53.54163,8.57584,53.54163],"within":100}
+{"q":"Zum Gbdenken, Bremen","kind":"misspelt","osm":["N6601010636"],"name":"Zum Gedenken","box":[8.87266,53.09833,8.87266,53.09833],"within":100}
+{"q":"Famous Barbr Shop, Bremen","kind":"misspelt","osm":["N12630428192"],"name":"Famous Barber Shop","box":[8.79302,53.07406,8.79302,53.07406],"within":100}
+{"q":"anästhesiteeam am sendesaal, Bremen","kind":"misspelt","osm":["N4986882619"],"name":"anästhesieteam am sendesaal","box":[8.8741,53.08337,8.8741,53.08337],"within":100}
+{"q":"Senioren-Zentrum Shcöne Flora, Bremen","kind":"misspelt","osm":["W283270453"],"name":"Senioren-Zentrum Schöne Flora","box":[8.85248,53.06988,8.85453,53.07056],"within":100}
+{"q":"Seeauser Landstraße, Bremen","kind":"misspelt","osm":["W1212768023","W199529607","W199529610","W920176299"],"name":"Seehauser Landstraße","box":[8.7079,53.11024,8.72315,53.1131],"within":100}
 {"q":"Bürgermeister-Smidt-Strawe, Bremerhaven","kind":"misspelt","osm":["W129586746","W129586747","W15577269","W157667996","W230403719","W230403720","W261600893","W29039790","W300613596","W4683149","W630357640","W693619682","W693807751","W694138449","W821771147","W854963185","W854963186"],"name":"Bürgermeister-Smidt-Straße","box":[8.56606,53.54153,8.58108,53.56037],"within":100}
 {"q":"Riekestraeß, Bremen","kind":"misspelt","osm":["W3999581","W4000648","W4344639"],"name":"Riekestraße","box":[8.86491,53.09511,8.86818,53.09582],"within":100}
 {"q":"Balkn-Hütte, Bremen","kind":"misspelt","osm":["N516377344"],"name":"Balkan-Hütte","box":[8.8493,53.04118,8.8493,53.04118],"within":100}
-{"q":"Orthoädietechnik, Bremen","kind":"misspelt","osm":["N4127915136"],"name":"Orthopädietechnik","box":[8.68267,53.17402,8.68267,53.17402],"within":100}
-{"q":"Kinndertagesstätte St. Georg, Bremen","kind":"misspelt","osm":["W316578706"],"name":"Kindertagesstätte St. Georg","box":[8.87368,53.10196,8.87433,53.10232],"within":100}
-{"q":"China Biistro Lotus, Bremen","kind":"misspelt","osm":["N2640314344"],"name":"China Bistro Lotus","box":[8.73509,53.0442,8.73509,53.0442],"within":100}
-{"q":"Rolandstrßae, Bremen","kind":"misspelt","osm":["W24942326","W4718279"],"name":"Rolandstraße","box":[8.79848,53.07104,8.80139,53.07246],"within":100}
-{"q":"Eigentümerstandortgmeinschaft Lehe (ESG-Lehe e.V.), Bremerhaven","kind":"misspelt","osm":["N1175620970"],"name":"Eigentümerstandortgemeinschaft Lehe (ESG-Lehe e.V.)","box":[8.58193,53.55683,8.58193,53.55683],"within":100}
+{"q":"Physioherapiepraxis im Lesumpark, Bremen","kind":"misspelt","osm":["N4127871795"],"name":"Physiotherapiepraxis im Lesumpark","box":[8.6824,53.17407,8.6824,53.17407],"within":100}
+{"q":"Gottfricd, Bremen","kind":"misspelt","osm":["N3714650438"],"name":"Gottfried","box":[8.80041,53.06123,8.80041,53.06123],"within":100}
+{"q":"Bfw - Berufsföredrungswerk Friedehorst Bremen, Bremerhaven","kind":"misspelt","osm":["N4307018177"],"name":"Bfw - Berufsförderungswerk Friedehorst Bremen","box":[8.594,53.58014,8.594,53.58014],"within":100}
+{"q":"brgerme, Bremerhaven","kind":"misspelt","osm":["N3227071243"],"name":"burgerme","box":[8.57257,53.55015,8.57257,53.55015],"within":100}
+{"q":"Gräveenhorster Straße, Bremen","kind":"misspelt","osm":["W25891876"],"name":"Grävenhorster Straße","box":[8.59836,53.18234,8.60444,53.18248],"within":100}
+{"q":"Unikmu, Bremen","kind":"misspelt","osm":["N806621862"],"name":"Unikum","box":[8.85282,53.10772,8.85282,53.10772],"within":100}
+{"q":"Le-Havre-Sraße, Bremen","kind":"misspelt","osm":["W224671916","W224671917","W249949001"],"name":"Le-Havre-Straße","box":[8.89555,53.03369,8.89648,53.0361],"within":100}
+{"q":"Gsätehaus, Bremen","kind":"misspelt","osm":["W32037625"],"name":"Gästehaus","box":[8.77266,53.10118,8.77293,53.10134],"within":100}
 {"q":"August-Bebel-A","kind":"partial","osm":["W166332399","W179786132","W179787145","W243431640","W27611804","W4381720","W4382222","W4382226","W4382228","W50982690","W862766211","W862766212","W880915324"],"name":"August-Bebel-Allee","box":[8.87238,53.08517,8.88897,53.08633],"within":100}
 {"q":"Hessenstein","kind":"partial","osm":["W1100579812","W296323324"],"name":"Hessensteinstraße","box":[8.75236,53.10235,8.75324,53.103],"within":100}
 {"q":"Roggenwe","kind":"partial","osm":["W19831795"],"name":"Roggenweg","box":[8.88776,53.06764,8.90028,53.06828],"within":100}
 {"q":"Sauerlandstra","kind":"partial","osm":["W4757033"],"name":"Sauerlandstraße","box":[8.85519,53.07162,8.8555,53.07226],"within":100}
-{"q":"Neuenkirchener","kind":"partial","osm":["W142684989","W205319208"],"name":"Neuenkirchener Weg","box":[8.55982,53.1944,8.56758,53.20247],"within":100}
-{"q":"Bergstra","kind":"partial","osm":["W28930587"],"name":"Bergstraße","box":[8.59242,53.52688,8.59264,53.52818],"within":100}
+{"q":"Neuenkirchener","kind":"partial","osm":["W142684989","W205319208","W244985092"],"name":"Neuenkirchener Weg","box":[8.55899,53.1944,8.56758,53.20329],"within":100}
+{"q":"Talstraß","kind":"partial","osm":["W28930584","W630061117","W630061118"],"name":"Talstraße","box":[8.59145,53.52689,8.59194,53.52863],"within":100}
 {"q":"Grenzweh","kind":"partial","osm":["W23562230","W282397791","W919756154","W925547022"],"name":"Grenzwehr","box":[8.93637,53.06781,8.94403,53.0738],"within":100}
 {"q":"Hinter der Grambker K","kind":"partial","osm":["W11852567","W23436208"],"name":"Hinter der Grambker Kirche","box":[8.71627,53.14227,8.71849,53.14403],"within":100}
 {"q":"Worpsweder Str","kind":"partial","osm":["W184732269","W4615635","W4615636"],"name":"Worpsweder Straße","box":[8.80164,53.09047,8.80927,53.09384],"within":100}
@@ -1104,10 +1104,9 @@
 {"q":"Rotdornpf","kind":"partial","osm":["W209326478","W23945588","W245117364","W245117365","W26184101"],"name":"Rotdornpfad","box":[8.89667,53.09462,8.90236,53.09632],"within":100}
 {"q":"Rasingstra","kind":"partial","osm":["W4294893"],"name":"Rasingstraße","box":[8.79395,53.06363,8.79621,53.06498],"within":100}
 {"q":"Schlegelst","kind":"partial","osm":["W23578098","W262149634"],"name":"Schlegelstraße","box":[8.81008,53.05815,8.81162,53.05898],"within":100}
-{"q":"Fabrikenufe","kind":"partial","osm":["W317372390","W370268199","W370268200","W370268201","W370268203","W964924642","W988696055"],"name":"Fabrikenufer","box":[8.76177,53.09949,8.77173,53.1054],"within":100}
+{"q":"Fabrikenufe","kind":"partial","osm":["W23290300","W317372390","W370268199","W370268200","W370268201","W370268202","W370268203","W964924642","W988696055"],"name":"Fabrikenufer","box":[8.76177,53.09721,8.77455,53.1054],"within":100}
 {"q":"Wischmannstr","kind":"partial","osm":["W4385310","W799513135","W799513136"],"name":"Wischmannstraße","box":[8.82319,53.02794,8.82611,53.03046],"within":100}
 {"q":"Hänsel-und-Gretel-","kind":"partial","osm":["W52128048"],"name":"Hänsel-und-Gretel-Weg","box":[8.80671,53.04287,8.80792,53.04453],"within":100}
-{"q":"Marschgehre","kind":"partial","osm":["W245718792","W253033531","W35063856"],"name":"Marschgehren","box":[8.57286,53.17707,8.58101,53.18065],"within":100}
 {"q":"Vor dem Ste","kind":"partial","osm":["W180643186","W180643187","W180643188","W180695318","W180695319","W180695326","W180695327","W180695991","W251917422","W318832688","W4757548","W52772677","W80632595"],"name":"Vor dem Steintor","box":[8.82324,53.07059,8.83374,53.07304],"within":100}
 {"q":"Am Rabenfe","kind":"partial","osm":["W1037331759","W1037331760","W23316127","W318608202","W318608203","W43035929"],"name":"Am Rabenfeld","box":[8.61924,53.18134,8.62557,53.18213],"within":100}
 {"q":"Pfandstätt","kind":"partial","osm":["W23562234"],"name":"Pfandstätte","box":[8.9403,53.06887,8.94122,53.06976],"within":100}
@@ -1115,10 +1114,10 @@
 {"q":"Müdener Straß","kind":"partial","osm":["W191927065","W191927068","W205641871","W323961091","W323961092","W4766580"],"name":"Müdener Straße","box":[8.87263,53.07286,8.8762,53.07455],"within":100}
 {"q":"Van-Ronzelen-","kind":"partial","osm":["W124510104","W135762883","W155676214","W155676216","W694138456","W694138458"],"name":"Van-Ronzelen-Straße","box":[8.57812,53.53824,8.58087,53.53963],"within":100}
 {"q":"Am Grin","kind":"partial","osm":["W142281819"],"name":"Am Grind","box":[8.60256,53.17809,8.6051,53.17887],"within":100}
-{"q":"Johann-Wichel","kind":"partial","osm":["W174914742"],"name":"Johann-Wichels-Weg","box":[8.60908,53.53777,8.61401,53.53869],"within":100}
+{"q":"Johann-Wichel","kind":"partial","osm":["W15572122","W173445845","W174914742","W20452304","W36902267","W99747328"],"name":"Johann-Wichels-Weg","box":[8.60908,53.53777,8.62959,53.53957],"within":100}
 {"q":"Oskar-Schulze-S","kind":"partial","osm":["W27289359"],"name":"Oskar-Schulze-Straße","box":[8.9774,53.04279,8.97856,53.04404],"within":100}
 {"q":"Humannstraß","kind":"partial","osm":["W23349574","W240841323","W240841324"],"name":"Humannstraße","box":[8.75254,53.12594,8.7571,53.12777],"within":100}
-{"q":"Senator-Apelt-S","kind":"partial","osm":["W197516986","W197517024","W23312231","W243646975","W326357333","W326357334","W34545019","W37669758","W4926915","W860611774","W860611776","W860611777","W885673244","W885673245","W885673246","W885673247"],"name":"Senator-Apelt-Straße","box":[8.73763,53.07017,8.77589,53.08923],"within":100}
+{"q":"Senator-Apelt-S","kind":"partial","osm":["W1212755613","W193469927","W193469929","W193475384","W197516976","W197516986","W197516989","W197516993","W197516999","W197517010","W197517015","W197517024","W197517027","W197983584","W198487516","W23312231","W243646098","W243646100","W243646101","W243646102","W243646975","W243646976","W24837197","W24952957","W24952961","W326357333","W326357334","W329778617","W329778618","W34545019","W37669758","W37669766","W42896220","W4851908","W4926915","W4926921","W860611774","W860611776","W860611777","W885673244","W885673245","W885673246","W885673247","W920156578"],"name":"Senator-Apelt-Straße","box":[8.71649,53.07017,8.77589,53.11026],"within":100}
 {"q":"Kalischer Stra","kind":"partial","osm":["W23370945"],"name":"Kalischer Straße","box":[8.76388,53.11702,8.7657,53.11833],"within":100}
 {"q":"Sachsensteins","kind":"partial","osm":["W1137728392","W297191736","W506687702"],"name":"Sachsensteinstraße","box":[8.7542,53.10124,8.75519,53.10184],"within":100}
 {"q":"Agnes-Miegel-","kind":"partial","osm":["W4293102","W83913337"],"name":"Agnes-Miegel-Straße","box":[8.84241,53.05355,8.84795,53.0546],"within":100}
@@ -1166,13 +1165,14 @@
 {"q":"Philippstraß","kind":"partial","osm":["W11680943"],"name":"Philippstraße","box":[8.89902,53.04534,8.90018,53.0472],"within":100}
 {"q":"Haverbecke","kind":"partial","osm":["W294806262"],"name":"Haverbecker Weg","box":[8.87836,53.07254,8.87924,53.07315],"within":100}
 {"q":"Kiepelbergst","kind":"partial","osm":["W23420309"],"name":"Kiepelbergstraße","box":[8.73424,53.17342,8.74135,53.17669],"within":100}
-{"q":"Nordhauser Stra","kind":"partial","osm":["W27746501"],"name":"Nordhauser Straße","box":[8.86828,53.07797,8.86961,53.07818],"within":100}
+{"q":"Marienstraß","kind":"partial","osm":["W27666075"],"name":"Marienstraße","box":[8.58005,53.54986,8.58096,53.55006],"within":100}
 {"q":"Hoffmanns P","kind":"partial","osm":["W27516396"],"name":"Hoffmanns Park","box":[8.90937,53.1033,8.91272,53.1064],"within":100}
 {"q":"Esmarchs","kind":"partial","osm":["W209110599"],"name":"Esmarchstraße","box":[8.88686,53.06254,8.88789,53.06354],"within":100}
 {"q":"Fährgr","kind":"partial","osm":["W220386978","W220386979","W241757381","W25927807","W268151957","W268151958","W8091044"],"name":"Fährgrund","box":[8.61236,53.17508,8.61869,53.17686],"within":100}
-{"q":"Kransburger Str","kind":"partial","osm":["W33529343"],"name":"Kransburger Straße","box":[8.59297,53.58806,8.59543,53.59215],"within":100}
+{"q":"Karl-Söhle-W","kind":"partial","osm":["W32616834"],"name":"Karl-Söhle-Weg","box":[8.63901,53.18962,8.63958,53.1904],"within":100}
 {"q":"Peter-Henlein-S","kind":"partial","osm":["W217503887","W5411258"],"name":"Peter-Henlein-Straße","box":[8.89209,53.11227,8.89461,53.11433],"within":100}
 {"q":"Wachtstra","kind":"partial","osm":["W332332913","W4424233"],"name":"Wachtstraße","box":[8.80582,53.07403,8.8071,53.075],"within":100}
+{"q":"Gildemeisterst","kind":"partial","osm":["W27664447"],"name":"Gildemeisterstraße","box":[8.57025,53.55277,8.57331,53.55473],"within":100}
 {"q":"Reitkam","kind":"partial","osm":["W46895504","W630045628"],"name":"Reitkamp","box":[8.59588,53.55029,8.59605,53.55182],"within":100}
 {"q":"Sodensti","kind":"partial","osm":["W4747788","W863010826","W863010827"],"name":"Sodenstich","box":[8.86895,53.067,8.87098,53.06786],"within":100}
 {"q":"H.-H.-Meier-Alle","kind":"partial","osm":["W117369428","W1265452864","W1299815901","W1300172966","W180242300","W202641343","W318025279","W326419711","W4001104","W4005918","W4005919","W4319817","W4319818","W4319820","W689521559","W689534312","W689534313"],"name":"H.-H.-Meier-Allee","box":[8.84209,53.08873,8.85396,53.09696],"within":100}
@@ -1182,12 +1182,12 @@
 {"q":"Christian-Seebad","kind":"partial","osm":["W331412845","W4280164","W4280165","W4280166","W4280167","W56304715"],"name":"Christian-Seebade-Straße","box":[8.85315,53.03651,8.85743,53.03734],"within":100}
 {"q":"Simon-Hermann-Po","kind":"partial","osm":["W24590670","W24590671","W24590766"],"name":"Simon-Hermann-Post-Weg","box":[8.92465,53.09077,8.92955,53.09211],"within":100}
 {"q":"Faulenquart","kind":"partial","osm":["N2131135488"],"name":"Faulenquartier","box":[8.79746,53.08059,8.79746,53.08059],"within":3000}
-{"q":"Marienstr","kind":"partial","osm":["W27666075"],"name":"Marienstraße","box":[8.58005,53.54986,8.58096,53.55006],"within":100}
+{"q":"Körnerstr","kind":"partial","osm":["W1267917910","W27664815"],"name":"Körnerstraße","box":[8.5782,53.55496,8.57856,53.56103],"within":100}
 {"q":"Strödackersi","kind":"partial","osm":["N246117692"],"name":"Strödackersiedlung","box":[8.57971,53.58331,8.57971,53.58331],"within":3000}
-{"q":"Orlamünder","kind":"partial","osm":["W29156342"],"name":"Orlamünder Weg","box":[8.87026,53.07966,8.87045,53.08072],"within":100}
+{"q":"Ermlandstr","kind":"partial","osm":["W1349506802","W189147142","W189147143","W189147147","W220386972","W220386973","W241757377","W29120997","W323961070","W323961071","W42621653","W447240554","W4845511","W8010732"],"name":"Ermlandstraße","box":[8.54983,53.19219,8.56233,53.19692],"within":100}
 {"q":"Engadiner Straß","kind":"partial","osm":["W23562366","W23580286","W23580287"],"name":"Engadiner Straße","box":[8.9519,53.06257,8.95554,53.06646],"within":100}
 {"q":"Kapitäns","kind":"partial","osm":["W24693311"],"name":"Kapitänsgang","box":[8.69804,53.18455,8.69878,53.18549],"within":100}
-{"q":"Ritterhuder Hee","kind":"partial","osm":["W1047399175","W11821739","W135807057","W135807058","W1445636949","W1445636950","W19802420","W205758279","W205758280","W205807288","W205807289","W205807291","W230518723","W230518725","W230518728","W230518729","W23292466","W303889802","W303889803","W303889804","W303889806","W305957384","W314103487","W314103488","W314103489","W314475955","W321745145","W321745147","W321745148","W321745149","W33968845","W372143330","W372143331","W372143332","W38577987","W59860749","W640421109"],"name":"Ritterhuder Heerstraße","box":[8.73583,53.13364,8.73961,53.14635],"within":100}
+{"q":"Ritterhuder Hee","kind":"partial","osm":["W1047399175","W113499693","W11821739","W1300879094","W1300879095","W135807057","W135807058","W1445636949","W1445636950","W19802420","W205758279","W205758280","W205807288","W205807289","W205807291","W230518720","W230518721","W230518722","W230518723","W230518725","W230518726","W230518727","W230518728","W230518729","W230518730","W230518731","W23292466","W245188107","W245188108","W303889802","W303889803","W303889804","W303889805","W303889806","W303923837","W303923838","W305957384","W314103487","W314103488","W314103489","W314475955","W321745145","W321745147","W321745148","W321745149","W33968845","W372143330","W372143331","W372143332","W38577987","W4661231","W543392867","W59860749","W640421109","W872003695","W872003697"],"name":"Ritterhuder Heerstraße","box":[8.73583,53.13364,8.75193,53.16467],"within":100}
 {"q":"Aarhuser Straß","kind":"partial","osm":["W27124884"],"name":"Aarhuser Straße","box":[8.72841,53.17889,8.72959,53.17891],"within":100}
 {"q":"Zevener Stra","kind":"partial","osm":["W23443054"],"name":"Zevener Straße","box":[8.76879,53.11403,8.76915,53.1145],"within":100}
 {"q":"Osningstr","kind":"partial","osm":["W23165404"],"name":"Osningstraße","box":[8.90885,53.04475,8.90896,53.04743],"within":100}
@@ -1211,7 +1211,7 @@
 {"q":"Stenumer Str","kind":"partial","osm":["W56068807","W56068808"],"name":"Stenumer Straße","box":[8.8152,53.05459,8.81614,53.05505],"within":100}
 {"q":"Am Grävenhors","kind":"partial","osm":["W445135494","W445135495","W447638784"],"name":"Am Grävenhorst","box":[8.63665,53.19343,8.63796,53.19462],"within":100}
 {"q":"Friederikenw","kind":"partial","osm":["W23904877"],"name":"Friederikenweg","box":[8.82917,53.06516,8.83033,53.06699],"within":100}
-{"q":"Bellstedtwe","kind":"partial","osm":["W38984720"],"name":"Bellstedtweg","box":[8.80672,53.0577,8.80901,53.05891],"within":100}
+{"q":"Käthe-Popall-Stra","kind":"partial","osm":["W254261805","W254261807","W38984612","W38984854"],"name":"Käthe-Popall-Straße","box":[8.80614,53.05845,8.80811,53.05954],"within":100}
 {"q":"bremen","kind":"hard","osm":["N20982927"],"name":"Bremen","box":[8.80716,53.07582,8.80716,53.07582],"within":3000}
 {"q":"bremerhaven","kind":"hard","osm":["N660314734"],"name":"Bremerhaven","box":[8.58519,53.55054,8.58519,53.55054],"within":3000}
 {"q":"bremen hbf","kind":"hard","osm":["N8041901931","W232381184","W353191509","W353191511","W35543150"],"name":"Bremen Hauptbahnhof","box":[8.81125,53.08216,8.81714,53.08464],"within":200}

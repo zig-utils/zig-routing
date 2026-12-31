@@ -63,6 +63,37 @@ for both servers. [Raw HGT comparison](../oracle/README.md#usdach-height-through
 | US+DACH | 269,702 | 5,956 | 33,935 |
 | Utrecht | 75,189 | 519,426 | 2,236,665 |
 
+### zig-routing against Valhalla on the height corpora
+
+The table above is from the benchmark host. This comparison ran on GitHub's
+machines with four cores, where the client shares them with the server. Both
+servers use four threads and take turns, and each number is the median of three
+rounds. The corpus is `height.us-dach` with the 188 pinned tiles that it needs.
+Valhalla reads raw HGT files. zig-routing reads the same files, or the pack
+that is made from them.
+
+| CPU | Connections | Valhalla, requests/s | zig-routing, raw HGT | zig-routing, packed | p99 in ms: Valhalla / raw / packed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Xeon 6975P-C | 1 | 2,026 | 21,794 (10.8x) | 13,220 (6.5x) | 1.872 / 0.136 / 0.246 |
+| Xeon 6975P-C | 4 | 4,452 | 94,951 (21.3x) | 47,952 (10.8x) | 2.990 / 0.141 / 0.306 |
+| Xeon 6975P-C | 8 | 4,999 | 90,931 (18.2x) | 46,507 (9.3x) | 4.170 / 0.236 / 0.503 |
+| Neoverse-N2 | 1 | 1,349 | 13,836 (10.3x) | 9,729 (7.2x) | 2.695 / 0.173 / 0.265 |
+| Neoverse-N2 | 4 | 3,245 | 54,535 (16.8x) | 38,092 (11.7x) | 3.580 / 0.178 / 0.278 |
+| Neoverse-N2 | 8 | 4,102 | 55,421 (13.5x) | 38,264 (9.3x) | 4.833 / 0.335 / 0.517 |
+
+On the same files zig-routing answers at least ten times as many requests in
+every row. The pack takes 861 MB in place of 4.9 GB, and unpacking it costs
+the target at one and at eight connections. `zr diff` finds all 1,000 answers
+of both readers equal to Valhalla's.
+
+An hour of the corpus against the packed reader followed, with four
+connections: 172 million requests on the Xeon and 133 million on the Neoverse,
+none of which failed. The resident memory was 504,708 KiB before and after on
+the first, and went from 503,104 to 503,112 KiB on the second.
+
+The corpora of Liechtenstein and Utrecht are 10.5 to 17.3 times as fast on the
+Neoverse. [All rounds](../bench/experiments/height.json)
+
 ## Matrices
 
 A search per pair misses the pass line of experiment E6: 50x50 car matrices
@@ -151,6 +182,31 @@ random, at half their speed. p95 is 279 ms over 10 km, 1,751 ms over 100 km and 
 350 km. Without traffic it is 2.5, 11.6 and 36.7 ms. The limit is 250 ms, which
 [P10.06](https://github.com/zig-utils/zig-routing/issues/201) has to reach. There is no Valhalla
 baseline for it. [E7](../bench/experiments/E7.md)
+
+## Search
+
+The right place on top / in the first three, for the queries in
+[bench/geocode](../bench/geocode/README.md). All three had the same OSM files
+and ran on GitHub's runners, each on a machine of its own
+([run](https://github.com/zig-utils/zig-routing/actions/runs/53043552008)).
+
+| Region | Queries | zig-routing | Photon | Nominatim |
+| --- | ---: | ---: | ---: | ---: |
+| Liechtenstein | 719 | 96.5% / 98.7% | 91.4% / 95.8% | 65.4% / 66.2% |
+| Luxembourg | 1,243 | 92.1% / 97.2% | 87.0% / 91.6% | 70.5% / 72.2% |
+| Bremen | 1,232 | 97.9% / 99.1% | 92.4% / 95.5% | 74.1% / 74.9% |
+| Utrecht | 1,150 | 98.1% / 99.1% | 86.9% / 89.0% | 62.6% / 63.3% |
+| Washington | 1,237 | 94.4% / 96.9% | 87.3% / 91.8% | 64.9% / 67.5% |
+
+Most of the lead is in names with a typing error and in postcodes, which Photon
+and Nominatim answer less often. With whole addresses all three are right at
+least 99% of the time. Photon is ahead on names of places (100.0% against
+99.7% in the first three) and on unfinished names (98.7% against 98.2%). The
+ranking was changed while looking at these regions, so they favour ours.
+
+Asked over HTTP one after another, half of the answers of our Nominatim
+endpoint take at most 0.06 to 0.16 ms. Photon takes 6.8 to 9.4 ms and Nominatim
+6.2 to 10.3 ms.
 
 ## Reproduction
 

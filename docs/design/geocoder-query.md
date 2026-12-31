@@ -20,8 +20,9 @@ the country directly.
 
 Abbreviations and compounds depend on the language. A text is read in the
 language of the request and in those of the countries of the dataset, or
-of the country that it names, as far as the analyzer has a lexicon for them.
-Readings with the same tokens are searched once.
+of the country that it names, as far as the analyzer knows them. The country
+also decides what a postcode looks like, with its sign in front or without:
+`CH-8000`, `A-1010`. Readings with the same tokens are searched once.
 
 The engine intersects the unions of postings for each token. Every
 posting list shares the same decreasing importance and increasing ID
@@ -54,6 +55,7 @@ finds the street that way.
 | Each edit | Deduct 40 |
 | Whole name | 48, or its share if the name has more words |
 | Name token of a longer name | Its share of the 43 points over a city token. The street type and direction are words of a street's name |
+| Street token of a house on a street with a longer name | Its share of the 35 points over a city token. The number is a word too, unless it was asked for |
 | County or state token | 45 |
 | Word that goes on after what was typed | Deduct 12 |
 | Importance | One per 128, capped at 64 |
