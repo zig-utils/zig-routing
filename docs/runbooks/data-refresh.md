@@ -32,6 +32,7 @@ The server and the command read the same configuration:
 | `checksum` | `md5` (the default) or `sha256`: the ending of the file beside each source that has its checksum |
 | `corpus` | Requests that try out the new graph, in the form that `zr diff` reads |
 | `corpus_share` | The share of them that must be answered alike (0.9 by default) |
+| `bundle` | The name of this graph for a server with [several](#several-regions) |
 | `idle_seconds` | How long a server with a source may stay silent (60 by default) |
 
 What `zig_routing.build` and `mjolnir` say about building a graph applies here
@@ -74,6 +75,16 @@ which step failed and why, and exits with a status other than zero.
 
 Without `admin_listen` the last step only changes `current`. Send the server a
 SIGHUP afterwards.
+
+## Several regions
+
+A server with several `bundles` needs a configuration for `zr refresh` for each
+region, with a `directory` of its own. `refresh.bundle` names the one that it is
+for, so only that graph is opened again:
+
+```json
+{"zig_routing": {"admin_listen": "tcp://127.0.0.1:8003", "refresh": {"directory": "/var/lib/zr/us", "bundle": "us", "sources": ["https://download.example.org/us-latest.osm.pbf"]}}}
+```
 
 ## Go back
 

@@ -181,7 +181,7 @@ def main():
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--admin-pbf", action="append", default=[], type=Path)
     args = parser.parse_args()
-    generation = b"2" if (args.bundle / "postcodes.bin").is_file() else b"1"
+    generation = next((n for name, n in [("objects", b"4"), ("admin-polygons", b"3"), ("postcodes", b"2")] if (args.bundle / f"{name}.bin").is_file()), b"1")
     identity = hashlib.sha256((b"zr-geocode-admin-v" if args.admin_pbf else b"zr-geocode-v") + generation)
     for path in [args.pbf, *args.admin_pbf]:
         if args.admin_pbf:
