@@ -111,6 +111,41 @@ pub fn maxBonus(filters: Filters) u32 {
         @as(u32, if (filters.language.len != 0) weights.language else 0);
 }
 
+/// The score of the words of a query, by how much of the place they are.
+/// Hauptstraße comes before Alte Hauptstraße for who asks for it. A street in
+/// Utrecht comes before the shop FC Utrecht on it, and before its houses.
+pub fn textScore(data: bundle.Data, document: format.Document, text: u32, asked: retrieve.Asked) !u32 {
+    const names = retrieve.record(data, document).names;
+    if (document.kind == .address and data.addresses[document.row].street.len != 0 and asked.name == 0) {
+        const words = countWords(try data.addresses[document.row].street.get(data.text));
+        // Its number is a word too, and nobody asked for it.
+        return text + share(weights.whole_name, asked.street, words + @intFromBool(!asked.number));
+    }
+    // The kind of a street and its direction count as words of a street.
+    const own = if (document.kind == .street) asked.name + asked.street else asked.name;
+    if (own == 0) return text;
+    const words = countWords(try ownName(data, names));
+    const surplus = (weights.name - weights.city) * own;
+    return text - @min(text, surplus - share(surplus, own, words)) + share(weights.whole_name, own, words);
+}
+
+/// The part of `whole` that `asked` of so many words are worth.
+fn share(whole: u32, asked: u32, words: u32) u32 {
+    return if (words <= asked) whole else whole * asked / words;
+}
+
+fn countWords(name: []const u8) u32 {
+    var words: u32 = 0;
+    var parts = std.mem.tokenizeAny(u8, name, " -/.,()'&:");
+    while (parts.next()) |_| words += 1;
+    return words;
+}
+
+fn ownName(data: bundle.Data, span: model.Span) ![]const u8 {
+    for (try span.get(data.names)) |label| if (label.language.len == 0) return label.text.get(data.text);
+    return "";
+}
+
 pub fn nearBonus(pull: Pull, distance: f64) u32 {
     return @intFromFloat(pull.near / (1.0 + distance / pull.scale_m));
 }

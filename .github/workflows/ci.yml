@@ -134,6 +134,23 @@ jobs:
           assert result["steady_state_heap_calls"] == budget["steady_state_heap_calls"], result
           PY
           zig build bench-geocode-reverse -Doptimize=ReleaseFast -- "$work/geocoder"
+          zig-out/bin/zr geocode build "$ORACLE_DATA/liechtenstein/extract.osm.pbf" "$work/geocoder-liechtenstein" --threads 4
+          zig-out/bin/zr geocode index "$work/geocoder-liechtenstein" --threads 4
+          zig-out/bin/zr geocode eval "$work/geocoder" --corpus bench/geocode/luxembourg.jsonl --out "$work/luxembourg.json"
+          zig-out/bin/zr geocode eval "$work/geocoder-liechtenstein" --corpus bench/geocode/liechtenstein.jsonl --out "$work/liechtenstein.json"
+          python3 - "$work" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          budget = json.loads(Path("bench/budgets/geocode.json").read_text())
+          for region, least in budget["regions"].items():
+              found = json.loads(Path(sys.argv[1], f"{region}.json").read_text())["all"]
+              print(f"{region}: {found['top1']:.3f} on top, {found['top3']:.3f} in the first three")
+              for share in ("top1", "top3"):
+                  assert found[share] >= least[share], f"{region} {share}: {found[share]} < {least[share]}"
+              assert found["refused"] == 0, found
+          PY
       - uses: actions/checkout@v6
         if: matrix.os == 'ubuntu-latest'
         with:

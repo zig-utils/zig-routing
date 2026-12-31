@@ -96,6 +96,12 @@ function extent(box: Box): number {
 
 const corners = (box: Box): Array<[number, number]> => [[box[0], box[1]], [box[2], box[3]]]
 const middle = (box: Box): [number, number] => [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]
+/** Metres between two boxes. */
+function gap(one: Box, other: Box): number {
+  const up = Math.max(0, one[1] - other[3], other[1] - one[3]) * 111_195
+  const right = Math.max(0, one[0] - other[2], other[0] - one[2]) * 111_195 * Math.cos(one[1] * Math.PI / 180)
+  return Math.hypot(up, right)
+}
 const unite = (things: Thing[]): Box => around(things.flatMap(one => corners(one.box)))!
 
 function grouped<T>(list: T[], key: (one: T) => string | undefined): Map<string, T[]> {
@@ -177,7 +183,19 @@ function build(name: string, path: string): Case[] {
       return isPlain(town) ? `${one.tags.name}\n${town}` : undefined
     }).values()].map(group => ({ name: group[0].tags.name, city: city(group[0])!, things: group, box: unite(group) })).filter(({ box }) => extent(box) < most)
 
-  const streets = collect(things.filter(one => one.id[0] === 'W' && roads.has(one.tags.highway) && isPlain(one.tags.name)), one => cityOf(one, one.tags.name), 5000)
+  const ways = things.filter(one => one.id[0] === 'W' && roads.has(one.tags.highway) && isPlain(one.tags.name))
+  const strays = grouped(ways.filter(one => !isPlain(cityOf(one, one.tags.name))), one => one.tags.name)
+  const streets = collect(ways, one => cityOf(one, one.tags.name), Infinity).map((street) => {
+    // The parts of a street without a house next to them belong to it too.
+    let rest = strays.get(street.name) ?? []
+    let near = rest
+    while (near.length > 0) {
+      near = rest.filter(one => street.things.some(other => gap(one.box, other.box) < 150))
+      rest = rest.filter(one => !near.includes(one))
+      street.things.push(...near)
+    }
+    return { ...street, box: unite(street.things) }
+  }).filter(({ box }) => extent(box) < 5000)
   const named = things.filter(one => isPlain(one.tags.name))
   const pois = collect(named.filter(one => isPoi(one) && one.tags.highway === undefined), one => cityOf(one), 300)
   const places = [...grouped(named.filter(one => one.id[0] === 'N' && placeKinds.includes(one.tags.place)), one => one.tags.name).values()]
