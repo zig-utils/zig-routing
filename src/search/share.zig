@@ -138,6 +138,24 @@ fn ranked(places: []const endpoints.Candidate) endpoints.Ranked {
     return .{ .all = places, .preferred_count = places.len, .ignored_filter = false };
 }
 
+const Side = enum { from, to };
+
+/// A search leaves out the streets that end where a trip starts and those that
+/// start where it ends. At a station they are the ones where a bicycle can be
+/// had or returned at once. Valhalla leaves them out here too, and goes round
+/// to the next junction and back.
+fn atStation(a: Allocator, view: *const View, places: endpoints.Ranked, comptime side: Side) !endpoints.Ranked {
+    const out = try a.dupe(endpoints.Candidate, places.all);
+    for (out) |*place| {
+        const flag = if (side == .from) &place.end_node else &place.begin_node;
+        if (!flag.*) continue;
+        const id = if (side == .from) place.edge else try view.oppEdge(place.edge);
+        const node: NodeId = @fromBackingInt((try view.edge(id)).head);
+        if ((try view.node(node)).attr.type == @backingInt(graph.constants.NodeType.bike_share)) flag.* = false;
+    }
+    return .{ .all = out, .preferred_count = places.preferred_count, .ignored_filter = places.ignored_filter };
+}
+
 /// A stretch in one way to travel.
 pub const Stretch = struct {
     segments: []const endpoints.Segment,
@@ -175,8 +193,8 @@ pub fn find(arena: *memory.Arena, walk: anytype, ride: anytype, request: Request
 
 fn among(arena: *memory.Arena, walk: anytype, ride: anytype, asked: Request, filtered: bool, control: core.Control) !Found {
     var request = asked;
-    request.from = ranked(asked.from.candidates(filtered));
-    request.to = ranked(asked.to.candidates(filtered));
+    request.from = try atStation(arena.allocator(), walk.engine.view, ranked(asked.from.candidates(filtered)), .from);
+    request.to = try atStation(arena.allocator(), walk.engine.view, ranked(asked.to.candidates(filtered)), .to);
     std.debug.assert(walk.engine.watch == null and ride.engine.watch == null);
     const ahead = try walk.aim.aim(.forward, request.to.all, control);
     // What is left of the way may be ridden.
@@ -389,13 +407,15 @@ pub fn fill(arena: *memory.Arena, walk: anytype, ride: anytype, row: Row, cells:
     const states = try a.alloc(State, cells.len);
     for (row.to, states) |to, *state| state.* = .{ .done = to == null };
     @memset(cells, .{});
-    const from = ranked(row.from.candidates(false));
     defer arena.rewind(start);
+    const from = try atStation(a, walk.engine.view, ranked(row.from.candidates(false)), .from);
+    const targets = try a.alloc(?endpoints.Ranked, row.to.len);
+    for (row.to, targets) |to, *target| target.* = if (to) |places| try atStation(a, walk.engine.view, ranked(places.candidates(false)), .to) else null;
     {
         const room = arena.mark();
-        for (row.to, states, cells) |to, *state, *cell| if (!state.done) {
+        for (targets, states, cells) |to, *state, *cell| if (!state.done) {
             arena.rewind(room);
-            const places = to.?.candidates(false);
+            const places = to.?.all;
             const path = try finish(arena, walk, from, ranked(places), row.recorder, control) orelse continue;
             state.total = path.cost;
             cell.* = cellOf(path, .{}, scoreOf(from.all, path.segments[0].edge), places);
@@ -413,9 +433,9 @@ pub fn fill(arena: *memory.Arena, walk: anytype, ride: anytype, row: Row, cells:
         const stations = ranked(try tour.walks.all(arena.allocator()));
         const each = arena.mark();
         var next: f32 = 0;
-        for (row.to, states, cells) |to, *state, *cell| if (!state.done) {
+        for (targets, states, cells) |to, *state, *cell| if (!state.done) {
             arena.rewind(each);
-            const places = to.?.candidates(false);
+            const places = to.?.all;
             if (stations.all.len != 0) if (try finish(arena, walk, stations, ranked(places), row.recorder, control)) |path| if (path.cost < state.total) {
                 const exit = tour.walks.known.get(path.segments[0].edge).?;
                 state.total = path.cost;
