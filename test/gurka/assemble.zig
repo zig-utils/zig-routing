@@ -13700,7 +13700,7 @@ test "a bicycle that nobody has to take makes no trip dearer" {
             const on_foot = found[0] orelse continue;
             errdefer std.debug.print("round {d}, trip {d}: {d} on foot and {any} with the stations, {s}\n", .{ round, i, on_foot, found[1], places });
             const shared = found[1] orelse return error.TestNoTrip;
-            try testing.expect(shared <= on_foot + 2);
+            try testing.expect(shared <= on_foot + 0.5);
             if (shared < on_foot - 2) cheaper += 1 else same += 1;
         }
     }
