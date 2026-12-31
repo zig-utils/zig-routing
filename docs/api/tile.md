@@ -27,7 +27,8 @@ threshold returns error 175. Successful responses use
 `Cache-Control: public, max-age=1800` by default. Change the cache
 lifetime with `loki.service_defaults.mvt_max_age`.
 
-Feature IDs and directional ID properties use dense graph IDs. The flat
+A server with several graphs draws the streets of all of them, whose IDs may
+repeat. Feature IDs and directional ID properties use dense graph IDs. The flat
 native graph reports `tile_level=0`. The graph renderer covers the
 `edges`, `nodes` and `incidents` layers. Unknown live speeds use Valhalla's
 254 km/h sentinel, with zero breakpoints and congestion.

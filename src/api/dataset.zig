@@ -9,6 +9,7 @@ const io = @import("../infra/io.zig");
 const reader = @import("../graph/reader.zig");
 const Blocks = @import("../graph/blocks.zig").Blocks;
 const transit_coverage = @import("../graph/transit_coverage.zig");
+const coverage = @import("../graph/coverage.zig");
 const cache = @import("../accel/cache.zig");
 const kept_guides = @import("../accel/kept.zig");
 const service = @import("service.zig");
@@ -45,12 +46,14 @@ pub const Settings = struct {
 pub const Dataset = struct {
     gpa: Allocator,
     bundle: reader.Bundle,
-    coverage: ?*transit_coverage.Index = null,
+    transit: ?*transit_coverage.Index = null,
     metrics: ?*cache.Cache = null,
     responses: ?*responses.Cache = null,
     guides: ?*kept_guides.Cache = null,
     blocks: *Blocks,
     last_modified: u32,
+    /// Where it has streets, unless it has none.
+    bounds: ?coverage.Bounds = null,
 
     pub fn open(gpa: Allocator, settings: Settings, diagnostic: ?*reader.Diagnostic) !*Dataset {
         const self = try gpa.create(Dataset);
@@ -67,8 +70,9 @@ pub const Dataset = struct {
         errdefer self.bundle.close();
         // The sections are fine. Later errors are not about one of them.
         if (diagnostic) |d| d.section = null;
-        self.coverage = try transit_coverage.Index.init(gpa, self.bundle.view.transit_index, .none);
-        errdefer if (self.coverage) |coverage| gpa.destroy(coverage);
+        self.bounds = if (self.bundle.view.coverage) |records| records[0] else try boundsOf(&self.bundle.view);
+        self.transit = try transit_coverage.Index.init(gpa, self.bundle.view.transit_index, .none);
+        errdefer if (self.transit) |transit| gpa.destroy(transit);
         if (settings.response_bytes != 0) {
             const kept = try gpa.create(responses.Cache);
             kept.* = .{ .gpa = gpa, .max_bytes = settings.response_bytes };
@@ -84,6 +88,13 @@ pub const Dataset = struct {
         errdefer if (self.guides) |guides| gpa.destroy(guides);
         try self.openMetrics(settings);
         return self;
+    }
+
+    /// For a graph from before its bounds were stored.
+    pub fn boundsOf(view: *const reader.View) !?coverage.Bounds {
+        var builder: coverage.Builder = .{};
+        try builder.add(view.coordinates orelse return null, .none);
+        return builder.finish();
     }
 
     fn openMetrics(self: *Dataset, settings: Settings) !void {
@@ -117,7 +128,7 @@ pub const Dataset = struct {
             guides.deinit();
             self.gpa.destroy(guides);
         }
-        if (self.coverage) |coverage| self.gpa.destroy(coverage);
+        if (self.transit) |transit| self.gpa.destroy(transit);
         self.blocks.deinit();
         self.gpa.destroy(self.blocks);
         self.bundle.close();
@@ -130,7 +141,7 @@ pub const Dataset = struct {
         svc.responses = self.responses;
         svc.guides = self.guides;
         svc.blocks = self.blocks;
-        svc.transit_coverage = self.coverage;
+        svc.transit_coverage = self.transit;
         svc.tileset_last_modified = self.last_modified;
     }
 
