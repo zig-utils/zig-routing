@@ -13589,6 +13589,7 @@ test "a place on the street of a station is on the street and on the way to the 
         .{ .label = "CE", .tags = road },
     }, &.{ .{ .label = "S", .tags = station_tags }, .{ .label = "T", .tags = station_tags } }, &.{}, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false, .content = .{ .import_bike_share_stations = true } });
     defer town.deinit();
+    town.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
     const west = town.fixture.findNode("A").?.location;
     const middle = town.fixture.findNode("B").?.location;
     const east = town.fixture.findNode("C").?.location;
@@ -13609,7 +13610,9 @@ test "a place on the street of a station is on the street and on the way to the 
             // Each part of a street has a length in whole metres.
             try testing.expectApproxEqAbs(found[0], found[1], 2);
         };
-        // The walk to the station does not go by a junction.
+        // The walk to the station does not go by a junction. It costs twice as
+        // much as one along the street, so further on it is not worth it.
+        if (share > 0.6) continue;
         const ride = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"bikeshare\",{s},\"locations\":{s}}}", .{ free, try placesJson(a, &.{ there, east }) }), 200);
         var walked: f64 = 0;
         for ((try dig(.{ .object = ride }, .{ "trip", "legs", 0, "maneuvers" })).array.items) |m| {
@@ -13617,6 +13620,19 @@ test "a place on the street of a station is on the street and on the way to the 
             walked += 1000 * number(m.object.get("length").?);
         } else return error.TestNoRide;
         try testing.expect(walked < @abs(share - 0.476) * west.distance(middle) + 80);
+    }
+
+    // At a station the bicycle is right there, and so is the place to leave it.
+    const ends = [_]routing.geo.PointLL{ town.fixture.findNode("S").?.location, town.fixture.findNode("T").?.location };
+    for ([_][2]routing.geo.PointLL{ ends, .{ ends[1], ends[0] } }) |trip| {
+        const ride = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"bikeshare\",{s},\"locations\":{s}}}", .{ free, try placesJson(a, &trip) }), 200);
+        var metres = [2]f64{ 0, 0 };
+        for ((try dig(.{ .object = ride }, .{ "trip", "legs", 0, "maneuvers" })).array.items) |m|
+            metres[@intFromBool(std.mem.eql(u8, m.object.get("travel_mode").?.string, "bicycle"))] += 1000 * number(m.object.get("length").?);
+        try testing.expectApproxEqAbs(0, metres[0], 1);
+        try testing.expect(metres[1] > 900);
+        const table = try town.endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"bikeshare\",{s},\"sources\":{s},\"targets\":{s}}}", .{ free, try placesJson(a, trip[0..1]), try placesJson(a, trip[1..]) }), 200);
+        try testing.expectApproxEqAbs(metres[1], 1000 * number(try dig(.{ .object = table }, .{ "sources_to_targets", 0, 0, "distance" })), 3);
     }
 }
 
