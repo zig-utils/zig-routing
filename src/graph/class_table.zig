@@ -93,6 +93,12 @@ pub const EdgeClass = extern struct {
         return @bitCast(self.access.reverse);
     }
 
+    /// Whether the edge was added to finished crossings. Crossings and the
+    /// streets that meet there are judged without such edges.
+    pub fn isAdded(self: EdgeClass) bool {
+        return self.flags.node_connector or self.flags.bike_share_connection;
+    }
+
     pub fn isHovOnly(self: EdgeClass) bool {
         const access = self.forwardAccess();
         return access.hov and !access.auto;

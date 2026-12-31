@@ -80,9 +80,39 @@ Resume uses the completed checkpoints in the same work directory. The last
 stage publishes the verified bundle atomically. A repeat can reuse an identical
 published bundle, and an existing different bundle is preserved.
 
+### Choose which streets a graph holds
+
+The build reads Valhalla's options from the file that `--config` names:
+
+| Option | Default | What it does |
+|---|---|---|
+| `mjolnir.include_driveways` | `true` | Without it, private driveways are left out |
+| `mjolnir.include_construction` | `false` | Keep streets that are being built |
+| `mjolnir.include_platforms` | `false` | Keep the platforms of stations |
+| `mjolnir.include_driving` | `true` | Keep streets for motor vehicles |
+| `mjolnir.include_bicycle` | `true` | Keep streets for bicycles |
+| `mjolnir.include_pedestrian` | `true` | Keep streets for pedestrians |
+| `mjolnir.import_bike_share_stations` | `false` | Connect the stations of bike share schemes to the streets, for `bikeshare` |
+| `mjolnir.data_processing.use_rest_area` | `false` | Tell rest areas and service areas from other service roads |
+| `mjolnir.data_processing.use_urban_tag` | `false` | Take towns from the tag `urban` of the nodes instead of the density of streets |
+
+A street stays if one of the included ways to travel may use it. Other options than the defaults
+make another dataset, so a build does not resume from checkpoints that were made with other ones.
+
+Valhalla takes the streets for the excluded ways to travel out of a finished graph. Here they are
+left out from the start, by the access that their tags give. What is worked out from the streets
+nearby, such as density and whether a street leads anywhere, therefore counts only those that stay.
+
 `zr inspect BUNDLE` reports a graph bundle's sections, counts and sizes. Add `--verify` to
 check every payload checksum, `--edge ID` or `--node ID` to print a record, and `--json` for
 machine-readable output.
+
+### Use it without a server
+
+`zig build lib -Doptimize=ReleaseFast` makes a shared and a static library with a
+C interface, for programs that ask for routes themselves. See
+[docs/api/c.md](docs/api/c.md). [packages/bun](packages/bun/README.md) wraps it for
+Bun.
 
 ## Configuration
 
@@ -103,6 +133,7 @@ URI form. `timeout_seconds` sets the processing deadline (`-1` disables it), and
 `request_memory_bytes`, `max_header_bytes` and `max_body_bytes` set the corresponding
 server limits. `spare_memory_bytes` (128 MiB) is how much unused memory the server keeps for the threads
 of later matrices and isochrones. `bundle_path` names the graph.
+`geocode_path` names a geocoding dataset to answer clients of [Photon](docs/api/photon.md) and [Nominatim](docs/api/nominatim.md) from.
 
 A bundle built with `--order nested_dissection` has a hierarchy that guides the search. A set of
 costing options needs a metric for it, which is built in the background once the options repeat
@@ -232,6 +263,11 @@ optional median miss limit in nanoseconds. CI uses a 100 µs limit on Utrecht.
 These ReleaseFast timings were measured on an Apple M3 Pro. Cache storage is
 reserved at startup. Equal compiled tables share a 128-bit key, and the
 integer lower bounds account for declared cost and speed floors.
+
+### Soak test
+
+`bun bench/soak.ts` loads a server for a day and checks that its memory stays
+flat. See [docs/runbooks/soak.md](docs/runbooks/soak.md).
 
 ### HTTP echo benchmark
 

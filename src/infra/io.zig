@@ -376,6 +376,11 @@ pub const Directory = struct {
         _ = c.close(self.fd);
     }
 
+    /// The same directory with a descriptor of its own.
+    pub noinline fn again(self: Directory) Error!Directory {
+        return .{ .fd = try checkInt(c.openat(self.fd, ".", directory_flags)) };
+    }
+
     pub noinline fn child(self: Directory, name: [:0]const u8) Error!Directory {
         try checkChildName(name);
         var flags = directory_flags;
@@ -1229,7 +1234,8 @@ pub const Stream = struct {
 
 /// The client that a request is worked on for. Any thread may ask about it.
 pub const Client = struct {
-    stream: Stream,
+    /// Null for a caller in this process, who sets `gone` to give up.
+    stream: ?Stream,
     look_ns: std.atomic.Value(u64) = .init(0),
     gone: std.atomic.Value(bool) = .init(false),
 
@@ -1241,10 +1247,11 @@ pub const Client = struct {
     /// without.
     pub fn left(self: *Client, now: u64) bool {
         if (self.gone.load(.monotonic)) return true;
+        const stream = self.stream orelse return false;
         const due = self.look_ns.load(.monotonic);
         if (now < due) return false;
         self.look_ns.store(now +| interval_ns, .monotonic);
-        if (due == 0 or !self.stream.peerClosed()) return false;
+        if (due == 0 or !stream.peerClosed()) return false;
         self.gone.store(true, .monotonic);
         return true;
     }
