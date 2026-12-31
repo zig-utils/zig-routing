@@ -368,7 +368,9 @@ const Job = struct {
         defer self.mutex.unlock();
         if (left) self.workers -= 1 else self.arrived += 1;
         if (self.arrived == self.workers) {
-            self.turn() catch |err| self.fail(err);
+            // A round that was stopped leaves its work half done, and there may
+            // be no level above it.
+            if (!self.stopped.load(.acquire)) self.turn() catch |err| self.fail(err);
             if (self.stopped.load(.acquire)) self.round = .done;
             self.next.store(0, .monotonic);
             self.arrived = 0;
@@ -800,3 +802,37 @@ const Back = struct {
         return .{ .first = begins, .arcs = out };
     }
 };
+
+test "a request that is given up at the highest level ends there" {
+    const partition: cells.Partition = .{ .of_node = &.{}, .lowest = 1, .above = &.{} };
+    const topology: overlay.Topology = .{ .partition = partition, .ports = &.{}, .enters = &.{}, .leaves = &.{}, .borders = &.{} };
+    var live = [_]bool{true};
+    var worst = [_]f32{1};
+    var job: Job = .{
+        .gpa = std.testing.allocator,
+        .limits = .{},
+        .view = undefined,
+        .explorer = undefined,
+        .certain = 0,
+        .prices = .{ .topology = &topology, .tables = undefined },
+        .from = &.{},
+        .to = &.{},
+        .apart = null,
+        .answers = &.{},
+        .live = &live,
+        .worst = &worst,
+        .a = std.testing.allocator,
+        .round = .sources,
+        .level = topology.partition.levels(),
+        .deadline = .none,
+        .outer = null,
+        .client = null,
+        .share = .{},
+        .workers = 1,
+    };
+    // Its source still waits for an answer.
+    job.fail(error.Cancelled);
+    job.meet(false);
+    try std.testing.expectEqual(.done, job.round);
+    try std.testing.expectEqual(error.Cancelled, job.failure.?);
+}
