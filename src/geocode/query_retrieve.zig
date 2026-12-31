@@ -185,17 +185,21 @@ pub fn exact(
     deadline: io.Deadline,
 ) !Clause {
     var clause: Clause = .{};
+    try addExacts(a, &clause, view, term, scratch, deadline);
+    return clause;
+}
+
+pub fn addExacts(a: Allocator, clause: *Clause, view: index.View, term: parse.Term, scratch: []u8, deadline: io.Deadline) !void {
     for (format.fields) |field| {
         const strength = fieldWeight(term, field) orelse continue;
-        try addExact(a, &clause, view, field, term.text, strength, scratch, deadline);
-        if (term.latin.len != 0) try addExact(a, &clause, view, field, term.latin, strength - weights.transliteration, scratch, deadline);
+        try addExact(a, clause, view, field, term.text, strength, scratch, deadline);
+        if (term.latin.len != 0) try addExact(a, clause, view, field, term.latin, strength - weights.transliteration, scratch, deadline);
         if (term.kind == .postcode and term.field == null and field == .house_number) {
             const house_key = std.mem.trimStart(u8, term.text, "0");
             if (house_key.len < term.text.len)
-                try addExact(a, &clause, view, field, if (house_key.len == 0) "0" else house_key, strength, scratch, deadline);
+                try addExact(a, clause, view, field, if (house_key.len == 0) "0" else house_key, strength, scratch, deadline);
         }
     }
-    return clause;
 }
 
 pub fn addPrefix(

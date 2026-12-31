@@ -730,3 +730,80 @@ test "a place without a boundary is found by the towns around it and by its addr
     // The number of the point of a town is not that of a relation.
     try testing.expectEqual(null, geocode.objects.findRegion(places.data(), 11));
 }
+
+test "the code of a state says how its streets are written" {
+    const testing = std.testing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/state.osm.pbf", .{temporary.sub_path});
+    const residential: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const Case = struct { code: []const u8, streets: [2][]const u8, postcode: []const u8, first: []const []const u8, second: []const []const u8, house: []const []const u8 };
+    const cases = [_]Case{
+        .{
+            .code = "US-QX",
+            .streets = .{ "Main Street Northwest", "Oakgate Avenue" },
+            .postcode = "20001-4217",
+            .first = &.{ "Main+St+NW", "Main+Street+Northw", "Main+St" },
+            .second = &.{ "Oakgate+Ave", "Oak+Gate+Avenue", "Oak+Gaet+Avenue" },
+            .house = &.{ "20001", "20001-4217", "7+Main+St+NW+20001" },
+        },
+        .{
+            .code = "DE-QY",
+            .streets = .{ "Schulstraße", "Obere Landstraße" },
+            .postcode = "12345",
+            .first = &.{ "Schulstr.", "Schulstra", "Schulstrsse", "Schul+Strasse" },
+            .second = &.{ "Obere+Landstr", "Obere+Landstras", "Landsrtasse" },
+            .house = &.{ "12345", "Schulstr+7" },
+        },
+    };
+    for (cases) |case| {
+        const dataset: gurka.Dataset = .{
+            .nodes = &.{
+                node(1, 0, 0, &.{}),      node(2, 2, 0, &.{}),      node(3, 2, 2, &.{}),    node(4, 0, 2, &.{}),
+                node(21, 1.001, 1, &.{}), node(22, 1.002, 1, &.{}), node(23, 1.1, 1, &.{}), node(24, 1.101, 1, &.{}),
+                node(31, 1.0015, 1.0001, &.{
+                    .{ .key = "addr:housenumber", .value = "7" },
+                    .{ .key = "addr:street", .value = case.streets[0] },
+                    .{ .key = "addr:postcode", .value = case.postcode },
+                }),
+            },
+            .ways = &.{
+                way(101, &.{ 1, 2, 3, 4, 1 }, &.{}),
+                way(111, &.{ 21, 22 }, &.{ .{ .key = "name", .value = case.streets[0] }, residential }),
+                way(112, &.{ 23, 24 }, &.{ .{ .key = "name", .value = case.streets[1] }, residential }),
+            },
+            .relations = &.{.{
+                .id = 202,
+                .members = &.{.{ .kind = .way, .id = 101, .role = "outer" }},
+                .tags = &.{
+                    .{ .key = "boundary", .value = "administrative" },
+                    .{ .key = "admin_level", .value = "4" },
+                    .{ .key = "ISO3166-2", .value = case.code },
+                    .{ .key = "name", .value = "Quarrystate" },
+                },
+            }},
+        };
+        try dataset.writePbf(a, source);
+        const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/{s}", .{ temporary.sub_path, case.code });
+        _ = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
+        _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
+        var places = try geocode.Geocoder.open(testing.allocator, output, .none);
+        defer places.close();
+        var svc: routing.api.service.Service = .{ .geocoder = &places };
+        const town: Asked = .{ .svc = &svc, .arena = a };
+        for (case.first) |text| try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&q={s}", .{text}), &.{111});
+        for (case.second) |text| try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&q={s}", .{text}), &.{112});
+        for (case.house) |text| try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=house&q={s}", .{text}), &.{31});
+
+        const data = places.data();
+        const country = data.streets[0].record.hierarchy.country;
+        try testing.expectEqualStrings(case.code[0..2], try data.countryIso(country));
+        var view = (try geocode.admin_geometry.View.open(testing.allocator, data, .none)).?;
+        defer view.close();
+        try testing.expectEqual(country, (try view.lookup(a, .init(1, 1), .none)).country);
+        try testing.expectEqual(null, geocode.objects.findRegion(data, 0));
+    }
+}
