@@ -22,11 +22,16 @@ and otherwise leaves the request's wish out without an error.
 | `osm_changeset` | integer | The dataset ID of the graph. Missing without one. |
 | `bbox` | object | The extent of the graph as GeoJSON. |
 | `attributions` | array | Credits that the graph's data asks for, besides OpenStreetMap's. |
-| `bundles` | array | With several graphs, the `name`, `tileset_last_modified`, `osm_changeset` and `bbox` of each. |
+| `bundles` | array | For each graph its `name` (empty if the server has one), `tileset_last_modified`, `osm_changeset`, `bbox` and `resident_bytes`. |
 | `warnings` | array | Parts of the request that were ignored or changed. |
 
 A server with several graphs tells what any of them has, their boxes together,
 and the age of the oldest. It leaves out the `osm_changeset` beside them.
+
+`resident_bytes` has for each section of a graph how much of its file is in the
+server's memory. The server counts pages for it, 262,144 for each gigabyte of
+the graph, so ask for the verbose status when you want to look and not in a
+health check.
 
 `"format": "pbf"` gives the same as Valhalla's `Status` message, which has no
 place for `attributions` and `bundles`. Every other format gives JSON.
