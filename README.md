@@ -155,6 +155,9 @@ to. During a change both bundles are open, and each has its own `metric_cache_by
 bundle, replaces the link and has the server reload. `zr refresh --rollback` goes back.
 [Keeping the map data fresh](docs/runbooks/data-refresh.md)
 
+`zr traffic poll BUNDLE CONFIG` keeps the live speeds of a bundle up to date from JSON, CSV and OpenLR feeds.
+[Live speeds from feeds](docs/runbooks/traffic-feeds.md)
+
 `GET /metrics` on that listener has the server's counters for Prometheus, and
 `zig_routing.log_requests` turns on a log of requests. [Monitoring](docs/runbooks/monitoring.md)
 

@@ -134,14 +134,14 @@ pub const Reader = struct {
             .rows => |*rest| {
                 if (rest.len == 0) return null;
                 defer rest.* = rest.*[1..];
-                return self.fromJson(rest.*[0]);
+                return try self.fromJson(rest.*[0]);
             },
             .lines => |*lines| {
                 while (lines.next()) |line| {
                     const text = std.mem.trim(u8, line, " \t\r");
                     if (text.len == 0) continue;
                     const row = std.json.parseFromSliceLeaky(Value, self.a, text, .{}) catch |err| return if (err == error.OutOfMemory) err else .invalid;
-                    return self.fromJson(row);
+                    return try self.fromJson(row);
                 }
                 return null;
             },

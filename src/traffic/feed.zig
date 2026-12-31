@@ -286,6 +286,12 @@ pub const Feeder = struct {
             return;
         }
         const stale = expiry.isDue(timestamp, now, self.max_age);
+        // Nothing new. Without this a feed that repeats itself would make
+        // everybody read the overlay again.
+        if (!stale and timestamp == self.ages.observed[@backingInt(slot)] and std.meta.eql(self.writer.view.record(id), @as(?live.Record, record))) {
+            report.applied += 1;
+            return;
+        }
         try self.put(batch, now, id, if (stale) .unknown else record, if (stale) 0 else timestamp);
         report.applied += 1;
         report.expired += @intFromBool(stale);
