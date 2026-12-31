@@ -54,6 +54,17 @@ pub fn typeOf(kind: format.Kind, tag: Tag) Type {
     };
 }
 
+/// What a record is about, by its main tag.
+pub const Theme = enum { address, poi, railway, natural, manmade };
+
+const themes_by_key = std.StaticStringMap(Theme).initComptime(.{
+    .{ "railway", .railway }, .{ "natural", .natural }, .{ "man_made", .manmade },
+});
+
+fn themeOf(kind: format.Kind, tag: Tag) Theme {
+    return if (kind == .poi) themes_by_key.get(tag.key) orelse .poi else .address;
+}
+
 fn divisionType(division: model.Division) Type {
     return switch (division) {
         .country => .country,
@@ -70,6 +81,7 @@ pub const Within = struct { division: model.Division, name: []const u8 };
 /// Which records may answer a request.
 pub const Rules = struct {
     types: std.EnumSet(Type) = .full,
+    themes: std.EnumSet(Theme) = .full,
     /// Upper-case ISO codes. Empty for all countries.
     countries: []const []const u8 = &.{},
     within: []const Within = &.{},
@@ -79,20 +91,21 @@ pub const Rules = struct {
     unwanted: []const []const Tag = &.{},
 
     pub fn isEmpty(self: *const Rules) bool {
-        return self.types.eql(.full) and self.countries.len == 0 and self.within.len == 0 and self.wanted.len == 0 and self.unwanted.len == 0;
+        return self.types.eql(.full) and self.themes.eql(.full) and self.countries.len == 0 and self.within.len == 0 and self.wanted.len == 0 and self.unwanted.len == 0;
     }
 
     pub fn allow(self: *const Rules, data: bundle.Data, document: format.Document) !bool {
         const tag = try tagOf(data, document);
+        if (!self.themes.contains(themeOf(document.kind, tag))) return false;
         return self.allowTagged(data, tag, typeOf(document.kind, tag), retrieve.record(data, document).hierarchy);
     }
 
     pub fn allowAddress(self: *const Rules, data: bundle.Data, hierarchy: model.Hierarchy) !bool {
-        return self.allowTagged(data, address_tag, .house, hierarchy);
+        return self.themes.contains(.address) and try self.allowTagged(data, address_tag, .house, hierarchy);
     }
 
     pub fn allowRegion(self: *const Rules, data: bundle.Data, division: model.Division, hierarchy: model.Hierarchy) !bool {
-        return self.allowTagged(data, admin_tag, divisionType(division), hierarchy);
+        return self.themes.contains(.address) and try self.allowTagged(data, admin_tag, divisionType(division), hierarchy);
     }
 
     fn allowTagged(self: *const Rules, data: bundle.Data, own: Tag, kind: Type, hierarchy: model.Hierarchy) !bool {
@@ -145,8 +158,12 @@ pub fn layersOf(types: std.EnumSet(Type)) std.EnumSet(format.Kind) {
     return layers;
 }
 
+/// The record, the region or the range of houses that a place comes from.
+pub const Origin = union(enum) { record: format.Document, region: model.AdminId, range: u32 };
+
 /// A result with every part of its address. Texts are empty if unknown.
 pub const Details = struct {
+    origin: Origin,
     type: Type,
     tag: Tag,
     osm_id: i64,
@@ -182,6 +199,7 @@ pub const Details = struct {
         }
         const region = result.division != null;
         var self: Details = .{
+            .origin = if (region) .{ .region = result.region } else .{ .range = result.range },
             .type = if (result.division) |division| divisionType(division) else .house,
             .tag = if (region) admin_tag else address_tag,
             .osm_id = result.osm_id,
@@ -200,10 +218,57 @@ pub const Details = struct {
         return self;
     }
 
-    fn ofRecord(data: bundle.Data, document: format.Document, language: []const u8, deadline: io.Deadline) !Details {
+    /// A region by itself, with the middle of its extent. Null if its outline
+    /// is not in the dataset.
+    pub fn ofRegion(data: bundle.Data, id: model.AdminId, language: []const u8, deadline: io.Deadline) !?Details {
+        const row = try data.admin(id) orelse return null;
+        const box = try boundsOf(data, id, deadline) orelse return null;
+        var self: Details = .{
+            .origin = .{ .region = id },
+            .type = divisionType(row.attr.division),
+            .tag = admin_tag,
+            .osm_id = row.osm_id,
+            .source = .relation,
+            .name = try rank.adminName(data, id, language, deadline),
+            .coordinate = .init((box.west + box.east) / 2, (box.south + box.north) / 2),
+            .bounds = box,
+        };
+        // A parent is of a larger division, so this ends.
+        var above = id;
+        while (try data.admin(above)) |region| : (above = region.parent) {
+            inline for (levels) |level| {
+                if (region.attr.division == level) @field(self, @tagName(level)) = try rank.adminName(data, above, language, deadline);
+            }
+            if (region.attr.division == .country) self.country_code = try data.countryIso(above);
+        }
+        self.dropOwnLevel();
+        return self;
+    }
+
+    /// Gives a town that OSM has as a point the extent of its boundary: that
+    /// of the region of the same name around it.
+    pub fn widen(self: *Details, data: bundle.Data, deadline: io.Deadline) !void {
+        if (self.bounds != null) return;
+        const document = switch (self.origin) {
+            .record => |document| document,
+            else => return,
+        };
+        if (document.kind != .place) return;
+        const record = retrieve.record(data, document);
+        inline for (levels) |level| if (self.type == divisionType(level)) {
+            const id = @field(record.hierarchy, @tagName(level));
+            const own = try rank.nameOf(data, record.names, "", deadline);
+            if (!eql(u8, own, try rank.adminName(data, id, "", deadline))) return;
+            const box = try boundsOf(data, id, deadline) orelse return;
+            if (box.contains(self.coordinate)) self.bounds = box;
+        };
+    }
+
+    pub fn ofRecord(data: bundle.Data, document: format.Document, language: []const u8, deadline: io.Deadline) !Details {
         const record = retrieve.record(data, document);
         const tag = try tagOf(data, document);
         var self: Details = .{
+            .origin = .{ .record = document },
             .type = typeOf(document.kind, tag),
             .tag = tag,
             .osm_id = record.osm_id,
@@ -250,6 +315,29 @@ pub const Details = struct {
         return eql(u8, self.tag.value, other.tag.value);
     }
 };
+
+/// The extent of the outlines of a region.
+fn boundsOf(data: bundle.Data, id: model.AdminId, deadline: io.Deadline) !?rank.Bounds {
+    const geometry = data.admin_geometry orelse return null;
+    if (id == .unknown) return null;
+    var box: ?rank.Bounds = null;
+    for (geometry.admin_polygons, 0..) |polygon, i| {
+        if (i % 1024 == 0 and deadline.expired()) return error.DeadlineExceeded;
+        if (polygon.admin != id) continue;
+        for (try polygon.outer.get(geometry.admin_coordinates), 0..) |coordinate, j| {
+            if (j % 1024 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            const point = coordinate.toPoint();
+            const so_far = box orelse rank.Bounds{ .west = point.lng, .east = point.lng, .south = point.lat, .north = point.lat };
+            box = .{
+                .west = @min(so_far.west, point.lng),
+                .east = @max(so_far.east, point.lng),
+                .south = @min(so_far.south, point.lat),
+                .north = @max(so_far.north, point.lat),
+            };
+        }
+    }
+    return box;
+}
 
 test "tags and types filter records" {
     const t = std.testing;

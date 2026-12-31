@@ -24,6 +24,7 @@ pub const Action = request.Action;
 pub const Options = request.Options;
 const exclusions = @import("exclusions.zig");
 const photon = @import("photon.zig");
+const nominatim = @import("nominatim.zig");
 
 /// Service limits from `service_limits` in valhalla.json (defaults as in
 /// scripts/valhalla_build_config).
@@ -159,12 +160,14 @@ pub const action_order = [_]Action{ .locate, .route, .height, .sources_to_target
 
 /// The names of all actions by their number, for the log and `/metrics`.
 pub const action_names = blk: {
-    var names: [std.enums.values(Action).len + 1][]const u8 = undefined;
+    var names: [std.enums.values(Action).len + 2][]const u8 = undefined;
     for (std.enums.values(Action)) |action| names[@backingInt(action)] = if (action == .no_action) "none" else @tagName(action);
     names[photon_number] = "photon";
+    names[nominatim_number] = "nominatim";
     break :blk names;
 };
 const photon_number = std.enums.values(Action).len;
+const nominatim_number = photon_number + 1;
 
 /// From where on a request is heavy. Routes, heights and tiles never are,
 /// while isochrones, centroids and expansions always are.
@@ -191,7 +194,7 @@ pub const Service = struct {
     /// Guides to places that many routes go to.
     guides: ?*@import("../accel/kept.zig").Cache = null,
     blocks: ?*@import("../graph/blocks.zig").Blocks = null,
-    /// Answers under `/photon`.
+    /// Answers under `/photon` and `/nominatim`.
     geocoder: ?*const @import("../geocode/root.zig").Geocoder = null,
     transit_coverage: ?*const @import("../graph/transit_coverage.zig").Index = null,
     tileset_last_modified: u32 = 0,
@@ -277,14 +280,17 @@ pub const Service = struct {
 
     /// Dispatch the same request and error handling for HTTP and the one-shot CLI.
     pub fn handle(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) void {
-        if (self.geocoder) |places| if (std.mem.startsWith(u8, req.path, photon.prefix ++ "/")) {
-            ctx.record.action = photon_number;
-            defer ctx.record.mark(.answer);
-            return photon.handle(places, ctx, req, res) catch {
-                res.status = 413;
-                res.body.clearRetainingCapacity();
+        if (self.geocoder) |places| {
+            const apis = .{ .{ photon, photon_number }, .{ nominatim, nominatim_number } };
+            inline for (apis) |api| if (std.mem.startsWith(u8, req.path, api[0].prefix ++ "/")) {
+                ctx.record.action = api[1];
+                defer ctx.record.mark(.answer);
+                return api[0].handle(places, ctx, req, res) catch {
+                    res.status = 413;
+                    res.body.clearRetainingCapacity();
+                };
             };
-        };
+        }
         if (self.graphs.len == 0) return self.answer(ctx, req, res);
         var bound = self.*;
         defer if (bound.held) |pinned| pinned.release();
