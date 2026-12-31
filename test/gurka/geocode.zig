@@ -676,11 +676,11 @@ test "a place without a boundary is found by the towns around it and by its addr
     };
     const dataset: gurka.Dataset = .{
         .nodes = &.{
-            node(1, 0, 0, &.{}),                                                                                                                                                  node(2, 2, 0, &.{}),                                                  node(3, 2, 2, &.{}),                                                 node(4, 0, 2, &.{}),
-            node(11, 1, 1, &Make.town("city", "Northfield")),                                                                                                                     node(12, 1.1, 1, &Make.town("village", "Millbrook")),                 node(13, 1.01, 1, &Make.town("suburb", "Harbour")),                  node(21, 1.001, 1.001, &.{}),
-            node(22, 1.002, 1.001, &.{}),                                                                                                                                         node(23, 1.1, 1.001, &.{}),                                           node(24, 1.101, 1.001, &.{}),                                        node(25, 1.6, 1.6, &.{}),
-            node(26, 1.601, 1.6, &.{}),                                                                                                                                           node(31, 1.0015, 1.0011, &Make.house("7", "Oak Lane", "Northfield")), node(32, 1.1005, 1.0011, &Make.house("7", "Oak Lane", "Millbrook")), node(33, 1.6005, 1.6001, &Make.house("9", "Elm Lane", "Faraway")),
-            node(34, 1.0016, 1.0012, &.{ .{ .key = "tourism", .value = "museum" }, .{ .key = "name", .value = "Landmuseum" }, .{ .key = "short_name", .value = "LMN;Landes" } }),
+            node(1, 0, 0, &.{}),                                                                                                                                                  node(2, 2, 0, &.{}),                                                                                                                                                                                                     node(3, 2, 2, &.{}),                                                 node(4, 0, 2, &.{}),
+            node(11, 1, 1, &Make.town("city", "Northfield")),                                                                                                                     node(12, 1.1, 1, &Make.town("village", "Millbrook")),                                                                                                                                                                    node(13, 1.01, 1, &Make.town("suburb", "Harbour")),                  node(21, 1.001, 1.001, &.{}),
+            node(22, 1.002, 1.001, &.{}),                                                                                                                                         node(23, 1.1, 1.001, &.{}),                                                                                                                                                                                              node(24, 1.101, 1.001, &.{}),                                        node(25, 1.6, 1.6, &.{}),
+            node(26, 1.601, 1.6, &.{}),                                                                                                                                           node(31, 1.0015, 1.0011, &Make.house("7", "Oak Lane", "Northfield")),                                                                                                                                                    node(32, 1.1005, 1.0011, &Make.house("7", "Oak Lane", "Millbrook")), node(33, 1.6005, 1.6001, &Make.house("9", "Elm Lane", "Faraway")),
+            node(34, 1.0016, 1.0012, &.{ .{ .key = "tourism", .value = "museum" }, .{ .key = "name", .value = "Landmuseum" }, .{ .key = "short_name", .value = "LMN;Landes" } }), node(35, 1.0017, 1.0011, &.{ .{ .key = "shop", .value = "bicycle" }, .{ .key = "name", .value = "Northfield Bikes" }, .{ .key = "addr:street", .value = "Oak Lane" }, .{ .key = "addr:city", .value = "Northfield" } }),
         },
         .ways = &.{
             way(101, &.{ 1, 2, 3, 4, 1 }, &.{}),
@@ -722,6 +722,11 @@ test "a place without a boundary is found by the towns around it and by its addr
     try town.expect("/photon/api?q=Elm+Lane+Quarrystate&layer=street", &.{113});
     // The whole name comes before a longer one.
     try town.expect("/photon/api?q=Oak+Lane+Northfield&layer=street", &.{ 111, 114 });
+    // The street comes before the shop and the house on it, and the shop is
+    // found by its own name.
+    try town.expect("/photon/api?q=Oak+Lane+Northfield&limit=1", &.{111});
+    try town.expect("/photon/api?q=Northfield+Bikes&limit=1", &.{35});
+    try town.expect("/photon/api?q=7+Oak+Lane+Northfield&limit=1", &.{31});
     // One wrong word does not lose the rest.
     try town.expect("/photon/api?q=9+Elm+Lane+Zzyzx&layer=house", &.{33});
     try town.expect("/photon/api?q=Zzyzx+Qwerty+Lane", &.{});
