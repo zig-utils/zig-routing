@@ -48,6 +48,11 @@ opening the bundle. Publication uses a staged directory and an exclusive rename.
 The address index adds its own sections to the base bundle.
 [Address interpolation and postcodes](geocoder-addresses.md)
 
+Two more sections find records by the OSM object they come from. `objects.bin`
+lists all places, addresses and points of interest, and `way-order.bin` the ways
+of all streets, both by type and ID. The reader checks the order. A bundle
+without them opens too, but nothing can be looked up in it.
+
 Published geocoding results derived from these bundles carry
 **© OpenStreetMap contributors** and identify the Open Database License.
 [OpenStreetMap copyright and attribution](https://www.openstreetmap.org/copyright)
