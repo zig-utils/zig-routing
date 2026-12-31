@@ -20,6 +20,8 @@ const Policy = struct {
         division: model.Division,
         names: []const Label,
         iso: [2]u8,
+        /// The country that a state or a county says it is a part of.
+        part_of: [2]u8 = @splat(0),
     };
 
     pub fn read(owned: Allocator, relation: pbf.Relation, _: io.Deadline) !?Attributes {
@@ -27,6 +29,7 @@ const Policy = struct {
         var place: []const u8 = "";
         var level: u8 = 0;
         var part: []const u8 = "";
+        var part_of: [2]u8 = @splat(0);
         var iso: [2]u8 = @splat(0);
         var alpha2: [2]u8 = @splat(0);
         var tags_iter = relation.tags;
@@ -41,6 +44,7 @@ const Policy = struct {
                 alpha2 = countryCode(tag.value) orelse alpha2;
             } else if (eql(u8, tag.key, "ISO3166-2")) {
                 part = partCode(tag.value);
+                part_of = countryOfPart(tag.value) orelse part_of;
             } else if (eql(u8, tag.key, "ISO3166-1")) {
                 iso = countryCode(tag.value) orelse iso;
             }
@@ -56,7 +60,7 @@ const Policy = struct {
         }
         // People write Washington, DC.
         if (part.len != 0) try names.append(owned, .{ .language = tags.other_name, .value = try owned.dupe(u8, part) });
-        return .{ .level = level, .division = division, .names = names.items, .iso = if (alpha2[0] == 0) iso else alpha2 };
+        return .{ .level = level, .division = division, .names = names.items, .iso = if (alpha2[0] == 0) iso else alpha2, .part_of = part_of };
     }
 
     pub const wayRole = boundaries.polygonRole;
@@ -65,6 +69,11 @@ const Policy = struct {
 fn countryCode(raw: []const u8) ?[2]u8 {
     if (raw.len != 2 or !std.ascii.isAlphabetic(raw[0]) or !std.ascii.isAlphabetic(raw[1])) return null;
     return .{ std.ascii.toUpper(raw[0]), std.ascii.toUpper(raw[1]) };
+}
+
+/// The country in a code like US-DC.
+fn countryOfPart(raw: []const u8) ?[2]u8 {
+    return if (raw.len >= 4 and raw.len <= 6 and raw[2] == '-') countryCode(raw[0..2]) else null;
 }
 
 /// The letters of a state or province in a code like US-DC.
@@ -97,6 +106,9 @@ pub const Index = struct {
     tree: polygon_index.Index,
     records: []model.Admin,
     country_codes: []model.Span,
+    /// The country of a region by its code, for an extract without the
+    /// boundary of the country itself.
+    part_of: []const model.AdminId,
     owners: []const usize,
     areas: []const f64,
     hits: std.ArrayList(u32) = .empty,
@@ -108,8 +120,13 @@ pub const Index = struct {
     pub fn build(a: Allocator, scratch: Allocator, pool: *tags.Pool, source: anytype, deadline: io.Deadline) !Index {
         var catalog = try boundaries.collectBoundaries(Policy, a, source, deadline);
         errdefer catalog.deinit();
-        const records = try scratch.alloc(model.Admin, catalog.regions.len);
-        const country_codes = try scratch.alloc(model.Span, catalog.regions.len);
+        // A country without a boundary comes after the regions that name it.
+        const room = 2 * catalog.regions.len;
+        const all_records = try scratch.alloc(model.Admin, room);
+        const all_codes = try scratch.alloc(model.Span, room);
+        const records = all_records[0..catalog.regions.len];
+        const country_codes = all_codes[0..catalog.regions.len];
+        const part_of = try scratch.alloc(model.AdminId, catalog.regions.len);
         const areas = try scratch.alloc(f64, catalog.regions.len);
         const samples = try scratch.alloc(PointLL, catalog.regions.len);
         var polys: std.ArrayList(polygon.Polygon) = .empty;
@@ -143,11 +160,31 @@ pub const Index = struct {
                 sample.* = (try poly.representative(deadline)) orelse poly.outer[0];
             }
         }
+        var countries: std.AutoHashMapUnmanaged([2]u8, model.AdminId) = .empty;
+        for (catalog.regions, 1..) |region, id| {
+            if (region.attrs.division == .country and region.attrs.iso[0] != 0)
+                try countries.put(scratch, region.attrs.iso, @fromBackingInt(@intCast(id)));
+        }
+        var count = catalog.regions.len;
+        for (catalog.regions, part_of) |region, *country| {
+            const iso = region.attrs.part_of;
+            country.* = .unknown;
+            if (iso[0] == 0 or region.attrs.division == .country) continue;
+            const known = try countries.getOrPut(scratch, iso);
+            if (!known.found_existing) {
+                all_records[count] = .{ .osm_id = 0, .names = .{}, .attr = .{ .division = .country, .level = 2, .is_point = true } };
+                all_codes[count] = try pool.text(&iso);
+                count += 1;
+                known.value_ptr.* = @fromBackingInt(std.math.cast(u32, count) orelse return error.GeocodeSectionTooLarge);
+            }
+            country.* = known.value_ptr.*;
+        }
         var index: Index = .{
             .catalog = catalog,
             .tree = try polygon_index.Index.init(a, polys.items, deadline),
-            .records = records,
-            .country_codes = country_codes,
+            .records = all_records[0..count],
+            .country_codes = all_codes[0..count],
+            .part_of = part_of,
             .owners = owners.items,
             .areas = areas,
             .a = a,
@@ -185,6 +222,7 @@ pub const Index = struct {
         self.hits.clearRetainingCapacity();
         try self.tree.lookup(self.a, point, &self.hits, self.deadline);
         var selected: admin_geometry.Choice = .{};
+        var country: model.AdminId = .unknown;
         for (self.hits.items) |hit| {
             if (self.deadline.expired()) return error.DeadlineExceeded;
             const i = self.owners[hit];
@@ -192,7 +230,10 @@ pub const Index = struct {
             if (area < min_area) continue;
             const id = std.math.cast(u32, i + 1) orelse return error.GeocodeSectionTooLarge;
             selected.add(self.records[i].attr.division, @fromBackingInt(id), area);
+            if (self.part_of[i] != .unknown) country = self.part_of[i];
         }
+        const own = &selected.ids[@backingInt(model.Division.country)];
+        if (own.* == .unknown) own.* = country;
         return selected;
     }
 };

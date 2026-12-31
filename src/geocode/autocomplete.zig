@@ -60,6 +60,8 @@ pub const Engine = struct {
         } else {
             const buffer = try arena.alloc(u8, view.scratchBytes());
             const clauses = try arena.alloc(retrieve.Clause, terms.len);
+            // Main St may well be finished, and then it is Main Street.
+            const finished = if (last.prefix) try finishedWord(arena, text, locale, iso, &analyzer, terms, deadline) else null;
             for (terms, clauses) |term, *clause| {
                 if (!term.prefix) {
                     clause.* = try retrieve.exact(arena, view, term, buffer, deadline);
@@ -73,11 +75,22 @@ pub const Engine = struct {
                     if (term.latin.len != 0)
                         try self.addFieldPrefix(arena, clause, field, term.latin, strength - retrieve.weights.transliteration, buffer, deadline);
                 }
+                if (finished) |word| try retrieve.addExacts(arena, clause, view, word, buffer, deadline);
             }
             std.mem.sortUnstable(retrieve.Clause, clauses, {}, retrieve.Clause.smaller);
             try self.search.collect(.{}, clauses, request.filters, &top, deadline);
         }
         return rank.assembleAll(arena, data, top, request.filters.language, deadline);
+    }
+
+    /// What the last word stands for if it is an abbreviation.
+    fn finishedWord(a: Allocator, text: query.Text, locale: analysis.Options, iso: []const u8, scratch: *analysis.Scratch, terms: []const parse.Term, deadline: io.Deadline) !?parse.Term {
+        var whole = locale;
+        whole.prefix_last = false;
+        const words = try parse.parse(a, text, whole, iso, scratch, deadline);
+        if (words.len != terms.len) return null;
+        const word = words[words.len - 1];
+        return if (std.mem.eql(u8, word.text, terms[terms.len - 1].text)) null else word;
     }
 
     fn addFieldPrefix(

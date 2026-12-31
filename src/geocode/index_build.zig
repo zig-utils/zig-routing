@@ -170,7 +170,8 @@ const Worker = struct {
         };
         const entry: Posting = .{ .id = id, .importance = core.attr.importance };
         const iso = try self.data.countryIso(core.hierarchy.country);
-        const options = analysis.Options.forIso(iso);
+        var options = analysis.Options.forIso(iso);
+        options.whole_compounds = true;
         try self.addNames(a, .name, core.names, options, entry);
         if (document.kind == .street) try self.addNames(a, .street, core.names, options, entry);
         if (document.kind == .address) {
@@ -222,6 +223,8 @@ const Worker = struct {
                 const term = std.ascii.lowerString(&lower, code.bytes());
                 self.analyzed = std.math.add(u64, self.analyzed, term.len) catch return error.GeocodeIndexTooLarge;
                 try self.addTerm(a, .postcode, term, entry);
+                // Few know the last four digits of a ZIP code.
+                if (std.mem.eql(u8, iso, "US") and term.len == 10 and term[5] == '-') try self.addTerm(a, .postcode, term[0..5], entry);
             } else {
                 try self.addText(a, .postcode, part, options, entry);
             }

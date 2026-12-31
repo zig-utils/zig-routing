@@ -66,3 +66,16 @@ answers a village with its boundary.
 
 ## The files
 
+The queries and the places in them are from OpenStreetMap, © OpenStreetMap
+contributors, [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+
+| File | Queries | Drawn from | SHA-256 |
+| --- | ---: | --- | --- |
+| `liechtenstein.jsonl` | 720 | `oracle/fetch.sh liechtenstein` | `b8b6c7f2122bd46a65b1d1c669b47c20df4f784a501ace3221d5ea6053121ecc` |
+| `luxembourg.jsonl` | 1,243 | [luxembourg-260101](https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf) | `d8f3e1dabb4d9d5489500c35432eb393089c32222cfff8cf50706852f0696a80` |
+| `bremen.jsonl` | 1,232 | [bremen-260101](https://download.geofabrik.de/europe/germany/bremen-260101.osm.pbf) | `f53e7d31150ddb34a6464282ec58422c1dd8f16a7f69f7dee060d44a8fac9b51` |
+| `utrecht.jsonl` | 1,150 | `oracle/fetch.sh utrecht` | `8522f893d9c9c201d19d8fc0e39a038ad25fb21f6832370d4d257b4b495b9fa7` |
+| `district-of-columbia.jsonl` | 1,237 | [district-of-columbia-260101](https://download.geofabrik.de/north-america/us/district-of-columbia-260101.osm.pbf) | `c8200bada47aa9387ba45e2207201064cedf529b30cc1465dd2b811d3730954e` |
+
+CI builds the first two and asks their queries. `bench/budgets/geocode.json` has
+the least share of right answers for each.

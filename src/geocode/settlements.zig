@@ -145,18 +145,23 @@ pub const Settlements = struct {
         if (!bounded) {
             if (try self.nearest(point, .city)) |spot| h.city = try self.regionOf(spot, .city);
         }
-        if (h.district == .unknown) {
-            if (try self.nearest(point, .district)) |spot| h.district = try self.regionOf(spot, .district);
-        }
+        const quarter = if (h.district == .unknown) try self.nearest(point, .district) else null;
         if (said.len != 0) {
             const key = try self.keyOf(said);
-            if (!try self.goesBy(h.city, key) and !try self.goesBy(h.district, key)) {
+            const known = try self.goesBy(h.city, key) or try self.goesBy(h.district, key) or
+                (if (quarter) |spot| try self.isNamed(self.spots.items[spot].names, key) else false);
+            if (!known) {
                 const role: Role = if (bounded) .district else .city;
                 const town = if (try self.nearestNamed(point, key)) |spot| try self.regionOf(spot, role) else try self.unmappedTown(said, role, h.country);
                 if (role == .city) h.city = town else h.district = town;
             }
         }
-        if (h.district != .unknown and try self.sameName(h.city, h.district)) h.district = .unknown;
+        if (h.district == .unknown) if (quarter) |spot| {
+            if (!try self.sameName(h.city, self.spots.items[spot].names)) h.district = try self.regionOf(spot, .district);
+        };
+        if (self.region(h.district)) |row| {
+            if (try self.sameName(h.city, row.names)) h.district = .unknown;
+        }
     }
 
     pub fn region(self: *const Settlements, id: model.AdminId) ?*const model.Admin {
@@ -266,19 +271,21 @@ pub const Settlements = struct {
         const row = self.region(id) orelse return false;
         const entry = [2]u32{ @backingInt(id), key };
         if (self.known.get(entry)) |answer| return answer;
-        const span = row.names;
-        const answer = for (0..span.len) |i| {
-            if (try self.keyOf(self.pool.names.items[span.first + i].text) == key) break true;
-        } else false;
+        const answer = try self.isNamed(row.names, key);
         try self.known.put(self.memory.allocator(), entry, answer);
         return answer;
     }
 
-    fn sameName(self: *Settlements, a: model.AdminId, b: model.AdminId) !bool {
-        const row = self.region(b) orelse return false;
-        for (0..row.names.len) |i| {
-            const name = self.pool.names.items[row.names.first + i];
-            if (name.language.len == 0 and try self.goesBy(a, try self.keyOf(name.text))) return true;
+    fn isNamed(self: *Settlements, names: model.Span, key: u32) !bool {
+        for (0..names.len) |i| if (try self.keyOf(self.pool.names.items[names.first + i].text) == key) return true;
+        return false;
+    }
+
+    /// Whether the region has the proper name among `names` too.
+    fn sameName(self: *Settlements, id: model.AdminId, names: model.Span) !bool {
+        for (0..names.len) |i| {
+            const name = self.pool.names.items[names.first + i];
+            if (name.language.len == 0 and try self.goesBy(id, try self.keyOf(name.text))) return true;
         }
         return false;
     }
