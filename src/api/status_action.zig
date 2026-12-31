@@ -97,6 +97,12 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *service.Options, 
                 try writer.key("bbox");
                 try writer.raw(try extent(a, &.{box_of}));
             }
+            // Left out where the system does not tell.
+            try writer.beginObjectField("resident_bytes");
+            inline for (comptime std.enums.values(graph.format.SectionKind)) |kind| {
+                if (pinned.dataset.bundle.residentBytes(kind, ctx.deadline) catch null) |bytes| try writer.field(@tagName(kind), @as(u64, bytes));
+            }
+            try writer.endObject();
             try writer.endObject();
         }
         try writer.endArray();

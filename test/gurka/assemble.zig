@@ -5866,6 +5866,9 @@ test "several graphs behind one server" {
     for (names, status.get("bundles").?.array.items) |name, bundle| {
         try testing.expectEqualStrings(name, bundle.object.get("name").?.string);
         try testing.expectEqual(1, (try dig(bundle, .{ "bbox", "features" })).array.items.len);
+        // The routes above have read these.
+        try testing.expect(number(try dig(bundle, .{ "resident_bytes", "nodes" })) > 0);
+        try testing.expect(number(try dig(bundle, .{ "resident_bytes", "edges" })) > 0);
     }
 
     // One graph is replaced again and again while another answers.
