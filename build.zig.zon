@@ -36,6 +36,8 @@
         "build.zig",
         "build.zig.zon",
         "src",
+        "include",
+        "tools/c_header.zig",
         "packages",
         "locales",
         "scripts/narrative_cpp.zig",
