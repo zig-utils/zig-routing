@@ -100,7 +100,7 @@ pub fn match(arena: Allocator, view: *const View, line: openlr.Line, options: Op
                 const off = @abs(found.metres - point.metres);
                 if (off > slack) continue;
                 // The length is only known to half an interval.
-                const rating = chain.rating + to.rating + per_metre * @max(0, off - openlr.interval_m / 2);
+                const rating = chain.rating + to.rating + per_metre * @max(0, off - openlr.interval_m * 0.5);
                 if (rating < best.rating) best.* = .{ .rating = rating, .before = @intCast(index), .way = found.edges };
             }
         }
