@@ -88,7 +88,7 @@ pub fn matrix(approaches: []const Approach, signal: bool, side: DriveSide, out: 
     var all_links = true;
     var physical_count: usize = 0;
     for (approaches) |edge| {
-        if (edge.class.flags.node_connector) continue;
+        if (edge.class.isAdded()) continue;
         physical_count += 1;
         all_links = all_links and edge.class.flags.link;
     }
@@ -98,8 +98,10 @@ pub fn matrix(approaches: []const Approach, signal: bool, side: DriveSide, out: 
         for (approaches, 0..) |to, out_local| {
             const index = in_local * degree + out_local;
             const entry = &out[index];
-            if (from.class.flags.node_connector or to.class.flags.node_connector) {
-                entry.* = encode(.straight, 0, true);
+            if (from.class.isAdded() or to.class.isAdded()) {
+                // Valhalla adds the ways to a station once turns are known.
+                const connector = from.class.flags.node_connector or to.class.flags.node_connector;
+                entry.* = encode(.straight, 0, connector);
                 sides[index] = 0;
                 continue;
             }
@@ -125,7 +127,7 @@ fn edgeSides(approaches: []const Approach, physical_count: usize, from: usize, t
     var result: turn_sides.Sides = .{};
     if (physical_count <= 2) return result;
     for (approaches, 0..) |edge, index| {
-        if (index == from or index == to or edge.class.flags.node_connector or isUse(edge.class, .construction)) continue;
+        if (index == from or index == to or edge.class.isAdded() or isUse(edge.class, .construction)) continue;
         const degrees = (edge.bearing + 360 - heading_from) % 360;
         if (turn_degrees > 180) {
             result.right = result.right or degrees > turn_degrees or degrees < 180;
@@ -180,7 +182,7 @@ fn stopImpact(approaches: []const Approach, from: usize, to: usize, kind: Type, 
     var best: u8 = unclassified;
     var competing = false;
     for (approaches, 0..) |other, i| {
-        if (i == from or i == to or other.class.flags.node_connector) continue;
+        if (i == from or i == to or other.class.isAdded()) continue;
         if (other.class.reverseAccess().auto) {
             const rc: u8 = other.class.category.road_class;
             best = @min(best, rc + @as(u8, if (other.class.flags.roundabout) 2 else 0));

@@ -167,6 +167,9 @@ fn createCommands(a: Allocator) !*Command {
         option("format", "Input format (csv or jsonl)", .string),
         option("max-age", "Maximum observation age in seconds (default 300)", .int),
     }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Traffic update file") });
+    _ = try command(traffic_cmd, "incidents", "Replace the incidents by those of a JSON lines file", setIncidents, &.{
+        option("max-age", "Maximum observation age in seconds (default 300)", .int),
+    }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("FILE", "Incidents with the stable keys of their edges") });
     _ = try command(traffic_cmd, "serve", "Run the loopback traffic update endpoint", serveTraffic, &.{
         option("port", "Loopback TCP port (default 8003)", .int),
         option("max-age", "Maximum observation age in seconds (default 300)", .int),
@@ -377,6 +380,7 @@ fn serve(ctx: *Context) !u8 {
     const workers = settings.threads + settings.heavy_threads;
     // Two more than the workers: one for the warm-up, one for the operator.
     try openGraph(ctx, &runtime, loaded.config.zig_routing, workers + 2, true);
+    try runtime.openGeocoder(loaded.config.zig_routing.geocode_path);
     try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
     if (runtime.graphs.items.len != 0) io.installReloadHandler();
@@ -657,6 +661,17 @@ fn buildSettings(loaded: config.Config) routing.build.driver.Options {
         .use_admin_db = processing.use_admin_db,
         .allow_alt_name = processing.allow_alt_name,
         .use_direction_on_ways = processing.use_direction_on_ways,
+        .content = .{
+            .include_driveways = loaded.mjolnir.include_driveways,
+            .include_construction = loaded.mjolnir.include_construction,
+            .include_platforms = loaded.mjolnir.include_platforms,
+            .include_driving = loaded.mjolnir.include_driving,
+            .include_bicycle = loaded.mjolnir.include_bicycle,
+            .include_pedestrian = loaded.mjolnir.include_pedestrian,
+            .use_rest_area = processing.use_rest_area,
+            .use_urban_tag = processing.use_urban_tag,
+            .import_bike_share_stations = loaded.mjolnir.import_bike_share_stations,
+        },
         .order = settings.order,
         .workers = settings.threads orelse configured.threads,
         .pbf_buffer_bytes = settings.pbf_buffer_bytes orelse routing.build.driver.default_pbf_buffer_bytes,
@@ -901,9 +916,19 @@ fn missingEdgeKeys(ctx: *Context) error{MissingEdgeKeys} {
 }
 
 fn setTraffic(ctx: *Context) !u8 {
+    return feedTraffic(ctx, false);
+}
+
+fn setIncidents(ctx: *Context) !u8 {
+    return feedTraffic(ctx, true);
+}
+
+fn feedTraffic(ctx: *Context, comptime incidents: bool) !u8 {
     const input = ctx.getArgument(1).?;
     const FeedFormat = routing.traffic.feed.Format;
-    const kind: FeedFormat = if (ctx.getOption("format")) |name|
+    const kind: FeedFormat = if (incidents)
+        .jsonl
+    else if (ctx.getOption("format")) |name|
         std.meta.stringToEnum(FeedFormat, name) orelse return badOption(ctx, "--format expects csv or jsonl")
     else if (std.mem.endsWith(u8, input, ".jsonl") or std.mem.endsWith(u8, input, ".ndjson"))
         .jsonl
@@ -919,7 +944,10 @@ fn setTraffic(ctx: *Context) !u8 {
     };
     defer owned.close();
     const now = std.math.cast(u64, io.wallSeconds()) orelse return error.InvalidLiveTrafficTime;
-    const report = try owned.feeder.apply(a, map.bytes, kind, now, .none);
+    const report = if (incidents)
+        try owned.feeder.setIncidents(a, map.bytes, now, .none)
+    else
+        try owned.feeder.apply(a, map.bytes, kind, now, .none);
     defer report.deinit(a);
     try ctx.writeJson(report);
     return 0;

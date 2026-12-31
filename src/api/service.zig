@@ -14,7 +14,6 @@ const errors = @import("errors.zig");
 const json_writer = @import("json_writer.zig");
 const mvt = @import("../tiles/mvt.zig");
 const pbf = @import("pbf.zig");
-const candidates = @import("../snap/search.zig");
 const regions = @import("regions.zig");
 const responses_mod = @import("responses.zig");
 const traffic_live = @import("../traffic/live.zig");
@@ -23,6 +22,8 @@ const Allocator = std.mem.Allocator;
 pub const Action = request.Action;
 pub const Options = request.Options;
 const exclusions = @import("exclusions.zig");
+const photon = @import("photon.zig");
+const nominatim = @import("nominatim.zig");
 
 /// Service limits from `service_limits` in valhalla.json (defaults as in
 /// scripts/valhalla_build_config).
@@ -42,6 +43,8 @@ pub const Limits = struct {
     /// the time of day. Upstream's default turns timed matrices off.
     max_timedep_distance_matrix: u32 = 0,
     allow_hard_exclusions: bool = false,
+    /// How to find the streets of a place that does not say.
+    places: @import("../snap/search.zig").Defaults = .{},
 };
 
 pub const CostingLimits = struct { max_distance: f32, max_locations: usize, max_matrix_distance: f32 = 0, max_matrix_location_pairs: usize = 0 };
@@ -57,12 +60,23 @@ pub fn CostingDefaults(comptime max_distance: f32, comptime max_locations: usize
     };
 }
 
+/// Metres that a trip with other parts may walk at its ends or between them.
+pub const PedestrianLimits = struct {
+    const defaults: CostingDefaults(250_000, 50, 200_000, 2500) = .{};
+    max_distance: f32 = defaults.max_distance,
+    max_locations: usize = defaults.max_locations,
+    max_matrix_distance: f32 = defaults.max_matrix_distance,
+    max_matrix_location_pairs: usize = defaults.max_matrix_location_pairs,
+    min_multimodal_walking_distance: u32 = 1,
+    max_multimodal_walking_distance: u32 = 10_000,
+};
+
 pub const RouteLimits = struct {
     auto: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
     bus: CostingDefaults(5_000_000, 50, 400_000, 2500) = .{},
     taxi: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
     truck: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
-    pedestrian: CostingDefaults(250_000, 50, 200_000, 2500) = .{},
+    pedestrian: PedestrianLimits = .{},
     bicycle: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
     motor_scooter: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
     motorcycle: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
@@ -158,10 +172,14 @@ pub const action_order = [_]Action{ .locate, .route, .height, .sources_to_target
 
 /// The names of all actions by their number, for the log and `/metrics`.
 pub const action_names = blk: {
-    var names: [std.enums.values(Action).len][]const u8 = undefined;
+    var names: [std.enums.values(Action).len + 2][]const u8 = undefined;
     for (std.enums.values(Action)) |action| names[@backingInt(action)] = if (action == .no_action) "none" else @tagName(action);
+    names[photon_number] = "photon";
+    names[nominatim_number] = "nominatim";
     break :blk names;
 };
+const photon_number = std.enums.values(Action).len;
+const nominatim_number = photon_number + 1;
 
 /// From where on a request is heavy. Routes, heights and tiles never are,
 /// while isochrones, centroids and expansions always are.
@@ -172,6 +190,11 @@ pub const Heaviness = struct {
     /// characters.
     trace_points: usize = 1000,
 };
+
+/// The live speeds of a graph that are new enough to count.
+pub fn liveSpeedsOf(view: *const @import("../graph/reader.zig").View) ?traffic_live.View {
+    return view.speedOverlays(@intCast(@max(0, io.wallSeconds())), traffic_live.default_max_age_seconds).view;
+}
 
 pub const Service = struct {
     limits: Limits = .{},
@@ -188,6 +211,8 @@ pub const Service = struct {
     /// Guides to places that many routes go to.
     guides: ?*@import("../accel/kept.zig").Cache = null,
     blocks: ?*@import("../graph/blocks.zig").Blocks = null,
+    /// Answers under `/photon` and `/nominatim`.
+    geocoder: ?*const @import("../geocode/root.zig").Geocoder = null,
     transit_coverage: ?*const @import("../graph/transit_coverage.zig").Index = null,
     tileset_last_modified: u32 = 0,
     /// The graphs that can be replaced. The fields above are then filled in
@@ -211,14 +236,19 @@ pub const Service = struct {
         return .{ .target = req.target, .body = req.body, .encoded = isEncoded(req), .traffic = self.trafficState() orelse return null };
     }
 
-    /// A number for the observations that searches use now, zero for none.
-    /// Null while they are being changed.
+    /// A number for the observations that searches use now and for the
+    /// incidents, zero without any. Null while they are being changed.
     fn trafficState(self: *const Service) ?u64 {
         const view = self.graph orelse return 0;
         const live = view.live_traffic orelse return 0;
         const state = live.metadata() orelse return null;
-        const overlays = view.speedOverlays(@intCast(@max(0, io.wallSeconds())), traffic_live.default_max_age_seconds);
-        return if (overlays.view == null) 0 else state.epoch *| 2 | 1;
+        // Old speeds count no more, but the incidents do.
+        return state.epoch *| 2 | @intFromBool(self.liveSpeeds() != null);
+    }
+
+    /// The live speeds that are new enough to count.
+    pub fn liveSpeeds(self: *const Service) ?traffic_live.View {
+        return liveSpeedsOf(self.graph orelse return null);
     }
 
     /// Whether the answer stays the same while the traffic does. It does not
@@ -232,7 +262,7 @@ pub const Service = struct {
             timed = true;
         };
         // Live speeds count less the further away the departure is.
-        return !timed or (self.trafficState() orelse 1) == 0;
+        return !timed or (self.trafficState() != null and self.liveSpeeds() == null);
     }
 
     /// The threads for a matrix or an isochrone of this request.
@@ -272,6 +302,17 @@ pub const Service = struct {
 
     /// Dispatch the same request and error handling for HTTP and the one-shot CLI.
     pub fn handle(self: *Service, ctx: *http.Ctx, req: *const http.Request, res: *http.Response) void {
+        if (self.geocoder) |places| {
+            const apis = .{ .{ photon, photon_number }, .{ nominatim, nominatim_number } };
+            inline for (apis) |api| if (std.mem.startsWith(u8, req.path, api[0].prefix ++ "/")) {
+                ctx.record.action = api[1];
+                defer ctx.record.mark(.answer);
+                return api[0].handle(places, ctx, req, res) catch {
+                    res.status = 413;
+                    res.body.clearRetainingCapacity();
+                };
+            };
+        }
         if (self.graphs.len == 0) return self.answer(ctx, req, res);
         var bound = self.*;
         defer if (bound.held) |pinned| pinned.release();
@@ -390,7 +431,7 @@ pub const Service = struct {
             },
         }
         if (self.graphs.len > 1 and isOnOneGraph(options.action)) {
-            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, (candidates.Defaults{}).search_cutoff, ctx.deadline) catch |err| switch (err) {
+            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, self.limits.places.search_cutoff, ctx.deadline) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.DeadlineExceeded => {
                     res.status = 504;
