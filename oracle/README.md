@@ -975,6 +975,22 @@ accepted and heading or side fallback candidates into account. It reports
 Valhalla error 171 when a location has no candidate and 170 when the locations
 share no weak component. A shared component still requires a directed path.
 
+### Lines of speed feeds
+
+`oracle/corpora/openlr.utrecht.txt` has 3,066 line locations that Valhalla wrote for
+the `utrecht` extract, with the OSM ways that each one is on. `openlr-match.py` compares them with the streets that we find.
+
+```bash
+python3 oracle/openlr-match.py /tmp/zr-utrecht --zr zig-out/bin/zr
+```
+
+At least 95% have to be right. `feed-soak.py` serves the same lines with changing
+speeds from a feed that often fails, and checks that routes follow it.
+
+```bash
+python3 oracle/feed-soak.py /tmp/zr-utrecht --zr zig-out/bin/zr --hours 4 --out /tmp/feed/soak.json
+```
+
 ### Trip leg fields
 
 `zig build check-tripleg -Doptimize=ReleaseFast -- BUNDLE CORPUS CASES` routes

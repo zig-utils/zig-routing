@@ -428,7 +428,8 @@ test "a document that did not change is not sent again" {
         .{ .answer = "HTTP/1.1 304 Not Modified\r\nETag: W/\"7\"\r\n\r\n", .result = null, .etag = "W/\"7\"" },
         .{ .answer = try std.fmt.allocPrint(a, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {d}\r\n\r\n{s}", .{ packed_text.len, packed_text }), .result = "abc" },
         .{ .answer = "HTTP/1.1 429 Slow down\r\nRetry-After: 120\r\nContent-Length: 0\r\n\r\n", .result = error.SourceBusy, .retry_after_s = 120 },
-        .{ .answer = "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 3\r\n\r\nabc", .result = error.UnexpectedEncoding },
+        .{ .answer = "HTTP/1.1 200 OK\r\nContent-Encoding: deflate\r\nContent-Length: 3\r\n\r\nabc", .result = error.UnexpectedEncoding },
+        .{ .answer = "HTTP/1.1 200 OK\r\nContent-Encoding: br\r\nContent-Length: 3\r\n\r\nabc", .result = error.HttpContentEncodingUnsupported },
         .{ .answer = "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc", .result = error.InvalidGzip },
     };
     for (cases, 0..) |case, i| {
