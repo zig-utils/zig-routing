@@ -1,6 +1,7 @@
 //! Local authenticated traffic feeder command support.
 const std = @import("std");
 const io = @import("../infra/io.zig");
+const format = @import("../graph/format.zig");
 const graph = @import("../graph/reader.zig");
 const http = @import("../server/http.zig");
 const feed = @import("../traffic/feed.zig");
@@ -10,8 +11,16 @@ const Sha256 = std.crypto.hash.sha2.Sha256;
 pub const OwnedFeeder = struct {
     bundle: graph.Bundle,
     feeder: feed.Feeder,
+    path: []const u8,
+    /// Of a file of the bundle, before it was opened.
+    number: ?u64,
+    /// Of a bundle that could not be opened. It is not tried again.
+    refused: ?u64 = null,
 
+    /// `path` has to stay. It is looked up again to follow a graph that
+    /// replaces this one.
     pub fn open(a: std.mem.Allocator, path: []const u8, max_age: u64, deadline: io.Deadline) !OwnedFeeder {
+        const number = numberOf(path);
         const dir = try io.Directory.open(path);
         defer dir.close();
         var bundle = try graph.Bundle.openInDir(dir, null);
@@ -21,12 +30,35 @@ pub const OwnedFeeder = struct {
         return .{
             .feeder = try feed.Feeder.open(a, dir, try bundle.view.liveTrafficGraph(), index, max_age, deadline),
             .bundle = bundle,
+            .path = path,
+            .number = number,
         };
     }
 
     pub fn close(self: *OwnedFeeder) void {
         self.feeder.close();
         self.bundle.close();
+    }
+
+    /// The graph that the path leads to now, if it is another one. Speeds for
+    /// the old one are of no use to a server that has reloaded.
+    pub fn newer(self: *OwnedFeeder, a: std.mem.Allocator) ?OwnedFeeder {
+        const number = numberOf(self.path) orelse return null;
+        if (number == self.number or number == self.refused) return null;
+        const next = open(a, self.path, self.feeder.max_age, .none) catch |err| {
+            std.log.err("the new graph at {s} gets no live speeds ({t})", .{ self.path, err });
+            self.refused = number;
+            return null;
+        };
+        std.log.info("the live speeds are for the new graph at {s} from now on", .{self.path});
+        return next;
+    }
+
+    /// A bundle keeps its files open, so nothing else can get their numbers.
+    fn numberOf(path: []const u8) ?u64 {
+        var buffer: [std.fs.max_path_bytes]u8 = undefined;
+        const file = std.fmt.bufPrint(&buffer, "{s}/{s}", .{ path, format.SectionKind.edges.filename() }) catch return null;
+        return io.fileNumber(file);
     }
 };
 
@@ -43,6 +75,16 @@ pub const Admin = struct {
 
     pub fn handler(self: *Admin) http.Handler {
         return .{ .context = self, .handle = handle };
+    }
+
+    /// Go on with the graph that has replaced the one of `owned`, whose feeder
+    /// this has.
+    pub fn follow(self: *Admin, a: std.mem.Allocator, owned: *OwnedFeeder) void {
+        const next = owned.newer(a) orelse return;
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        owned.close();
+        owned.* = next;
     }
 
     pub fn expire(self: *Admin, now: u64, deadline: io.Deadline) !void {
@@ -104,10 +146,13 @@ pub const Admin = struct {
 /// Runs the feeds of a configuration, each in a thread of its own.
 pub const Poller = struct {
     shared: *poll.Shared,
+    /// What `shared` points into.
+    owned: *OwnedFeeder,
     out: *io.Writer,
     /// Of `out`.
     mutex: io.Mutex = .{},
     failed: std.atomic.Value(bool) = .init(false),
+    pausing: std.atomic.Value(bool) = .init(false),
 
     /// Whether all of them could be read.
     pub fn once(self: *Poller, gpa: std.mem.Allocator, feeds: []const poll.Feed) !bool {
@@ -120,7 +165,8 @@ pub const Poller = struct {
         return fine;
     }
 
-    /// Until the process is told to end.
+    /// Until the process is told to end. A graph that replaces the one at the
+    /// same path gets the speeds from then on.
     pub fn run(self: *Poller, gpa: std.mem.Allocator, feeds: []const poll.Feed) !void {
         const sources = try gpa.alloc(poll.Source, feeds.len);
         defer gpa.free(sources);
@@ -132,24 +178,37 @@ pub const Poller = struct {
         }
         const threads = try gpa.alloc(std.Thread, feeds.len);
         defer gpa.free(threads);
+        while (try self.untilReplaced(gpa, sources, threads)) |next| {
+            self.owned.close();
+            self.owned.* = next;
+            for (sources) |*source| source.forget();
+        }
+        if (self.failed.load(.acquire)) return error.TrafficPollFailed;
+    }
+
+    /// Null if the process is told to end first.
+    fn untilReplaced(self: *Poller, gpa: std.mem.Allocator, sources: []poll.Source, threads: []std.Thread) !?OwnedFeeder {
+        self.pausing.store(false, .release);
         var started: usize = 0;
         defer {
-            io.termination_requested.store(true, .release);
+            self.pausing.store(true, .release);
             for (threads[0..started]) |thread| thread.join();
         }
         for (threads, sources) |*thread, *source| {
             thread.* = try std.Thread.spawn(.{}, follow, .{ self, gpa, source });
             started += 1;
         }
-        while (!ending()) {
+        var round: usize = 0;
+        while (!ending()) : (round += 1) {
             io.sleepMs(250);
             _ = self.shared.expire(try wallTime(), io.Deadline.fromNowMs(120_000)) catch |err| if (err != error.DeadlineExceeded) return err;
+            if (round % 8 == 0) if (self.owned.newer(gpa)) |next| return next;
         }
-        if (self.failed.load(.acquire)) return error.TrafficPollFailed;
+        return null;
     }
 
     fn follow(self: *Poller, gpa: std.mem.Allocator, source: *poll.Source) void {
-        while (!ending()) {
+        while (!ending() and !self.pausing.load(.acquire)) {
             if (io.monotonicNs() / std.time.ns_per_ms < source.schedule.next_ms) {
                 io.sleepMs(100);
                 continue;

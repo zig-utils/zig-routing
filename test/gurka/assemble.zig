@@ -12382,3 +12382,94 @@ test "a feed is asked for a day in which much goes wrong" {
     // Unknown is only what it has to be, about the two hours without an answer.
     try testing.expect(known * 5 > 21 * 3600 and known * 5 < 23 * 3600);
 }
+
+test "live speeds reach a server that began before the feed, and move on to a new graph" {
+    const feeds = routing.traffic;
+    const OwnedFeeder = routing.cli.traffic.OwnedFeeder;
+    const Current = routing.api.dataset.Current;
+    var random = std.Random.DefaultPrng.init(31);
+    const rng = random.random();
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var built: [2]Built = undefined;
+    var ready: usize = 0;
+    defer for (built[0..ready]) |*one| one.deinit();
+    for (&built) |*one| {
+        one.* = try Built.assemble(try townDataset(a, rng, 5, 5), 1);
+        ready += 1;
+    }
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const links = try parent.temporaryChild();
+    defer parent.deleteDir(&links.name) catch {};
+    defer links.dir.close();
+    defer links.dir.deleteFile("current") catch {};
+    var bundles: [2]io.Directory = undefined;
+    var targets: [2][:0]const u8 = undefined;
+    for (&built, &bundles, &targets) |*one, *dir, *target| {
+        dir.* = try one.root.child("bundle");
+        target.* = try std.fmt.allocPrintSentinel(a, "../{s}/bundle", .{one.name}, 0);
+    }
+    defer for (bundles) |dir| {
+        dir.deleteFile(feeds.live.filename) catch {};
+        dir.deleteFile("traffic-expiry.bin") catch {};
+        dir.close();
+    };
+    try links.dir.link(targets[0], "current");
+    const path = try std.fmt.allocPrint(a, "{s}/current", .{links.name});
+
+    var stopping: std.atomic.Value(bool) = .init(false);
+    var current = try Current.init(testing.allocator, .{ .path = path }, 1, &stopping, null);
+    defer current.deinit();
+    try testing.expect(!try current.findSpeeds());
+    const begin: u64 = 1_798_675_200;
+    // A request holds on to the graph that it started with.
+    const early = current.active.load(.acquire).served();
+    try testing.expectEqual(null, early.speedOverlays(begin, 300).view);
+
+    var owned = try OwnedFeeder.open(testing.allocator, path, 900, .none);
+    defer owned.close();
+    try testing.expectEqual(null, owned.newer(testing.allocator));
+    try testing.expect(try current.findSpeeds());
+    try testing.expect(!try current.findSpeeds());
+    const Fed = struct {
+        fn first(view: *const graph.reader.View) !format.EdgeId {
+            for (view.edges, 0..) |edge, i| {
+                if ((try view.class(edge.cls.class_id)).forwardAccess().auto) return @fromBackingInt(@as(u32, @intCast(i)));
+            }
+            return error.TestUnexpectedResult;
+        }
+
+        fn tell(feeder: *feeds.feed.Feeder, view: *const graph.reader.View, kph: u32, now: u64) !format.EdgeId {
+            const edge = try first(view);
+            const key = try view.edge_key_index.?.key(edge);
+            var text: [256]u8 = undefined;
+            const line = try std.fmt.bufPrint(&text, "edge_key,speed,observed_at\n\"{d},{d},{d},{s}\",{d},{d}\n", .{ key.way_id, key.begin_node, key.end_node, if (key.flags.reversed) "reverse" else "forward", kph, now });
+            const report = try feeder.apply(testing.allocator, line, .csv, now, .none);
+            defer report.deinit(testing.allocator);
+            try testing.expectEqual(1, report.applied);
+            return edge;
+        }
+    };
+    const edge = try Fed.tell(&owned.feeder, &owned.bundle.view, 24, begin);
+    const served = current.active.load(.acquire).served();
+    try testing.expectEqual(24, served.speedOverlays(begin, 300).live(edge).?.overall * 2);
+    // The feed says how long its speeds count, whatever the server would do.
+    try testing.expectEqual(24, served.speedOverlays(begin + 900, 300).live(edge).?.overall * 2);
+    try testing.expectEqual(null, served.speedOverlays(begin + 901, 300).view);
+    try testing.expectEqual(null, early.speedOverlays(begin, 300).view);
+
+    // A refresh replaces the graph. Both follow it, in either order.
+    try links.dir.link(targets[1], "current");
+    var report: routing.api.dataset.Report = .{};
+    try current.reload(&.{}, &report);
+    try testing.expect(!try current.findSpeeds());
+    var next = owned.newer(testing.allocator) orelse return error.TestUnexpectedResult;
+    std.mem.swap(OwnedFeeder, &owned, &next);
+    next.close();
+    try testing.expectEqual(null, owned.newer(testing.allocator));
+    try testing.expect(try current.findSpeeds());
+    const other = try Fed.tell(&owned.feeder, &owned.bundle.view, 36, begin + 60);
+    try testing.expectEqual(36, current.active.load(.acquire).served().speedOverlays(begin + 60, 300).live(other).?.overall * 2);
+}

@@ -473,6 +473,18 @@ const Runtime = struct {
         for (self.graphs.items) |region| self.reloadGraph(region);
     }
 
+    /// A feed may begin after the server, or move on to a new graph after it.
+    fn findSpeeds(self: *Runtime) void {
+        for (self.graphs.items) |region| {
+            const space = if (region.name.len == 0) "" else " ";
+            const found = region.datasets.findSpeeds() catch |err| {
+                std.log.warn("the live speeds of the graph{s}{s} are not used ({t})", .{ space, region.name, err });
+                continue;
+            };
+            if (found) std.log.info("the graph{s}{s} has live speeds now", .{ space, region.name });
+        }
+    }
+
     fn reloadGraph(self: *Runtime, region: routing.api.regions.Region) void {
         var report: routing.api.dataset.Report = .{};
         const space = if (region.name.len == 0) "" else " ";
@@ -569,8 +581,10 @@ fn serve(ctx: *Context) !u8 {
         operator = http.Server.init(std.heap.c_allocator, admin_settings, admin.handler());
         try operator.?.start();
     }
-    while (!io.termination_requested.load(.acquire)) {
+    var round: usize = 0;
+    while (!io.termination_requested.load(.acquire)) : (round += 1) {
         runtime.reload();
+        if (round % 5 == 0) runtime.findSpeeds();
         io.sleepMs(200);
     }
     if (@backingInt(app.log_level) >= @backingInt(std.log.Level.info)) {
@@ -1357,8 +1371,10 @@ fn serveTraffic(ctx: *Context) !u8 {
         try ctx.out.?.print("Traffic update endpoint on loopback port {d}\n", .{server.port});
         try ctx.out.?.flush();
     }
-    while (!io.termination_requested.load(.acquire)) {
+    var round: usize = 0;
+    while (!io.termination_requested.load(.acquire)) : (round += 1) {
         io.sleepMs(250);
+        if (round % 8 == 0) admin.follow(a, &owned);
         const now = std.math.cast(u64, io.wallSeconds()) orelse return error.InvalidLiveTrafficTime;
         admin.expire(now, io.Deadline.fromNowMs(120_000)) catch |err| switch (err) {
             error.DeadlineExceeded => continue,
@@ -1387,7 +1403,7 @@ fn pollTraffic(ctx: *Context) !u8 {
     defer owned.close();
     io.installTerminationHandler();
     var shared: poll.Shared = .{ .view = &owned.bundle.view, .feeder = &owned.feeder };
-    var runner: traffic.Poller = .{ .shared = &shared, .out = ctx.out.? };
+    var runner: traffic.Poller = .{ .shared = &shared, .owned = &owned, .out = ctx.out.? };
     if (std.mem.eql(u8, ctx.getOption("once") orelse "false", "true")) return @intFromBool(!try runner.once(a, config_.feeds));
     try runner.run(a, config_.feeds);
     return 0;

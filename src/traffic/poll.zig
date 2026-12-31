@@ -233,6 +233,17 @@ pub const Source = struct {
         self.stops_arena.deinit();
     }
 
+    /// Forget what is about the graph, which another one replaces. The next
+    /// turn asks for the whole document again.
+    pub fn forget(self: *Source) void {
+        self.etag.clearRetainingCapacity();
+        self.modified.clearRetainingCapacity();
+        self.gpa.free(self.updates);
+        self.updates = &.{};
+        self.lines.clearRetainingCapacity();
+        _ = self.lines_arena.reset(.retain_capacity);
+    }
+
     /// Asks once. A feed that cannot be had or read is no error but a report.
     /// `now` is the time of day and `now_ms` a clock that only goes on. The
     /// report is allocated in `a`, an arena, with everything else.

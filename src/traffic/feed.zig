@@ -213,6 +213,7 @@ pub const Feeder = struct {
             else => return err,
         };
         errdefer writer.close();
+        writer.setMaxAge(max_age);
         return .{ .writer = writer, .ages = try expiry.Ages.open(a, dir, writer.view, deadline), .index = index, .max_age = max_age };
     }
 

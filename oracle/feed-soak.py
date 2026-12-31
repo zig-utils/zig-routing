@@ -6,8 +6,8 @@ whether the routes of a server follow what the feed says.
 
 The feed is a server in this script. It has a new document every three minutes
 and answers late, not at all, with errors, with half a document or with the page
-of a proxy at times, and once it is gone for 40 minutes. The run fails if the
-poller or the server ends, if a speed that is fresh enough is not in a route, or
+of a proxy at times, and once it is gone for 40 minutes. After a quarter of the
+time a refresh replaces the graph. The run fails if the poller or the server ends, if a speed that is fresh enough is not in a route, or
 if the poller asks more often than it was told to."""
 import argparse
 import base64
@@ -17,6 +17,7 @@ import json
 import os
 import pathlib
 import random
+import shutil
 import signal
 import subprocess
 import sys
@@ -72,6 +73,8 @@ class Feed:
         self.last = None
         self.least_s = 1e9
         self.gone = (0, 0)
+        # What was sent before this may be for a graph that is replaced.
+        self.counts_from = 0
 
     def document(self, now):
         version = int(now) // new_s
@@ -134,7 +137,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 self.answer(200, body, [("ETag", tag)])
                 with feed.lock:
-                    feed.sent = (version * new_s, speeds, time.time())
+                    if now >= feed.counts_from:
+                        feed.sent = (version * new_s, speeds, time.time())
         except OSError:
             feed.done["broken pipe"] += 1
 
@@ -168,20 +172,34 @@ def route(start, end):
 mock = Server(("127.0.0.1", options.port), Handler)
 threading.Thread(target=mock.serve_forever, daemon=True).start()
 work = pathlib.Path(options.out).resolve().parent
+# A refresh points the link to a new directory.
+served = work / "current"
+
+
+def serve(name):
+    shutil.copytree(options.bundle, work / name)
+    for left in ("traffic-live.bin", "traffic-expiry.bin"):
+        (work / name / left).unlink(missing_ok=True)
+    (work / "next").symlink_to(name)
+    os.replace(work / "next", served)
+
+
+serve("graph-1")
 (work / "feeds.json").write_text(json.dumps({"feeds": [{
     "name": "mock", "url": f"http://127.0.0.1:{options.port}/", "attribution": "Nobody", "licence": "CC0-1.0", "every_s": every_s,
     "layout": {"format": "json", "rows": "parts", "openlr": "where", "speed": "kmh", "observed_at": "at", "clock": "unix"}}]}))
 (work / "server.json").write_text(json.dumps({
-    "zig_routing": {"bundle_path": options.bundle}, "httpd": {"service": {"listen": f"tcp://127.0.0.1:{options.port + 1}"}}}))
+    "zig_routing": {"bundle_path": str(served)}, "httpd": {"service": {"listen": f"tcp://127.0.0.1:{options.port + 1}"}}}))
 reports = work / "feed-reports.jsonl"
 programs = {
     "server": subprocess.Popen([options.zr, "--config", str(work / "server.json"), "serve"], stdout=open(work / "server.log", "w"), stderr=subprocess.STDOUT, start_new_session=True),
-    "poller": subprocess.Popen([options.zr, "traffic", "poll", options.bundle, str(work / "feeds.json"), "--max-age", str(max_age_s)],
+    "poller": subprocess.Popen([options.zr, "traffic", "poll", str(served), str(work / "feeds.json"), "--max-age", str(max_age_s)],
                                stdout=open(reports, "w"), stderr=open(work / "poller.log", "w"), start_new_session=True),
 }
 faults, checks, memory = [], collections.Counter(), []
 begin = time.time()
 until = begin + options.hours * 3600
+refresh_at = begin + (until - begin) / 4
 feed.gone = (begin + (until - begin) / 2, begin + (until - begin) / 2 + min(2400, (until - begin) / 6))
 try:
     time.sleep(20)
@@ -207,6 +225,13 @@ try:
             if program.poll() is not None:
                 faults.append(f"the {name} ended with {program.returncode}")
         memory.append([round(time.time() - begin)] + [memory_kb(program.pid) for program in programs.values()])
+        if refresh_at and time.time() >= refresh_at:
+            refresh_at = None
+            serve("graph-2")
+            programs["server"].send_signal(signal.SIGHUP)
+            with feed.lock:
+                feed.sent, feed.counts_from = None, time.time() + 10
+            checks["refresh"] += 1
         with feed.lock:
             sent = feed.sent
         # A document needs a moment to arrive, and is forgotten at some point.
