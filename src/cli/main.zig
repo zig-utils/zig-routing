@@ -343,132 +343,18 @@ fn checkConfig(ctx: *Context) !u8 {
     return 0;
 }
 
-const Runtime = struct {
-    svc: service.Service,
-    datasets: ?routing.api.dataset.Current = null,
-    geocoder: ?routing.geocode.Geocoder = null,
-    warmup: ?std.Thread = null,
-    stopping: std.atomic.Value(bool) = .init(false),
-    tiles: ?routing.elevation.hgt.Tiles = null,
-    pack: ?routing.elevation.@"packed".Pack = null,
-    source: routing.elevation.Source = undefined,
+const Runtime = routing.api.runtime.Runtime;
+const graphSettings = routing.api.runtime.graphSettings;
 
-    fn open(self: *Runtime, path: ?[]const u8) !void {
-        self.svc.register(.status, routing.api.status_action.handle);
-        const elevation = path orelse return;
-        if (std.mem.endsWith(u8, elevation, ".zdem")) {
-            self.pack = try routing.elevation.@"packed".Pack.open(elevation);
-            self.source = .{ .pack = &self.pack.? };
-        } else {
-            self.tiles = try routing.elevation.hgt.Tiles.init(std.heap.c_allocator, elevation);
-            self.source = .{ .tiles = &self.tiles.? };
+/// `workers` is how many requests can be under way at once.
+fn openGraph(ctx: *Context, runtime: *Runtime, settings: config.Config.ZigRouting, workers: usize, with_metrics: bool) !void {
+    runtime.openGraph(settings, workers, with_metrics) catch |err| {
+        switch (err) {
+            error.LiveTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-live.bin dataset UUID does not match the configured graph bundle"),
+            error.PredictedTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-pred.bin dataset UUID does not match the configured graph bundle"),
+            else => if (runtime.failed.len != 0) ctx.setDiagnostic(try std.fmt.allocPrint(ctx.allocator, "the bundle {s} cannot be opened: {t}", .{ runtime.failed, err })),
         }
-        self.svc.state = &self.source;
-        self.svc.register(.height, routing.api.height_action.handle);
-    }
-
-    fn close(self: *Runtime) void {
-        self.stopping.store(true, .release);
-        if (self.warmup) |worker| worker.join();
-        if (self.datasets) |*datasets| datasets.deinit();
-        if (self.geocoder) |*geocoder| geocoder.close();
-        if (self.pack) |*pack| pack.close();
-        if (self.tiles) |*tiles| tiles.deinit();
-    }
-
-    fn openGeocoder(self: *Runtime, path: ?[]const u8) !void {
-        self.geocoder = try .open(std.heap.c_allocator, path orelse return, .none);
-        self.svc.geocoder = &self.geocoder.?;
-    }
-
-    /// `workers` is how many requests can be under way at once.
-    fn openGraph(self: *Runtime, ctx: *Context, settings: config.Config.ZigRouting, workers: usize, with_metrics: bool) !void {
-        var opened = graphSettings(settings);
-        opened.path = settings.bundle_path orelse return;
-        if (!with_metrics) {
-            opened.metric_bytes = 0;
-            opened.response_bytes = 0;
-            opened.guide_bytes = 0;
-        }
-        self.datasets = routing.api.dataset.Current.init(std.heap.c_allocator, opened, workers, &io.termination_requested, null) catch |err| {
-            switch (err) {
-                error.LiveTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-live.bin dataset UUID does not match the configured graph bundle"),
-                error.PredictedTrafficDatasetUuidMismatch => ctx.setDiagnostic("traffic-pred.bin dataset UUID does not match the configured graph bundle"),
-                else => {},
-            }
-            return err;
-        };
-        self.svc.datasets = &self.datasets.?;
-        self.registerGraph();
-    }
-
-    fn registerGraph(self: *Runtime) void {
-        self.svc.register(.locate, routing.api.locate_action.handle);
-        self.svc.register(.tile, routing.api.tile_action.handle);
-        self.svc.register(.transit_available, routing.api.transit_available_action.handle);
-        self.svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
-        self.svc.register(.trace_route, routing.api.trace_route_action.handle);
-        self.svc.register(.route, routing.api.street_route.handle);
-        self.svc.register(.sources_to_targets, routing.api.matrix_action.handle);
-        self.svc.register(.optimized_route, routing.api.optimized_route_action.handle);
-        self.svc.register(.isochrone, routing.api.isochrone_action.handle);
-        self.svc.register(.expansion, routing.api.expansion_action.handle);
-        self.svc.register(.centroid, routing.api.centroid_action.handle);
-    }
-
-    /// Ask for the configured metrics. They are built while the server runs.
-    fn preload(self: *Runtime, bodies: []const []const u8) !void {
-        const datasets = if (self.datasets) |*datasets| datasets else return;
-        var svc = self.svc;
-        datasets.active.raw.apply(&svc);
-        for (bodies) |body| try routing.api.street_route.prepare(&svc, std.heap.c_allocator, body);
-    }
-
-    fn startWarmup(self: *Runtime, worker: usize, lock_hot: bool) void {
-        if (self.datasets == null) return;
-        self.warmup = std.Thread.spawn(.{}, warmBundle, .{ self, worker, lock_hot }) catch |err| {
-            std.log.warn("could not start graph warm-up ({t})", .{err});
-            return;
-        };
-    }
-
-    fn warmBundle(self: *Runtime, worker: usize, lock_hot: bool) void {
-        const pinned = self.datasets.?.pin(worker);
-        defer pinned.release();
-        pinned.dataset.bundle.warm(lock_hot, &self.stopping);
-    }
-
-    /// Act on SIGHUP. A request that comes during a reload is kept.
-    fn reload(self: *Runtime) void {
-        const datasets = if (self.datasets) |*datasets| datasets else return;
-        if (!io.reload_requested.swap(false, .acq_rel)) return;
-        var report: routing.api.dataset.Report = .{};
-        if (datasets.reload(&self.svc, &report)) |_| {
-            std.log.info("the graph was reloaded", .{});
-        } else |err| switch (err) {
-            error.ReloadInProgress => io.reload_requested.store(true, .release),
-            error.Cancelled => {},
-            else => std.log.err("the graph was not reloaded, the old one is still served ({t}{s}{s})", .{
-                err, if (report.section == null) "" else " in ", report.section orelse "",
-            }),
-        }
-    }
-};
-
-/// How the server keeps a graph, without its path.
-fn graphSettings(settings: config.Config.ZigRouting) routing.api.dataset.Settings {
-    const defaults: routing.accel.cache.Settings = .{};
-    return .{
-        .path = "",
-        .metric_bytes = settings.metric_cache_bytes orelse defaults.max_bytes,
-        .response_bytes = settings.response_cache_bytes,
-        .guide_bytes = settings.guide_cache_bytes,
-        .search_bytes = settings.request_memory_bytes,
-        .metric_file_bytes = settings.metric_disk_bytes orelse defaults.max_file_bytes,
-        .metric_dir = settings.metric_dir,
-        .metric_threads = if (settings.metric_threads != 0) settings.metric_threads else @max(1, (std.Thread.getCpuCount() catch 2) / 2),
-        .metric_preload = settings.metric_preload,
-        .lock_hot = settings.mlock_hot,
+        return err;
     };
 }
 
@@ -490,11 +376,11 @@ fn serve(ctx: *Context) !u8 {
     if (settings.threads == 0) settings.threads = std.Thread.getCpuCount() catch 1;
     const workers = settings.threads + settings.heavy_threads;
     // Two more than the workers: one for the warm-up, one for the operator.
-    try runtime.openGraph(ctx, loaded.config.zig_routing, workers + 2, true);
+    try openGraph(ctx, &runtime, loaded.config.zig_routing, workers + 2, true);
     try runtime.openGeocoder(loaded.config.zig_routing.geocode_path);
     try runtime.preload(loaded.config.zig_routing.metric_preload);
     io.installTerminationHandler();
-    if (runtime.datasets != null) io.installReloadHandler();
+    if (runtime.graphs.items.len != 0) io.installReloadHandler();
     var counters = try routing.server.metrics.Counters.init(std.heap.c_allocator, workers, &service.action_names);
     defer counters.deinit(std.heap.c_allocator);
     var log: routing.server.log.Log = try .init(std.heap.c_allocator, workers, .{
@@ -528,7 +414,7 @@ fn serve(ctx: *Context) !u8 {
     defer if (operator) |*listener| listener.stop();
     if (try loaded.config.adminConfig()) |admin_settings| {
         admin = .{
-            .datasets = if (runtime.datasets) |*datasets| datasets else null,
+            .graphs = runtime.graphs.items,
             .svc = &runtime.svc,
             .worker = workers + 1,
             .counters = &counters,
@@ -569,7 +455,7 @@ fn route(ctx: *Context) !u8 {
         .status => runtime.svc.allow_status_verbose,
         else => false,
     };
-    if (open_graph) try runtime.openGraph(ctx, loaded.config.zig_routing, 1, false);
+    if (open_graph) try openGraph(ctx, &runtime, loaded.config.zig_routing, 1, false);
 
     var arena = routing.infra.arena.Arena.init(std.heap.c_allocator, .{ .cap_bytes = settings.arena_cap_bytes });
     defer arena.deinit();
@@ -852,6 +738,7 @@ fn refreshGraph(ctx: *Context) !u8 {
             .address = if (std.mem.eql(u8, &listener.address.ip, &.{ 0, 0, 0, 0 })) .loopback(listener.address.port) else listener.address,
             .host = try std.fmt.bufPrint(&host, "localhost:{d}", .{listener.address.port}),
         } else null,
+        .reload_path = if (configured.refresh.bundle) |name| try std.fmt.allocPrint(ctx.allocator, "/reload?bundle={s}", .{name}) else "/reload",
     };
     var diagnostic: refresh.Diagnostic = .{};
     const progress = if (ctx.wantsJson()) null else ctx.out;
