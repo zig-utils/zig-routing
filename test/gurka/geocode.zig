@@ -817,6 +817,76 @@ test "the code of a state says how its streets are written" {
     }
 }
 
+test "short words are known in each language of a country" {
+    const testing = std.testing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/languages.osm.pbf", .{temporary.sub_path});
+    const Street = struct { name: []const u8, asked: []const []const u8 };
+    const Country = struct { iso: []const u8, streets: []const Street };
+    const countries = [_]Country{
+        .{ .iso = "CH", .streets = &.{
+            .{ .name = "Avenue de la Gare", .asked = &.{ "Av.+de+la+Gare", "Ave+de+la+Gare", "av+gare" } },
+            .{ .name = "Via dell'Orso", .asked = &.{ "V.+dell'Orso", "Via+Orso", "via+dell'or" } },
+            .{ .name = "Piazza San Carlo", .asked = &.{ "P.za+San+Carlo", "P.zza+S.+Carlo", "Pza+S+Carlo" } },
+            .{ .name = "Bergstrasse", .asked = &.{ "Bergstr.", "Berg+Str." } },
+        } },
+        .{ .iso = "LU", .streets = &.{
+            .{ .name = "Rue d'Itzig", .asked = &.{ "R.+d'Itzig", "rue+itzig", "rue+d'itz" } },
+            .{ .name = "Haaptstrooss", .asked = &.{ "Haapt+Str.", "Haaptstr" } },
+            .{ .name = "Boulevard Royal", .asked = &.{ "Bd+Royal", "Blvd.+Royal" } },
+        } },
+        .{ .iso = "BE", .streets = &.{
+            .{ .name = "Kerkstraat", .asked = &.{ "Kerkstr.", "Kerk+str." } },
+            .{ .name = "Chaussée de Gand", .asked = &.{ "Chée+de+Gand", "chaussee+gand" } },
+        } },
+        .{ .iso = "NL", .streets = &.{
+            .{ .name = "Voorstraat", .asked = &.{ "voorstr", "Voorstr.", "voor+straat", "voorstrat" } },
+            .{ .name = "Amsterdamsestraatweg", .asked = &.{ "amsterdamsestrweg", "Amsterdamse+Straatweg" } },
+            .{ .name = "Burgemeester Reigerstraat", .asked = &.{ "Burg.+Reigerstr", "burg+reigerstraat" } },
+        } },
+    };
+    var nodes: std.ArrayList(gurka.OsmNode) = .empty;
+    var ways: std.ArrayList(gurka.OsmWay) = .empty;
+    var relations: std.ArrayList(gurka.OsmRelation) = .empty;
+    for (countries, 0..) |country, i| {
+        const west: f64 = @floatFromInt(4 * i);
+        const first: i64 = @intCast(100 * (i + 1));
+        const corners = [_][2]f64{ .{ 0, 0 }, .{ 2, 0 }, .{ 2, 2 }, .{ 0, 2 } };
+        for (corners, 0..) |corner, k| try nodes.append(a, node(first + @as(i64, @intCast(k)), west + corner[0], corner[1], &.{}));
+        try ways.append(a, way(first, try a.dupe(i64, &.{ first, first + 1, first + 2, first + 3, first }), &.{}));
+        try relations.append(a, .{
+            .id = first,
+            .members = try a.dupe(gurka.OsmMember, &.{.{ .kind = .way, .id = first, .role = "outer" }}),
+            .tags = try a.dupe(gurka.Tag, &.{
+                .{ .key = "boundary", .value = "administrative" },    .{ .key = "admin_level", .value = "2" },
+                .{ .key = "ISO3166-1:alpha2", .value = country.iso }, .{ .key = "name", .value = country.iso },
+            }),
+        });
+        for (country.streets, 1..) |street, k| {
+            const id = first + 10 * @as(i64, @intCast(k));
+            const lat = 0.5 + 0.1 * @as(f64, @floatFromInt(k));
+            try nodes.append(a, node(id, west + 1, lat, &.{}));
+            try nodes.append(a, node(id + 1, west + 1.001, lat, &.{}));
+            try ways.append(a, way(id, try a.dupe(i64, &.{ id, id + 1 }), try a.dupe(gurka.Tag, &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = street.name } })));
+        }
+    }
+    const dataset: gurka.Dataset = .{ .nodes = nodes.items, .ways = ways.items, .relations = relations.items };
+    try dataset.writePbf(a, source);
+    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/languages", .{temporary.sub_path});
+    _ = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
+    _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
+    var places = try geocode.Geocoder.open(testing.allocator, output, .none);
+    defer places.close();
+    var svc: routing.api.service.Service = .{ .geocoder = &places };
+    const town: Asked = .{ .svc = &svc, .arena = a };
+    for (countries, 0..) |country, i| for (country.streets, 1..) |street, k| for (street.asked) |text|
+        try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&q={s}", .{text}), &.{@intCast(100 * (i + 1) + 10 * k)});
+}
+
 test "a text is read in the languages of all countries" {
     const testing = std.testing;
     var storage: std.heap.ArenaAllocator = .init(testing.allocator);
