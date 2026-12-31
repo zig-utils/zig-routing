@@ -5339,69 +5339,268 @@ test "multi-location continuation retries the route with reachable waypoint cand
     try testing.expectEqual(de, route.legs[0].segments[route.legs[0].segments.len - 1].edge);
 }
 
-test "regional registry snaps and routes in one bundle and rejects cross-bundle input" {
-    const snap = routing.snap;
-    const request = routing.api.request;
-    const Point = routing.geo.point.PointLL;
-    const roads = [_]gurka.Way{
-        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "residential" }} },
-        .{ .label = "BC", .tags = &.{.{ .key = "highway", .value = "residential" }} },
-    };
-    var state: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer state.deinit();
-    const a = state.allocator();
-    const west = try gurka.Map.init(a, try gurka.mapToCoordinatesAt("A---B---C", 20, Point.init(-105, 40)), &roads, &.{}, &.{});
-    const east = try gurka.Map.init(a, try gurka.mapToCoordinatesAt("A---B---C", 20, Point.init(10, 51)), &roads, &.{}, &.{});
-    var west_bundle = try Built.assemble(west.osm, 1);
-    defer west_bundle.deinit();
-    var east_bundle = try Built.assemble(east.osm, 1);
-    defer east_bundle.deinit();
+test "several graphs behind one server" {
+    const Current = routing.api.dataset.Current;
+    const Region = routing.api.regions.Region;
+    const Service = routing.api.service.Service;
+    const Point = routing.geo.PointLL;
+    const http = routing.server.http;
+    const street = [_]gurka.Tag{.{ .key = "highway", .value = "residential" }};
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const line = [_]gurka.Way{ .{ .label = "AB", .tags = &street }, .{ .label = "BC", .tags = &street } };
+    // The street in the east lies inside the ring, without a connection.
+    const ring = try gurka.Map.init(a, try gurka.mapToCoordinatesAt(
+        \\A-------B
+        \\|       |
+        \\|       |
+        \\|       |
+        \\C-------D
+    , 200, Point.init(9.995, 51.005)), &.{
+        .{ .label = "AB", .tags = &street },
+        .{ .label = "AC", .tags = &street },
+        .{ .label = "BD", .tags = &street },
+        .{ .label = "CD", .tags = &street },
+    }, &.{}, &.{});
+    const east = try gurka.Map.init(a, try gurka.mapToCoordinatesAt("A---B---C", 20, Point.init(10, 51)), &line, &.{}, &.{});
+    const west = try gurka.Map.init(a, try gurka.mapToCoordinatesAt("A---B---C", 20, Point.init(-105, 40)), &line, &.{}, &.{});
+    const longer = try gurka.Map.init(a, try gurka.mapToCoordinatesAt("A---B---C---D", 20, Point.init(10, 51)), &(line ++ .{gurka.Way{ .label = "CD", .tags = &street }}), &.{}, &.{});
 
-    const regions = [_]snap.registry.Region{
-        try .init("west", &west_bundle.bundle.view, .none),
-        try .init("east", &east_bundle.bundle.view, .none),
-    };
-    const registry: snap.registry.Registry = .{ .regions = &regions };
-    var arena = routing.infra.arena.Arena.init(testing.allocator, .{});
-    defer arena.deinit();
-    const defaults: snap.candidates.Defaults = .{ .minimum_reachability = 0 };
-    const cost: snap.candidates.Access = .{ .mask = .{ .pedestrian = true } };
-    var locations: [2][2]request.Location = undefined;
-    for ([_]gurka.Map{ west, east }, &regions, &locations) |region, *expected, *inputs| {
-        for ([_][]const u8{ "A", "C" }, inputs) |label, *input| {
-            const node = region.findNode(label).?.location;
-            input.* = .{ .lat = node.lat, .lng = node.lng };
-        }
-        const selected = (try registry.snap(&arena, inputs, defaults, cost, .none)).ok;
-        try testing.expectEqual(expected, selected.region);
-        var engine = try SearchTest.init(testing.allocator, selected.region.view);
-        defer engine.deinit();
-        const route = try routing.search.multi.route(&engine, &arena, SearchTestCost{ .seed = 42 }, inputs, selected.locations, .{
-            .search = .{ .costing = .pedestrian },
-        }, .{});
-        try testing.expectEqual(@as(usize, 1), route.legs.len);
-        try testing.expectEqual(@as(usize, 2), route.legs[0].segments.len);
-        arena.reset();
+    var built: [4]Built = undefined;
+    var ready: usize = 0;
+    defer for (built[0..ready]) |*one| one.deinit();
+    var paths: [built.len][]const u8 = undefined;
+    for ([_]gurka.Map{ ring, east, west, longer }, &built, &paths) |map, *one, *path| {
+        one.* = try Built.assemble(map.osm, 1);
+        ready += 1;
+        path.* = try std.fmt.allocPrint(a, "{s}/bundle", .{one.name});
+    }
+    var stopping: std.atomic.Value(bool) = .init(false);
+    const names = [_][]const u8{ "ring", "east", "west" };
+    var currents: [names.len]Current = undefined;
+    var opened: usize = 0;
+    defer for (currents[0..opened]) |*current| current.deinit();
+    var graphs: [names.len]Region = undefined;
+    for (names, paths[0..names.len], &currents, &graphs) |name, path, *current, *region| {
+        current.* = try Current.init(testing.allocator, .{ .path = path, .response_bytes = 1 << 20 }, 3, &stopping, null);
+        opened += 1;
+        current.active.raw.responses.?.least_ns = 0;
+        region.* = .{ .name = name, .datasets = current };
     }
 
-    const cross = try registry.snap(&arena, &.{ locations[0][0], locations[1][1] }, defaults, cost, .none);
-    try testing.expectEqual(@as(u16, 170), cross.failure.code);
-    try testing.expectEqualStrings("locations span multiple graph bundles", cross.failure.extra);
-    try testing.expectEqual(@as(usize, 0), arena.used);
+    // One server with all of them, and one for each.
+    var services: [1 + names.len]Service = @splat(.{ .allow_status_verbose = true });
+    services[0].graphs = &graphs;
+    for (services[1..], 0..) |*svc, i| svc.graphs = graphs[i..][0..1];
+    var endpoints: [services.len]Endpoint = undefined;
+    for (&services, &endpoints) |*svc, *endpoint| {
+        svc.register(.status, routing.api.status_action.handle);
+        svc.register(.route, routing.api.street_route.handle);
+        svc.register(.locate, routing.api.locate_action.handle);
+        svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+        svc.register(.isochrone, routing.api.isochrone_action.handle);
+        svc.register(.trace_route, routing.api.trace_route_action.handle);
+        svc.register(.transit_available, routing.api.transit_available_action.handle);
+        svc.register(.tile, routing.api.tile_action.handle);
+        endpoint.* = .init(svc);
+    }
+    defer for (&endpoints) |*endpoint| endpoint.deinit();
+    const all = &endpoints[0];
 
-    var outside = locations[0][0];
-    outside.lat += 0.00002;
-    const raw = try snap.candidates.search(regions[0].view, arena.allocator(), outside, defaults, cost, .none);
-    try testing.expect(raw.edges.len != 0 or raw.filtered_edges.len != 0);
-    arena.reset();
-    const uncovered = try registry.snap(&arena, &.{ outside, locations[0][1] }, defaults, cost, .none);
-    try testing.expectEqual(@as(u16, 171), uncovered.failure.code);
+    // A request inside one region has the answer of its graph alone.
+    const Place = struct {
+        fn of(map: gurka.Map, label: []const u8) Point {
+            const node = map.findNode(label).?.location;
+            return .init(node.lng, node.lat);
+        }
+    };
+    for ([_]struct { map: gurka.Map, ends: [2][]const u8 }{
+        .{ .map = ring, .ends = .{ "A", "D" } },
+        .{ .map = east, .ends = .{ "A", "C" } },
+        .{ .map = west, .ends = .{ "C", "A" } },
+    }, endpoints[1..], &currents) |case, *alone, *current| {
+        const ends = [2]Point{ Place.of(case.map, case.ends[0]), Place.of(case.map, case.ends[1]) };
+        const both = try placesJson(a, &ends);
+        const one = try placesJson(a, ends[0..1]);
+        const other = try placesJson(a, ends[1..]);
+        for ([_][2][]const u8{
+            .{ "/route", try std.fmt.allocPrint(a, "{{\"locations\":{s},\"costing\":\"auto\"}}", .{both}) },
+            .{ "/locate", try std.fmt.allocPrint(a, "{{\"locations\":{s},\"costing\":\"auto\"}}", .{both}) },
+            .{ "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"sources\":{s},\"targets\":{s},\"costing\":\"bicycle\"}}", .{ one, other }) },
+            .{ "/isochrone", try std.fmt.allocPrint(a, "{{\"locations\":{s},\"costing\":\"pedestrian\",\"contours\":[{{\"time\":1}}]}}", .{one}) },
+            .{ "/trace_route", try std.fmt.allocPrint(a, "{{\"shape\":{s},\"costing\":\"auto\",\"shape_match\":\"map_snap\"}}", .{both}) },
+        }) |call| {
+            const expected = try a.dupe(u8, (try alone.send(call[0], &.{}, call[1], 200)).body.items);
+            const answer = try all.send(call[0], &.{}, call[1], 200);
+            try testing.expectEqualStrings(expected, answer.body.items);
+        }
+        // The second server got all of them but /locate from the first one's cache.
+        try testing.expectEqual(4, current.active.raw.responses.?.counters.hits.load(.monotonic));
+    }
 
-    var legacy = west_bundle.bundle.view;
-    legacy.coverage = null;
-    const derived = try snap.registry.Region.init("legacy", &legacy, .none);
-    try testing.expectEqual(regions[0].bounds, derived.bounds);
-    try testing.expectError(error.DeadlineExceeded, registry.snap(&arena, &locations[0], defaults, cost, .{ .at_ns = 0 }));
+    // A place a kilometre outside of all graphs still has a street in reach.
+    for ([_]gurka.Map{ ring, east, west }, endpoints[1..], [_]f64{ 0.015, -0.0001, -0.01 }) |map, *alone, aside| {
+        const node = Place.of(map, "A");
+        const places = try placesJson(a, &.{ .init(node.lng, node.lat + aside), Place.of(map, "B") });
+        const body = try std.fmt.allocPrint(a, "{{\"locations\":{s},\"costing\":\"auto\"}}", .{places});
+        const expected = try a.dupe(u8, (try alone.send("/route", &.{}, body, 200)).body.items);
+        try testing.expectEqualStrings(expected, (try all.send("/route", &.{}, body, 200)).body.items);
+    }
+
+    // Places of two graphs, and one far from all of them.
+    const far: Point = .init(100, -20);
+    for ([_]struct { places: [2]Point, code: f64 }{
+        .{ .places = .{ Place.of(west, "A"), Place.of(east, "A") }, .code = 170 },
+        .{ .places = .{ Place.of(east, "A"), Place.of(ring, "D") }, .code = 170 },
+        .{ .places = .{ Place.of(east, "A"), far }, .code = 171 },
+    }) |case| {
+        const places = try placesJson(a, &case.places);
+        for ([_][]const u8{
+            try std.fmt.allocPrint(a, "{{\"locations\":{s},\"costing\":\"auto\"}}", .{places}),
+            try std.fmt.allocPrint(a, "{{\"sources\":{s},\"targets\":{s},\"costing\":\"auto\"}}", .{ places, places }),
+        }, [_][]const u8{ "/route", "/sources_to_targets" }) |body, path| {
+            const refused = try all.post(a, path, body, 400);
+            try testing.expectEqual(case.code, number(refused.get("error_code").?));
+            if (case.code == 170) try testing.expect(std.mem.indexOf(u8, refused.get("error").?.string, "locations span multiple graph bundles") != null);
+        }
+    }
+    // As without any graph to ask.
+    const empty = try all.post(a, "/route", "{\"locations\":[],\"costing\":\"auto\"}", 400);
+    try testing.expectEqual(number((try endpoints[1].post(a, "/route", "{\"locations\":[],\"costing\":\"auto\"}", 400)).get("error_code").?), number(empty.get("error_code").?));
+
+    // A map tile has the streets of both graphs around it.
+    const tile = "{\"tile\":{\"z\":14,\"x\":8647,\"y\":5484}}";
+    var lines: [3]usize = undefined;
+    for (endpoints[0..3], &lines) |*endpoint, *count| {
+        const answer = try endpoint.send("/tile", &.{}, tile, 200);
+        const decoded = try routing.tiles.mvt_decode.parse(a, answer.body.items, .none);
+        count.* = 0;
+        for (decoded.layers) |layer| if (std.mem.eql(u8, layer.name, "edges")) {
+            count.* += layer.features.len;
+        };
+    }
+    try testing.expect(lines[1] > 0 and lines[2] > 0);
+    try testing.expectEqual(lines[1] + lines[2], lines[0]);
+    try testing.expectEqual(1, (try std.json.parseFromSliceLeaky(std.json.Value, a, (try all.send("/transit_available", &.{}, "{\"locations\":[{\"lat\":51,\"lon\":10}]}", 200)).body.items, .{ .allocate = .alloc_always })).array.items.len);
+
+    const status = try all.post(a, "/status", "{\"verbose\":true}", 200);
+    try testing.expectEqual(true, status.get("has_tiles").?.bool);
+    try testing.expectEqual(3, (try dig(status.get("bbox").?, .{"features"})).array.items.len);
+    for (names, status.get("bundles").?.array.items) |name, bundle| {
+        try testing.expectEqualStrings(name, bundle.object.get("name").?.string);
+        try testing.expectEqual(1, (try dig(bundle, .{ "bbox", "features" })).array.items.len);
+    }
+
+    // One graph is replaced again and again while another answers.
+    const Load = struct {
+        svc: *Service,
+        body: []const u8,
+        expected: []const u8,
+        done: std.atomic.Value(bool) = .init(false),
+        asked: std.atomic.Value(u64) = .init(0),
+        wrong: std.atomic.Value(u64) = .init(0),
+
+        fn run(self: *@This()) void {
+            var arena: routing.infra.arena.Arena = .init(testing.allocator, .{});
+            defer arena.deinit();
+            var scratch: routing.infra.arena.Arena = .init(testing.allocator, .{});
+            defer scratch.deinit();
+            while (!self.done.load(.acquire)) {
+                arena.reset();
+                scratch.reset();
+                var ctx: http.Ctx = .{ .worker_id = 2, .arena = &arena, .scratch = &scratch, .deadline = .none };
+                const req: http.Request = .{ .method = .POST, .target = "/route", .path = "/route", .query = &.{}, .headers = &.{}, .body = self.body, .keep_alive = false };
+                var res: http.Response = .{ .gpa = arena.allocator() };
+                self.svc.handle(&ctx, &req, &res);
+                const body = if (res.held) |held| held.body else res.body.items;
+                if (res.status != 200 or !std.mem.eql(u8, self.expected, body)) _ = self.wrong.fetchAdd(1, .monotonic);
+                if (res.held) |held| held.release(held.context);
+                _ = self.asked.fetchAdd(1, .monotonic);
+            }
+        }
+    };
+    const around = try std.fmt.allocPrint(a, "{{\"locations\":{s},\"costing\":\"truck\"}}", .{try placesJson(a, &.{ Place.of(ring, "A"), Place.of(ring, "D") })});
+    var load: Load = .{ .svc = &services[0], .body = around, .expected = try a.dupe(u8, (try endpoints[1].send("/route", &.{}, around, 200)).body.items) };
+    const thread = try std.Thread.spawn(.{}, Load.run, .{&load});
+    const kept = currents[0].active.raw;
+    var report: routing.api.dataset.Report = .{};
+    {
+        defer {
+            load.done.store(true, .release);
+            thread.join();
+        }
+        while (load.asked.load(.monotonic) == 0) io.sleepMs(1);
+        for (0..6) |i| {
+            currents[1].settings.path = paths[if (i % 2 == 0) 3 else 1];
+            try currents[1].reload(&services[0], &report);
+        }
+        currents[1].settings.path = paths[3];
+        try currents[1].reload(&services[0], &report);
+    }
+    try testing.expectEqual(0, load.wrong.load(.monotonic));
+    try testing.expectEqual(kept, currents[0].active.raw);
+    const extended = try std.fmt.allocPrint(a, "{{\"locations\":{s},\"costing\":\"auto\"}}", .{try placesJson(a, &.{ Place.of(longer, "A"), Place.of(longer, "D") })});
+    _ = try all.send("/route", &.{}, extended, 200);
+
+    // The operator sees each of them, and replaces one or all.
+    var counters: routing.server.metrics.Counters = try .init(testing.allocator, 1, &routing.api.service.action_names);
+    defer counters.deinit(testing.allocator);
+    var admin: routing.api.admin.Admin = .{ .graphs = &graphs, .svc = &services[0], .worker = 1, .counters = &counters };
+    const handler = admin.handler();
+    var arena: routing.infra.arena.Arena = .init(testing.allocator, .{});
+    defer arena.deinit();
+    for ([_]struct { method: http.Method = .GET, path: []const u8, bundle: ?[]const u8 = null, status: u16 = 200, reloads: [3]f64 = .{ 0, 7, 0 } }{
+        .{ .path = "/status" },
+        .{ .path = "/status", .bundle = "nowhere", .status = 404 },
+        .{ .method = .POST, .path = "/reload", .bundle = "west", .reloads = .{ 0, 7, 1 } },
+        .{ .method = .POST, .path = "/reload", .reloads = .{ 1, 8, 2 } },
+        .{ .path = "/metrics", .reloads = .{ 1, 8, 2 } },
+    }) |call| {
+        arena.reset();
+        var ctx: http.Ctx = .{ .worker_id = 0, .arena = &arena, .scratch = null, .deadline = .none };
+        const query: []const http.QueryParam = if (call.bundle) |name| &.{.{ .key = "bundle", .value = name }} else &.{};
+        const req: http.Request = .{ .method = call.method, .target = call.path, .path = call.path, .query = query, .headers = &.{}, .body = "", .keep_alive = false };
+        var res: http.Response = .{ .gpa = arena.allocator() };
+        handler.handle(handler.context, &ctx, &req, &res);
+        errdefer std.debug.print("{s}: {d} {s}\n", .{ call.path, res.status, res.body.items });
+        try testing.expectEqual(call.status, res.status);
+        if (call.status != 200) continue;
+        if (std.mem.eql(u8, call.path, "/metrics")) {
+            const samples = try routing.server.metrics.parseText(a, res.body.items);
+            for (names, call.reloads) |name, expected| {
+                try testing.expectEqual(expected, samples.get(try std.fmt.allocPrint(a, "zr_dataset_reloads_total{{bundle=\"{s}\"}}", .{name})).?);
+                try testing.expect(samples.get(try std.fmt.allocPrint(a, "zr_response_cache_bytes{{bundle=\"{s}\"}}", .{name})) != null);
+            }
+            continue;
+        }
+        const root = try std.json.parseFromSliceLeaky(std.json.Value, a, res.body.items, .{ .allocate = .alloc_always });
+        if (call.bundle) |name| {
+            try testing.expectEqualStrings(name, root.object.get("name").?.string);
+            try testing.expectEqual(call.reloads[2], number(root.object.get("reloads").?));
+        } else for (names, call.reloads, root.object.get("bundles").?.array.items) |name, expected, bundle| {
+            try testing.expectEqualStrings(name, bundle.object.get("name").?.string);
+            try testing.expectEqual(expected, number(bundle.object.get("reloads").?));
+            try testing.expect(bundle.object.get("error") == null);
+        }
+    }
+}
+
+test "a graph without stored bounds gets them from its junctions" {
+    const Dataset = routing.api.dataset.Dataset;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const map = try gurka.Map.init(a, try gurka.mapToCoordinatesAt("A---B---C", 20, .init(-105, 40)), &.{
+        .{ .label = "AB", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "BC", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assemble(map.osm, 1);
+    defer built.deinit();
+    var view = built.bundle.view;
+    const stored = view.coverage.?[0];
+    view.coverage = null;
+    try testing.expectEqual(stored, (try Dataset.boundsOf(&view)).?);
 }
 
 test "Gurka multilingual direction names and phonemes share the cold string table" {
@@ -8696,7 +8895,8 @@ test "a new graph takes over without an error, and a broken one is refused" {
         .metric_preload = &.{"{\"costing\":\"auto\"}"},
     }, worker_count + 2, &stopping, null);
     defer current.deinit();
-    var svc: routing.api.service.Service = .{ .datasets = &current };
+    const graphs = [_]routing.api.regions.Region{.{ .datasets = &current }};
+    var svc: routing.api.service.Service = .{ .graphs = &graphs };
     svc.register(.route, routing.api.street_route.handle);
     var report: routing.api.dataset.Report = .{};
 
@@ -8811,7 +9011,7 @@ test "a new graph takes over without an error, and a broken one is refused" {
         try testing.expectEqual(active, current.active.raw);
 
         // The operator's side of the same.
-        var admin: routing.api.admin.Admin = .{ .datasets = &current, .svc = &svc, .worker = worker_count + 1 };
+        var admin: routing.api.admin.Admin = .{ .graphs = &graphs, .svc = &svc, .worker = worker_count + 1 };
         const handler = admin.handler();
         const Call = struct { method: http.Method, path: []const u8, bundle: []const u8, status: u16 };
         for ([_]Call{
@@ -8958,11 +9158,12 @@ test "newer data takes over while requests go on, and goes away again" {
     var current = try Current.init(testing.allocator, served, worker_count + 1, &stopping, null);
     defer current.deinit();
     var public_svc = svc;
-    public_svc.datasets = &current;
+    const graphs = [_]routing.api.regions.Region{.{ .datasets = &current }};
+    public_svc.graphs = &graphs;
     var server = http.Server.init(testing.allocator, .{ .address = .loopback(0), .threads = worker_count }, public_svc.handler());
     try server.start();
     defer server.stop();
-    var admin: routing.api.admin.Admin = .{ .datasets = &current, .svc = &public_svc, .worker = worker_count };
+    var admin: routing.api.admin.Admin = .{ .graphs = &graphs, .svc = &public_svc, .worker = worker_count };
     var operator = http.Server.init(testing.allocator, .{ .address = .loopback(0), .threads = 1 }, admin.handler());
     try operator.start();
     defer operator.stop();
