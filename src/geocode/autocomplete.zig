@@ -66,12 +66,17 @@ pub const Engine = struct {
             if (terms[terms.len - 1].prefix) reading.finished = try finishedWord(arena, text, locale.*, iso, &analyzer, terms, deadline);
             for (readings[0..i]) |earlier| {
                 if (earlier.same(reading.*)) break;
-            } else try self.collect(arena, reading.*, request.filters, &top, deadline);
+            } else {
+                try self.collect(arena, reading.*, .{}, request.filters, &top, deadline);
+                const ending = try self.search.countryAtEnd(terms, deadline) orelse continue;
+                if (ending.words == terms.len) continue;
+                try self.collect(arena, .{ .terms = terms[0 .. terms.len - ending.words] }, query.Engine.within(ending), request.filters, &top, deadline);
+            }
         }
         return rank.assembleAll(arena, self.search.bundle.data, top, request.filters.language, deadline);
     }
 
-    fn collect(self: *const Engine, arena: Allocator, reading: Reading, filters: query.Filters, top: *rank.Top, deadline: io.Deadline) !void {
+    fn collect(self: *const Engine, arena: Allocator, reading: Reading, scope: query.Scope, filters: query.Filters, top: *rank.Top, deadline: io.Deadline) !void {
         const terms = reading.terms;
         const last = terms[terms.len - 1];
         const data = self.search.bundle.data;
@@ -103,7 +108,7 @@ pub const Engine = struct {
                 if (reading.finished) |word| try retrieve.addExacts(arena, clause, view, word, buffer, deadline);
             }
             std.mem.sortUnstable(retrieve.Clause, clauses, {}, retrieve.Clause.smaller);
-            try self.search.collect(.{}, clauses, filters, top, deadline);
+            try self.search.collect(scope, clauses, filters, top, deadline);
         }
     }
 

@@ -32,15 +32,8 @@ pub const Match = struct {
 
 pub fn match(country: Country, input: []const u8, initial: bool, deadline: io.Deadline) !?Match {
     if (country == .unknown or input.len == 0) return null;
-    var stem = input;
-    const iso = @tagName(country);
-    const prefixed = if (input.len >= 3 and input[2] == '-' and std.mem.eql(u8, input[0..2], iso))
-        @as(usize, 3)
-    else if (country == .lu and std.mem.startsWith(u8, input, "l-"))
-        @as(usize, 2)
-    else
-        0;
-    stem = stem[prefixed..];
+    const prefixed = prefixLength(@tagName(country), input);
+    const stem = input[prefixed..];
     const first = stem[0..wordLength(stem)];
     if (first.len == 0 or first.len > 9) return null;
     var found: Match = undefined;
@@ -69,6 +62,24 @@ pub fn match(country: Country, input: []const u8, initial: bool, deadline: io.De
     }
     found.consumed += prefixed;
     return found;
+}
+
+/// How much of a postcode says which country it is in: `CH-8000`, and the
+/// signs of cars, `A-1010`.
+pub fn prefixLength(iso: []const u8, code: []const u8) usize {
+    if (iso.len == 2 and code.len >= 3 and code[2] == '-' and std.ascii.eqlIgnoreCase(code[0..2], iso)) return 3;
+    // Liechtenstein's is FL.
+    if (code.len >= 3 and code[2] == '-' and std.ascii.eqlIgnoreCase(code[0..2], "fl") and std.ascii.eqlIgnoreCase(iso, "li")) return 3;
+    if (code.len < 2 or code[1] != '-') return 0;
+    const country: Country = switch (std.ascii.toLower(code[0])) {
+        'a' => .at,
+        'b' => .be,
+        'd' => .de,
+        'f' => .fr,
+        'l' => .lu,
+        else => return 0,
+    };
+    return if (std.ascii.eqlIgnoreCase(@tagName(country), iso)) 2 else 0;
 }
 
 fn mixed(country: Country, input: []const u8, first: []const u8, deadline: io.Deadline) !?Match {
@@ -154,6 +165,9 @@ test "country patterns recognize joined and separated postal codes" {
     try t.expectEqualStrings("k1a0b1", (try match(.ca, "k1a0b1", true, .none)).?.first);
     try t.expectEqualStrings("84101-1234", (try match(.us, "84101-1234", true, .none)).?.first);
     try t.expectEqualStrings("2449", (try match(.lu, "l-2449", true, .none)).?.first);
+    try t.expectEqualStrings("1010", (try match(.at, "a-1010 wien", true, .none)).?.first);
+    try t.expectEqualStrings("9490", (try match(.li, "fl-9490 vaduz", true, .none)).?.first);
+    try t.expectEqual(null, try match(.de, "a-10100", true, .none));
     try t.expectEqual(null, try match(.de, "12345 west strasse", true, .none));
     try t.expectEqual(null, try match(.ca, "d1a 0b1", false, .none));
     try t.expectEqual(null, try match(.nl, "0123 ab", false, .none));
