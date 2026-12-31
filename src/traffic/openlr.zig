@@ -225,8 +225,8 @@ test "the other locations of the white paper are no lines" {
     // A place, a point along a line, one with access, a circle, a rectangle, a
     // grid, a polygon and a closed line.
     for ([_][]const u8{
-        "IwRbYyNGuw==", "KwRboCNGfhJRAf/O/7SSQ00=", "KwRboCNGfhJRAf/O/7SSQ03/fgCD", "AwRbYyNGu6o=",
-        "QwRbICNGeQFAAH0=", "QwRbICNGeQBKAB8ABQAD", "EwRbHSNGdQFiAA//XADz/64AJP9b/7U=", "WwRboCNGfhJrBAAJ/zkb9AgTFQ==",
+        "IwRbYyNGuw==",     "KwRboCNGfhJRAf/O/7SSQ00=", "KwRboCNGfhJRAf/O/7SSQ03/fgCD",     "AwRbYyNGu6o=",
+        "QwRbICNGeQFAAH0=", "QwRbICNGeQBKAB8ABQAD",     "EwRbHSNGdQFiAA//XADz/64AJP9b/7U=", "WwRboCNGfhJrBAAJ/zkb9AgTFQ==",
     }) |text| try testing.expectError(error.UnsupportedOpenLrLocation, decodeText(text, &storage));
     try testing.expectError(error.UnsupportedOpenLrVersion, decode(&.{0x0c}, &storage));
     for ([_][]const u8{ "", "Cw==", "not base64", "CwNhbCU+jzPLAwD0/34z", "CwNhbCU+jzPLAwD0/34zGw=" }) |bad|

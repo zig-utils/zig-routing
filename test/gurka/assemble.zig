@@ -11904,3 +11904,117 @@ test "a trace with recorded times takes as long as it did" {
     const uneven = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"use_timestamps\":true,\"durations\":[100,50],\"shape\":{s}}}", .{shape});
     try testing.expectEqual(136, (try endpoint.post(a, "/trace_route", uneven, 400)).get("error_code").?.integer);
 }
+
+/// The code of a line, as a sender with another map would write it.
+fn lineCode(out: *[graph.openlr.max_encoded_bytes]u8, view: *const graph.reader.View, a: std.mem.Allocator, edges: []const format.EdgeId, shift: routing.geo.PointLL) ![]const u8 {
+    var shape: std.ArrayList(routing.geo.PointLL) = .empty;
+    var metres: f64 = 0;
+    for (edges, 0..) |id, i| {
+        const points = try view.shape(id, a);
+        for (points[@intFromBool(i != 0)..]) |at| try shape.append(a, .init(at.toPoint().lng + shift.lng, at.toPoint().lat + shift.lat));
+        metres += @floatFromInt((try view.edge(id)).geom.len_m);
+    }
+    const class = (try view.class((try view.edge(edges[0])).cls.class_id)).category.road_class;
+    return graph.openlr.line(out, shape.items, class, 3, metres, .none);
+}
+
+test "the streets of a town are found by their OpenLR lines" {
+    const feeds = routing.traffic;
+    var random = std.Random.DefaultPrng.init(203);
+    const rng = random.random();
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var built = try Built.assemble(try townDataset(a, rng, 12, 12), 2);
+    defer built.deinit();
+    const view = &built.bundle.view;
+    // On the sender's map everything lies somewhere else by a few metres.
+    for ([_]f64{ 0, 0.00004 }) |off| {
+        var asked: usize = 0;
+        var right: usize = 0;
+        for (view.edges, 0..) |edge, i| {
+            const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+            const class = try view.class(edge.cls.class_id);
+            if (!class.forwardAccess().auto or edge.geom.len_m < 15) continue;
+            asked += 1;
+            var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+            defer arena.deinit();
+            var text: [graph.openlr.max_encoded_bytes]u8 = undefined;
+            const code = try lineCode(&text, view, arena.allocator(), &.{id}, .init((rng.float(f64) * 2 - 1) * off, (rng.float(f64) * 2 - 1) * off));
+            var points: [feeds.openlr.max_points]feeds.openlr.Point = undefined;
+            const found = try feeds.openlr_match.match(arena.allocator(), view, try feeds.openlr.decodeText(code, &points), .{}, .none);
+            if (found != .pieces) continue;
+            // The rounded ends may reach a metre or so into the next streets.
+            var covered: f64 = 0;
+            var other: f64 = 0;
+            for (found.pieces) |piece| {
+                const metres = (piece.end - piece.begin) * @as(f64, @floatFromInt((try view.edge(piece.edge)).geom.len_m));
+                if (piece.edge == id) covered += metres else other += metres;
+            }
+            const slack = 3 + 2 * off * 111_195;
+            if (covered >= @as(f64, @floatFromInt(edge.geom.len_m)) - slack and other <= slack) right += 1;
+        }
+        errdefer std.debug.print("{d} of {d} streets with the map off by {d}\n", .{ right, asked, off });
+        try testing.expect(asked > 300);
+        try testing.expect(right * 100 >= asked * @as(usize, if (off == 0) 99 else 95));
+    }
+}
+
+test "a line with offsets, a one-way street and lines that are nowhere" {
+    const feeds = routing.traffic;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const road: gurka.Tags = &.{.{ .key = "highway", .value = "primary" }};
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+        \\A-----B-----C-----D
+        \\            |
+        \\            E
+    , 50), &.{
+        .{ .label = "AB", .tags = &.{ .{ .key = "highway", .value = "primary" }, .{ .key = "oneway", .value = "yes" } } },
+        .{ .label = "BC", .tags = road },
+        .{ .label = "CD", .tags = road },
+        .{ .label = "CE", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    }, &.{}, &.{});
+    var built = try Built.assembleWithOptions(fixture.osm, .{ .scratch_dir = "", .workers = 1, .use_admin_db = false });
+    defer built.deinit();
+    const view = &built.bundle.view;
+    const way = [_]format.EdgeId{ try directedBetween(view, &fixture, "A", "B"), try directedBetween(view, &fixture, "B", "C"), try directedBetween(view, &fixture, "C", "D") };
+    var text: [graph.openlr.max_encoded_bytes]u8 = undefined;
+    var points: [feeds.openlr.max_points]feeds.openlr.Point = undefined;
+    var line = try feeds.openlr.decodeText(try lineCode(&text, view, a, &way, .init(0, 0)), &points);
+    const whole = (try feeds.openlr_match.match(a, view, line, .{}, .none)).pieces;
+    try testing.expectEqual(3, whole.len);
+    for (way, whole) |id, piece| {
+        try testing.expectEqual(id, piece.edge);
+        try testing.expectApproxEqAbs(0, piece.begin, 0.01);
+        try testing.expectApproxEqAbs(1, piece.end, 0.01);
+    }
+    // Each street has a third of the length.
+    line.start = .{ .share = 0.5 };
+    line.end = .{ .metres = 60 };
+    const middle = (try feeds.openlr_match.match(a, view, line, .{}, .none)).pieces;
+    try testing.expectEqual(2, middle.len);
+    try testing.expectEqual(way[1], middle[0].edge);
+    try testing.expectApproxEqAbs(0.5, middle[0].begin, 0.02);
+    try testing.expectEqual(way[2], middle[1].edge);
+    try testing.expectApproxEqAbs(0.8, middle[1].end, 0.02);
+    line.start = .{ .share = 0.7 };
+    line.end = .{ .share = 0.4 };
+    try testing.expectEqual(.empty, (try feeds.openlr_match.match(a, view, line, .{}, .none)).failure);
+    line.start = .{ .metres = 0 };
+    line.end = .{ .metres = 0 };
+
+    // The sender says that the way is twice as long.
+    points[0].metres *= 2;
+    try testing.expectEqual(.no_way, (try feeds.openlr_match.match(a, view, line, .{}, .none)).failure);
+    points[0].metres /= 2;
+    // Nobody drives it the other way round, because it begins with a one-way street.
+    std.mem.swap(feeds.openlr.Point, &points[0], &points[1]);
+    points[0].metres = points[1].metres;
+    points[0].lowest_class = points[1].lowest_class;
+    try testing.expectEqual(.no_street, (try feeds.openlr_match.match(a, view, line, .{}, .none)).failure);
+    std.mem.swap(feeds.openlr.Point, &points[0], &points[1]);
+    points[0].at.lat += 0.01;
+    try testing.expectEqual(.no_street, (try feeds.openlr_match.match(a, view, line, .{}, .none)).failure);
+}
