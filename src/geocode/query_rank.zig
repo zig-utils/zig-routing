@@ -111,18 +111,32 @@ pub fn maxBonus(filters: Filters) u32 {
         @as(u32, if (filters.language.len != 0) weights.language else 0);
 }
 
-/// `asked` is how many words of the query are in the name or the street of
-/// the place. Hauptstraße comes before Alte Hauptstraße for who asks for it.
-pub fn wholeName(data: bundle.Data, document: format.Document, asked: u32) !u32 {
-    if (asked == 0) return 0;
-    const name = if (document.kind == .address and data.addresses[document.row].street.len != 0)
-        try data.addresses[document.row].street.get(data.text)
-    else
-        try ownName(data, retrieve.record(data, document).names);
+/// The score of the words of a query, by how much of the place they are.
+/// Hauptstraße comes before Alte Hauptstraße for who asks for it. A street in
+/// Utrecht comes before the shop FC Utrecht on it, and before its houses.
+pub fn textScore(data: bundle.Data, document: format.Document, text: u32, asked: retrieve.Asked) !u32 {
+    const names = retrieve.record(data, document).names;
+    if (document.kind == .address and data.addresses[document.row].street.len != 0 and asked.name == 0) {
+        const words = countWords(try data.addresses[document.row].street.get(data.text));
+        // Its number is a word too, and nobody asked for it.
+        return text + share(weights.whole_name, asked.street, words + @intFromBool(!asked.number));
+    }
+    if (asked.name == 0) return text;
+    const words = countWords(try ownName(data, names));
+    const surplus = (weights.name - weights.city) * asked.name;
+    return text - @min(text, surplus - share(surplus, asked.name, words)) + share(weights.whole_name, asked.name, words);
+}
+
+/// The part of `whole` that `asked` of so many words are worth.
+fn share(whole: u32, asked: u32, words: u32) u32 {
+    return if (words <= asked) whole else whole * asked / words;
+}
+
+fn countWords(name: []const u8) u32 {
     var words: u32 = 0;
     var parts = std.mem.tokenizeAny(u8, name, " -/.,()'&:");
     while (parts.next()) |_| words += 1;
-    return if (words <= asked) weights.whole_name else weights.whole_name * asked / words;
+    return words;
 }
 
 fn ownName(data: bundle.Data, span: model.Span) ![]const u8 {
