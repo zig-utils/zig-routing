@@ -11,9 +11,8 @@ time a refresh replaces the graph. The run fails if the poller or the server
 ends, if a speed that is fresh enough is not in a route, or if the poller asks
 more often than it was told to.
 
-A route takes the street's length at the speed of the feed, and some seconds at
-junctions. Those are the same for a street every time, so a route whose seconds
-there differ from the street's others did not have the feed's speed."""
+The speed of a route is that of its sections by `/trace_attributes`, which have
+no time at junctions in them."""
 import argparse
 import base64
 import collections
@@ -24,7 +23,6 @@ import pathlib
 import random
 import shutil
 import signal
-import statistics
 import subprocess
 import sys
 import threading
@@ -176,13 +174,24 @@ def memory_kb(pid):
     return 0
 
 
-def route(start, end):
-    ask = {"locations": [{"lon": start[0], "lat": start[1]}, {"lon": end[0], "lat": end[1]}], "costing": "auto",
-           "date_time": {"type": 0}, "directions_type": "none"}
-    request = urllib.request.Request(f"http://127.0.0.1:{options.port + 1}/route", json.dumps(ask).encode(), {"Content-Type": "application/json"})
+def ask(path, **body):
+    body |= {"costing": "auto", "date_time": {"type": 0}}
+    request = urllib.request.Request(f"http://127.0.0.1:{options.port + 1}/{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=20) as answer:
-        summary = json.load(answer)["trip"]["summary"]
-    return summary["length"] * 1000, summary["time"]
+        return json.load(answer)
+
+
+def route(start, end):
+    """Its length, and its shape."""
+    trip = ask("route", locations=[{"lon": start[0], "lat": start[1]}, {"lon": end[0], "lat": end[1]}], directions_type="none")["trip"]
+    return trip["summary"]["length"] * 1000, trip["legs"][0]["shape"]
+
+
+def speed(shape):
+    """The mean speed along a route, without its junctions."""
+    edges = ask("trace_attributes", encoded_polyline=shape, shape_match="edge_walk",
+                filters={"action": "include", "attributes": ["edge.length", "edge.speed"]})["edges"]
+    return sum(edge["length"] for edge in edges) / sum(edge["length"] / edge["speed"] for edge in edges)
 
 
 mock = Server(("127.0.0.1", options.port), Handler)
@@ -256,18 +265,18 @@ try:
             continue
         code, metres, start, end = rng.choice(probes)
         try:
-            length, seconds = route(start, end)
+            length, shape = route(start, end)
+            driven = speed(shape) if abs(length - metres) <= 15 else None
         except OSError as error:
             faults.append(f"a route failed: {error}")
             continue
         with feed.lock:
             if feed.sent is not sent:
                 continue
-        if abs(length - metres) > 15:
+        if driven is None:
             checks["another way"] += 1
             continue
-        driven = length / sent[1][code] * 3.6
-        measured[code].append((round(time.time() - begin), sent[1][code], driven, seconds - driven))
+        measured[code].append((round(time.time() - begin), sent[1][code], driven))
 finally:
     ended = {}
     for name, program in programs.items():
@@ -283,17 +292,14 @@ finally:
             pass
 
 for code, rows in measured.items():
-    usual = statistics.median(left for *_, left in rows)
-    # Speeds are kept in steps of 2 km/h, and a few metres at the ends are not in the feed.
-    wrong = [row for row in rows if abs(row[3] - usual) > 1 + 0.06 * row[2]]
+    # Speeds are kept in steps of 2 km/h and told in whole ones, and a few
+    # metres at the ends are not in the feed.
+    wrong = [row for row in rows if abs(row[2] - row[1]) > 1.5 + 0.05 * row[1]]
     checks["wrong"] += len(wrong)
     checks["right"] += len(rows) - len(wrong)
-    print(f"{code}: {len(rows)} routes, {usual:.1f} s at junctions, {min(left for *_, left in rows):.1f} to {max(left for *_, left in rows):.1f}", flush=True)
-    for second, said, driven, left in wrong:
-        print(f"{code}: after {second} s the feed said {said} km/h, which takes {driven:.1f} s, and the route took {driven + left:.1f} s", flush=True)
-    # A feed that is not followed at all has no usual seconds either, unless it says the same all day.
-    if not -2 < usual < 20:
-        faults.append(f"{code}: {usual:.1f} s at junctions")
+    print(f"{code}: {len(rows)} routes, off by {min(went - said for _, said, went in rows):.1f} to {max(went - said for _, said, went in rows):.1f} km/h", flush=True)
+    for second, said, went in wrong:
+        print(f"{code}: after {second} s the feed said {said} km/h, and the route had {went:.1f}", flush=True)
 results = collections.Counter(json.loads(line)["result"] for line in reports.read_text().splitlines() if line.startswith("{"))
 if checks["right"] < 10 or checks["wrong"]:
     faults.append("routes did not follow the feed")
