@@ -73,6 +73,8 @@ pub const Cache = struct {
     const max_queued = 16;
     /// Below this share the straight line guides about as well.
     const least_share = 0.25;
+    /// For a request that waits for a file. Without one it may fail.
+    const longest_wait_ms = 5000;
 
     /// A slot is free to use while `ready` is set. The low bits count the
     /// requests reading it, and only a slot that nobody reads is replaced.
@@ -115,6 +117,8 @@ pub const Cache = struct {
         view: *const graph.reader.View,
         run: *const fn (*Job, *Cache) anyerror!Content,
         discard: *const fn (*Job, std.mem.Allocator) void,
+        /// There was a file with it, so it only has to be opened.
+        kept: bool = false,
     };
 
     gpa: std.mem.Allocator,
@@ -142,9 +146,15 @@ pub const Cache = struct {
     queue: [max_queued]*Job = undefined,
     queued: usize = 0,
     building: ?Key = null,
+    /// What is being built is read from its file, so it does not take long.
+    opening: bool = false,
+    /// The last one whose file was of no use.
+    refused: ?Key = null,
     bytes: u64 = 0,
     file_bytes: u64 = 0,
     stopping: std.atomic.Value(bool) = .init(false),
+    /// Counts what the building thread began or finished.
+    progress: std.atomic.Value(u32) = .init(0),
     thread: ?std.Thread = null,
 
     /// The cache must not move after this.
@@ -156,7 +166,7 @@ pub const Cache = struct {
     pub fn deinit(self: *Cache) void {
         self.mutex.lock();
         self.stopping.store(true, .release);
-        self.changed.broadcast();
+        self.advance();
         self.mutex.unlock();
         if (self.thread) |thread| thread.join();
         for (self.queue[0..self.queued]) |job| job.discard(job, self.gpa);
@@ -229,8 +239,38 @@ pub const Cache = struct {
         return std.mem.readInt(u64, key[0..8], .little);
     }
 
+    /// Wait after a miss for what is only read from its file, such as the
+    /// metrics of the last run after a start. A search without them can take
+    /// far longer. Null at once for what has to be built.
+    pub fn await(self: *Cache, key: Key, deadline: io.Deadline) ?Lease {
+        const until = deadline.min(.fromNowMs(longest_wait_ms));
+        while (true) {
+            const before = self.progress.load(.acquire);
+            if (!self.arriving(key)) return self.find(key);
+            if (until.expired()) return null;
+            io.waitAtomic(&self.progress, before, until);
+        }
+    }
+
+    /// Whether it is read from its file now or next.
+    fn arriving(self: *Cache, key: Key) bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.stopping.load(.monotonic) or (self.building != null and !self.opening)) return false;
+        if (self.building) |current| if (std.mem.eql(u8, &current, &key)) return true;
+        for (self.queue[0..self.queued]) |job| if (std.mem.eql(u8, &job.key, &key)) return job.kept;
+        return false;
+    }
+
+    fn advance(self: *Cache) void {
+        _ = self.progress.fetchAdd(1, .release);
+        io.wakeAtomic(&self.progress);
+        self.changed.broadcast();
+    }
+
     /// Ask for a metric after a miss. It is built once the same key was
-    /// asked for before within the window, or right away if `now` is set.
+    /// asked for before within the window, or right away if `now` is set or
+    /// there is a file with it.
     /// The kernel's profile and tables are copied.
     pub fn want(self: *Cache, view: *const graph.reader.View, kernel: anytype, settings: guide.Settings, key: Key, now: bool) !void {
         return self.order(.metric, view, kernel, settings, key, now);
@@ -242,14 +282,38 @@ pub const Cache = struct {
     }
 
     fn order(self: *Cache, content: std.meta.Tag(Content), view: *const graph.reader.View, kernel: anytype, settings: guide.Settings, key: Key, now: bool) !void {
-        if (!self.admit(key, now)) return;
+        const kept = self.isKept(content, key);
+        if (!self.admit(key, now or kept)) return;
         const job = try Build(@TypeOf(kernel)).create(self.gpa, content, view, kernel, settings, key);
+        job.kept = kept;
         self.mutex.lock();
         defer self.mutex.unlock();
         if (self.queued == max_queued or self.known(key)) return job.discard(job, self.gpa);
-        self.queue[self.queued] = job;
+        // What takes long waits for what does not.
+        var at = self.queued;
+        if (kept) {
+            at = 0;
+            while (at < self.queued and self.queue[at].kept) at += 1;
+        }
+        std.mem.copyBackwards(*Job, self.queue[at + 1 .. self.queued + 1], self.queue[at..self.queued]);
+        self.queue[at] = job;
         self.queued += 1;
-        self.changed.broadcast();
+        self.advance();
+    }
+
+    fn isKept(self: *Cache, content: std.meta.Tag(Content), key: Key) bool {
+        const directory = self.directory orelse return false;
+        {
+            self.mutex.lock();
+            defer self.mutex.unlock();
+            if (self.refused) |other| if (std.mem.eql(u8, &other, &key)) return false;
+        }
+        const file = directory.readFile(&files.filename(switch (content) {
+            .metric => .metric,
+            .tables => .tables,
+        }, key)) catch return false;
+        file.close();
+        return true;
     }
 
     fn admit(self: *Cache, key: Key, now: bool) bool {
@@ -280,6 +344,16 @@ pub const Cache = struct {
         while (self.queued != 0 or self.building != null) self.changed.wait(&self.mutex);
     }
 
+    /// Wait until nothing is read from its file now or next.
+    pub fn settleKept(self: *Cache) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        while (!self.stopping.load(.monotonic)) {
+            if (if (self.building != null) !self.opening else self.queued == 0 or !self.queue[0].kept) return;
+            self.changed.wait(&self.mutex);
+        }
+    }
+
     /// Whether nothing is queued or being built.
     pub fn idle(self: *Cache) bool {
         self.mutex.lock();
@@ -297,6 +371,7 @@ pub const Cache = struct {
             self.queued -= 1;
             std.mem.copyForwards(*Job, self.queue[0..self.queued], self.queue[1 .. self.queued + 1]);
             self.building = job.key;
+            self.opening = job.kept;
             self.mutex.unlock();
             const result = self.make(job);
             self.mutex.lock();
@@ -308,7 +383,8 @@ pub const Cache = struct {
                 _ = self.counters.failed.fetchAdd(1, .monotonic);
             }
             self.building = null;
-            self.changed.broadcast();
+            self.opening = false;
+            self.advance();
         }
     }
 
@@ -335,6 +411,14 @@ pub const Cache = struct {
                 error.Cancelled => return err,
                 else => std.log.warn("a file with {t} is made again ({t})", .{ job.content, err }),
             }
+        }
+        {
+            // Nobody should wait for the file any more.
+            self.mutex.lock();
+            defer self.mutex.unlock();
+            self.opening = false;
+            if (job.kept) self.refused = job.key;
+            self.advance();
         }
         const content = try job.run(job, self);
         _ = self.counters.built.fetchAdd(1, .monotonic);
