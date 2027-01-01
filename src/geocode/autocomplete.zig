@@ -16,6 +16,19 @@ pub const Request = struct {
     limit: usize = 10,
 };
 
+/// A text in one language.
+const Reading = struct {
+    terms: []const parse.Term,
+    /// Its last word, if it is one that is shortened.
+    finished: ?parse.Term = null,
+
+    fn same(self: Reading, other: Reading) bool {
+        if (!parse.allSame(self.terms, other.terms)) return false;
+        const mine = self.finished orelse return other.finished == null;
+        return parse.same(mine, other.finished orelse return false);
+    }
+};
+
 pub const Engine = struct {
     search: query.Engine,
     prefixes: short.Cache,
@@ -39,13 +52,32 @@ pub const Engine = struct {
         try parse.checkText(text);
         if (request.filters.layers.count() == 0) return &.{};
         const iso = self.search.defaultIso();
-        var locale = query.options(request.filters.language, iso);
-        locale.prefix_last = true;
         var analyzer: analysis.Scratch = .{};
         defer analyzer.deinit(arena);
-        const terms = try parse.parse(arena, text, locale, iso, &analyzer, deadline);
-        if (terms.len == 0) return &.{};
         var top: rank.Top = .{ .entries = try arena.alloc(rank.Ranked, request.limit) };
+        const locales = try self.search.readings(arena, request.filters.language, iso);
+        const readings = try arena.alloc(Reading, locales.len);
+        for (locales, readings, 0..) |*locale, *reading, i| {
+            locale.prefix_last = true;
+            const terms = try parse.parse(arena, text, locale.*, iso, &analyzer, deadline);
+            reading.* = .{ .terms = terms };
+            if (terms.len == 0) continue;
+            // Main St may well be finished, and then it is Main Street.
+            if (terms[terms.len - 1].prefix) reading.finished = try finishedWord(arena, text, locale.*, iso, &analyzer, terms, deadline);
+            for (readings[0..i]) |earlier| {
+                if (earlier.same(reading.*)) break;
+            } else {
+                try self.collect(arena, reading.*, .{}, request.filters, &top, deadline);
+                const ending = try self.search.countryAtEnd(terms, deadline) orelse continue;
+                if (ending.words == terms.len) continue;
+                try self.collect(arena, .{ .terms = terms[0 .. terms.len - ending.words] }, query.Engine.within(ending), request.filters, &top, deadline);
+            }
+        }
+        return rank.assembleAll(arena, self.search.bundle.data, top, request.filters.language, deadline);
+    }
+
+    fn collect(self: *const Engine, arena: Allocator, reading: Reading, scope: query.Scope, filters: query.Filters, top: *rank.Top, deadline: io.Deadline) !void {
+        const terms = reading.terms;
         const last = terms[terms.len - 1];
         const data = self.search.bundle.data;
         const view = self.search.index.view;
@@ -53,9 +85,9 @@ pub const Engine = struct {
             (last.latin.len == 0 or short.isShort(last.latin)) and numberPrefix(last).len == last.text.len)
         {
             if (self.prefixes.rows.get(last.text)) |row|
-                try short.collect(arena, row, data, view.header.records, request.filters, 0, &top, deadline);
+                try short.collect(arena, row, data, view.header.records, filters, 0, top, deadline);
             if (last.latin.len != 0) if (self.prefixes.rows.get(last.latin)) |row| {
-                try short.collect(arena, row, data, view.header.records, request.filters, retrieve.weights.transliteration, &top, deadline);
+                try short.collect(arena, row, data, view.header.records, filters, retrieve.weights.transliteration, top, deadline);
             };
         } else {
             const buffer = try arena.alloc(u8, view.scratchBytes());
@@ -73,11 +105,21 @@ pub const Engine = struct {
                     if (term.latin.len != 0)
                         try self.addFieldPrefix(arena, clause, field, term.latin, strength - retrieve.weights.transliteration, buffer, deadline);
                 }
+                if (reading.finished) |word| try retrieve.addExacts(arena, clause, view, word, buffer, deadline);
             }
             std.mem.sortUnstable(retrieve.Clause, clauses, {}, retrieve.Clause.smaller);
-            try self.search.collect(.{}, clauses, request.filters, &top, deadline);
+            try self.search.collect(scope, clauses, filters, top, deadline);
         }
-        return rank.assembleAll(arena, data, top, request.filters.language, deadline);
+    }
+
+    /// What the last word stands for if it is an abbreviation.
+    fn finishedWord(a: Allocator, text: query.Text, locale: analysis.Options, iso: []const u8, scratch: *analysis.Scratch, terms: []const parse.Term, deadline: io.Deadline) !?parse.Term {
+        var whole = locale;
+        whole.prefix_last = false;
+        const words = try parse.parse(a, text, whole, iso, scratch, deadline);
+        if (words.len != terms.len) return null;
+        const word = words[words.len - 1];
+        return if (std.mem.eql(u8, word.text, terms[terms.len - 1].text)) null else word;
     }
 
     fn addFieldPrefix(
@@ -92,7 +134,7 @@ pub const Engine = struct {
     ) !void {
         if (short.isShort(key)) {
             if (self.prefixes.rows.get(key)) |row| {
-                if (row.lists[@backingInt(field)]) |list| try clause.add(a, list, strength);
+                if (row.lists[@backingInt(field)]) |list| try clause.add(a, list, strength, field);
             }
             return;
         }

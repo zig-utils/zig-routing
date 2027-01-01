@@ -219,8 +219,8 @@ fn latLng(point: geo.PointLL) model.LatLng {
 /// Where the ends of a leg are among the routes and stops of a matched trace.
 pub const TracePlace = struct { route: u32 = 0, origin: u32 = 0, destination: u32 = 0 };
 
-pub fn traceEndpoints(a: std.mem.Allocator, view: *const View, geometry: *const legs.Leg, requested: []const request.Location, path: []const Segment, origin_distance: f32, destination_distance: f32, place: TracePlace, control: Control) ![]const model.Location {
-    const locations = try a.alloc(model.Location, 2);
+pub fn traceEndpoints(a: std.mem.Allocator, view: *const View, geometry: *const legs.Leg, requested: []const request.Location, path: []const Segment, origin_distance: f32, destination_distance: f32, place: TracePlace, control: Control) !*[2]model.Location {
+    const locations = try a.create([2]model.Location);
     const chosen = try a.alloc(model.PathEdge, 2);
     const last = path.len - 1;
     for (locations, chosen, [_]usize{ geometry.origin, geometry.destination }, [_]usize{ 0, last }, [_]f32{ path[0].begin, path[last].end }, [_]f32{ origin_distance, destination_distance }, [_]geo.PointLL{ geometry.shape[0], geometry.shape[geometry.shape.len - 1] }) |*out, *edge, index, part, fraction, distance, point| {

@@ -9350,7 +9350,9 @@ test "a server reads ahead at its start where requests went before" {
     const nodes = current.active.raw.bundle.recordSpan(.nodes, 1, 3).?;
     try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(view.nodes[1..3]), current.active.raw.bundle.mappings.get(.nodes).bytes[nodes.offset..][0..nodes.len]);
     // Every cell can be read, whatever the list says.
-    for (0..view.dissection_cells.?.len + 1) |cell| current.active.raw.bundle.warmCell(@intCast(cell), &stopping);
+    var done: std.DynamicBitSetUnmanaged = try .initEmpty(a, view.dissection_cells.?.len);
+    for (0..view.dissection_cells.?.len + 1) |cell| current.active.raw.bundle.warmCell(@intCast(cell), &done, &stopping);
+    try testing.expectEqual(done.bit_length, done.count());
 
     // A new graph gets the places from the old one, not from the file.
     try directory.writeAtomic(recent_places.filename, "broken");
@@ -10726,6 +10728,7 @@ test "a trace of a route gives the route back with its maneuvers" {
     var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
     svc.register(.route, routing.api.street_route.handle);
     svc.register(.trace_route, routing.api.trace_route_action.handle);
+    svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
     var endpoint: Endpoint = .init(&svc);
     defer endpoint.deinit();
     const ends = [_]routing.geo.PointLL{ fixture.findNode("A").?.location, fixture.findNode("F").?.location };
@@ -10771,6 +10774,23 @@ test "a trace of a route gives the route back with its maneuvers" {
     for (legs) |part| length += number(part.object.get("summary").?.object.get("length").?);
     try testing.expectApproxEqAbs(number(stopped.get("summary").?.object.get("length").?), length, 0.002);
 
+    // The start of each leg has its time. When it has to arrive is known only
+    // of the last point.
+    for (stopped.get("locations").?.array.items) |location| try testing.expect(location.object.get("date_time") == null);
+    const timed = try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"date_time\":{{\"type\":1,\"value\":\"2026-12-28T08:00\"}},\"shape\":[{s}]}}", .{shape.items}), 200);
+    const starts = timed.get("trip").?.object.get("locations").?.array.items;
+    try testing.expectEqualStrings("2026-12-28T08:00", starts[0].object.get("date_time").?.string);
+    try testing.expect(std.mem.startsWith(u8, starts[1].object.get("date_time").?.string, "2026-12-28T08:0"));
+    try testing.expect(starts[2].object.get("date_time") == null);
+    const arriving = try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"date_time\":{{\"type\":2,\"value\":\"2026-12-28T08:00\"}},\"shape\":[{s}]}}", .{shape.items}), 200);
+    try testing.expect(arriving.get("trip").?.object.get("locations").?.array.items[0].object.get("date_time") == null);
+
+    // Every point may be a measurement, and all may be at one place.
+    const all = (try endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"trace_options\":{{\"interpolation_distance\":0}},\"shape\":[{s}]}}", .{shape.items}), 200)).get("trip").?.object;
+    try testing.expectApproxEqAbs(number(stopped.get("summary").?.object.get("length").?), number(all.get("summary").?.object.get("length").?), 0.002);
+    const still = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"trace_options\":{{\"interpolation_distance\":0}},\"shape\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ via.lat, via.lng, via.lat, via.lng });
+    try testing.expectEqual(0, number((try endpoint.post(a, "/trace_route", still, 200)).get("trip").?.object.get("summary").?.object.get("length").?));
+
     // Too few points, an unknown walk and another format are refused.
     const Failure = struct { body: []const u8, code: i64 };
     for ([_]Failure{
@@ -10778,6 +10798,17 @@ test "a trace of a route gives the route back with its maneuvers" {
         .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape\":[{{\"lat\":{d},\"lon\":{d}}}]}}", .{ via.lat, via.lng }), .code = 123 },
         .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"edge_walk\",\"shape\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ ends[0].lat, ends[0].lng, ends[1].lat, ends[1].lng }), .code = 443 },
     }) |case| try testing.expectEqual(case.code, (try endpoint.post(a, "/trace_route", case.body, 400)).get("error_code").?.integer);
+
+    // With no street near any point there is nothing to match. With one near
+    // some of them there is no path.
+    for ([_]struct { lat: f64, route: i64, attributes: i64 }{
+        .{ .lat = via.lat + 0.011, .route = 443, .attributes = 443 },
+        .{ .lat = via.lat, .route = 442, .attributes = 444 },
+    }) |case| {
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":[{{\"lat\":{d},\"lon\":{d},\"radius\":15}},{{\"lat\":{d},\"lon\":{d},\"radius\":15}}]}}", .{ case.lat, via.lng, via.lat + 0.01, via.lng });
+        try testing.expectEqual(case.route, (try endpoint.post(a, "/trace_route", body, 400)).get("error_code").?.integer);
+        try testing.expectEqual(case.attributes, (try endpoint.post(a, "/trace_attributes", body, 400)).get("error_code").?.integer);
+    }
 }
 
 test "a gap in a trace starts another route" {

@@ -34,9 +34,20 @@ cantons, level 8 for communes, and level 9 for urban quarters. The numeric level
 vary by jurisdiction. [OSM administrative levels](https://wiki.openstreetmap.org/wiki/Tag:boundary=administrative),
 [Luxembourg boundary tagging](https://wiki.openstreetmap.org/wiki/WikiProject_Luxembourg/Borders)
 
+Not every address is inside a boundary: OSM has none for most places in the
+United States, and an extract cuts through those at its rim. Where there is no
+municipality, the city is the nearest city, town or village by its point, each
+with a distance that it reaches. The district is found from villages, suburbs,
+hamlets, quarters and neighbourhoods in the same way, except that it can be
+missing. `addr:city` goes before both. If the boundary has another name, as with
+a village in a larger municipality, the city of the address becomes the district.
+Streets take over what the houses along them say, with their postcode. The
+report counts these places as `settlements`.
+
 Each street groups ways with the same primary name and municipality. It retains
-source way IDs and the combined names of the component ways. Streets with
-unknown municipalities keep their individual way records. An explicit
+source way IDs and the combined names of the component ways. Ways more than 400
+metres apart are of different streets, as villages in one municipality often
+have the same street names. An explicit
 `addr:postcode` value stays attached to the feature.
 
 The base bundle consists of eight little-endian mmap sections. Each section has a
@@ -61,7 +72,7 @@ Published geocoding results derived from these bundles carry
 
 The independent reference check compares tag counts with stored record and
 street-way counts. It also checks the division of each stored admin reference
-and verifies that each municipality has one street record per primary name.
+and verifies that each way is in one street.
 
 On an Apple M3 Pro, a ReleaseFast run with seven decoder workers and one
 consumer built the January 1, 2026 Luxembourg country extract in 12.39 seconds.
