@@ -87,7 +87,6 @@ pub fn Motor(comptime model: type) type {
         fn prepareAllowedTurns(self: Self, view: *const View, incoming: EdgeId, edge: *const Hot, class: *const Class, control: search.Control) !u30 {
             const at: graph.format.NodeId = @fromBackingInt(edge.head);
             const node = try view.node(at);
-            if (!self.allowedNode(node)) return 0;
             const range = try view.outEdgeRange(at);
             const row = try view.turnRowAt(node, range.count(), edge.cls.opp_local);
             var mask: u30 = 0;
@@ -222,13 +221,16 @@ pub fn Motor(comptime model: type) type {
         }
 
         pub fn allowedTurn(self: Self, view: *const View, movement: search.Transition, previous: search.Label, _: search.Direction) !bool {
-            if (!self.allowedNode(try movement.nodeRecord(view))) return false;
+            const backtrack = movement.incoming_edge.cls.opp_local == movement.outgoing_edge.cls.local;
+            // A closed gate is the end of the street for whoever may not pass.
+            const closed = !self.allowedNode(try movement.nodeRecord(view));
+            if (closed and !backtrack) return false;
             const from = try movement.incomingClass(view);
             const to = try movement.outgoingClass(view);
             const turn: costing.base.Turn = .{ .row = movement.row };
             const check: model.PathCheck = .{
-                .backtrack = movement.incoming_edge.cls.opp_local == movement.outgoing_edge.cls.local,
-                .previous_dead_end = try movement.predecessorAtDeadEnd(view, from),
+                .backtrack = backtrack,
+                .previous_dead_end = closed or try movement.predecessorAtDeadEnd(view, from),
                 .previous_access = previous.accessState(),
             };
             const access = if (model == costing.truck)
@@ -330,11 +332,12 @@ pub fn Active(comptime model: type) type {
         }
 
         pub fn allowedTurn(self: Self, view: *const View, movement: search.Transition, previous: search.Label, _: search.Direction) !bool {
-            if (!self.allowedNode(try movement.nodeRecord(view))) return false;
+            const backtrack = movement.incoming_edge.cls.opp_local == movement.outgoing_edge.cls.local;
+            const closed = !self.allowedNode(try movement.nodeRecord(view));
+            if (closed and !backtrack) return false;
             const from = try movement.incomingClass(view);
             const to = try movement.outgoingClass(view);
-            const backtrack = movement.incoming_edge.cls.opp_local == movement.outgoing_edge.cls.local;
-            const deadend = try movement.predecessorAtDeadEnd(view, from);
+            const deadend = closed or try movement.predecessorAtDeadEnd(view, from);
             return if (model == costing.pedestrian)
                 model.Kernel.allowed(self.profile, from, to, movement.outgoing_edge.*, .{
                     .previous_distance = @intFromFloat(@min(@max(@as(f64, previous.cost), 0), @as(f64, std.math.maxInt(u32)))),

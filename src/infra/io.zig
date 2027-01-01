@@ -369,6 +369,11 @@ pub const Directory = struct {
         _ = c.close(self.fd);
     }
 
+    /// The same directory with a descriptor of its own.
+    pub noinline fn again(self: Directory) Error!Directory {
+        return .{ .fd = try checkInt(c.openat(self.fd, ".", directory_flags)) };
+    }
+
     pub noinline fn child(self: Directory, name: [:0]const u8) Error!Directory {
         try checkChildName(name);
         var flags = directory_flags;
