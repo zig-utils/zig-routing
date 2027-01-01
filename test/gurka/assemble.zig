@@ -15078,3 +15078,42 @@ test "no other stations make the trip cheaper" {
     try testing.expect(ridden[0] > 5 and ridden[1] > 20 and ridden[2] > 0);
     try testing.expect(rows > 30);
 }
+
+test "traces need no more memory once the server is warm" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const ways = comptime [_]gurka.Way{
+        .{ .label = "ABC", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "DEF", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "AD", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "BE", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "CF", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    };
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A----B----C
+        \\|    |    |
+        \\D----E----F
+    , 100), &ways, &.{}, &.{});
+    defer town.deinit();
+    town.svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
+    var backing = std.testing.FailingAllocator.init(testing.allocator, .{});
+    var endpoint: Endpoint = .{ .svc = &town.svc, .arena = .init(backing.allocator(), .{}), .scratch = .init(backing.allocator(), .{}) };
+    defer endpoint.deinit();
+
+    const points = try a.alloc(routing.geo.PointLL, 4);
+    for (points, [_][]const u8{ "A", "B", "E", "F" }) |*point, label| point.* = town.fixture.findNode(label).?.location;
+    const places = try placesJson(a, points);
+    var bodies: [2][]const u8 = undefined;
+    for (&bodies, [_][]const u8{ "map_snap", "edge_walk" }) |*body, mode| body.* = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"{s}\",\"shape\":{s}}}", .{ mode, places });
+    var warm: usize = 0;
+    for (0..23) |round| {
+        for ([_][]const u8{ "/trace_route", "/trace_attributes" }) |path| {
+            for (bodies) |body| _ = try endpoint.send(path, &.{}, body, 200);
+        }
+        if (round == 2) warm = backing.allocations;
+    }
+    try testing.expect(warm != 0);
+    try testing.expectEqual(warm, backing.allocations);
+}
