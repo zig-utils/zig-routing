@@ -7,17 +7,19 @@ writer merges the runs in memory, streams postings into a temporary file,
 and atomically installs the synced result. The final bytes are independent
 of the worker count.
 
-The five fields are name, street, city, postcode, and house number. Names
-include language-qualified OSM names and address house names. The street
-field also includes the street tag on addresses. The city field uses the
-matched city division's names. Text fields use the shared analyzer and
+The six fields are name, street, city, postcode, house number, and region.
+Names include language-qualified OSM names, other names such as `alt_name`
+and `short_name`, and address house names. The street field also includes the
+street tag on addresses, or `addr:place` where there is no street. The city
+field has the names of the city and the district, and the region field those
+of the county and the state with its code, such as DC. Text fields use the shared analyzer and
 its Latin aliases. The postcode field uses country-aware postcode
 normalization and retains leading zeros. Within a field and term, each
 document contributes a single posting.
 
 ## File layout
 
-The little-endian header contains the magic `ZRGIDX01`, format version,
+The little-endian header contains the magic `ZRGIDX02`, format version,
 source bundle UUID, record counts, section sizes, field spans, and an
 XXH3 checksum of the payload. The payload contains the posting stream,
 dictionary, zero alignment padding, and fixed-width block directory.

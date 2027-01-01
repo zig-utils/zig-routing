@@ -261,6 +261,11 @@ These ReleaseFast timings were measured on an Apple M3 Pro. Cache storage is
 reserved at startup. Equal compiled tables share a 128-bit key, and the
 integer lower bounds account for declared cost and speed floors.
 
+### Soak test
+
+`bun bench/soak.ts` loads a server for a day and checks that its memory stays
+flat. See [docs/runbooks/soak.md](docs/runbooks/soak.md).
+
 ### HTTP echo benchmark
 
 Build the client and the standalone loopback echo server in ReleaseFast:

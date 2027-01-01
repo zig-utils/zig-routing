@@ -18,16 +18,29 @@ pub const Options = struct {
     language: Language = .und,
     country: Country = .unknown,
     prefix_last: bool = false,
+    /// Hauptstrasse is a word of its own too, besides Haupt and Strasse. The
+    /// index has it for who has not finished it or mistyped it.
+    whole_compounds: bool = false,
 
     pub fn forIso(iso: []const u8) Options {
         const country = Country.fromIso(iso);
-        return .{
-            .country = country,
-            .language = switch (country) {
-                .us, .ca, .gb => .en,
-                .de, .at, .ch, .li => .de,
-                else => .und,
-            },
+        return .{ .country = country, .language = languages(country)[0] };
+    }
+
+    /// The languages in which names of a country may be shortened. A name that
+    /// does not say which one it is in is read in each.
+    pub fn languages(country: Country) []const Language {
+        return switch (country) {
+            .us, .gb => &.{.en},
+            .ca => &.{ .en, .fr },
+            .de, .at, .li => &.{.de},
+            .ch => &.{ .de, .fr, .it },
+            .lu => &.{ .fr, .de, .lb },
+            .be => &.{ .nl, .fr, .de },
+            .nl => &.{.nl},
+            .fr => &.{.fr},
+            .it => &.{.it},
+            .unknown => &.{.und},
         };
     }
 };
@@ -90,6 +103,19 @@ pub const Scratch = struct {
                 offset += scalar.len;
                 continue;
             }
+            if (lexicon.elision(options.language, folded[offset..])) |len| {
+                if (offset + len + 1 < folded.len and groupOf((try decode(folded[offset + len + 1 ..])).cp) == .word) {
+                    try self.emitWord(allocator, folded[offset..][0..len], .stop_word, deadline);
+                    offset += len + 1;
+                    continue;
+                }
+            }
+            if (lexicon.dotted(options.language, folded[offset..])) |short| {
+                try self.emitWord(allocator, short.word.text, short.word.kind, deadline);
+                offset += short.len;
+                seen_name = true;
+                continue;
+            }
             if (options.prefix_last and try wordEnd(folded, offset + scalar.len, group, deadline) == folded.len) {
                 const kind: Kind = if (scalar.cp >= '0' and scalar.cp <= '9') .house_number else .word;
                 try self.emitWord(allocator, folded[offset..], kind, deadline);
@@ -124,6 +150,11 @@ pub const Scratch = struct {
             } else if (lexicon.compoundStreetType(options.language, word)) |compound| {
                 try self.emitWord(allocator, compound.stem, .word, deadline);
                 try self.emitWord(allocator, compound.suffix.text, compound.suffix.kind, deadline);
+                if (options.whole_compounds) {
+                    const whole = try std.mem.concat(allocator, u8, &.{ compound.stem, compound.suffix.text });
+                    defer allocator.free(whole);
+                    try self.emitWord(allocator, whole, .word, deadline);
+                }
                 seen_name = true;
             } else {
                 try self.emitWord(allocator, word, .word, deadline);
@@ -395,6 +426,35 @@ test "word classes expansions and aliases share one result" {
     try t.expectEqualStrings("한글", worlds.text(worlds.tokens[5]));
     try t.expectError(error.InvalidUtf8, scratch.analyze(a, "a\xff", .{}, .none));
     try t.expectError(error.DeadlineExceeded, scratch.analyze(a, "valid", .{}, .fromNow(0)));
+}
+
+test "short words and joined articles of several languages" {
+    const t = std.testing;
+    const a = t.allocator;
+    var scratch: Scratch = .{};
+    defer scratch.deinit(a);
+    const cases = [_]struct { language: Language, text: []const u8, words: []const []const u8 }{
+        .{ .language = .fr, .text = "Bd. de l'Église", .words = &.{ "boulevard", "de", "l", "eglise" } },
+        .{ .language = .fr, .text = "Ste-Anne", .words = &.{ "sainte", "anne" } },
+        .{ .language = .de, .text = "l'Église", .words = &.{"leglise"} },
+        .{ .language = .it, .text = "P.zza dell'Orso", .words = &.{ "piazza", "dell", "orso" } },
+        .{ .language = .it, .text = "C.so S. Gottardo", .words = &.{ "corso", "san", "gottardo" } },
+        .{ .language = .it, .text = "C.sole", .words = &.{ "c", "sole" } },
+        .{ .language = .nl, .text = "Amsterdamsestrweg", .words = &.{ "amsterdamse", "straatweg" } },
+        .{ .language = .nl, .text = "Pr. Hendrikln", .words = &.{ "pr", "hendrik", "laan" } },
+        .{ .language = .lb, .text = "Haaptstrooss", .words = &.{ "haapt", "strooss" } },
+    };
+    for (cases) |case| {
+        const found = try scratch.analyze(a, case.text, .{ .language = case.language }, .none);
+        try t.expectEqual(case.words.len, found.tokens.len);
+        for (case.words, found.tokens) |word, token| try t.expectEqualStrings(word, found.text(token));
+    }
+    // A name that ends in an apostrophe, and an article that waits for its name.
+    const half = try scratch.analyze(a, "rue d'", .{ .language = .fr, .prefix_last = true }, .none);
+    try t.expectEqual(2, half.tokens.len);
+    try t.expectEqual(Language.lb, Language.fromTag("LB-lu"));
+    try t.expectEqual(Language.und, Language.fromTag("pt"));
+    try t.expectEqual(Language.und, Language.fromTag("und"));
 }
 
 test "autocomplete preserves an unfinished token and expands completed tokens" {
