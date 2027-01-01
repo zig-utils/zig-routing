@@ -186,16 +186,33 @@ pub fn chunkCount(records: u32) usize {
     return (@as(usize, records) + chunk_size - 1) / chunk_size;
 }
 
+/// Makes parts of the section readable that are not on this machine yet.
+/// Until then their bytes in the file are zeros.
+pub const Pages = struct {
+    context: *anyopaque,
+    need: *const fn (*anyopaque, usize, usize, io.Deadline) error{DeadlineExceeded}!void,
+};
+
 pub const View = struct {
     bytes: []const u8,
     header: Header,
     chunks_start: usize,
     names_start: usize,
     strings_start: usize,
+    /// Only for a section that is not complete.
+    pages: ?Pages = null,
+    /// How long a name may take that is not on this machine yet.
+    deadline: io.Deadline = .none,
 
     /// Validate directory bounds and sentinels without paging in the records.
     pub fn parse(bytes: []const u8) !View {
+        return parsePages(bytes, null, .none);
+    }
+
+    pub fn parsePages(bytes: []const u8, pages: ?Pages, deadline: io.Deadline) !View {
         if (bytes.len < @sizeOf(Header)) return error.TruncatedColdHeader;
+        const whole: View = .{ .bytes = bytes, .header = undefined, .chunks_start = 0, .names_start = 0, .strings_start = 0, .pages = pages, .deadline = deadline };
+        try whole.need(0, @sizeOf(Header) + @sizeOf(u64), deadline);
         const header = std.mem.bytesToValue(Header, bytes[0..@sizeOf(Header)]);
         if (header.record_count > high_bit or header.name_count > high_bit) return error.InvalidColdHeader;
         const chunks = chunkCount(header.record_count);
@@ -206,6 +223,9 @@ pub const View = struct {
         const name_entries = @as(u64, header.name_count) + 1;
         if (name_entries > (bytes.len - names_start) / @sizeOf(u64)) return error.InvalidNameDirectory;
         const strings_start = names_start + @as(usize, @intCast(name_entries)) * @sizeOf(u64);
+        try whole.need(chunks_start - @sizeOf(u64), @sizeOf(u64), deadline);
+        try whole.need(names_start, @sizeOf(u64), deadline);
+        try whole.need(strings_start - @sizeOf(u64), @sizeOf(u64), deadline);
         if (readInt(u64, bytes, @sizeOf(Header)) != 0 or
             readInt(u64, bytes, chunks_start - @sizeOf(u64)) != names_start - chunks_start)
             return error.InvalidColdDirectory;
@@ -218,7 +238,26 @@ pub const View = struct {
             .chunks_start = chunks_start,
             .names_start = names_start,
             .strings_start = strings_start,
+            .pages = pages,
         };
+    }
+
+    /// The same section for one request.
+    pub fn until(self: View, deadline: io.Deadline) View {
+        var copy = self;
+        copy.deadline = deadline;
+        return copy;
+    }
+
+    /// The caller checks the bounds afterwards, as for a complete section.
+    inline fn need(self: View, offset: usize, len: usize, deadline: io.Deadline) error{DeadlineExceeded}!void {
+        const pages = self.pages orelse return;
+        const start = @min(offset, self.bytes.len);
+        return pages.need(pages.context, start, @min(len, self.bytes.len - start), deadline);
+    }
+
+    fn needSlice(self: View, part: []const u8, deadline: io.Deadline) error{DeadlineExceeded}!void {
+        return self.need(@intFromPtr(part.ptr) - @intFromPtr(self.bytes.ptr), part.len, deadline);
     }
 
     pub fn record(self: View, index: u32) !Record {
@@ -231,14 +270,17 @@ pub const View = struct {
         const chunk = id / chunk_size;
         const count: usize = @min(chunk_size, self.header.record_count - chunk * chunk_size);
         const directory = @sizeOf(Header) + chunk * @sizeOf(u64);
+        try self.need(directory, 2 * @sizeOf(u64), deadline);
         const chunk_bytes = try bounds(self.bytes[self.chunks_start..self.names_start], readInt(u64, self.bytes, directory), readInt(u64, self.bytes, directory + @sizeOf(u64)));
         const records_start = (count + 1) * @sizeOf(u64);
         if (records_start > chunk_bytes.len) return error.InvalidColdChunk;
+        try self.needSlice(chunk_bytes[0..records_start], deadline);
         if (readInt(u64, chunk_bytes, 0) != 0 or
             readInt(u64, chunk_bytes, records_start - @sizeOf(u64)) != chunk_bytes.len - records_start)
             return error.InvalidColdChunk;
         const local = (id % chunk_size) * @sizeOf(u64);
         const data = try bounds(chunk_bytes[records_start..], readInt(u64, chunk_bytes, local), readInt(u64, chunk_bytes, local + @sizeOf(u64)));
+        try self.needSlice(data, deadline);
         return Record.parse(data, index & high_bit != 0, deadline);
     }
 
@@ -246,6 +288,8 @@ pub const View = struct {
     pub fn chunkSpan(self: View, first: u32, end: u32) !struct { start: usize, len: usize } {
         if (first >= end or end > self.header.record_count) return error.InvalidColdIndex;
         const directory = @sizeOf(Header);
+        try self.need(directory + first / chunk_size * @sizeOf(u64), @sizeOf(u64), self.deadline);
+        try self.need(directory + chunkCount(end) * @sizeOf(u64), @sizeOf(u64), self.deadline);
         const from = readInt(u64, self.bytes, directory + first / chunk_size * @sizeOf(u64));
         const to = readInt(u64, self.bytes, directory + chunkCount(end) * @sizeOf(u64));
         const chunks = try bounds(self.bytes[self.chunks_start..self.names_start], from, to);
@@ -256,7 +300,9 @@ pub const View = struct {
         const id: usize = @as(u31, @truncate(reference));
         if (id >= self.header.name_count) return error.InvalidNameReference;
         const index = self.names_start + id * @sizeOf(u64);
+        try self.need(index, 2 * @sizeOf(u64), self.deadline);
         const text = try bounds(self.bytes[self.strings_start..], readInt(u64, self.bytes, index), readInt(u64, self.bytes, index + @sizeOf(u64)));
+        try self.needSlice(text, self.deadline);
         return .{ .text = text, .route = reference & high_bit != 0 };
     }
 };
@@ -469,7 +515,7 @@ pub const Record = struct {
     pub fn names(self: Record, table: View, options: Names.Options) !Names {
         const references = if (self.reverse) self.reverse_references orelse self.references else self.references;
         return .{
-            .table = table,
+            .table = table.until(options.deadline),
             .references = references,
             .details = try readNameDetails(self.name_details, references.len / @sizeOf(u32), self.reverse, options.deadline),
             .options = options,

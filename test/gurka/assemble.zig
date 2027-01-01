@@ -9347,6 +9347,8 @@ test "a server reads ahead at its start where requests went before" {
     const after = try current.active.raw.recent.?.places(a, view.coordinates.?, 3);
     try testing.expectEqual(before.len, after.len);
     for (before, after) |one, other| try testing.expectEqual(one.minute, other.minute);
+    const nodes = current.active.raw.bundle.recordSpan(.nodes, 1, 3).?;
+    try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(view.nodes[1..3]), current.active.raw.bundle.mappings.get(.nodes).bytes[nodes.offset..][0..nodes.len]);
     // Every cell can be read, whatever the list says.
     for (0..view.dissection_cells.?.len + 1) |cell| current.active.raw.bundle.warmCell(@intCast(cell), &stopping);
 

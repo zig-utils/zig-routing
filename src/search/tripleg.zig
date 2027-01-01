@@ -787,7 +787,7 @@ const sign_groups = .{
 
 fn projectSigns(a: std.mem.Allocator, view: *const View, rows: []const graph.signs.Entry, junctions: []const graph.signs.Entry, attrs: Attributes, control: Control) !?model.Sign {
     if (rows.len == 0 and junctions.len == 0) return null;
-    const table = view.cold_data orelse return error.MissingColdData;
+    const table = (view.cold_data orelse return error.MissingColdData).until(control.deadline);
     const storage = try a.alloc(model.SignElement, rows.len + junctions.len);
     var sign: model.Sign = .{};
     var written: usize = 0;
