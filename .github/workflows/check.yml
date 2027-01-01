@@ -1,0 +1,33 @@
+name: Slow searches
+on:
+  push:
+    branches: ['check/slow']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  slow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with: {fetch-depth: 0}
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: slow
+      - run: |
+          set -euo pipefail
+          lscpu | grep "Model name"
+          curl -sfL --retry 6 --retry-all-errors --retry-delay 20 -o $RUNNER_TEMP/region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf
+          cp -r probe $RUNNER_TEMP/probe
+          for b in $(cat probe/branches); do
+            git checkout -qf origin/$b
+            python3 -I $RUNNER_TEMP/probe/patch.py
+            zig build -Doptimize=ReleaseFast
+            w=$RUNNER_TEMP/$(basename $b)
+            zig-out/bin/zr geocode build $RUNNER_TEMP/region.osm.pbf $w | tail -1
+            zig-out/bin/zr geocode index $w | tail -1
+            echo "BRANCH $b $(git rev-parse --short HEAD)"
+            zig-out/bin/zr bench $w --autocomplete --threads 2 --duration 5s | grep -E 'p50_ns|p99_ns|per_second|heap_calls' | sed 's/^/BENCH/'
+          done
