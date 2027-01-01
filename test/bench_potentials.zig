@@ -6,7 +6,7 @@
 //!   have half their speed.
 //! `repeated` measures instead what it saves to keep the guides.
 //!
-//! bench-potentials <bundle> [routes per row] [threads] [pedestrian|bicycle|auto|traffic|repeated]
+//! bench-potentials <bundle> [routes per row] [threads] [pedestrian|bicycle|auto|traffic|jams|repeated]
 const std = @import("std");
 const routing = @import("routing");
 const io = routing.infra.io;
@@ -24,7 +24,7 @@ const Place = routing.snap.candidates.PathLocation;
 const PathEdge = routing.snap.candidates.PathEdge;
 const View = graph.reader.View;
 
-const Part = enum { pedestrian, bicycle, auto, traffic, repeated };
+const Part = enum { pedestrian, bicycle, auto, traffic, jams, repeated };
 
 /// A search that takes this long is on its way through the whole country.
 const longest_ms = 5000;
@@ -58,7 +58,7 @@ pub fn main(init: std.process.Init) !void {
             },
             .bicycle => try setup.measure(costing.bicycle, kernels.Active(costing.bicycle), .bicycle, try costing.bicycle.parse(a, .null, &warnings, .none), null, &.{ 5, 25, 100 }),
             .auto => try setup.measure(costing.auto, kernels.Motor(costing.auto), .auto, try costing.auto.parse(a, .auto, .null, &warnings, .none), null, &.{ 10, 100, 500 }),
-            .traffic => try setup.congested(try costing.auto.parse(a, .auto, .null, &warnings, .none), &.{ 10, 100, 350 }),
+            .traffic, .jams => try setup.congested(try costing.auto.parse(a, .auto, .null, &warnings, .none), &.{ 10, 100, 350 }, part == .jams),
             .repeated => {
                 std.debug.print("\n| mode | km | % to 20 places | % guided by others | p50 new (ms) | p50 kept | p95 new | p95 kept | MB |\n|---|---|---|---|---|---|---|---|---|\n", .{});
                 try setup.repeated(costing.pedestrian, kernels.Active(costing.pedestrian), .pedestrian, try costing.pedestrian.parse(a, .null, &warnings, .none), &.{ 1, 5 });
@@ -136,7 +136,7 @@ const Setup = struct {
     }
 
     /// Cars with no time, at a time of day, and now with live speeds.
-    fn congested(self: *const Setup, options: costing.auto.Model.Options, distances: []const f64) !void {
+    fn congested(self: *const Setup, options: costing.auto.Model.Options, distances: []const f64, jams: bool) !void {
         const a = self.a;
         const Kernel = kernels.Motor(costing.auto);
         const view = self.view;
@@ -153,10 +153,10 @@ const Setup = struct {
         var writer = try live.Writer.create(temp.dir, streets, .none);
         defer writer.close();
         const now: u64 = @intCast(io.wallSeconds());
-        const slowed = try slowDown(&writer, view, now);
+        const slowed = try if (jams) slowPlaces(&writer, view, now) else slowDown(&writer, view, now);
         var jammed = plain;
         jammed.traffic.observations = .init(writer.view, now, std.math.maxInt(u32));
-        std.debug.print("| | | {d} of {d} streets at half speed | | | | | | | | | | |\n", .{ slowed, view.edges.len });
+        std.debug.print("| | | {d} of {d} streets slowed down | | | | | | | | | | |\n", .{ slowed, view.edges.len });
 
         var limits: routing.traffic.limits.Limits = try .init(self.gpa, view.edges, view.predicted_traffic);
         defer limits.deinit();
@@ -265,6 +265,40 @@ fn slowDown(writer: *live.Writer, view: *const View, now: u64) !usize {
         if (writer.view.slot(id) == null or edge.speed[0] == 0 or random.random().uintLessThan(u8, 10) >= 3) continue;
         // Speeds are stored in steps of 2 km/h.
         const encoded: u7 = @intCast(std.math.clamp(edge.speed[0] / 4, 1, 125));
+        _ = try batch.put(id, .{ .overall = encoded, .speed1 = encoded, .breakpoint1 = 255 });
+        count += 1;
+    }
+    _ = batch.finish();
+    return count;
+}
+
+/// A third of the speed for the larger streets around 300 places, as in the
+/// cities at the end of a working day.
+fn slowPlaces(writer: *live.Writer, view: *const View, now: u64) !usize {
+    const coordinates = view.coordinates orelse return error.MissingCoordinates;
+    const classes = view.classes orelse return error.MissingClasses;
+    var random = std.Random.DefaultPrng.init(seed);
+    var cells: std.AutoHashMapUnmanaged([2]i32, void) = .empty;
+    defer cells.deinit(std.heap.smp_allocator);
+    const cellOf = struct {
+        // About 7 by 5 km.
+        fn cellOf(at_node: graph.format.Coordinate) [2]i32 {
+            const place = at_node.toPoint();
+            return .{ @intFromFloat(@floor(place.lng * 10)), @intFromFloat(@floor(place.lat * 20)) };
+        }
+    }.cellOf;
+    for (0..300) |_| {
+        const middle = cellOf(coordinates[random.random().uintLessThan(usize, coordinates.len)]);
+        for ([_]i32{ -1, 0, 1 }) |x| for ([_]i32{ -1, 0, 1 }) |y| try cells.put(std.heap.smp_allocator, .{ middle[0] + x, middle[1] + y }, {});
+    }
+    var batch = try writer.begin(now);
+    var count: usize = 0;
+    for (view.edges, 0..) |edge, i| {
+        const id: graph.format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+        if (writer.view.slot(id) == null or edge.speed[0] == 0) continue;
+        if (classes[edge.cls.class_id].category.road_class > @backingInt(graph.constants.RoadClass.tertiary)) continue;
+        if (!cells.contains(cellOf(coordinates[edge.head]))) continue;
+        const encoded: u7 = @intCast(std.math.clamp(edge.speed[0] / 6, 1, 125));
         _ = try batch.put(id, .{ .overall = encoded, .speed1 = encoded, .breakpoint1 = 255 });
         count += 1;
     }
