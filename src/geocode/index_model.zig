@@ -3,13 +3,13 @@ const std = @import("std");
 const model = @import("model.zig");
 
 pub const filename = "geocode-index.bin";
-pub const magic = "ZRGIDX01".*;
-pub const version: u32 = 1;
+pub const magic = "ZRGIDX02".*;
+pub const version: u32 = 3;
 pub const terms_per_block = 16;
 pub const max_term_bytes = std.math.maxInt(u16);
 pub const DatasetUuid = model.DatasetUuid;
 pub const RecordId = u32;
-pub const Field = enum(u3) { name, street, city, postcode, house_number };
+pub const Field = enum(u3) { name, street, city, postcode, house_number, region };
 pub const fields = std.enums.values(Field);
 pub const Kind = enum(u2) { place, street, address, poi };
 
@@ -82,11 +82,11 @@ comptime {
     std.debug.assert(@import("builtin").target.cpu.arch.endian() == .little);
     std.debug.assert(@sizeOf(RecordCounts) == 16 and @offsetOf(RecordCounts, "place") == 0 and
         @offsetOf(RecordCounts, "street") == 4 and @offsetOf(RecordCounts, "address") == 8 and @offsetOf(RecordCounts, "poi") == 12);
-    std.debug.assert(@sizeOf(Header) == 152 and @offsetOf(Header, "magic_tag") == 0 and @offsetOf(Header, "dataset_uuid") == 8 and
+    std.debug.assert(@sizeOf(Header) == 160 and @offsetOf(Header, "magic_tag") == 0 and @offsetOf(Header, "dataset_uuid") == 8 and
         @offsetOf(Header, "format_version") == 24 and @offsetOf(Header, "longest_term") == 28 and @offsetOf(Header, "terms") == 32 and
         @offsetOf(Header, "postings") == 40 and @offsetOf(Header, "analyzed_bytes") == 48 and @offsetOf(Header, "postings_bytes") == 56 and
         @offsetOf(Header, "dictionary_bytes") == 64 and @offsetOf(Header, "blocks") == 72 and @offsetOf(Header, "payload_hash") == 80 and
-        @offsetOf(Header, "records") == 88 and @offsetOf(Header, "field_blocks") == 104 and @offsetOf(Header, "reserved") == 144);
+        @offsetOf(Header, "records") == 88 and @offsetOf(Header, "field_blocks") == 104 and @offsetOf(Header, "reserved") == 152);
     std.debug.assert(@sizeOf(Block) == 24 and @offsetOf(Block, "dictionary") == 0 and @offsetOf(Block, "postings") == 8 and
         @offsetOf(Block, "attr") == 16);
 }
