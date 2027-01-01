@@ -118,6 +118,12 @@ const Entry = struct {
     }
 };
 
+/// How the names of a record are read that do not say in which language they are.
+const Locale = struct {
+    country: analysis.Country = .unknown,
+    languages: []const analysis.Language = &.{.und},
+};
+
 const Worker = struct {
     owned: std.heap.ArenaAllocator,
     data: bundle.Data,
@@ -170,43 +176,53 @@ const Worker = struct {
         };
         const entry: Posting = .{ .id = id, .importance = core.attr.importance };
         const iso = try self.data.countryIso(core.hierarchy.country);
-        const options = analysis.Options.forIso(iso);
-        try self.addNames(a, .name, core.names, options, entry);
-        if (document.kind == .street) try self.addNames(a, .street, core.names, options, entry);
+        const country = analysis.Country.fromIso(iso);
+        const locale: Locale = .{ .country = country, .languages = analysis.Options.languages(country) };
+        try self.addNames(a, .name, core.names, locale, entry);
+        if (document.kind == .street) try self.addNames(a, .street, core.names, locale, entry);
         if (document.kind == .address) {
             const address = self.data.addresses[row];
-            try self.addText(a, .name, try address.house_name.get(self.data.text), options, entry);
-            try self.addText(a, .street, try address.street.get(self.data.text), options, entry);
+            try self.addText(a, .name, try address.house_name.get(self.data.text), locale, entry);
+            const street = try address.street.get(self.data.text);
+            const place = try address.place.get(self.data.text);
+            try self.addText(a, .street, if (street.len != 0) street else place, locale, entry);
+            try self.addText(a, .city, place, locale, entry);
             try self.addText(a, .house_number, try address.number.get(self.data.text), .{}, entry);
         }
-        if (try self.data.admin(core.hierarchy.city)) |city| {
-            try self.addNames(a, .city, city.names, options, entry);
+        for ([_]model.AdminId{ core.hierarchy.city, core.hierarchy.district }) |part| {
+            if (try self.data.admin(part)) |region| try self.addNames(a, .city, region.names, locale, entry);
         }
-        try self.addPostcodes(a, try core.hierarchy.postcode.get(self.data.text), iso, options, entry);
+        for ([_]model.AdminId{ core.hierarchy.county, core.hierarchy.state }) |part| {
+            if (try self.data.admin(part)) |region| try self.addNames(a, .region, region.names, locale, entry);
+        }
+        try self.addPostcodes(a, try core.hierarchy.postcode.get(self.data.text), iso, locale, entry);
     }
 
-    fn addNames(self: *Worker, a: Allocator, field: format.Field, names: model.Span, options: analysis.Options, entry: Posting) !void {
+    fn addNames(self: *Worker, a: Allocator, field: format.Field, names: model.Span, locale: Locale, entry: Posting) !void {
         for (try names.get(self.data.names)) |name| {
             if (self.deadline.expired()) return error.DeadlineExceeded;
-            var locale = options;
-            const lang = try name.language.get(self.data.text);
-            if (lang.len != 0) locale.language = analysis.Language.fromTag(lang);
-            try self.addText(a, field, try name.text.get(self.data.text), locale, entry);
+            const tag = try name.language.get(self.data.text);
+            const own = [_]analysis.Language{.fromTag(tag)};
+            try self.addText(a, field, try name.text.get(self.data.text), if (tag.len != 0) .{ .country = locale.country, .languages = &own } else locale, entry);
         }
     }
 
-    fn addText(self: *Worker, a: Allocator, field: format.Field, text: []const u8, options: analysis.Options, entry: Posting) !void {
+    /// A text is there in every language that it may be in. Most words are the
+    /// same in all, and are listed once.
+    fn addText(self: *Worker, a: Allocator, field: format.Field, text: []const u8, locale: Locale, entry: Posting) !void {
         if (text.len == 0) return;
-        const parsed = try self.scratch.analyze(a, text, options, self.deadline);
-        self.analyzed = std.math.add(u64, self.analyzed, parsed.bytes.len) catch return error.GeocodeIndexTooLarge;
-        for (parsed.tokens) |token| {
-            if (self.deadline.expired()) return error.DeadlineExceeded;
-            try self.addTerm(a, field, parsed.text(token), entry);
-            try self.addTerm(a, field, parsed.latin(token), entry);
+        for (locale.languages) |language| {
+            const parsed = try self.scratch.analyze(a, text, .{ .language = language, .country = locale.country, .whole_compounds = true }, self.deadline);
+            self.analyzed = std.math.add(u64, self.analyzed, parsed.bytes.len) catch return error.GeocodeIndexTooLarge;
+            for (parsed.tokens) |token| {
+                if (self.deadline.expired()) return error.DeadlineExceeded;
+                try self.addTerm(a, field, parsed.text(token), entry);
+                try self.addTerm(a, field, parsed.latin(token), entry);
+            }
         }
     }
 
-    fn addPostcodes(self: *Worker, a: Allocator, text: []const u8, iso: []const u8, options: analysis.Options, entry: Posting) !void {
+    fn addPostcodes(self: *Worker, a: Allocator, text: []const u8, iso: []const u8, locale: Locale, entry: Posting) !void {
         if (text.len == 0) return;
         var parts = std.mem.splitScalar(u8, text, ';');
         while (parts.next()) |part| {
@@ -216,8 +232,10 @@ const Worker = struct {
                 const term = std.ascii.lowerString(&lower, code.bytes());
                 self.analyzed = std.math.add(u64, self.analyzed, term.len) catch return error.GeocodeIndexTooLarge;
                 try self.addTerm(a, .postcode, term, entry);
+                // Few know the last four digits of a ZIP code.
+                if (std.mem.eql(u8, iso, "US") and term.len == 10 and term[5] == '-') try self.addTerm(a, .postcode, term[0..5], entry);
             } else {
-                try self.addText(a, .postcode, part, options, entry);
+                try self.addText(a, .postcode, part, locale, entry);
             }
         }
     }
