@@ -156,7 +156,7 @@ pub fn find(data: bundle.Data, object: Object) !?format.Document {
 /// The region of a boundary relation. There are few regions, so it looks at
 /// all of them.
 pub fn findRegion(data: bundle.Data, relation: i64) ?model.AdminId {
-    for (data.admins, 1..) |region, id| if (region.osm_id == relation) return @fromBackingInt(@intCast(id));
+    for (data.admins, 1..) |region, id| if (region.osm_id == relation and !region.attr.is_point) return @fromBackingInt(@intCast(id));
     return null;
 }
 

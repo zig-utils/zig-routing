@@ -2,6 +2,7 @@
 
 const std = @import("std");
 pub const model = @import("model.zig");
+pub const admin_geometry = @import("admin_geometry.zig");
 pub const bundle = @import("bundle.zig");
 pub const extract = @import("extract.zig");
 pub const house_number = @import("house_number.zig");
@@ -22,8 +23,8 @@ pub const Geocoder = @import("geocoder.zig").Geocoder;
 test {
     std.testing.refAllDecls(@This());
     _ = @import("tags.zig");
+    _ = @import("settlements.zig");
     _ = @import("index_postings.zig");
     _ = @import("query_edit.zig");
     _ = @import("query_retrieve.zig");
-    _ = @import("admin_geometry.zig");
 }

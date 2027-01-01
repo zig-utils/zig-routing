@@ -58,7 +58,7 @@ jobs:
           (while true; do LD_LIBRARY_PATH=$P valhalla_service v.json 4 >> vs.log 2>&1 || true; echo RESTARTED >> vs.log; sleep 0.5; done) &
           zr import-valhalla $PWD/tiles.tar --output same | tail -3
           echo '{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"tzid":"Europe/Amsterdam"},"geometry":{"type":"Polygon","coordinates":[[[3,50],[8,50],[8,54],[3,54],[3,50]]]}}]}' > tz.geojson
-          zr build $pbf --timezones $PWD/tz.geojson --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
+          zr build $pbf --timezones $PWD/tz.geojson --timezone-rules $GITHUB_WORKSPACE/src/graph/timezones/iana-2026f.ztz --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
           for g in same graph; do
             [ $g = same ] && p=8003 || p=8004
             echo "{\"meili\":{\"default\":{\"max_search_radius\":200,\"search_radius\":15,\"turn_penalty_factor\":200}},\"httpd\":{\"service\":{\"listen\":\"tcp://127.0.0.1:$p\"}},\"zig_routing\":{\"bundle_path\":\"$g\"}}" > $g.json
