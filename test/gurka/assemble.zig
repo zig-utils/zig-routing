@@ -15554,7 +15554,9 @@ test "walks cross squares that are mapped as areas" {
             const way = for (town.fixture.osm.ways) |way| {
                 if (way.id == @as(i64, @bitCast(record.wayId()))) break way;
             } else return error.TestUnexpectedResult;
-            const area = way.tags.len == 0 or std.mem.eql(u8, way.tags[0].value, "pedestrian");
+            const area = for (way.tags) |tag| {
+                if (std.mem.eql(u8, tag.key, "highway") and !std.mem.eql(u8, tag.value, "pedestrian")) break false;
+            } else true;
             var stored = record.osmNodes();
             try testing.expectEqual(area, try stored.next() == null);
         }
@@ -15602,7 +15604,7 @@ test "the ways across areas are the same with more workers and after a pause" {
         const stats = try build.driver.run(testing.allocator, options, null, &diagnostic);
         stats.deinit(testing.allocator);
     }
-    try testing.expectError(error.CheckpointInputMismatch, build.driver.run(testing.allocator, .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "other"), .workers = 1, .from = .order }, null, &diagnostic));
+    try testing.expectError(error.CheckpointInputMismatch, build.driver.run(testing.allocator, .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "other"), .workers = 1, .content = .{ .pedestrian_areas = false }, .from = .order }, null, &diagnostic));
     var one = try graph.reader.Bundle.openVerified(try child(a, &scratch.name, "one"), .none, null);
     defer one.close();
     for ([_][]const u8{ "many", "resumed" }) |name| {
