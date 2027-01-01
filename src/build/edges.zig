@@ -144,16 +144,22 @@ pub const Content = struct {
     }
 };
 
+/// Which ids of OSM nodes a graph keeps for its streets.
+pub const NodeIds = enum { none, ends, all };
+
 pub const Options = struct {
     scratch_dir: []const u8,
     workers: usize = 0,
     content: Content = .{},
+    node_ids: NodeIds = .none,
     deadline: io.Deadline = .none,
 };
 
 pub const Output = struct {
     edges: io.File,
     shapes: io.File,
+    /// The id of the node at each point, as i64, if all of them are kept.
+    node_ids: ?io.File = null,
 };
 
 /// Build ordered arrays of Edge and Point in distinct, read/write scratch
@@ -218,15 +224,17 @@ pub fn generate(
     comptime consumeWay: fn (@TypeOf(context), i64, tags.WayAttrs, pbf.block.TagIterator) anyerror!void,
     comptime observeCuldesac: ?fn (@TypeOf(context), i64) anyerror!void,
 ) !Stats {
-    if (out.edges.fd == out.shapes.fd) return error.InvalidEdgeOutput;
+    if (out.edges.fd == out.shapes.fd or (options.node_ids == .all) != (out.node_ids != null)) return error.InvalidEdgeOutput;
     const cuts = try prep.cuts.freeze(options.deadline);
     var used = try usage.Usage.init(options.scratch_dir);
     defer used.deinit();
     try out.edges.truncate(0);
     try out.shapes.truncate(0);
+    if (out.node_ids) |file| try file.truncate(0);
     errdefer {
         out.edges.truncate(0) catch {};
         out.shapes.truncate(0) catch {};
+        if (out.node_ids) |file| file.truncate(0) catch {};
     }
 
     const requested = if (options.workers == 0) std.Thread.getCpuCount() catch 1 else options.workers;
@@ -541,6 +549,8 @@ const Worker = struct {
     ways: std.ArrayList(WayRecord),
     edges: std.ArrayList(Edge),
     shapes: std.ArrayList(Point),
+    /// Parallel to the shapes if all ids are kept.
+    node_ids: std.ArrayList(i64),
     candidates: std.ArrayList(Candidate),
     road_occurrences: std.ArrayList(culdesac.Occurrence),
     stats: Stats,
@@ -557,6 +567,7 @@ const Worker = struct {
         self.ways = .empty;
         self.edges = .empty;
         self.shapes = .empty;
+        self.node_ids = .empty;
         self.candidates = .empty;
         self.road_occurrences = .empty;
         self.stats = .{};
@@ -571,6 +582,7 @@ const Worker = struct {
         self.ways.deinit(gpa);
         self.edges.deinit(gpa);
         self.shapes.deinit(gpa);
+        self.node_ids.deinit(gpa);
         self.candidates.deinit(gpa);
         self.road_occurrences.deinit(gpa);
     }
@@ -579,6 +591,7 @@ const Worker = struct {
         self.ways.clearRetainingCapacity();
         self.edges.clearRetainingCapacity();
         self.shapes.clearRetainingCapacity();
+        self.node_ids.clearRetainingCapacity();
         self.candidates.clearRetainingCapacity();
         self.road_occurrences.clearRetainingCapacity();
         self.stats = .{};
@@ -631,6 +644,7 @@ const Worker = struct {
             if (start_edge == self.edges.items.len) {
                 self.shapes.shrinkRetainingCapacity(base);
             } else {
+                if (shared.options.node_ids == .all) try self.node_ids.appendSlice(gpa, refs);
                 try self.ways.append(gpa, .{ .source = way, .attrs = attrs });
             }
         }
@@ -861,6 +875,7 @@ fn StreamPass(comptime Context: type, comptime consumeWay: anytype) type {
             const base = self.stats.shape_points;
             const shape_bytes = std.mem.sliceAsBytes(worker.shapes.items);
             try self.out.shapes.pwriteAll(shape_bytes, base * @sizeOf(Point));
+            if (self.out.node_ids) |file| try file.pwriteAll(std.mem.sliceAsBytes(worker.node_ids.items), base * @sizeOf(i64));
             for (worker.ways.items, 0..) |way, i| {
                 try checkDeadline(deadline, i);
                 try consumeWay(self.context, way.source.id, way.attrs, way.source.tags);

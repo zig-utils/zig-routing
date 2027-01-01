@@ -223,6 +223,16 @@ fn writeEdgeInfo(w: *Writer, view: *const View, record: graph.cold.Record, class
         }
         try w.endObject();
     }
+    if (record.osm_nodes.len != 0) {
+        try w.beginArrayField("osm_node_ids");
+        var nodes = record.osmNodes();
+        var i: usize = 0;
+        while (try nodes.next()) |id| : (i += 1) {
+            if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            try w.int(id);
+        }
+        try w.endArray();
+    }
     try w.endObject();
 }
 

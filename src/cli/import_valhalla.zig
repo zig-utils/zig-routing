@@ -416,6 +416,8 @@ const Layout = struct {
         defer limits.deinit(a);
         var speed_limits: std.ArrayList(graph.cold.SpeedLimit) = .empty;
         defer speed_limits.deinit(a);
+        var osm_nodes: std.ArrayList(u64) = .empty;
+        defer osm_nodes.deinit(a);
         var pairs: std.ArrayList(graph.spatial.Pair) = .empty;
         defer pairs.deinit(a);
         const indices = try a.alloc(u32, self.edges.len);
@@ -461,6 +463,10 @@ const Layout = struct {
             const indoor = try info.indoor(a, &levels, writer.deadline);
             const different_names = if (std.mem.eql(u32, names, reverse)) null else reverse;
             try info.speedLimits(a, &speed_limits);
+            try info.osmNodes(a, &osm_nodes);
+            // Valhalla leaves out nodes that are not from OSM. What is left
+            // does not say which points it belongs to.
+            if (osm_nodes.items.len != 2 and osm_nodes.items.len != points.items.len) osm_nodes.clearRetainingCapacity();
             limits.clearRetainingCapacity();
             try appendAccessLimits(a, &limits, tile, ref.index, forward, writer.deadline);
             try appendAccessLimits(a, &limits, opposite_tile, opposite_ref.index, !forward, writer.deadline);
@@ -469,6 +475,7 @@ const Layout = struct {
                 .indoor = indoor,
                 .access_limits = limits.items,
                 .speed_limits = speed_limits.items,
+                .osm_nodes = osm_nodes.items,
             });
             indices[i] = graph.cold.directedIndex(record, !forward);
             indices[ref.opposite] = graph.cold.directedIndex(record, forward);

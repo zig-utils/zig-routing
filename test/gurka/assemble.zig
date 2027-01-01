@@ -3876,6 +3876,92 @@ test "a build leaves out the kinds of streets that its options name" {
     }
 }
 
+// Ported from TaggedValuesStandalone in test/gurka/test_tagged_values.cc
+// (Valhalla 3.9.3).
+test "a graph keeps the ids of OSM nodes if the build asks for them" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const primary: gurka.Tags = &.{.{ .key = "highway", .value = "primary" }};
+    const ways = [_]gurka.Way{
+        .{ .label = "ABCDEFG", .tags = primary }, .{ .label = "GH", .tags = primary },     .{ .label = "HIJKLMNOP", .tags = primary },
+        .{ .label = "PQ", .tags = primary },      .{ .label = "QRSTUV", .tags = primary }, .{ .label = "VW", .tags = primary },
+        .{ .label = "WXYZ", .tags = primary },
+    };
+    const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates("ABCDEFG---HIJKLMNOP---QRSTUV---WXYZ", 50), &ways, &.{}, &.{});
+    const ids = [26]i64{
+        987_653,    987_654,    987_655,    987_656, 987_657, 3,   789,     98_765_432, 98_765_431,
+        98_765_430, 98_765_429, 98_765_428, 300,     987_661, 400, 987_662, 500_000,    987_663,
+        600,        987_664,    700,        987_665, 800_000, -2,  -1,      1,
+    };
+    const nodes = try a.dupe(gurka.OsmNode, fixture.osm.nodes);
+    for (nodes) |*node| node.id = ids[node.label[0] - 'A'];
+    const lines = try a.dupe(gurka.OsmWay, fixture.osm.ways);
+    for (lines) |*line| {
+        const refs = try a.alloc(i64, line.label.len);
+        for (refs, line.label) |*ref, letter| ref.* = ids[letter - 'A'];
+        line.refs = refs;
+    }
+    const dataset: gurka.Dataset = .{ .nodes = nodes, .ways = lines, .relations = &.{} };
+
+    for ([_]build.edges.NodeIds{ .none, .ends, .all }) |kept| {
+        var built = try Built.assembleWithOptions(dataset, .{ .scratch_dir = "", .workers = 2, .node_ids = kept });
+        defer built.deinit();
+        const view = &built.bundle.view;
+        for (ways) |way| {
+            const label = way.label;
+            const ends = [_][]const u8{ label[0..1], label[label.len - 1 ..] };
+            for ([_]bool{ false, true }) |back| {
+                const id = try directedBetween(view, &fixture, ends[@intFromBool(back)], ends[@intFromBool(!back)]);
+                const record = try view.coldRecord(id);
+                var stored = record.osmNodes();
+                switch (kept) {
+                    .none => {},
+                    .ends => for (ends) |end| try testing.expectEqual(@as(u64, @bitCast(ids[end[0] - 'A'])), (try stored.next()).?),
+                    .all => for (label) |letter| try testing.expectEqual(@as(u64, @bitCast(ids[letter - 'A'])), (try stored.next()).?),
+                }
+                try testing.expectEqual(null, try stored.next());
+            }
+        }
+
+        var svc: routing.api.service.Service = .{ .graph = view };
+        svc.register(.locate, routing.api.locate_action.handle);
+        svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
+        var endpoint = Endpoint.init(&svc);
+        defer endpoint.deinit();
+        var points: [5]routing.geo.PointLL = undefined;
+        for (&points, "EGHKM") |*point, letter| point.* = fixture.findNode(&.{letter}).?.location;
+        const located = try endpoint.send("/locate", &.{}, try std.fmt.allocPrint(a, "{{\"verbose\":true,\"costing\":\"auto\",\"locations\":{s}}}", .{try placesJson(a, points[3..4])}), 200);
+        const places = (try std.json.parseFromSliceLeaky(std.json.Value, a, located.body.items, .{ .allocate = .alloc_always })).array.items;
+        for (places[0].object.get("edges").?.array.items) |edge| {
+            const listed = edge.object.get("edge_info").?.object.get("osm_node_ids");
+            try testing.expectEqual(kept == .none, listed == null);
+            if (listed) |list| {
+                const expected: []const u8 = if (kept == .all) "HIJKLMNOP" else "HP";
+                try testing.expectEqual(expected.len, list.array.items.len);
+                for (expected, list.array.items) |letter, id| try testing.expectEqual(ids[letter - 'A'], id.integer);
+            }
+        }
+
+        for ([_]bool{ false, true }) |back| {
+            if (back) std.mem.reverse(routing.geo.PointLL, &points);
+            const traced = try endpoint.post(a, "/trace_attributes", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":{s}}}", .{try placesJson(a, &points)}), 200);
+            const edges = traced.get("edges").?.array.items;
+            const along: []const u8 = if (back) "PHGA" else "AGHP";
+            try testing.expectEqual(along.len - 1, edges.len);
+            for (edges, along[0 .. along.len - 1], along[1..]) |edge, from, to| {
+                const begin = edge.object.get("node_id");
+                const end = edge.object.get("end_node").?.object.get("node_id");
+                try testing.expectEqual(kept == .none, begin == null);
+                try testing.expectEqual(kept == .none, end == null);
+                if (kept == .none) continue;
+                try testing.expectEqual(ids[from - 'A'], begin.?.integer);
+                try testing.expectEqual(ids[to - 'A'], end.?.integer);
+            }
+        }
+    }
+}
+
 // Ported from test/gurka/test_ferry_connections.cc (Valhalla 3.9.3).
 test "streets for customers on the way to a ferry are open to all" {
     const trunk: gurka.Tags = &.{.{ .key = "highway", .value = "trunk" }};
@@ -7571,6 +7657,7 @@ test "staged nested-dissection builds resume after the order stage with identica
         .output = try path(a, &scratch.name, "full"),
         .workers = 4,
         .order = .nested_dissection,
+        .node_ids = .all,
     }, null, &diagnostic);
     defer full.deinit(testing.allocator);
     const ordered = try build.driver.run(testing.allocator, .{
@@ -7579,6 +7666,7 @@ test "staged nested-dissection builds resume after the order stage with identica
         .output = try path(a, &scratch.name, "resumed"),
         .workers = 1,
         .order = .nested_dissection,
+        .node_ids = .all,
         .to = .order,
     }, null, &diagnostic);
     defer ordered.deinit(testing.allocator);

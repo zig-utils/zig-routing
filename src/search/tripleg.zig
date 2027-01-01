@@ -595,10 +595,16 @@ fn buildEdge(a: std.mem.Allocator, view: *const View, from: format.NodeId, node:
 
     if (attrs.has(.@"edge.way_id") or attrs.has(.@"edge.forward") or attrs.has(.@"edge.traversability") or
         attrs.has(.@"edge.speed_limit") or attrs.has(.@"edge.conditional_speed_limits") or attrs.has(.@"edge.mean_elevation") or attrs.has(.@"edge.names") or
-        attrs.has(.@"edge.tagged_values") or attrs.has(.@"edge.levels"))
+        attrs.has(.@"edge.tagged_values") or attrs.has(.@"edge.levels") or attrs.has(.@"edge.begin_osm_node_id") or attrs.has(.@"edge.end_osm_node_id"))
     {
         const record = try view.coldRecordWithDeadline(edge.id, control.deadline);
         if (attrs.has(.@"edge.way_id")) result.way_id = record.wayId();
+        if (attrs.has(.@"edge.begin_osm_node_id") or attrs.has(.@"edge.end_osm_node_id")) {
+            if (try record.osmEnds(control.deadline)) |ends| {
+                if (attrs.has(.@"edge.begin_osm_node_id")) result.begin_osm_node_id = ends[0];
+                if (attrs.has(.@"edge.end_osm_node_id")) result.end_osm_node_id = ends[1];
+            }
+        }
         if (attrs.has(.@"edge.forward")) result.forward = !record.reverse;
         if (attrs.has(.@"edge.speed_limit")) result.speed_limit = record.speedLimit();
         if (attrs.has(.@"edge.conditional_speed_limits") and record.speed_limits.len != 0)

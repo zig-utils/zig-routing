@@ -77,6 +77,7 @@ pub const Artifact = enum {
     controls,
     segments,
     shape_points,
+    shape_nodes,
     way_attributes,
     names,
     name_refs,

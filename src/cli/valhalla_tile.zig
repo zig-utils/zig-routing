@@ -641,6 +641,25 @@ pub const EdgeInfo = struct {
         }
     }
 
+    /// The OSM nodes along the shape or at its ends, if the tiles keep them.
+    pub fn osmNodes(self: EdgeInfo, a: std.mem.Allocator, nodes: *std.ArrayList(u64)) !void {
+        nodes.clearRetainingCapacity();
+        for (self.names) |record| {
+            const name_info = record.data;
+            if (!name_info.tagged) continue;
+            if (name_info.offset >= self.text.len) return error.InvalidNameOffset;
+            const tag = self.text[name_info.offset..];
+            if (tag[0] != 9) continue;
+            var prefix = geo.polyline.IntDecoder(u32).init(tag[1..]);
+            const len = (try prefix.next()) orelse return error.InvalidTileNodes;
+            const bytes = tag[1 + prefix.pos ..];
+            if (len > bytes.len) return error.InvalidTileNodes;
+            var ids = geo.polyline.IntDecoder(u64).init(bytes[0..len]);
+            while (try ids.next()) |id| try nodes.append(a, id);
+            return;
+        }
+    }
+
     pub fn indoor(self: EdgeInfo, a: std.mem.Allocator, levels: *std.ArrayList(graph.cold.LevelRange), deadline: io.Deadline) !graph.cold.Indoor {
         levels.clearRetainingCapacity();
         var layer: i8 = 0;

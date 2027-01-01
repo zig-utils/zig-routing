@@ -57,6 +57,9 @@ pub const Options = struct {
     drive_side: ?edge_class.DriveSide = null,
     workers: usize = 0,
     content: edges.Content = .{},
+    node_ids: edges.NodeIds = .none,
+    /// The node at each point of the shapes, if all ids are kept.
+    shape_nodes: []const i64 = &.{},
     dem_source: ?elevation.Source = null,
     admin_drive_side: ?enhance.AdminDriveSide = null,
     admin_index: ?graph.admin.View = null,
@@ -165,11 +168,14 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     defer edge_file.close();
     const shape_file = try io.File.temporary(options.scratch_dir);
     defer shape_file.close();
+    const nodes_file = if (options.node_ids == .all) try io.File.temporary(options.scratch_dir) else null;
+    defer if (nodes_file) |file| file.close();
 
-    var source_stats = try edges.buildWithGeometry(gpa, source, .{ .edges = edge_file, .shapes = shape_file }, .{
+    var source_stats = try edges.buildWithGeometry(gpa, source, .{ .edges = edge_file, .shapes = shape_file, .node_ids = nodes_file }, .{
         .scratch_dir = options.scratch_dir,
         .workers = options.workers,
         .content = options.content,
+        .node_ids = options.node_ids,
         .deadline = options.deadline,
     }, &metadata, Metadata.way, Metadata.node, Metadata.culdesac);
     source_stats.dataset_ids.?.max_changeset = @max(source_stats.dataset_ids.?.max_changeset, relation_changeset);
@@ -184,6 +190,9 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     defer shape_map.unmap();
     const segments = try edge_map.slice(edges.Edge, 0, @intCast(source_stats.edges));
     const shape_points = try shape_map.slice(geo.FixedLL, 0, @intCast(source_stats.shape_points));
+    const nodes_map = if (nodes_file) |file| try io.Mapping.mapFd(file, .read_only) else null;
+    defer if (nodes_map) |mapped| mapped.unmap();
+    if (nodes_map) |mapped| options.shape_nodes = try checkpoint.array(i64, mapped);
 
     var plan = try Layout.plan(gpa, segments, shape_points, &metadata, options);
     defer plan.deinit(gpa);
@@ -199,6 +208,8 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
         .topology = &topology,
         .segments = segments,
         .shape_points = shape_points,
+        .node_ids = options.node_ids,
+        .shape_nodes = options.shape_nodes,
         .ways = &metadata.ways,
         .metadata = &metadata,
         .admin_ids = if (admin_ids) |ids| ids.data else null,
@@ -338,6 +349,8 @@ pub fn buildStaged(
         .topology = &topology,
         .segments = segments,
         .shape_points = points,
+        .node_ids = options.node_ids,
+        .shape_nodes = options.shape_nodes,
         .ways = &metadata.ways,
         .metadata = metadata,
         .admin_ids = if (admin_ids) |ids| ids.data else null,
@@ -1906,6 +1919,8 @@ const Shared = struct {
     topology: *Topology,
     segments: []const edges.Edge,
     shape_points: []const geo.FixedLL,
+    node_ids: edges.NodeIds = .none,
+    shape_nodes: []const i64 = &.{},
     ways: *const Ways,
     metadata: *const Metadata,
     admin_ids: ?[]const graph.admin.Id = null,
@@ -1917,6 +1932,23 @@ const Shared = struct {
 
     fn country(self: *const Shared, node: u32) country_access.Country {
         return if (self.admin_ids) |ids| self.countries[ids[node]] else .{};
+    }
+
+    /// The ids that the bundle keeps for a street from OSM.
+    fn osmNodes(self: *const Shared, segment: *const edges.Edge, ends: *[2]i64) ![]const u64 {
+        switch (self.node_ids) {
+            .none => return &.{},
+            .ends => {
+                ends.* = .{ segment.from, segment.to };
+                const kept: []const i64 = ends;
+                return @ptrCast(kept);
+            },
+            .all => {
+                if (segment.shape_offset > self.shape_nodes.len or segment.shape_count > self.shape_nodes.len - segment.shape_offset)
+                    return error.InvalidSegmentShape;
+                return @ptrCast(self.shape_nodes[@intCast(segment.shape_offset)..][0..segment.shape_count]);
+            },
+        }
     }
 
     fn adminDriveOnLeft(self: *const Shared, node: u32, options: *const Options) !?bool {
@@ -3345,12 +3377,11 @@ noinline fn buildCold(gpa: Allocator, shared: *const Shared, metadata: *Metadata
                 const seg = shared.segments[ref / 2];
                 const way = shared.ways.get(seg.way_id) orelse return error.MissingWayAttributes;
                 const station_way = if (metadata.station_ways.count() != 0) metadata.station_ways.get(seg.way_id) else null;
-                const way_id: u64 = if (station_way) |row|
-                    @bitCast(row.source)
-                else if (shared.transit != null)
-                    metadata.transit_ways.get(seg.way_id) orelse @bitCast(seg.way_id)
-                else
-                    @bitCast(seg.way_id);
+                const transit_way = if (shared.transit != null) metadata.transit_ways.get(seg.way_id) else null;
+                const way_id: u64 = if (station_way) |row| @bitCast(row.source) else transit_way orelse @bitCast(seg.way_id);
+                // Connections to stations and stops have no nodes in OSM.
+                var ends: [2]i64 = undefined;
+                const osm_nodes: []const u64 = if (station_way == null and transit_way == null) try shared.osmNodes(&seg, &ends) else &.{};
                 const station: []const u8 = if (station_way) |row| metadata.strings.get(row.info).? else "";
                 const active = refs[0..way.names.count];
                 const ref_start = way.names.ref_start;
@@ -3395,12 +3426,14 @@ noinline fn buildCold(gpa: Allocator, shared: *const Shared, metadata: *Metadata
                         .indoor = indoor,
                         .access_limits = access_limits,
                         .speed_limits = speed_limits,
+                        .osm_nodes = osm_nodes,
                     });
                 }
                 break :blk try builder.appendFull(way_id, way.speeds.limit, mean, shape, active, .{
                     .indoor = indoor,
                     .access_limits = access_limits,
                     .speed_limits = speed_limits,
+                    .osm_nodes = osm_nodes,
                 });
             } else try builder.append(0, 0, graph.cold.no_elevation, &.{ topo.coordinates[node], topo.coordinates[edge.head] }, &.{}, .{});
             index.data[slot] = graph.cold.directedIndex(record, reverse);
