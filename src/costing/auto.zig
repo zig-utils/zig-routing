@@ -225,7 +225,7 @@ pub const Model = struct {
     }
 
     pub fn classFactor(profile: Profile, class: EdgeClass) !f32 {
-        if (!profile.may_allow_edges and !profile.pathClassAllowed(&base.smooth(&class))) return std.math.inf(f32);
+        if (!profile.may_allow_edges and !profile.pathClassAllowed(&class)) return std.math.inf(f32);
         return if (profile.shared.shortest) 1 else profile.classWeight(&class, 0);
     }
 };

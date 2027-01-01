@@ -156,18 +156,6 @@ pub const Runtime = struct {
         for (self.graphs.items) |region| self.reloadGraph(region);
     }
 
-    /// A feed may begin after the server, or move on to a new graph after it.
-    pub fn findSpeeds(self: *Runtime) void {
-        for (self.graphs.items) |region| {
-            const space = if (region.name.len == 0) "" else " ";
-            const found = region.datasets.findSpeeds() catch |err| {
-                std.log.warn("the live speeds of the graph{s}{s} are not used ({t})", .{ space, region.name, err });
-                continue;
-            };
-            if (found) std.log.info("the graph{s}{s} has live speeds now", .{ space, region.name });
-        }
-    }
-
     fn reloadGraph(self: *Runtime, region: regions.Region) void {
         var report: dataset.Report = .{};
         const space = if (region.name.len == 0) "" else " ";

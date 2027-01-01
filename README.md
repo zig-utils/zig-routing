@@ -92,7 +92,6 @@ The build reads Valhalla's options from the file that `--config` names:
 | `mjolnir.include_driving` | `true` | Keep streets for motor vehicles |
 | `mjolnir.include_bicycle` | `true` | Keep streets for bicycles |
 | `mjolnir.include_pedestrian` | `true` | Keep streets for pedestrians |
-| `mjolnir.import_bike_share_stations` | `false` | Connect the stations of bike share schemes to the streets, for `bikeshare` |
 | `mjolnir.data_processing.use_rest_area` | `false` | Tell rest areas and service areas from other service roads |
 | `mjolnir.data_processing.use_urban_tag` | `false` | Take towns from the tag `urban` of the nodes instead of the density of streets |
 
@@ -199,9 +198,6 @@ as before.
 `zr refresh` does all of that with newer map data: it downloads the extracts, builds and checks the
 bundle, replaces the link and has the server reload. `zr refresh --rollback` goes back.
 [Keeping the map data fresh](docs/runbooks/data-refresh.md)
-
-`zr traffic poll BUNDLE CONFIG` keeps the live speeds of a bundle up to date from JSON, CSV and OpenLR feeds.
-[Live speeds from feeds](docs/runbooks/traffic-feeds.md)
 
 `GET /metrics` on that listener has the server's counters for Prometheus, and
 `zig_routing.log_requests` turns on a log of requests. [Monitoring](docs/runbooks/monitoring.md)

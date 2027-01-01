@@ -21,7 +21,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *service.Options, 
     defer held.release();
     var views: std.ArrayList(*const View) = try .initCapacity(a, held.pins.len + 1);
     if (svc.graph) |view| views.appendAssumeCapacity(view);
-    for (held.pins) |pinned| views.appendAssumeCapacity(pinned.dataset.served());
+    for (held.pins) |pinned| views.appendAssumeCapacity(&pinned.dataset.bundle.view);
     if (views.items.len == 0) return .{ .code = 107, .extra = "tile" };
     const speeds = try a.alloc(?live.View, views.items.len);
     for (views.items, speeds) |view, *out| out.* = service.liveSpeedsOf(view);

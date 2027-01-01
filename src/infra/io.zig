@@ -110,13 +110,6 @@ pub fn lastModifiedSeconds(path: []const u8) u32 {
     return std.math.cast(u32, @divFloor(metadata.mtime.nanoseconds, std.time.ns_per_s)) orelse 0;
 }
 
-/// Tells a file from another one that takes its place. Null without a file.
-pub fn fileNumber(path: []const u8) ?u64 {
-    const io = std.Io.Threaded.global_single_threaded.io();
-    const metadata = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
-    return @intCast(metadata.inode);
-}
-
 /// Measures elapsed time on the monotonic clock.
 pub const Timer = struct {
     start_ns: u64,

@@ -30,7 +30,6 @@ pub const restriction_automaton = @import("restriction_automaton.zig");
 pub const time_parsing = @import("time_parsing.zig");
 pub const gtfs = @import("gtfs/root.zig");
 pub const transit_calendar = @import("transit_calendar.zig");
-pub const bike_share = @import("bike_share.zig");
 pub const transit_connections = @import("transit_connections.zig");
 pub const transit_stop_times = @import("transit_stop_times.zig");
 pub const transit_timetable = @import("transit_timetable.zig");

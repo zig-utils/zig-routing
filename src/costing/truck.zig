@@ -177,7 +177,7 @@ pub const Profile = struct {
     }
 
     fn hasClassCost(self: *const Profile, class: *const EdgeClass) bool {
-        return self.may_allow_edges or self.pathClassAllowed(&base.smooth(class));
+        return self.may_allow_edges or self.pathClassAllowed(class);
     }
 
     fn capSpeed(self: *const Profile, edge: EdgeHot, kph: u8) u8 {

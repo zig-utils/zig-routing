@@ -16,8 +16,6 @@ const Arena = @import("../infra/arena.zig").Arena;
 const search = @import("../search/search.zig");
 const Recorder = @import("../search/record.zig").Recorder;
 const matrix = @import("../search/matrix.zig");
-const share = @import("../search/share.zig");
-const endpoints = @import("../search/endpoints.zig");
 const sweep = @import("../search/sweep.zig");
 const service = @import("service.zig");
 const request = @import("request.zig");
@@ -61,7 +59,7 @@ pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, optio
     const a = ctx.arena.allocator();
     const control: search.Control = .{ .deadline = ctx.deadline, .client = ctx.client };
     if (try validate(a, options, svc.limits, control)) |failure| return failure;
-    if (!street_route.served(options.costing) and options.costing != .bikeshare) return .{ .code = 107, .extra = @tagName(options.costing) };
+    if (!street_route.served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
     switch (options.format) {
         .json, .osrm, .pbf => {},
         else => return .{ .code = 107, .extra = @tagName(options.format) },
@@ -183,37 +181,6 @@ pub fn fill(call: street_route.Call, kernel: anytype, query: Query, settings: gu
     };
 }
 
-/// The cells of trips with bicycles of a bike share scheme. `walk` and `ride`
-/// are parts as in `park.part`.
-pub fn fillShared(call: street_route.Call, walk: anytype, ride: anytype, correlated: []const candidates.PathLocation) !matrix.Matrix {
-    const a = call.arena.allocator();
-    const options = call.options;
-    const columns = options.targets.len;
-    const from = correlated[0..options.sources.len];
-    const to = correlated[options.sources.len..];
-    const apart = try snap.location.apart(call.view, a, from, to, call.control.deadline);
-    var result = try matrix.Matrix.init(call.arena.backing, options.sources.len * columns);
-    errdefer result.deinit();
-    const targets = try a.alloc(endpoints.Ranked, columns);
-    for (to, targets) |place, *ranked| ranked.* = try endpoints.rank(a, place, .pedestrian, call.control);
-    const row = try a.alloc(?endpoints.Ranked, columns);
-    for (options.sources, from, 0..) |source, place, i| {
-        var metres: f64 = 0;
-        for (options.targets, targets, row, 0..) |target, ranked, *cell, j| {
-            cell.* = if (apart) |pairs| (if (pairs[i * columns + j]) null else ranked) else ranked;
-            metres = @max(metres, geo.PointLL.init(source.lng, source.lat).distance(.init(target.lng, target.lat)));
-        }
-        if (call.recorder) |recorder| recorder.tree = @intCast(i);
-        try share.fill(call.arena, walk, ride, .{
-            .from = try endpoints.rank(a, place, .pedestrian, call.control),
-            .to = row,
-            .metres = @floatCast(metres),
-            .recorder = call.recorder,
-        }, result.cells[i * columns ..][0..columns], call.control);
-    }
-    return result;
-}
-
 fn validate(a: Allocator, options: *request.Options, limits: service.Limits, control: search.Control) !?errors.Failure {
     if (options.sources.len == 0 or options.targets.len == 0) return .{ .code = 112 };
     if (options.costing == .none) return .{ .code = 124 };
@@ -275,10 +242,8 @@ fn settleTime(a: Allocator, options: *request.Options, limits: service.Limits, f
 const Algorithm = enum {
     costmatrix,
     timedistancematrix,
-    timedistancebssmatrix,
 
     fn of(options: *const request.Options) Algorithm {
-        if (options.costing == .bikeshare) return .timedistancebssmatrix;
         if (options.date_time_type != .no_time) return .timedistancematrix;
         return switch (options.costing) {
             .pedestrian, .bicycle => if (options.sources.len <= 5 or options.targets.len <= 5) .timedistancematrix else .costmatrix,
@@ -463,7 +428,6 @@ fn message(a: Allocator, options: *const request.Options, cells: []const matrix.
         .algorithm = switch (algorithm) {
             .costmatrix => .CostMatrix,
             .timedistancematrix => .TimeDistanceMatrix,
-            .timedistancebssmatrix => .TimeDistanceBSSMatrix,
         },
         .distances = numbers.distances,
         .times = numbers.times,

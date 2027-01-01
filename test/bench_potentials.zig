@@ -158,19 +158,11 @@ const Setup = struct {
         jammed.traffic.observations = .init(writer.view, now, std.math.maxInt(u32));
         std.debug.print("| | | {d} of {d} streets at half speed | | | | | | | | | | |\n", .{ slowed, view.edges.len });
 
-        var limits: routing.traffic.limits.Limits = try .init(self.gpa, view.edges, view.predicted_traffic);
-        defer limits.deinit();
-        const timer = io.Timer.start();
-        limits.follow(writer.view);
-        const known = limits.known(writer.view) orelse return error.LiveSpeedsChanged;
-        std.debug.print("| | | the limits followed in {d} us | | | | | | | | | | |\n", .{timer.read() / std.time.ns_per_us});
-
         const Case = struct { name: []const u8, kernel: Kernel, speeds: graph.speed.Ceiling, time: routing.api.request.DateTimeType, stored: accel.metric_file.Stored };
         var cases = [_]Case{
             .{ .name = "no time", .kernel = plain, .speeds = .untimed, .time = .no_time, .stored = undefined },
             .{ .name = "at 8:00", .kernel = plain, .speeds = .timed, .time = .depart_at, .stored = undefined },
-            .{ .name = "now, known limits", .kernel = jammed, .speeds = .{ .known = known }, .time = .current, .stored = undefined },
-            .{ .name = "now, any speeds", .kernel = jammed, .speeds = .traffic, .time = .current, .stored = undefined },
+            .{ .name = "now, congested", .kernel = jammed, .speeds = .traffic, .time = .current, .stored = undefined },
         };
         for (&cases) |*case| case.stored = try self.price(accel.guide.Bounds(Kernel){ .view = view, .kernel = case.kernel, .settings = .{ .speeds = case.speeds } });
         defer for (&cases) |*case| case.stored.deinit();
@@ -182,9 +174,8 @@ const Setup = struct {
             const pairs = try a.alloc([2]Place, self.routes);
             for (pairs) |*pair| pair.* = try self.apart(plain.tables, random.random(), km);
             const costs = try a.alloc(?f64, pairs.len);
-            for (&cases, 0..) |*case, i| {
-                // The last two have to agree.
-                if (i < 3) @memset(costs, 0);
+            for (&cases) |*case| {
+                @memset(costs, 0);
                 try runner.row(.{
                     .mode = .auto,
                     .label = ", traffic",
@@ -194,7 +185,8 @@ const Setup = struct {
                     .bounds = .{ .view = view, .kernel = case.kernel, .settings = .{ .speeds = case.speeds } },
                     .pairs = pairs,
                     .costs = costs,
-                    .first = i < 3,
+                    // These have other prices, so there is nothing to compare.
+                    .first = true,
                     .time = case.time,
                     .now = @intCast(now),
                 });
@@ -407,7 +399,7 @@ fn Runner(comptime Kernel: type) type {
                 if (round == 0) continue;
                 const route = found orelse {
                     unanswered += 1;
-                    differ += @intFromBool(!cut_off);
+                    differ += 1;
                     continue;
                 };
                 if (cost.* == null or @abs(cost.*.? - route.cost) > 0.01 + route.cost * 1e-5) differ += 1;

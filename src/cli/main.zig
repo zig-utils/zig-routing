@@ -174,13 +174,6 @@ fn createCommands(a: Allocator) !*Command {
         option("port", "Loopback TCP port (default 8003)", .int),
         option("max-age", "Maximum observation age in seconds (default 300)", .int),
     }, &.{arg("BUNDLE", "Graph bundle directory")});
-    _ = try command(traffic_cmd, "poll", "Ask speed feeds again and again, and apply what they say", pollTraffic, &.{
-        option("once", "Ask each feed once, and fail if one of them does", .bool),
-        option("max-age", "Maximum observation age in seconds (default 300)", .int),
-    }, &.{ arg("BUNDLE", "Graph bundle directory"), arg("CONFIG", "JSON file that describes the feeds") });
-    _ = try command(traffic_cmd, "match", "Find the streets of OpenLR lines", matchTraffic, &.{}, &.{
-        arg("BUNDLE", "Graph bundle directory"), arg("FILE", "One line in base64 on each line"),
-    });
     _ = try command(traffic_cmd, "add-predicted", "Add weekly profiles and static traffic speeds from CSV", addPredicted, &.{}, &.{
         arg("BUNDLE", "Graph bundle directory"), arg("FILE", "CSV with edge keys and predicted speeds"),
     });
@@ -255,6 +248,13 @@ fn createCommands(a: Allocator) !*Command {
         arg("COUNTRY", "ISO 3166-1 alpha-2 country code"),
         arg("CODE", "Postcode to look up").withVariadic(true),
     });
+    _ = try command(geocode_cmd, "eval", "Count how often the right place is found", evalGeocode, &.{
+        option("corpus", "Queries with their places, one JSON object per line", .string).withRequired(true),
+        option("api", "What a server answers as: photon (default) or nominatim", .string),
+        option("timeout", "Longest time for one answer (default 10s)", .string),
+        option("out", "Report file, instead of the output", .string),
+        option("misses", "File for the queries whose place is not among the first three", .string),
+    }, &.{arg("BUNDLE|URL", "Geocoding bundle directory, or a server of your own")});
     _ = try command(root, "bundle-manifest", "Write range hashes for a graph bundle", bundleManifest, &.{
         option("output", "Range manifest output file", .string).withRequired(true),
     }, &.{arg("BUNDLE", "Graph bundle directory")});
@@ -433,10 +433,8 @@ fn serve(ctx: *Context) !u8 {
         operator = http.Server.init(std.heap.c_allocator, admin_settings, admin.handler());
         try operator.?.start();
     }
-    var round: usize = 0;
-    while (!io.termination_requested.load(.acquire)) : (round += 1) {
+    while (!io.termination_requested.load(.acquire)) {
         runtime.reload();
-        if (round % 5 == 0) runtime.findSpeeds();
         io.sleepMs(200);
     }
     if (@backingInt(app.log_level) >= @backingInt(std.log.Level.info)) {
@@ -679,7 +677,6 @@ fn buildSettings(loaded: config.Config) routing.build.driver.Options {
             .include_pedestrian = loaded.mjolnir.include_pedestrian,
             .use_rest_area = processing.use_rest_area,
             .use_urban_tag = processing.use_urban_tag,
-            .import_bike_share_stations = loaded.mjolnir.import_bike_share_stations,
         },
         .order = settings.order,
         .workers = settings.threads orelse configured.threads,
@@ -1089,6 +1086,31 @@ fn reverseGeocode(ctx: *Context) !u8 {
     return 0;
 }
 
+fn evalGeocode(ctx: *Context) !u8 {
+    const eval = routing.cli.geocode_eval;
+    const a = App.from(ctx).arena;
+    const path = ctx.getOption("corpus").?;
+    var line: usize = 0;
+    const cases = eval.parseCorpus(a, try io.readFileAlloc(a, path, 64 << 20), &line) catch |err| {
+        std.debug.print("{s}:{d}: {t}\n", .{ path, line, err });
+        return 1;
+    };
+    var options: eval.Options = .{ .target = ctx.getArgument(0).? };
+    if (ctx.getOption("api")) |name| options.api = std.meta.stringToEnum(eval.Api, name) orelse return badOption(ctx, "--api expects photon or nominatim");
+    if (try duration(ctx, "timeout")) |ns| options.timeout_ms = std.math.cast(u32, ns / std.time.ns_per_ms) orelse return badOption(ctx, "--timeout is too long");
+    var misses: std.ArrayList(u8) = .empty;
+    const misses_path = ctx.getOption("misses");
+    const report = eval.run(a, std.heap.c_allocator, options, cases, if (misses_path == null) null else &misses) catch |err| switch (err) {
+        error.BundleAnswersAsPhoton => return badOption(ctx, "a bundle is asked as Photon"),
+        else => return err,
+    };
+    var text: std.ArrayList(u8) = .empty;
+    try report.write(a, options.api, options.target, path, &text);
+    if (ctx.getOption("out")) |out| try io.writeFile(out, text.items) else try io.writeStdout(text.items);
+    if (misses_path) |out| try io.writeFile(out, misses.items);
+    return 0;
+}
+
 fn geocodeFilters(ctx: *Context) !routing.geocode.query.Filters {
     var filters: routing.geocode.query.Filters = .{ .language = ctx.getOption("language") orelse "" };
     if (ctx.getOption("near")) |raw| {
@@ -1247,72 +1269,13 @@ fn serveTraffic(ctx: *Context) !u8 {
         try ctx.out.?.print("Traffic update endpoint on loopback port {d}\n", .{server.port});
         try ctx.out.?.flush();
     }
-    var round: usize = 0;
-    while (!io.termination_requested.load(.acquire)) : (round += 1) {
+    while (!io.termination_requested.load(.acquire)) {
         io.sleepMs(250);
-        if (round % 8 == 0) admin.follow(a, &owned);
         const now = std.math.cast(u64, io.wallSeconds()) orelse return error.InvalidLiveTrafficTime;
         admin.expire(now, io.Deadline.fromNowMs(120_000)) catch |err| switch (err) {
             error.DeadlineExceeded => continue,
             else => return err,
         };
-    }
-    return 0;
-}
-
-fn pollTraffic(ctx: *Context) !u8 {
-    const poll = routing.traffic.poll;
-    const app = App.from(ctx);
-    const max_age = (try unsigned(ctx, u64, "max-age")) orelse routing.traffic.live.default_max_age_seconds;
-    const map = try io.Mapping.mapFile(ctx.getArgument(1).?, .read_only);
-    defer map.unmap();
-    const config_ = poll.Config.parse(app.arena, map.bytes, app.env) catch |err| {
-        if (err == error.MissingFeedVariable) ctx.setDiagnostic("a header of a feed names an environment variable that is not set");
-        if (err == error.InvalidFeedConfig) ctx.setDiagnostic("the feeds are not described as docs/runbooks/traffic-feeds.md says");
-        return err;
-    };
-    const a = std.heap.c_allocator;
-    var owned = traffic.OwnedFeeder.open(a, ctx.getArgument(0).?, max_age, .none) catch |err| {
-        if (err == error.MissingEdgeKeys) return missingEdgeKeys(ctx);
-        return err;
-    };
-    defer owned.close();
-    io.installTerminationHandler();
-    var shared: poll.Shared = .{ .view = &owned.bundle.view, .feeder = &owned.feeder };
-    var runner: traffic.Poller = .{ .shared = &shared, .owned = &owned, .out = ctx.out.? };
-    if (std.mem.eql(u8, ctx.getOption("once") orelse "false", "true")) return @intFromBool(!try runner.once(a, config_.feeds));
-    try runner.run(a, config_.feeds);
-    return 0;
-}
-
-fn matchTraffic(ctx: *Context) !u8 {
-    const overlays = routing.traffic;
-    const dir = try io.Directory.open(ctx.getArgument(0).?);
-    defer dir.close();
-    var bundle = try routing.graph.reader.Bundle.openInDir(dir, null);
-    defer bundle.close();
-    const view = &bundle.view;
-    const index = view.edge_key_index orelse return missingEdgeKeys(ctx);
-    const map = try io.Mapping.mapFile(ctx.getArgument(1).?, .read_only);
-    defer map.unmap();
-    var storage: std.heap.ArenaAllocator = .init(std.heap.c_allocator);
-    defer storage.deinit();
-    var codes = std.mem.tokenizeAny(u8, map.bytes, "\r\n");
-    while (codes.next()) |code| {
-        _ = storage.reset(.retain_capacity);
-        const a = storage.allocator();
-        const Street = struct { edge_key: routing.graph.edge_keys.Key, begin: f32, end: f32, metres: f32 };
-        var streets: std.ArrayList(Street) = .empty;
-        var failure: ?[]const u8 = null;
-        var points: [overlays.openlr.max_points]overlays.openlr.Point = undefined;
-        if (overlays.openlr.decodeText(code, &points)) |line| switch (try overlays.openlr_match.match(a, view, line, .{}, .none)) {
-            .pieces => |pieces| for (pieces) |piece| {
-                const metres: f32 = @floatFromInt((try view.edge(piece.edge)).geom.len_m);
-                try streets.append(a, .{ .edge_key = try index.key(piece.edge), .begin = piece.begin, .end = piece.end, .metres = (piece.end - piece.begin) * metres });
-            },
-            .failure => |why| failure = @tagName(why),
-        } else |_| failure = "invalid_code";
-        try ctx.writeJson(.{ .openlr = code, .streets = streets.items, .failure = failure });
     }
     return 0;
 }

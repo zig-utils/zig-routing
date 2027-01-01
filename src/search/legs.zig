@@ -119,8 +119,6 @@ pub fn buildTrace(a: std.mem.Allocator, view: *const View, path: []const Segment
 pub const Recost = struct {
     elapsed: Cost = .{},
     previous: search.Label = .{},
-    steps: usize = 0,
-    unpaved: search.Unpaved = .{},
 
     pub const Step = struct {
         length_m: f32,
@@ -216,7 +214,7 @@ pub const Recost = struct {
             const range = try view.outEdgeRange(node);
             if (outgoing.cls.local >= row.len or range.first + outgoing.cls.local != @backingInt(outgoing_id)) return error.DisconnectedPath;
             const prior = self.previous.accessState();
-            var movement: search.Transition = .{
+            const movement: search.Transition = .{
                 .node = node,
                 .incoming = if (direction == .forward) self.previous.edgeId() else segment.edge,
                 .incoming_edge = incoming,
@@ -227,19 +225,8 @@ pub const Recost = struct {
                 .outgoing_access = if (direction == .forward) access else prior,
                 .measured_speed = if (direction == .forward) self.previous.measuredSpeed() else traversal.measured_speed,
             };
-            if (comptime @hasDecl(@TypeOf(kernel), "excludesUnpaved")) if (kernel.excludesUnpaved()) {
-                const here = base.unpaved(try view.class(preceding.cls.class_id));
-                const there = base.unpaved(try view.class(edge.cls.class_id));
-                if (direction == .reverse and self.steps == 1) self.unpaved.last = here;
-                if (self.unpaved.step(direction, here, there)) |enters| {
-                    movement.stays_unpaved = enters;
-                } else if (!options.ignore_access) return error.InvalidRouteAccess;
-            };
             if (comptime @hasDecl(@TypeOf(kernel), "allowedTurn")) {
-                if (!allowed and !options.ignore_access and !try kernel.allowedTurn(view, movement, self.previous, direction)) {
-                    movement.at_end = if (direction == .forward) terminal else self.steps == 1;
-                    if (!movement.at_end or !try kernel.allowedTurn(view, movement, self.previous, direction)) return error.InvalidRouteAccess;
-                }
+                if (!allowed and !options.ignore_access and !try kernel.allowedTurn(view, movement, self.previous, direction)) return error.InvalidRouteAccess;
             }
             transition = try search.priceTurn(view, kernel, movement, self.previous, direction, time);
             if (transition.cost == std.math.inf(f32)) return error.InvalidRouteCost;
@@ -255,7 +242,6 @@ pub const Recost = struct {
         const alone = try search.priceCut(full, feature, .{ .begin = segment.begin, .end = segment.end }, scale, false, options.control);
         const step = transition.add(alone);
         self.elapsed = self.elapsed.add(step);
-        self.steps += 1;
         const pair = (Cost{ .cost = self.previous.cost, .secs = self.previous.secs }).add(step);
         const length = @as(f32, @floatFromInt(edge.geom.len_m)) * fraction;
         self.previous = .{
@@ -311,17 +297,13 @@ fn buildLeg(a: std.mem.Allocator, view: *const View, kernel: anytype, leg: multi
     for (leg.segment_contexts) |context| {
         if (context.pair < leg.origin or context.pair >= leg.destination) return error.InvalidRoute;
     }
-    // Trips that change the way to travel are priced already.
-    const priced = comptime @hasDecl(@TypeOf(kernel), "legSteps");
-    const known: ?[]const Recost.Step = if (priced)
-        try kernel.legSteps(a, leg)
-    else if (route.arrive_by) try arrivingSteps(a, view, kernel, leg, route.waypoints, control) else null;
+    const arriving = if (route.arrive_by) try arrivingSteps(a, view, kernel, leg, route.waypoints, control) else null;
     for (leg.segments, leg.segment_contexts, edges, 0..) |segment, context, *output, i| {
         try control.check();
         const edge = try view.edge(segment.edge);
         const class = try view.class(edge.cls.class_id);
         if (i == 0 or context.starts_pair) timing.start = route.waypoints[context.pair].clock;
-        const step = if (known) |steps| steps[i] else if (priced) unreachable else try recost.addDirected(view, kernel, segment, edge, context.starts_pair, i + 1 == edges.len, .forward, .{
+        const step = if (arriving) |steps| steps[i] else try recost.addDirected(view, kernel, segment, edge, context.starts_pair, i + 1 == edges.len, .forward, .{
             .timing = timing,
             .control = control,
         });
@@ -547,7 +529,7 @@ fn addScheduledCost(a: Cost, b: Cost) Cost {
     return .{ .cost = std.math.clamp(a.cost + b.cost, -limit, limit), .secs = @min(a.secs + b.secs, limit) };
 }
 
-pub fn projected(location: snap.PathLocation, edge: EdgeId, fraction: f32, control: search.Control) !geo.PointLL {
+fn projected(location: snap.PathLocation, edge: EdgeId, fraction: f32, control: search.Control) !geo.PointLL {
     for ([_][]const snap.PathEdge{ location.edges, location.filtered_edges }) |candidates| {
         for (candidates, 0..) |candidate, i| {
             if (i % 64 == 0) try control.check();

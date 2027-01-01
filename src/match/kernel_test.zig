@@ -5,7 +5,6 @@ const kernels = @import("kernel.zig");
 const live = @import("../traffic/live.zig");
 const predicted = @import("../traffic/predicted.zig");
 const codec = @import("../traffic/predicted_codec.zig");
-const Limits = @import("../traffic/limits.zig").Limits;
 const testing = std.testing;
 
 const sets = 4000;
@@ -117,19 +116,11 @@ fn check(comptime model: type, profile: *const model.Profile, a: std.mem.Allocat
         const ceiling: graph.speed.Ceiling = if (!timed) .untimed else if (with_live or with_forecast) .traffic else .timed;
         const bound = costing.compiled.costUnits(kernel.classLowerBound(id, &edge, class, ceiling));
         const widest = costing.compiled.costUnits(kernel.classLowerBound(id, &edge, class, .traffic));
-        // What a server knows that has seen these live speeds.
-        var limit = [1]u8{Limits.without(edge, id, kernel.traffic.forecasts)};
-        const record: live.Record = @bitCast(traffic.word);
-        if (with_live and record.validSpeed()) limit[0] = @max(limit[0], record.overallKph());
-        const known = costing.compiled.costUnits(kernel.classLowerBound(id, &edge, class, .{ .known = .{ .kph = &limit, .hash = 0 } }));
-        errdefer std.debug.print("limit {d} km/h, bound {d}\n", .{ limit[0], known });
         errdefer std.debug.print("{s}: {any} in {any} {any}, timed {}: paid {d}, bound {d} for {t}, {d} for any traffic\n", .{
             @typeName(model), edge, @as(live.Record, @bitCast(traffic.word)), traffic.data[0], timed, paid.cost.cost, bound, ceiling, widest,
         });
         try testing.expect(bound <= paid.cost.cost);
         try testing.expect(widest <= paid.cost.cost);
-        try testing.expect(known <= paid.cost.cost);
-        if (timed) try testing.expect(widest <= known);
         faster.* += @intFromBool(paid.sources.current or paid.sources.predicted);
     }
 }
