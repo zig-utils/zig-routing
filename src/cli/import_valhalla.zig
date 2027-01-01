@@ -177,13 +177,18 @@ const Layout = struct {
         defer classes.deinit();
         const handles = try a.alloc(graph.class_table.Handle, self.edges.len);
         defer a.free(handles);
-        for (self.sources, self.edges, self.slopes, handles, 0..) |*ref, *output, *slope, *handle, i| {
+        for (self.sources, self.edges, 0..) |*ref, *output, i| {
+            if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            output.head, ref.opposite = try self.edgeDestination(tiles, tiles[ref.tile].tile.edges[ref.index]);
+            if (ref.opposite == i) return error.InvalidValhallaOpposingEdge;
+        }
+        try self.pairStations(tiles, deadline);
+        for (self.sources, self.edges, self.slopes, handles, 0..) |ref, *output, *slope, *handle, i| {
             if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
             const tile = &tiles[ref.tile].tile;
             const raw = tile.edges[ref.index];
-            const dense, const opposite = try self.edgeDestination(tiles, raw);
-            if (opposite == i) return error.InvalidValhallaOpposingEdge;
-            ref.opposite = opposite;
+            const dense = output.head;
+            const opposite = ref.opposite;
             const info = try tile.info(raw.attributes.info_offset);
             var class = edgeClass(raw, info.bike_network);
             if (starts.get(@intCast(i))) |masks| {
@@ -223,6 +228,45 @@ const Layout = struct {
             edge.cls.class_id = try table.id(handle);
         }
         return table;
+    }
+
+    /// A bike share station has one connection for walking and one for cycling.
+    /// If both lead to the same place and allow the same, Valhalla cannot tell
+    /// them apart and gives one of them as the other side of both. Here the
+    /// first belongs to the first.
+    fn pairStations(self: *Layout, tiles: []const SourceTile, deadline: io.Deadline) !void {
+        for (self.first[0..self.nodes.len], self.first[1..], 0..) |begin, end, node| {
+            if (node % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            for (begin..end) |i| {
+                const edge = self.rawEdge(tiles, i);
+                if (!edge.access.bike_share_connection) continue;
+                const head = self.edges[i].head;
+                var before: usize = 0;
+                for (begin..i) |k| before += @intFromBool(self.edges[k].head == head and alike(self.rawEdge(tiles, k), edge, false));
+                for (self.first[head]..self.first[head + 1]) |k| {
+                    if (self.edges[k].head != node or !alike(self.rawEdge(tiles, k), edge, true)) continue;
+                    if (before == 0) {
+                        self.sources[i].opposite = @intCast(k);
+                        break;
+                    }
+                    before -= 1;
+                } else return error.InvalidValhallaOpposingEdge;
+            }
+        }
+    }
+
+    fn rawEdge(self: *const Layout, tiles: []const SourceTile, index: usize) tile_format.Edge {
+        const ref = self.sources[index];
+        return tiles[ref.tile].tile.edges[ref.index];
+    }
+
+    /// Whether two station connections between the same nodes look the same, or
+    /// like each other's other side. Only one side follows the stored shape.
+    fn alike(a: tile_format.Edge, b: tile_format.Edge, reversed: bool) bool {
+        const forward, const reverse = if (reversed) .{ b.access.reverse, b.access.forward } else .{ b.access.forward, b.access.reverse };
+        return a.access.bike_share_connection and a.geometry.length == b.geometry.length and
+            (a.endpoint.forward == b.endpoint.forward) != reversed and
+            a.access.forward == forward and a.access.reverse == reverse;
     }
 
     fn edgeDestination(self: *const Layout, tiles: []const SourceTile, raw: tile_format.Edge) !struct { u32, u32 } {

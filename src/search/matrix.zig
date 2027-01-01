@@ -71,6 +71,17 @@ pub const Matrix = struct {
     results: []memory.Arena,
     budget: *memory.Budget,
 
+    /// Cells that are filled by other means.
+    pub fn init(gpa: std.mem.Allocator, count: usize) !Matrix {
+        const budget = try gpa.create(memory.Budget);
+        errdefer gpa.destroy(budget);
+        budget.* = .{ .limit = 0 };
+        const cells = try gpa.alloc(Cell, count);
+        errdefer gpa.free(cells);
+        @memset(cells, .{});
+        return .{ .cells = cells, .gpa = gpa, .results = try gpa.alloc(memory.Arena, 0), .budget = budget };
+    }
+
     pub fn deinit(self: *Matrix) void {
         for (self.results) |*arena| arena.deinit();
         self.gpa.free(self.results);
@@ -153,11 +164,11 @@ fn sweepAll(gpa: std.mem.Allocator, arena: *memory.Arena, limits: memory.ArenaOp
     const answers = try a.alloc(sweep.Answer, cells.len);
     try sweep.fill(gpa, limits, view, kernel, prices, from, to, query.apart, answers, query.share, control);
     const known = try a.alloc(bool, cells.len);
-    // The tables keep a large vehicle off some streets that a search lets it
-    // use at the end of a trip, or if there is no other way.
+    // The tables keep off some streets that a search uses at the end of a
+    // trip, or for a large vehicle if there is no other way.
     const beyond = try a.alloc(bool, to.len);
     for (to, beyond) |ranked, *own| own.* = for (ranked.all) |candidate| {
-        if (try core.exceedsAtEnd(view, kernel, candidate.edge, control)) break true;
+        if (try core.onlyAtEnd(view, kernel, candidate.edge, control)) break true;
     } else false;
     const lenient = @hasDecl(@TypeOf(kernel), "restrictionDimensions");
     for (answers, cells, known, 0..) |answer, *cell, *done, i| {

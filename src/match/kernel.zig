@@ -116,6 +116,17 @@ pub fn Motor(comptime model: type) type {
             return self.profile.allowedNode(node);
         }
 
+        /// Whether routes may lead over a street, and not only start or end
+        /// there.
+        pub fn leadsOver(self: Self, class: *const Class) bool {
+            return self.profile.pathClassAllowed(class);
+        }
+
+        /// Whether trips keep to hard surfaces where they can.
+        pub fn excludesUnpaved(self: Self) bool {
+            return model != costing.motorcycle and self.profile.permission.flags.contains(.exclude_unpaved);
+        }
+
         pub fn restrictionPermission(self: Self) costing.base.Permission {
             return self.profile.permission;
         }
@@ -190,7 +201,7 @@ pub fn Motor(comptime model: type) type {
             // A permissive table contains weights for classes that are only
             // routable on an explicitly permitted directed edge.
             if (model != costing.motorcycle and self.profile.may_allow_edges and
-                !permitted and !self.profile.pathClassAllowed(class)) return .{ .cost = .forbidden };
+                !permitted and !self.profile.pathClassAllowed(&costing.base.smooth(class))) return .{ .cost = .forbidden };
             const hot = if (self.traffic.forecasts) |overlay| overlay.applyStatic(id, edge.*) else edge.*;
             const speed = if (time == null) self.profile.untimedSpeed(hot) else self.profile.resolvedSpeed(hot, id, time, self.traffic);
             return .{
@@ -225,6 +236,7 @@ pub fn Motor(comptime model: type) type {
                 .untimed => self.profile.untimedSpeed(hot).kph,
                 .timed => graph.speed.staticBound(hot),
                 .traffic => graph.speed.upperBound(hot),
+                .known => |known| @atomicLoad(u8, &known.kph[@backingInt(id)], .monotonic),
             };
             return if (model == costing.truck)
                 model.Kernel.edgeLowerBound(self.profile, self.tables, hot, upper)
@@ -237,8 +249,10 @@ pub fn Motor(comptime model: type) type {
             // A closed gate is the end of the street for whoever may not pass.
             const closed = !self.allowedNode(try movement.nodeRecord(view));
             if (closed and !backtrack) return false;
-            const from = try movement.incomingClass(view);
-            const to = try movement.outgoingClass(view);
+            const before = try movement.incomingClass(view);
+            const from = if (movement.stays_unpaved) &costing.base.withoutPavement(before) else before;
+            const next = try movement.outgoingClass(view);
+            const to = if (movement.at_end) &costing.base.smooth(next) else next;
             const turn: costing.base.Turn = .{ .row = movement.row };
             var check: model.PathCheck = .{
                 .backtrack = backtrack,
@@ -319,6 +333,8 @@ pub fn Active(comptime model: type) type {
         profile: *const model.Profile,
         tables: *const costing.compiled.Compiled,
         bikeshare: bool = false,
+        /// How much more a street costs on foot as part of a drive.
+        mode_factor: f32 = 1,
         features: ?*const linear.Table = null,
 
         pub fn linearCosts(self: Self) ?*const linear.Table {
@@ -337,6 +353,12 @@ pub fn Active(comptime model: type) type {
             return self.profile.allowedNode(node);
         }
 
+        /// Whether routes may lead over a street, and not only start or end
+        /// there.
+        pub fn leadsOver(self: Self, class: *const Class) bool {
+            return self.profile.pathClassAllowed(class);
+        }
+
         pub fn restrictionPermission(self: Self) costing.base.Permission {
             return self.profile.permission;
         }
@@ -350,14 +372,14 @@ pub fn Active(comptime model: type) type {
         }
 
         fn priceClass(self: Self, id: EdgeId, edge: *const Hot, class: *const Class) Cost {
-            if (self.profile.may_allow_edges and !self.profile.pathClassAllowed(class)) {
+            if (self.profile.may_allow_edges and !self.profile.pathClassAllowed(&costing.base.smooth(class))) {
                 const features = self.features orelse return .forbidden;
                 if (!features.allows(id)) return .forbidden;
             }
-            return if (model == costing.pedestrian)
-                model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*), .{})
-            else
-                model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, .{});
+            if (model != costing.pedestrian) return model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, .{});
+            var cost = model.Kernel.edgeCost(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*), .{});
+            cost.cost *= self.mode_factor;
+            return cost;
         }
 
         /// A path that costs no more than this keeps to every limit on the
@@ -368,17 +390,17 @@ pub fn Active(comptime model: type) type {
 
         /// The least price of a metre on any road or ferry.
         pub fn metreLowerBound(self: Self) f32 {
-            return self.profile.l2CostFactor(255);
+            return self.profile.l2CostFactor(255) * self.mode_factor;
         }
 
         /// The least price of an edge in ticks. These modes keep one speed.
         pub fn edgeLowerBound(self: Self, view: *const View, id: EdgeId, _: graph.speed.Ceiling) !costing.compiled.Tick {
             const edge = try view.edge(id);
             const class = try view.class(edge.cls.class_id);
-            return if (model == costing.pedestrian)
-                model.Kernel.edgeLowerBound(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*))
-            else
-                model.Kernel.edgeLowerBound(self.profile, self.tables, class, edge.*);
+            if (model != costing.pedestrian) return model.Kernel.edgeLowerBound(self.profile, self.tables, class, edge.*);
+            const ticks = model.Kernel.edgeLowerBound(self.profile, self.tables, class, edge.*, self.profile.untimedFerrySpeed(edge.*));
+            if (self.mode_factor == 1 or ticks == costing.compiled.forbidden_tick) return ticks;
+            return costing.compiled.floorTicks(costing.compiled.costUnits(ticks) * self.mode_factor);
         }
 
         pub fn allowedTurn(self: Self, view: *const View, movement: search.Transition, previous: search.Label, _: search.Direction) !bool {
@@ -386,7 +408,8 @@ pub fn Active(comptime model: type) type {
             const closed = !self.allowedNode(try movement.nodeRecord(view));
             if (closed and !backtrack) return false;
             const from = try movement.incomingClass(view);
-            const to = try movement.outgoingClass(view);
+            const next = try movement.outgoingClass(view);
+            const to = if (movement.at_end) &costing.base.smooth(next) else next;
             const deadend = closed or try movement.predecessorAtDeadEnd(view, from);
             return if (model == costing.pedestrian)
                 model.Kernel.allowed(self.profile, from, to, movement.outgoing_edge.*, .{

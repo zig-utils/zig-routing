@@ -13,7 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { dataset: utrecht, name: reloads, hours: 2.5, settle: 0.5, reload: 1, changed: 0.05 }
+          - { dataset: utrecht, name: reloads, hours: 2, settle: 0.5, reload: 1, changed: 0.05, step: 60 }
+          - { dataset: utrecht, name: same-options, hours: 2, settle: 0.5, reload: 1, changed: 0, step: 60 }
+          - { dataset: utrecht, name: often, hours: 2, settle: 0.5, reload: 0.15, changed: 0, step: 10 }
     env:
       D: ${{ matrix.dataset }}
     steps:
@@ -34,8 +36,12 @@ jobs:
           mkdir -p elev/N52; head -c 25934402 /dev/zero > elev/N52/N52E005.hgt
           args=(); for f in corpora/*.tsv; do args+=(--corpus $f); done; for f in corpora/*.tsv; do echo "CORPUS $f $(wc -l < $f)"; done
           sed -i 's/kind < 0.05/kind < ${{ matrix.changed }}/' bench/soak.ts; grep -n 'kind <' bench/soak.ts
+          sed -i 's/minute <= hours \* 60;/minute <= hours * 3600 \/ ${{ matrix.step }};/; s/minute \* 60_000/minute * ${{ matrix.step }}_000/' bench/soak.ts; grep -n 'matrix\|_000' bench/soak.ts
+          which gdb || (sudo apt-get update -qq; sudo apt-get install -y -qq gdb) > /dev/null 2>&1; ldd zig-out/bin/zr
+          ( t=0; while sleep 300; do t=$((t+5)); p=$(pgrep -f 'zr --config' | head -1); [ -n "$p" ] || continue; sudo gdb -p $p -batch -ex 'call (void)malloc_stats()' > /dev/null 2>&1; echo "STATS-AT $t" >> stats-at.txt; done ) &
           bun bench/soak.ts --zr zig-out/bin/zr --bundle graph "${args[@]}" --elevation $PWD/elev --hours ${{ matrix.hours }} --settle ${{ matrix.settle }} --reload-minutes ${{ matrix.reload }} --connections 3 --out soak/soak 2>&1 | sed 's/^/SOAK /' || true
-          tail -5 soak/soak.log; sed -n '1p;2~4p' soak/soak.tsv | sed 's/^/ROW ${{ matrix.name }} /'; cat soak/soak.json
+          grep -aE "^Arena|^Total|system bytes|in use bytes|max mmap" soak/soak.log | awk '/^Arena 0/{n++} /^Total/{t=1} /^Arena/{t=0} t{printf "HEAP ${{ matrix.name }} %d %s\n", n, $0}'
+          tail -5 soak/soak.log | cut -c1-200; sed -n '1p;2~4p' soak/soak.tsv | sed 's/^/ROW ${{ matrix.name }} /'; cat soak/soak.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

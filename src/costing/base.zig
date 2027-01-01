@@ -576,6 +576,27 @@ pub const EdgeState = struct {
     shortcut: bool = false,
 };
 
+/// A street with a better surface. A surface that a costing refuses keeps
+/// routes from leading over a street, but one may start or end there. So the
+/// tables price such streets, and the turn onto them is what is refused.
+pub fn smooth(class: *const EdgeClass) EdgeClass {
+    var result = class.*;
+    result.category.surface = 0;
+    return result;
+}
+
+/// A street without a hard surface, which `exclude_unpaved` keeps out of.
+pub fn unpaved(class: *const EdgeClass) bool {
+    return class.category.surface >= @backingInt(graph.constants.Surface.compacted);
+}
+
+/// The same street as if it had no hard surface.
+pub fn withoutPavement(class: *const EdgeClass) EdgeClass {
+    var result = class.*;
+    result.category.surface = @max(result.category.surface, @backingInt(graph.constants.Surface.compacted));
+    return result;
+}
+
 pub const Permission = struct {
     flags: std.EnumSet(Flag),
     flow: Flow,

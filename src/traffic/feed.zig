@@ -5,6 +5,7 @@ const csv = @import("../build/gtfs/csv.zig");
 const keys = @import("../graph/edge_keys.zig");
 const live = @import("live.zig");
 const expiry = @import("expiry.zig");
+const Update = @import("sheet.zig").Update;
 const incidents = @import("incidents.zig");
 const EdgeId = @import("../graph/format.zig").EdgeId;
 const Allocator = std.mem.Allocator;
@@ -214,6 +215,7 @@ pub const Feeder = struct {
             else => return err,
         };
         errdefer writer.close();
+        writer.setMaxAge(max_age);
         const own = try dir.again();
         errdefer own.close();
         return .{ .dir = own, .writer = writer, .ages = try expiry.Ages.open(a, dir, writer.view, deadline), .index = index, .max_age = max_age };
@@ -300,19 +302,7 @@ pub const Feeder = struct {
                         _ = try missing.getOrPut(a, observation.key);
                         continue;
                     };
-                    const slot = self.writer.view.slot(id) orelse {
-                        report.not_drivable += 1;
-                        continue;
-                    };
-                    const existing = self.ages.observed[@backingInt(slot)];
-                    if (timestamp < existing) {
-                        report.older_observations += 1;
-                        continue;
-                    }
-                    const stale = expiry.isDue(timestamp, now, self.max_age);
-                    try self.put(&batch, now, id, if (stale) .unknown else observation.record, if (stale) 0 else timestamp);
-                    report.applied += 1;
-                    report.expired += @intFromBool(stale);
+                    try self.offer(&batch, &report, id, observation.record, timestamp, now);
                 },
             }
         }
@@ -321,6 +311,47 @@ pub const Feeder = struct {
         errdefer report.deinit(a);
         report.metadata = try self.finish(&batch, now, deadline);
         return report;
+    }
+
+    /// Apply records of streets that are known already.
+    pub fn applyUpdates(self: *Feeder, updates: []const Update, now: u64, deadline: io.Deadline) !Report {
+        var report: Report = .{};
+        var batch: ?live.Batch = null;
+        try self.ages.prepare(self.writer.view, deadline);
+        for (updates, 0..) |update, i| {
+            if (i % 1024 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            report.rows += 1;
+            const timestamp = update.observed_at orelse now;
+            if (timestamp == 0 or timestamp > now) {
+                report.out_of_range += 1;
+                continue;
+            }
+            try self.offer(&batch, &report, update.edge, update.record, timestamp, now);
+        }
+        report.expired += try self.expireDue(&batch, now, deadline);
+        report.metadata = try self.finish(&batch, now, deadline);
+        return report;
+    }
+
+    fn offer(self: *Feeder, batch: *?live.Batch, report: *Report, id: EdgeId, record: live.Record, timestamp: u64, now: u64) !void {
+        const slot = self.writer.view.slot(id) orelse {
+            report.not_drivable += 1;
+            return;
+        };
+        if (timestamp < self.ages.observed[@backingInt(slot)]) {
+            report.older_observations += 1;
+            return;
+        }
+        const stale = expiry.isDue(timestamp, now, self.max_age);
+        // Nothing new. Without this a feed that repeats itself would make
+        // everybody read the overlay again.
+        if (!stale and timestamp == self.ages.observed[@backingInt(slot)] and std.meta.eql(self.writer.view.record(id), @as(?live.Record, record))) {
+            report.applied += 1;
+            return;
+        }
+        try self.put(batch, now, id, if (stale) .unknown else record, if (stale) 0 else timestamp);
+        report.applied += 1;
+        report.expired += @intFromBool(stale);
     }
 
     pub fn expire(self: *Feeder, now: u64, deadline: io.Deadline) !usize {

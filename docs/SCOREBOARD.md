@@ -63,6 +63,37 @@ for both servers. [Raw HGT comparison](../oracle/README.md#usdach-height-through
 | US+DACH | 269,702 | 5,956 | 33,935 |
 | Utrecht | 75,189 | 519,426 | 2,236,665 |
 
+### zig-routing against Valhalla on the height corpora
+
+The table above is from the benchmark host. This comparison ran on GitHub's
+machines with four cores, where the client shares them with the server. Both
+servers use four threads and take turns, and each number is the median of three
+rounds. The corpus is `height.us-dach` with the 188 pinned tiles that it needs.
+Valhalla reads raw HGT files. zig-routing reads the same files, or the pack
+that is made from them.
+
+| CPU | Connections | Valhalla, requests/s | zig-routing, raw HGT | zig-routing, packed | p99 in ms: Valhalla / raw / packed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Xeon 6975P-C | 1 | 2,026 | 21,794 (10.8x) | 13,220 (6.5x) | 1.872 / 0.136 / 0.246 |
+| Xeon 6975P-C | 4 | 4,452 | 94,951 (21.3x) | 47,952 (10.8x) | 2.990 / 0.141 / 0.306 |
+| Xeon 6975P-C | 8 | 4,999 | 90,931 (18.2x) | 46,507 (9.3x) | 4.170 / 0.236 / 0.503 |
+| Neoverse-N2 | 1 | 1,349 | 13,836 (10.3x) | 9,729 (7.2x) | 2.695 / 0.173 / 0.265 |
+| Neoverse-N2 | 4 | 3,245 | 54,535 (16.8x) | 38,092 (11.7x) | 3.580 / 0.178 / 0.278 |
+| Neoverse-N2 | 8 | 4,102 | 55,421 (13.5x) | 38,264 (9.3x) | 4.833 / 0.335 / 0.517 |
+
+On the same files zig-routing answers at least ten times as many requests in
+every row. The pack takes 861 MB in place of 4.9 GB, and unpacking it costs
+the target at one and at eight connections. `zr diff` finds all 1,000 answers
+of both readers equal to Valhalla's.
+
+An hour of the corpus against the packed reader followed, with four
+connections: 172 million requests on the Xeon and 133 million on the Neoverse,
+none of which failed. The resident memory was 504,708 KiB before and after on
+the first, and went from 503,104 to 503,112 KiB on the second.
+
+The corpora of Liechtenstein and Utrecht are 10.5 to 17.3 times as fast on the
+Neoverse. [All rounds](../bench/experiments/height.json)
+
 ## Matrices
 
 A search per pair misses the pass line of experiment E6: 50x50 car matrices
@@ -77,6 +108,48 @@ Gate E passes: against Valhalla 3.9.3 no cell out of 269,600 is unexplained on
 the same streets, and 0.08% are on our own graph. A 50x50 car matrix of Utrecht
 takes 18 ms at the median on four cores, and Valhalla's 1,262 ms.
 [Comparison](experiments/matrix-parity.md)
+
+## Isochrones
+
+Gate F passes. 400 areas around random places in Utrecht and Liechtenstein, by
+car within 5 to 30 minutes, by bicycle within 10 to 30 and on foot within 10
+to 40, were compared by how much of them overlaps, which has to be 97%.
+
+| Graph | Areas that pass | Least overlap |
+| --- | ---: | ---: |
+| Valhalla's own | 400 of 400 | 99.0% |
+| Ours, from the same OSM file | 399 of 400 | 91.7% |
+
+The one that fails is around a place that is a kilometre away from any street,
+so that 20 minutes by car reach only a tiny area.
+
+**The target of 5x is missed.** Median times on four cores, with one request
+at a time:
+
+| Utrecht | Valhalla | Our graph | Valhalla's graph, without tables |
+| --- | ---: | ---: | ---: |
+| Car, 30 minutes | 21 to 22 ms | 14.0 ms | 23.4 ms |
+| Bicycle, 30 minutes | 24 ms | 14.8 ms | 24.1 ms |
+| On foot, 40 minutes | 5.0 ms | 3.8 ms | 4.6 ms |
+
+Our graph has the tables of the matrices, which let all cores take part. That
+is 1.4 to 1.7 times as fast as Valhalla in Utrecht, and 1.1 to 1.4 times in
+Liechtenstein. [Run](https://github.com/zig-utils/zig-routing/actions/runs/52677742551) ·
+[Experiments](experiments/isochrone.md) ·
+[#251](https://github.com/zig-utils/zig-routing/issues/251)
+
+## Instructions
+
+Gate D passes. 96.8% of the routes in Liechtenstein and 98.3% in Utrecht are
+the same as Valhalla's in way, maneuvers, street names, instructions and GPX
+file, against a target of 95%. The others are another way at the same cost.
+[Comparison](experiments/guidance-parity.md)
+
+## Traces
+
+Gate G passes. All 1,144 traces of the two regions are matched to the same
+streets in the same order, and `/trace_route` draws the same line for them.
+[Comparison](experiments/guidance-parity.md#traces)
 
 ## Startup, resident memory and build
 
@@ -151,6 +224,15 @@ random, at half their speed. p95 is 279 ms over 10 km, 1,751 ms over 100 km and 
 350 km. Without traffic it is 2.5, 11.6 and 36.7 ms. The limit is 250 ms, which
 [P10.06](https://github.com/zig-utils/zig-routing/issues/201) has to reach. There is no Valhalla
 baseline for it. [E7](../bench/experiments/E7.md)
+
+## Valhalla's own test maps
+
+Valhalla 3.9.3 tests itself on small maps. 478 of them were built with both
+engines, which then answered the requests of the tests and routed between the
+places on the map. 48,308 of 51,688 answers are equal, and 2,602 are other
+streets at the same cost. The list of
+all suites says what the other 778 are.
+[All 136 suites](upstream/gurka-tests.md)
 
 ## Reproduction
 
