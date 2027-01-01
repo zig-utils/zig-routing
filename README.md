@@ -94,6 +94,7 @@ The build reads Valhalla's options from the file that `--config` names:
 | `mjolnir.include_pedestrian` | `true` | Keep streets for pedestrians |
 | `mjolnir.keep_osm_node_ids` | `false` | Keep the ids of the OSM nodes at both ends of a street, for `node_id` in `/trace_attributes` and `osm_node_ids` in the verbose `/locate` |
 | `mjolnir.keep_all_osm_node_ids` | `false` | The same for every node along a street |
+| `mjolnir.pedestrian_areas` | `false` | Add ways for walking across squares that are mapped as areas, see [Pedestrian areas](docs/design/pedestrian-areas.md) |
 | `mjolnir.import_bike_share_stations` | `false` | Connect the stations of bike share schemes to the streets, for `bikeshare` |
 | `mjolnir.data_processing.use_rest_area` | `false` | Tell rest areas and service areas from other service roads |
 | `mjolnir.data_processing.use_urban_tag` | `false` | Take towns from the tag `urban` of the nodes instead of the density of streets |
