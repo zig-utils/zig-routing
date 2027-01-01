@@ -51,6 +51,9 @@ format: `options`, `trip`, `directions`, `matrix` or `isochrone`. Without it,
 - A matrix with a `shape_format` answers with shapes on foot and by bicycle
   as well. Valhalla does too, and warns (207) that it would not.
 - `/locate` does not answer with a message yet.
+- Where a trace turns back in the middle of a street, `/trace_attributes` has
+  the driven part of it, once in each direction. Valhalla lists the whole street
+  twice. The matched ways and the line of `/trace_route` are the same.
 
 ## Recostings
 

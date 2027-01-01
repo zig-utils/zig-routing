@@ -109,6 +109,48 @@ the same streets, and 0.08% are on our own graph. A 50x50 car matrix of Utrecht
 takes 18 ms at the median on four cores, and Valhalla's 1,262 ms.
 [Comparison](experiments/matrix-parity.md)
 
+## Isochrones
+
+Gate F passes. 400 areas around random places in Utrecht and Liechtenstein, by
+car within 5 to 30 minutes, by bicycle within 10 to 30 and on foot within 10
+to 40, were compared by how much of them overlaps, which has to be 97%.
+
+| Graph | Areas that pass | Least overlap |
+| --- | ---: | ---: |
+| Valhalla's own | 400 of 400 | 99.0% |
+| Ours, from the same OSM file | 399 of 400 | 91.7% |
+
+The one that fails is around a place that is a kilometre away from any street,
+so that 20 minutes by car reach only a tiny area.
+
+**The target of 5x is missed.** Median times on four cores, with one request
+at a time:
+
+| Utrecht | Valhalla | Our graph | Valhalla's graph, without tables |
+| --- | ---: | ---: | ---: |
+| Car, 30 minutes | 21 to 22 ms | 14.0 ms | 23.4 ms |
+| Bicycle, 30 minutes | 24 ms | 14.8 ms | 24.1 ms |
+| On foot, 40 minutes | 5.0 ms | 3.8 ms | 4.6 ms |
+
+Our graph has the tables of the matrices, which let all cores take part. That
+is 1.4 to 1.7 times as fast as Valhalla in Utrecht, and 1.1 to 1.4 times in
+Liechtenstein. [Run](https://github.com/zig-utils/zig-routing/actions/runs/52677742551) ·
+[Experiments](experiments/isochrone.md) ·
+[#251](https://github.com/zig-utils/zig-routing/issues/251)
+
+## Instructions
+
+Gate D passes. 96.8% of the routes in Liechtenstein and 98.3% in Utrecht are
+the same as Valhalla's in way, maneuvers, street names, instructions and GPX
+file, against a target of 95%. The others are another way at the same cost.
+[Comparison](experiments/guidance-parity.md)
+
+## Traces
+
+Gate G passes. All 1,144 traces of the two regions are matched to the same
+streets in the same order, and `/trace_route` draws the same line for them.
+[Comparison](experiments/guidance-parity.md#traces)
+
 ## Startup, resident memory and build
 
 | Dataset | Startup through first `/status` | Process RSS after soak |
@@ -182,6 +224,31 @@ random, at half their speed. p95 is 279 ms over 10 km, 1,751 ms over 100 km and 
 350 km. Without traffic it is 2.5, 11.6 and 36.7 ms. The limit is 250 ms, which
 [P10.06](https://github.com/zig-utils/zig-routing/issues/201) has to reach. There is no Valhalla
 baseline for it. [E7](../bench/experiments/E7.md)
+
+## Search
+
+The right place on top / in the first three, for the queries in
+[bench/geocode](../bench/geocode/README.md). All three had the same OSM files
+and ran on the same machine, one of GitHub's for each region
+([run](https://github.com/zig-utils/zig-routing/actions/runs/53043552008)).
+
+| Region | Queries | zig-routing | Photon | Nominatim |
+| --- | ---: | ---: | ---: | ---: |
+| Liechtenstein | 719 | 96.5% / 98.7% | 91.4% / 95.8% | 65.4% / 66.2% |
+| Luxembourg | 1,243 | 92.1% / 97.2% | 87.0% / 91.6% | 70.5% / 72.2% |
+| Bremen | 1,232 | 97.9% / 99.1% | 92.4% / 95.5% | 74.1% / 74.9% |
+| Utrecht | 1,150 | 98.1% / 99.1% | 86.9% / 89.0% | 62.6% / 63.3% |
+| Washington | 1,237 | 94.4% / 96.9% | 87.3% / 91.8% | 64.9% / 67.5% |
+
+Most of the lead is in names with a typing error and in postcodes, which Photon
+and Nominatim answer less often. With whole addresses all three are right at
+least 99% of the time. Photon is ahead on names of places (100.0% against
+99.7% in the first three) and on unfinished names (98.7% against 98.2%). The
+ranking was changed while looking at these regions, so they favour ours.
+
+Asked over HTTP one after another, half of the answers of our Nominatim
+endpoint take at most 0.06 to 0.16 ms. Photon takes 6.8 to 9.4 ms and Nominatim
+6.2 to 10.3 ms.
 
 ## Reproduction
 

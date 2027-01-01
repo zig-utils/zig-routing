@@ -248,6 +248,13 @@ fn createCommands(a: Allocator) !*Command {
         arg("COUNTRY", "ISO 3166-1 alpha-2 country code"),
         arg("CODE", "Postcode to look up").withVariadic(true),
     });
+    _ = try command(geocode_cmd, "eval", "Count how often the right place is found", evalGeocode, &.{
+        option("corpus", "Queries with their places, one JSON object per line", .string).withRequired(true),
+        option("api", "What a server answers as: photon (default) or nominatim", .string),
+        option("timeout", "Longest time for one answer (default 10s)", .string),
+        option("out", "Report file, instead of the output", .string),
+        option("misses", "File for the queries whose place is not among the first three", .string),
+    }, &.{arg("BUNDLE|URL", "Geocoding bundle directory, or a server of your own")});
     _ = try command(root, "bundle-manifest", "Write range hashes for a graph bundle", bundleManifest, &.{
         option("output", "Range manifest output file", .string).withRequired(true),
     }, &.{arg("BUNDLE", "Graph bundle directory")});
@@ -1077,6 +1084,31 @@ fn reverseGeocode(ctx: *Context) !u8 {
     var engine = try reverse.Engine.open(std.heap.page_allocator, ctx.getArgument(0).?, deadline);
     defer engine.close();
     try ctx.writeJson(try engine.lookup(App.from(ctx).arena, request, deadline));
+    return 0;
+}
+
+fn evalGeocode(ctx: *Context) !u8 {
+    const eval = routing.cli.geocode_eval;
+    const a = App.from(ctx).arena;
+    const path = ctx.getOption("corpus").?;
+    var line: usize = 0;
+    const cases = eval.parseCorpus(a, try io.readFileAlloc(a, path, 64 << 20), &line) catch |err| {
+        std.debug.print("{s}:{d}: {t}\n", .{ path, line, err });
+        return 1;
+    };
+    var options: eval.Options = .{ .target = ctx.getArgument(0).? };
+    if (ctx.getOption("api")) |name| options.api = std.meta.stringToEnum(eval.Api, name) orelse return badOption(ctx, "--api expects photon or nominatim");
+    if (try duration(ctx, "timeout")) |ns| options.timeout_ms = std.math.cast(u32, ns / std.time.ns_per_ms) orelse return badOption(ctx, "--timeout is too long");
+    var misses: std.ArrayList(u8) = .empty;
+    const misses_path = ctx.getOption("misses");
+    const report = eval.run(a, std.heap.c_allocator, options, cases, if (misses_path == null) null else &misses) catch |err| switch (err) {
+        error.BundleAnswersAsPhoton => return badOption(ctx, "a bundle is asked as Photon"),
+        else => return err,
+    };
+    var text: std.ArrayList(u8) = .empty;
+    try report.write(a, options.api, options.target, path, &text);
+    if (ctx.getOption("out")) |out| try io.writeFile(out, text.items) else try io.writeStdout(text.items);
+    if (misses_path) |out| try io.writeFile(out, misses.items);
     return 0;
 }
 
