@@ -36,6 +36,9 @@ opens a dataset, it notes the box around every 64 consecutive records, every
 512 and so on. A search near a point first looks at the runs where a place
 gets at least half the points for proximity, and then at all runs where one
 could still be among the best. A bbox filter leaves out runs in the same way.
+Without either, the search goes on to the next kind of record once the
+answers so far are better than any other record of this kind can be: for
+`Rue` to the houses of a country, once ten streets are found.
 
 When exact retrieval returns no result, the engine traverses eligible
 dictionary fields with a banded, UTF-8 scalar edit distance. It reuses the
