@@ -168,7 +168,8 @@ traffic are the same, so it has the very bytes that were computed for it. Reques
 time are never answered that way.
 
 A server that starts reads ahead what the last requests before its stop needed: the streets around
-the last `recent_places` places (64 by default, zero turns this off), after what all requests need.
+the last `recent_places` places (64 by default, zero turns this off) and their part of the hierarchy.
+What all requests need comes after that.
 For this it writes every five minutes and at its end which parts of the graph were asked for, each
 as the closest crossing to the last place in it and the minute, to `recent-places.bin` in
 `metric_dir` (the bundle by default). A graph that a reload brings gets the places of the one before.

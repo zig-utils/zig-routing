@@ -111,28 +111,64 @@ pub const Bundle = struct {
         }
     }
 
-    /// Read the part that every section has for one cell of the node order.
+    /// Read what a search that begins in a cell of the node order needs: the
+    /// part that every section has for the cell, and for the separators around
+    /// it, which every way up the hierarchy goes through. Cells whose place in
+    /// `done` is set were read before.
     /// The turns are not in the order of the nodes, and are read as a whole.
-    pub fn warmCell(self: *const Bundle, index: u32, stopping: *const std.atomic.Value(bool)) void {
-        const view = &self.view;
-        const cells = view.dissection_cells orelse return;
+    pub fn warmCell(self: *const Bundle, index: u32, done: *std.DynamicBitSetUnmanaged, stopping: *const std.atomic.Value(bool)) void {
+        const cells = self.view.dissection_cells orelse return;
         if (index >= cells.len) return;
-        const cell = cells[index];
-        if (cell.begin >= cell.end or cell.end > view.nodes.len) return;
+        // They are in preorder, so those around a cell come before it.
+        var at: usize = 0;
+        while (at <= index) {
+            const cell = cells[at];
+            if (cell.subtree_end <= index) {
+                at = @max(cell.subtree_end, at + 1);
+                continue;
+            }
+            if (at == index) {
+                if (!done.isSet(at)) self.warmNodes(.{ cell.begin, cell.end }, .{ cell.cold_begin, cell.cold_end }, stopping);
+            } else if (!done.isSet(at)) {
+                self.warmNodes(.{ cell.separator_begin, cell.end }, .{ cell.cold_separator, cell.cold_end }, stopping);
+            }
+            done.set(at);
+            at += 1;
+        }
+    }
+
+    fn warmNodes(self: *const Bundle, nodes: [2]u32, details: [2]u32, stopping: *const std.atomic.Value(bool)) void {
+        const view = &self.view;
+        if (nodes[0] >= nodes[1] or nodes[1] > view.nodes.len) return;
         for ([_]Kind{ .first_edge, .nodes, .coordinates, .components, .node_admins, .node_timezones }) |kind|
-            self.touch(kind, cell.begin, cell.end, stopping);
+            self.touch(kind, nodes[0], nodes[1], stopping);
         for ([_]Kind{ .edges, .cold_idx, .slopes, .headings }) |kind|
-            self.touch(kind, view.first_edge[cell.begin], view.first_edge[cell.end], stopping);
+            self.touch(kind, view.first_edge[nodes[0]], view.first_edge[nodes[1]], stopping);
+        if (view.contraction) |*topology| {
+            self.touchPart(.cch_topology, u32, topology.first_up[nodes[0] .. nodes[1] + 1], stopping);
+            self.touchPart(.cch_topology, u32, topology.heads[topology.first_up[nodes[0]]..topology.first_up[nodes[1]]], stopping);
+        }
         const records = view.cold_data orelse return;
-        const span = records.chunkSpan(cell.cold_begin, cell.cold_end) catch return;
-        self.mappings.get(.cold).touch(@sizeOf(format.SectionHeader) + span.start, span.len, stopping);
+        const span = records.chunkSpan(details[0], details[1]) catch return;
+        self.mappings.get(.cold).touch(format.payload_offset + span.start, span.len, stopping);
+    }
+
+    fn touchPart(self: *const Bundle, kind: Kind, comptime T: type, part: []const T, stopping: *const std.atomic.Value(bool)) void {
+        const mapping = self.mappings.get(kind);
+        if (part.len != 0) mapping.touch(@intFromPtr(part.ptr) - @intFromPtr(mapping.bytes.ptr), part.len * @sizeOf(T), stopping);
     }
 
     fn touch(self: *const Bundle, kind: Kind, first: u64, end: u64, stopping: *const std.atomic.Value(bool)) void {
-        const section = self.view.header(kind) orelse return;
+        const span = self.recordSpan(kind, first, end) orelse return;
+        self.mappings.get(kind).touch(span.offset, span.len, stopping);
+    }
+
+    /// Where in the file some records of a section are.
+    pub fn recordSpan(self: *const Bundle, kind: Kind, first: u64, end: u64) ?struct { offset: usize, len: usize } {
+        const section = self.view.header(kind) orelse return null;
         const from = @min(first, section.count) * section.record_size;
         const to = @min(end, section.count) * section.record_size;
-        if (from < to) self.mappings.get(kind).touch(@intCast(@sizeOf(format.SectionHeader) + from), @intCast(to - from), stopping);
+        return if (from < to) .{ .offset = @intCast(format.payload_offset + from), .len = @intCast(to - from) } else null;
     }
 
     pub fn residentBytes(self: *const Bundle, kind: Kind, deadline: io.Deadline) !?usize {
