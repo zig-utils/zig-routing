@@ -16,6 +16,7 @@ const keys = std.StaticStringMap(enum {
     locality,
     unit,
     postcode,
+    city,
     boundary,
     postal_code,
     interpolation,
@@ -33,6 +34,7 @@ const keys = std.StaticStringMap(enum {
     .{ "addr:place", .locality },
     .{ "addr:unit", .unit },
     .{ "addr:postcode", .postcode },
+    .{ "addr:city", .city },
     .{ "boundary", .boundary },
     .{ "postal_code", .postal_code },
     .{ "addr:interpolation", .interpolation },
@@ -58,6 +60,7 @@ pub const Labels = struct {
     locality: []const u8 = "",
     unit: []const u8 = "",
     postcode: []const u8 = "",
+    city: []const u8 = "",
     boundary: []const u8 = "",
     postal_code: []const u8 = "",
     interpolation: []const u8 = "",
@@ -136,8 +139,17 @@ pub fn validKind(value: []const u8) bool {
     return value.len != 0 and !eql(u8, value, "no");
 }
 
+/// The language that other names of a feature are kept with. It is none, so
+/// they are found but not shown.
+pub const other_name = "x-other";
+
+const other_names = std.StaticStringMap(void).initComptime(.{
+    .{"alt_name"}, .{"short_name"}, .{"official_name"}, .{"loc_name"}, .{"old_name"}, .{"int_name"}, .{"nat_name"}, .{"reg_name"},
+});
+
 pub fn language(key: []const u8) ?[]const u8 {
     if (eql(u8, key, "name")) return "";
+    if (other_names.has(key)) return other_name;
     if (!std.mem.startsWith(u8, key, "name:")) return null;
     const suffix = key["name:".len..];
     const primary = suffix[0 .. std.mem.indexOfScalar(u8, suffix, '-') orelse suffix.len];
@@ -188,6 +200,14 @@ pub const Pool = struct {
         var iter = tags;
         while (try iter.next()) |tag| {
             const lang = language(tag.key) orelse continue;
+            if (lang.ptr == other_name.ptr) {
+                var values = std.mem.splitScalar(u8, tag.value, ';');
+                while (values.next()) |value| {
+                    const trimmed = std.mem.trim(u8, value, " ");
+                    if (trimmed.len != 0) try self.addName(lang, trimmed);
+                }
+                continue;
+            }
             if (tag.value.len == 0) continue;
             try self.addName(lang, tag.value);
         }
@@ -206,6 +226,7 @@ test "OSM labels preserve language qualifiers and rank populated places" {
     try t.expectEqualStrings("gsw", language("name:gsw").?);
     try t.expectEqual(null, language("name:etymology:wikidata"));
     try t.expectEqual(null, language("name:pronunciation"));
+    try t.expectEqualStrings(other_name, language("short_name").?);
     const city: Labels = .{ .name = "City", .place = "city", .population = 81_000, .wikidata = true };
     const town: Labels = .{ .name = "Town", .place = "town", .population = 8_000 };
     try t.expect(city.importance() > town.importance());

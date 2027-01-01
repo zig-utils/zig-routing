@@ -98,7 +98,10 @@ pub const Admin = extern struct {
     attr: packed struct(u32) {
         division: Division,
         level: u8,
-        reserved: u21 = 0,
+        /// It comes from the point of a place, or only from addresses, and not
+        /// from a boundary. Then `osm_id` is not that of a relation.
+        is_point: bool = false,
+        reserved: u20 = 0,
     },
 };
 

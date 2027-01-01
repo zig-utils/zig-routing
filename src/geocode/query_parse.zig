@@ -105,6 +105,17 @@ fn analyze(
     };
 }
 
+/// Whether a search for either finds the same.
+pub fn same(a: Term, b: Term) bool {
+    return a.kind == b.kind and a.prefix == b.prefix and a.field == b.field and std.mem.eql(u8, a.text, b.text) and std.mem.eql(u8, a.latin, b.latin);
+}
+
+pub fn allSame(a: []const Term, b: []const Term) bool {
+    if (a.len != b.len) return false;
+    for (a, b) |left, right| if (!same(left, right)) return false;
+    return true;
+}
+
 pub fn sameSequence(a: []const Term, b: []const Term) bool {
     if (a.len != b.len) return false;
     for (a, b) |left, right| {
