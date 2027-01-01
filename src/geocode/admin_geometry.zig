@@ -114,7 +114,15 @@ pub const View = struct {
             const index = @backingInt(id) - 1;
             found.add(self.admins[index].attr.division, id, self.areas[index]);
         }
-        return found.hierarchy();
+        var h = found.hierarchy();
+        // The country may only be known by the code of a state.
+        var above = if (h.state != .unknown) h.state else if (h.county != .unknown) h.county else h.city;
+        while (h.country == .unknown and above != .unknown) {
+            const region = self.admins[@backingInt(above) - 1];
+            if (region.attr.division == .country) h.country = above;
+            above = region.parent;
+        }
+        return h;
     }
 };
 

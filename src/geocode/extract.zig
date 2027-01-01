@@ -14,6 +14,7 @@ const interpolation = @import("interpolation.zig");
 const postcode_index = @import("postcode_index.zig");
 const address_index = @import("address_index.zig");
 const house = @import("house_number.zig");
+const settlements = @import("settlements.zig");
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
@@ -35,6 +36,8 @@ pub const Report = struct {
     country: usize = 0,
     city: usize = 0,
     country_and_city: usize = 0,
+    /// Cities and quarters without a boundary that something is in.
+    settlements: usize = 0,
     attribution: []const u8 = model.attribution,
     attribution_url: []const u8 = model.attribution_url,
     license: []const u8 = model.license,
@@ -75,12 +78,20 @@ pub fn build(a: Allocator, input: []const u8, output: []const u8, options: Optio
     defer postcodes.deinit();
     extractor.admins = &index;
     extractor.postcodes = &postcodes;
+    var towns: settlements.Settlements = .init(a, &extractor.pool, index.records, deadline);
+    defer towns.deinit();
+    extractor.towns = &towns;
     try extractor.run(.{ .files = source.files[0..1], .decode = source.decode });
+    extractor.report.settlements = towns.added.items.len;
+    extractor.regions = try std.mem.concat(owned.allocator(), model.Admin, &.{ index.records, towns.added.items });
     var addresses: address_index.Builder = .{ .a = a, .pool = &extractor.pool, .streets = extractor.streets.items, .deadline = deadline };
     defer addresses.deinit();
     try extractor.buildAddressIndex(&addresses);
     var address_data = try addresses.finish(owned.allocator());
-    address_data.country_codes = index.country_codes;
+    const country_codes = try owned.allocator().alloc(model.Span, extractor.regions.len);
+    @memset(country_codes, .{});
+    @memcpy(country_codes[0..index.country_codes.len], index.country_codes);
+    address_data.country_codes = country_codes;
     address_data.postcodes = try postcodes.records(owned.allocator());
     extractor.report.house_links = address_data.house_links.len;
     extractor.report.interpolations = address_data.interpolations.len;
@@ -99,7 +110,7 @@ pub fn build(a: Allocator, input: []const u8, output: []const u8, options: Optio
 
 fn identity(files: []const pbf.file.File, deadline: io.Deadline) !model.DatasetUuid {
     var hash = std.crypto.hash.sha2.Sha256.init(.{});
-    hash.update(if (files.len == 1) "zr-geocode-v4" else "zr-geocode-admin-v4");
+    hash.update(if (files.len == 1) "zr-geocode-v5" else "zr-geocode-admin-v5");
     for (files) |*file| {
         const bytes = file.mapping.bytes;
         if (files.len > 1) {
@@ -129,6 +140,7 @@ const Feature = struct {
     house_name: model.Span = .{},
     addr_street: model.Span = .{},
     addr_place: model.Span = .{},
+    addr_city: model.Span = .{},
     unit: model.Span = .{},
     category: model.Span = .{},
     kind: model.Span = .{},
@@ -163,6 +175,7 @@ const StreetPiece = struct {
     record: model.Record,
     primary_name: model.Span,
     kind: model.Span,
+    city: model.Span,
 
     fn less(_: void, a: StreetPiece, b: StreetPiece) bool {
         const city_a = @backingInt(a.record.hierarchy.city);
@@ -178,6 +191,24 @@ const StreetPiece = struct {
     }
 };
 
+/// What the houses in a small area say about the street of their address.
+const Voter = struct {
+    point: geo.PointLL,
+    city: model.AdminId,
+    district: model.AdminId,
+    postcode: model.Span,
+    /// Whether the address has a city, and not only the points around it.
+    said: bool,
+
+    const Area = struct { street: u32, lat: i32, lng: i32 };
+    /// About a kilometre.
+    const size = 0.01;
+
+    fn areaOf(street: model.Span, point: geo.PointLL) Area {
+        return .{ .street = street.first, .lat = @intFromFloat(@floor(point.lat / size)), .lng = @intFromFloat(@floor(point.lng / size)) };
+    }
+};
+
 const Extractor = struct {
     a: Allocator,
     owned: Allocator,
@@ -185,6 +216,12 @@ const Extractor = struct {
     pool: tags.Pool,
     admins: *admin.Index = undefined,
     postcodes: *postcode_index.Builder = undefined,
+    towns: *settlements.Settlements = undefined,
+    /// The boundaries, and after them the towns that have none.
+    regions: []const model.Admin = &.{},
+    voters: std.AutoHashMapUnmanaged(Voter.Area, Voter) = .empty,
+    address_cities: std.ArrayList(model.Span) = .empty,
+    poi_cities: std.ArrayList(model.Span) = .empty,
     scratch: pbf.block.Scratch = .{},
     ways: std.AutoHashMapUnmanaged(i64, WayGeometry) = .empty,
     nodes: std.AutoHashMapUnmanaged(i64, ?model.Coordinate) = .empty,
@@ -208,6 +245,9 @@ const Extractor = struct {
     fn deinit(self: *Extractor) void {
         self.scratch.deinit(self.a);
         self.pool.deinit();
+        self.voters.deinit(self.a);
+        self.address_cities.deinit(self.a);
+        self.poi_cities.deinit(self.a);
         self.ways.deinit(self.a);
         self.nodes.deinit(self.a);
         self.relations.deinit(self.a);
@@ -232,7 +272,7 @@ const Extractor = struct {
             .streets = self.streets.items,
             .addresses = self.addresses.items,
             .pois = self.pois.items,
-            .admins = self.admins.records,
+            .admins = self.regions,
             .names = self.pool.names.items,
             .text = self.pool.bytes.items,
             .street_ways = self.street_ways.items,
@@ -265,6 +305,7 @@ const Extractor = struct {
             try self.postcodes.area(try self.pool.stableText(boundary.code), .{ .outer = self.points.items });
         }
         try self.postcodes.relations(source);
+        try self.settle();
         try self.mergeStreets();
         self.report.streets = self.streets.items.len;
         self.report.admins = self.admins.records.len;
@@ -391,6 +432,7 @@ const Extractor = struct {
             .house_name = try self.pool.text(labels.house_name),
             .addr_street = try self.pool.text(labels.street),
             .addr_place = try self.pool.text(labels.locality),
+            .addr_city = try self.pool.text(cityOf(labels.city)),
             .unit = try self.pool.text(labels.unit),
             .category = if (poi) |value| try self.pool.text(value.category) else .{},
             .kind = if (poi) |value| try self.pool.text(value.kind) else .{},
@@ -411,7 +453,7 @@ const Extractor = struct {
             try self.places.append(self.a, .{ .record = record, .kind = present.place, .population = present.population });
         }
         if (present.street.len != 0) {
-            try self.street_pieces.append(self.a, .{ .record = record, .kind = present.street, .primary_name = present.primary_name });
+            try self.street_pieces.append(self.a, .{ .record = record, .kind = present.street, .primary_name = present.primary_name, .city = present.addr_city });
         }
         if (present.number.len != 0 or present.house_name.len != 0) {
             try self.addresses.append(self.a, .{
@@ -422,9 +464,11 @@ const Extractor = struct {
                 .place = present.addr_place,
                 .unit = present.unit,
             });
+            try self.address_cities.append(self.a, present.addr_city);
         }
         if (present.category.len != 0) {
             try self.pois.append(self.a, .{ .record = record, .category = present.category, .kind = present.kind });
+            try self.poi_cities.append(self.a, present.addr_city);
         }
         count(&self.report.located, present);
     }
@@ -547,9 +591,116 @@ const Extractor = struct {
         }
     }
 
+    /// Gives everything a city, and a quarter if there is one. The houses go
+    /// before the streets, whose ways have no address of their own.
+    fn settle(self: *Extractor) !void {
+        for (self.places.items) |place| try self.towns.add(place);
+        for (self.places.items) |*place| {
+            const kind = try self.pool.stableText(place.kind);
+            // These are cities themselves.
+            if (eql(u8, kind, "city") or eql(u8, kind, "town") or eql(u8, kind, "village")) continue;
+            try self.towns.settle(&place.record, .{});
+        }
+        for (self.pois.items, self.poi_cities.items) |*poi, city| try self.towns.settle(&poi.record, city);
+        for (self.addresses.items, self.address_cities.items) |*address, city| {
+            try self.towns.settle(&address.record, city);
+            const h = address.record.hierarchy;
+            if (address.street.len == 0) continue;
+            const point = address.record.coordinate.toPoint();
+            const entry = try self.voters.getOrPut(self.a, Voter.areaOf(address.street, point));
+            const said = city.len != 0;
+            if (entry.found_existing and (entry.value_ptr.said or !said)) {
+                if (entry.value_ptr.postcode.len == 0) entry.value_ptr.postcode = h.postcode;
+                continue;
+            }
+            const postcode = if (h.postcode.len == 0 and entry.found_existing) entry.value_ptr.postcode else h.postcode;
+            entry.value_ptr.* = .{ .point = point, .city = h.city, .district = h.district, .postcode = postcode, .said = said };
+        }
+        for (self.street_pieces.items) |*piece| {
+            const h = &piece.record.hierarchy;
+            try self.towns.settle(&piece.record, piece.city);
+            const voter = self.nearestVoter(piece) orelse continue;
+            if (h.postcode.len == 0) h.postcode = voter.postcode;
+            if (!voter.said or piece.city.len != 0) continue;
+            if (self.towns.hasBoundary(h.city)) {
+                if (voter.city == h.city and !self.towns.hasBoundary(h.district)) h.district = voter.district;
+            } else if (!self.towns.hasBoundary(voter.city)) {
+                h.city = voter.city;
+                h.district = voter.district;
+            }
+        }
+    }
+
+    fn nearestVoter(self: *const Extractor, piece: *const StreetPiece) ?Voter {
+        const point = piece.record.coordinate.toPoint();
+        const own = Voter.areaOf(piece.primary_name, point);
+        var best: ?Voter = null;
+        var least = std.math.inf(f64);
+        for ([_]i32{ -1, 0, 1 }) |north| for ([_]i32{ -1, 0, 1 }) |east| {
+            const voter = self.voters.get(.{ .street = own.street, .lat = own.lat + north, .lng = own.lng + east }) orelse continue;
+            const metres = voter.point.distance(point);
+            if (metres >= least) continue;
+            best = voter;
+            least = metres;
+        };
+        return best;
+    }
+
+    /// Streets with the same name in one municipality can be in different
+    /// villages. Ways that far apart are not of one street.
+    const street_gap_m = 400;
+
+    /// Puts the ways of each street in `pieces` together, which all have the
+    /// same name and city, and returns where each street ends.
+    fn separate(self: *Extractor, a: Allocator, pieces: []StreetPiece) ![]usize {
+        const Box = struct { low: geo.PointLL, high: geo.PointLL, street: usize };
+        const boxes = try a.alloc(Box, pieces.len);
+        for (pieces, boxes, 0..) |piece, *box, i| {
+            const at = piece.record.coordinate.toPoint();
+            box.* = .{ .low = at, .high = at, .street = i };
+            _ = try self.readPoints(self.ways.get(piece.record.osm_id).?.refs);
+            for (self.points.items) |point| {
+                box.low = .init(@min(box.low.lng, point.lng), @min(box.low.lat, point.lat));
+                box.high = .init(@max(box.high.lng, point.lng), @max(box.high.lat, point.lat));
+            }
+        }
+        const north = @as(f64, street_gap_m) / 111_195.0;
+        for (boxes, 0..) |one, i| {
+            if (self.deadline.expired()) return error.DeadlineExceeded;
+            const east = north / @max(0.05, @cos(std.math.degreesToRadians(one.low.lat)));
+            for (boxes[0..i]) |other| {
+                if (one.low.lat > other.high.lat + north or other.low.lat > one.high.lat + north or
+                    one.low.lng > other.high.lng + east or other.low.lng > one.high.lng + east) continue;
+                const from = boxes[i].street;
+                if (from == other.street) continue;
+                const to = @min(from, other.street);
+                for (boxes[0 .. i + 1]) |*box| {
+                    if (box.street == from or box.street == other.street) box.street = to;
+                }
+            }
+        }
+        const sorted = try a.alloc(StreetPiece, pieces.len);
+        var ends: std.ArrayList(usize) = .empty;
+        var filled: usize = 0;
+        for (0..pieces.len) |street| {
+            if (boxes[street].street != street) continue;
+            for (pieces[street..], boxes[street..]) |piece, box| if (box.street == street) {
+                sorted[filled] = piece;
+                filled += 1;
+            };
+            try ends.append(a, filled);
+        }
+        @memcpy(pieces, sorted);
+        return ends.items;
+    }
+
     fn mergeStreets(self: *Extractor) !void {
         const all = self.street_pieces.items;
         std.mem.sortUnstable(StreetPiece, all, {}, StreetPiece.less);
+        var memory: std.heap.ArenaAllocator = .init(self.a);
+        defer memory.deinit();
+        var group_end: usize = 0;
+        var ends: []usize = &.{};
         var offset: usize = 0;
         var names: std.ArrayList(model.Name) = .empty;
         defer names.deinit(self.a);
@@ -557,7 +708,15 @@ const Extractor = struct {
         defer seen.deinit(self.a);
         while (offset < all.len) {
             if (self.deadline.expired()) return error.DeadlineExceeded;
+            if (offset == group_end) {
+                while (group_end < all.len and (group_end == offset or all[offset].sameStreet(all[group_end]))) group_end += 1;
+                _ = memory.reset(.retain_capacity);
+                ends = try self.separate(memory.allocator(), all[offset..group_end]);
+                for (ends) |*end| end.* += offset;
+            }
             const first = all[offset];
+            const street_end = ends[0];
+            ends = ends[1..];
             const begin = self.street_ways.items.len;
             names.clearRetainingCapacity();
             seen.clearRetainingCapacity();
@@ -572,7 +731,7 @@ const Extractor = struct {
                     if (!entry.found_existing) try names.append(self.a, label);
                 }
                 offset += 1;
-                if (offset == all.len or !first.sameStreet(all[offset])) break;
+                if (offset == street_end) break;
             }
             const ways = try model.Span.init(begin, self.street_ways.items.len - begin);
             var record = first.record;
@@ -662,16 +821,16 @@ const Extractor = struct {
     ) !void {
         const range = interpolation.Range.init(way.mode, first.label, last.label) orelse return;
         const anchor = try interpolation.pointAt(shape, 0.5, self.deadline) orelse return;
-        var hierarchy = try self.admins.lookup(anchor);
+        var hierarchy = first.address.record.hierarchy;
         hierarchy.postcode = way.postcode;
         if (hierarchy.postcode.len == 0 and std.meta.eql(first.address.record.hierarchy.postcode, last.address.record.hierarchy.postcode))
             hierarchy.postcode = first.address.record.hierarchy.postcode;
         const start_name = try self.pool.stableText(first.address.street);
-        const end_name = try self.pool.stableText(last.address.street);
+        const street_endname = try self.pool.stableText(last.address.street);
         const street = if (way.street.len != 0)
             try self.pool.stableText(way.street)
-        else if (start_name.len == 0 or end_name.len == 0 or std.ascii.eqlIgnoreCase(start_name, end_name))
-            if (start_name.len == 0) end_name else start_name
+        else if (start_name.len == 0 or street_endname.len == 0 or std.ascii.eqlIgnoreCase(start_name, street_endname))
+            if (start_name.len == 0) street_endname else start_name
         else
             "";
         try builder.addInterpolation(.{
@@ -685,6 +844,11 @@ const Extractor = struct {
         }, shape, street, anchor, first.label.first, last.label.first);
     }
 };
+
+/// Some addresses name two. The first has to do.
+fn cityOf(value: []const u8) []const u8 {
+    return std.mem.trim(u8, value[0 .. std.mem.indexOfScalar(u8, value, ';') orelse value.len], " ");
+}
 
 fn count(counts: *Counts, feature: Feature) void {
     counts.places += @intFromBool(feature.place.len != 0);
