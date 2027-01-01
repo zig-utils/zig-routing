@@ -125,14 +125,20 @@ pub const Bundle = struct {
             self.touch(kind, view.first_edge[cell.begin], view.first_edge[cell.end], stopping);
         const records = view.cold_data orelse return;
         const span = records.chunkSpan(cell.cold_begin, cell.cold_end) catch return;
-        self.mappings.get(.cold).touch(@sizeOf(format.SectionHeader) + span.start, span.len, stopping);
+        self.mappings.get(.cold).touch(format.payload_offset + span.start, span.len, stopping);
     }
 
     fn touch(self: *const Bundle, kind: Kind, first: u64, end: u64, stopping: *const std.atomic.Value(bool)) void {
-        const section = self.view.header(kind) orelse return;
+        const span = self.recordSpan(kind, first, end) orelse return;
+        self.mappings.get(kind).touch(span.offset, span.len, stopping);
+    }
+
+    /// Where in the file some records of a section are.
+    pub fn recordSpan(self: *const Bundle, kind: Kind, first: u64, end: u64) ?struct { offset: usize, len: usize } {
+        const section = self.view.header(kind) orelse return null;
         const from = @min(first, section.count) * section.record_size;
         const to = @min(end, section.count) * section.record_size;
-        if (from < to) self.mappings.get(kind).touch(@intCast(@sizeOf(format.SectionHeader) + from), @intCast(to - from), stopping);
+        return if (from < to) .{ .offset = @intCast(format.payload_offset + from), .len = @intCast(to - from) } else null;
     }
 
     pub fn residentBytes(self: *const Bundle, kind: Kind, deadline: io.Deadline) !?usize {

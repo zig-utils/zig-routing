@@ -1,0 +1,149 @@
+{
+  "test_distance_only": [
+    {"trace_options":{"max_route_distance_factor":10,"max_route_time_factor":1,"turn_penalty_factor":0},"costing":"auto","shape_match":"map_snap","shape":[{"lat":52.0911,"lon":5.09806,"accuracy":10},{"lat":52.0905,"lon":5.09769,"accuracy":100},{"lat":52.09098,"lon":5.09679,"accuracy":10}]}
+  ],
+  "test_matched_points": [
+    {"trace_options":{"max_route_distance_factor":10,"max_route_time_factor":1,"turn_penalty_factor":0},"costing":"auto","shape_match":"map_snap","shape":[{"lat":52.0911,"lon":5.09806,"accuracy":10},{"lat":52.0905,"lon":5.09769,"accuracy":100},{"lat":52.09098,"lon":5.09679,"accuracy":10}]}
+  ],
+  "test_trace_route_breaks": [
+    {"costing":"auto","shape_match":"map_snap","shape":[{"lat":52.0911,"lon":5.09806,"type":"break"},{"lat":52.0905,"lon":5.09769,"type":"break"},{"lat":52.09098,"lon":5.09679,"type":"break"}]},
+    {"costing":"auto","shape_match":"map_snap","shape":[{"lat":52.0911,"lon":5.09806,"type":"break"},{"lat":52.0905,"lon":5.09769,"type":"via"},{"lat":52.09098,"lon":5.09679,"type":"break"}]},
+    {"costing":"auto","shape_match":"map_snap","shape":[{"lat":52.0911,"lon":5.09806},{"lat":52.0905,"lon":5.09769},{"lat":52.09098,"lon":5.09679}]},
+    {"costing":"auto","shape_match":"map_snap","shape":[{"lat":52.0911,"lon":5.09806,"type":"break","radius":5},{"lat":52.0911,"lon":5.09729,"type":"break","radius":5},{"lat":52.090993,"lon":5.096991,"type":"break","radius":5},{"lat":52.09097,"lon":5.096771,"type":"break","radius":5}]},
+    {"costing":"auto","shape_match":"map_snap","encoded_polyline":"quijbBqpnwHfJxc@bBdJrDfSdAzFX|AHd@bG~[|AnIdArGbAo@z@m@`EuClO}MjE}E~NkPaAuC"}
+  ],
+  "test_edges_discontinuity_with_multi_routes": [
+    {"date_time":{"type":1,"value":"2019-11-10T09:00"},"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.0609632,"lon":5.0917676,"type":"break"},{"lat":52.060718,"lon":5.0950566,"type":"break"},{"lat":52.0797372,"lon":5.1293068,"type":"break"},{"lat":52.0792731,"lon":5.1343818,"type":"break"},{"lat":52.0763011,"lon":5.1574637,"type":"break"},{"lat":52.0782167,"lon":5.159237,"type":"break"}]},
+    {"date_time":{"type":0},"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.0609632,"lon":5.0917676,"type":"break"},{"lat":52.060718,"lon":5.0950566,"type":"via"},{"lat":52.0797372,"lon":5.1293068,"type":"via"},{"lat":52.0792731,"lon":5.1343818,"type":"via"},{"lat":52.0763011,"lon":5.1574637,"type":"via"},{"lat":52.0782167,"lon":5.159237,"type":"break"}]},
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.0609632,"lon":5.0917676,"type":"break","time":7},{"lat":52.0607185,"lon":5.0940566,"type":"break_through","time":11},{"lat":52.060718,"lon":5.0950566,"type":"break_through","time":15},{"lat":52.0797372,"lon":5.1293068,"type":"break_through","time":19},{"lat":52.0792731,"lon":5.1343818,"type":"break_through","time":23},{"lat":52.0763011,"lon":5.1574637,"type":"break_through","time":27},{"lat":52.0782167,"lon":5.159237,"type":"break","time":13}]},
+    {"date_time":{"type":2,"value":"2019-11-10T09:00"},"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.0609632,"lon":5.0917676,"type":"break"},{"lat":52.0607185,"lon":5.0940566,"type":"via"},{"lat":52.060718,"lon":5.0950566,"type":"via"},{"lat":52.0797372,"lon":5.1293068,"type":"via"},{"lat":52.0792731,"lon":5.1343818,"type":"via"},{"lat":52.0763011,"lon":5.1574637,"type":"via"},{"lat":52.0782167,"lon":5.159237,"type":"break"}]},
+    {"date_time":{"type":1,"value":"2019-11-10T09:00"},"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.068882,"lon":5.120852,"type":"break"},{"lat":52.069671,"lon":5.121185,"type":"break"},{"lat":52.07038,"lon":5.121523,"type":"break"},{"lat":52.070947,"lon":5.121828,"type":"break"},{"lat":52.071827,"lon":5.12222,"type":"break"},{"lat":52.072526,"lon":5.122553,"type":"break"},{"lat":52.073489,"lon":5.12288,"type":"break"},{"lat":52.074554,"lon":5.122955,"type":"break"},{"lat":52.07519,"lon":5.123067,"type":"break"},{"lat":52.075718,"lon":5.123121,"type":"break"}]},
+    {"date_time":{"type":0},"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.068882,"lon":5.120852,"type":"break"},{"lat":52.069671,"lon":5.121185,"type":"through"},{"lat":52.07038,"lon":5.121523,"type":"through"},{"lat":52.070947,"lon":5.121828,"type":"through"},{"lat":52.071827,"lon":5.12222,"type":"through"},{"lat":52.072526,"lon":5.122553,"type":"through"},{"lat":52.073489,"lon":5.12288,"type":"through"},{"lat":52.074554,"lon":5.122955,"type":"through"},{"lat":52.07519,"lon":5.123067,"type":"through"},{"lat":52.075718,"lon":5.123121,"type":"break"}]},
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.068882,"lon":5.120852,"type":"break","time":7},{"lat":52.069671,"lon":5.121185,"type":"break","time":9},{"lat":52.07038,"lon":5.121523,"type":"break","time":11},{"lat":52.070947,"lon":5.121828,"type":"break","time":13},{"lat":52.071827,"lon":5.1227,"type":"break","radius":1,"time":15},{"lat":52.072526,"lon":5.122553,"type":"break","time":17},{"lat":52.073489,"lon":5.12288,"type":"break","time":19},{"lat":52.074554,"lon":5.122955,"type":"break","time":21},{"lat":52.07519,"lon":5.123067,"type":"break","time":23},{"lat":52.075718,"lon":5.123121,"type":"break","time":25}]},
+    {"date_time":{"type":2,"value":"2019-11-10T09:00"},"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.068882,"lon":5.120852,"type":"break"},{"lat":52.069671,"lon":5.121185,"type":"through"},{"lat":52.07038,"lon":5.121523,"type":"through"},{"lat":52.070947,"lon":5.121828,"type":"through"},{"lat":52.071827,"lon":5.1227,"type":"through","radius":1},{"lat":52.072526,"lon":5.122553,"type":"through"},{"lat":52.073489,"lon":5.12288,"type":"through"},{"lat":52.074554,"lon":5.122955,"type":"through"},{"lat":52.07519,"lon":5.123067,"type":"through"},{"lat":52.075718,"lon":5.123121,"type":"break"}]}
+  ],
+  "test_disconnected_edges_expect_no_route": [
+    {"costing":"auto","shape_match":"map_snap","shape":[{"lat":52.0630834,"lon":5.1037227,"type":"break"},{"lat":52.0633099,"lon":5.1047193,"type":"break"},{"lat":52.0640117,"lon":5.1040429,"type":"break"},{"lat":52.0644313,"lon":5.1041697,"type":"break"}]}
+  ],
+  "test_matching_indices_and_waypoint_indices": [
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.068882,"lon":5.120852,"type":"break"},{"lat":52.069671,"lon":5.121185,"type":"via"},{"lat":52.07038,"lon":5.121523,"type":"via"},{"lat":52.070947,"lon":5.121828,"type":"via"},{"lat":52.071827,"lon":5.1227,"type":"via"},{"lat":52.072526,"lon":5.122553,"type":"via"},{"lat":52.073489,"lon":5.12288,"type":"via"},{"lat":52.074554,"lon":5.122955,"type":"via"},{"lat":52.07519,"lon":5.123067,"type":"via"},{"lat":52.075718,"lon":5.123121,"type":"break"}]},
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.0609632,"lon":5.0917676,"type":"break"},{"lat":52.060718,"lon":5.0950566,"type":"break"},{"lat":52.0797372,"lon":5.1293068,"type":"break"},{"lat":52.0792731,"lon":5.1343818,"type":"break"},{"lat":52.0763011,"lon":5.1574637,"type":"break"},{"lat":52.0782167,"lon":5.159237,"type":"via"},{"lat":52.0801357,"lon":5.1605372,"type":"break"}]}
+  ],
+  "test_time_rejection": [
+    {"trace_options":{"max_route_distance_factor":10,"max_route_time_factor":3,"turn_penalty_factor":0},"costing":"auto","shape_match":"map_snap","shape":[{"lat":52.0911,"lon":5.09806,"accuracy":10,"time":2},{"lat":52.0905,"lon":5.09769,"accuracy":100,"time":4},{"lat":52.09098,"lon":5.09679,"accuracy":10,"time":6}]}
+  ],
+  "test32bit": [
+    {"costing":"auto","locations":[{"lat":52.096672,"lon":5.110825},{"lat":52.081371,"lon":5.125671,"name":"foo","street":"bar","city":"baz","state":"qux","postal_code":"corge","country":"quux","url":"zoinks","date_time":"2001-06-07T15:17","heading_tolerance":90,"node_snap_tolerance":5,"way_id":1234,"minimum_reachability":50,"rank_candidates":false,"preferred_side":"neither","search_cutoff":100,"street_side_tolerance":5}],"date_time":{"type":0}}
+  ],
+  "test_trace_route_edge_walk_expected_error_code": [
+    {"costing":"auto","shape_match":"edge_walk","shape":[{"lat":52.088548,"lon":5.15357,"accuracy":30,"time":2},{"lat":52.088627,"lon":5.153269,"accuracy":30,"time":4},{"lat":52.08864,"lon":5.15298,"accuracy":30,"time":6},{"lat":52.08861,"lon":5.15272,"accuracy":30,"time":8},{"lat":52.08863,"lon":5.15253,"accuracy":30,"time":10},{"lat":52.08851,"lon":5.15249,"accuracy":30,"time":12}]}
+  ],
+  "test_trace_route_map_snap_expected_error_code": [
+    {"costing":"auto","shape_match":"map_snap","shape":[{"lat":52.088548,"lon":5.15357,"radius":5,"time":2},{"lat":52.088627,"lon":5.153269,"radius":5,"time":4},{"lat":52.08864,"lon":5.15298,"radius":5,"time":6},{"lat":52.08861,"lon":5.15272,"radius":5,"time":8},{"lat":52.08863,"lon":5.15253,"radius":5,"time":10},{"lat":52.08851,"lon":5.15249,"radius":5,"time":12}]}
+  ],
+  "test_trace_attributes_edge_walk_expected_error_code": [
+    {"costing":"auto","shape_match":"edge_walk","shape":[{"lat":52.088548,"lon":5.15357,"accuracy":30,"time":2},{"lat":52.088627,"lon":5.153269,"accuracy":30,"time":4},{"lat":52.08864,"lon":5.15298,"accuracy":30,"time":6},{"lat":52.08861,"lon":5.15272,"accuracy":30,"time":8},{"lat":52.08863,"lon":5.15253,"accuracy":30,"time":10},{"lat":52.08851,"lon":5.15249,"accuracy":30,"time":12}]}
+  ],
+  "test_trace_attributes_map_snap_expected_error_code": [
+    {"costing":"auto","shape_match":"map_snap","shape":[{"lat":52.088548,"lon":5.15357,"radius":5,"time":2},{"lat":52.088627,"lon":5.153269,"radius":5,"time":4},{"lat":52.08864,"lon":5.15298,"radius":5,"time":6},{"lat":52.08861,"lon":5.15272,"radius":5,"time":8},{"lat":52.08863,"lon":5.15253,"radius":5,"time":10},{"lat":52.08851,"lon":5.15249,"radius":5,"time":12}]}
+  ],
+  "test_topk_validate": [
+    {"costing":"auto","best_paths":2,"shape_match":"map_snap","shape":[{"lat":52.088548,"lon":5.15357,"accuracy":30,"time":2},{"lat":52.088627,"lon":5.153269,"accuracy":30,"time":4},{"lat":52.08864,"lon":5.15298,"accuracy":30,"time":6},{"lat":52.08861,"lon":5.15272,"accuracy":30,"time":8},{"lat":52.08863,"lon":5.15253,"accuracy":30,"time":10},{"lat":52.08851,"lon":5.15249,"accuracy":30,"time":12}]},
+    {"costing":"auto","best_paths":4,"shape_match":"map_snap","shape":[{"lat":52.09579,"lon":5.13137,"accuracy":5,"time":2},{"lat":52.09652,"lon":5.13184,"accuracy":5,"time":4}]}
+  ],
+  "test_topk_fork_alternate": [
+    {"trace_options":{"search_radius":0},"costing":"auto","best_paths":2,"shape_match":"map_snap","shape":[{"lat":52.08511,"lon":5.15085,"accuracy":10,"time":2},{"lat":52.08533,"lon":5.15109,"accuracy":20,"time":4},{"lat":52.08539,"lon":5.151,"accuracy":20,"time":6}]}
+  ],
+  "test_topk_loop_alternate": [
+    {"costing":"auto","best_paths":2,"shape_match":"map_snap","shape":[{"lat":52.0886,"lon":5.1535,"accuracy":10},{"lat":52.088619,"lon":5.15315,"accuracy":20},{"lat":52.08855,"lon":5.152652,"accuracy":25},{"lat":52.0883,"lon":5.152183,"accuracy":20},{"lat":52.088062,"lon":5.151963,"accuracy":20}]}
+  ],
+  "test_topk_frontage_alternate": [
+    {"costing":"auto","best_paths":2,"shape_match":"map_snap","shape":[{"lat":52.07956040090567,"lon":5.138160288333893,"accuracy":10,"time":2},{"lat":52.07957358807355,"lon":5.138508975505829,"accuracy":10,"time":4},{"lat":52.07959666560798,"lon":5.138905942440034,"accuracy":10,"time":6},{"lat":52.0796213915245,"lon":5.139262676239015,"accuracy":10,"time":8},{"lat":52.079637875461195,"lon":5.139581859111787,"accuracy":10,"time":10},{"lat":52.07964776582031,"lon":5.139828622341157,"accuracy":10,"time":12},{"lat":52.07985600778458,"lon":5.140412178230286,"accuracy":10,"time":14}]}
+  ],
+  "test_now_matches": [
+    {"date_time":{"type":0},"shape_match":"map_snap","costing":"auto","encoded_polyline":"oeyjbBqfjwHeO~M}x@`u@wDmh@oCcd@sAiVcAaKe@cBaNe[u^qg@qH`u@cL{Tmr@c{AtTu_@xVsd@"}
+  ],
+  "test_leg_duration_trimming": [
+    [{"lat":52.0865058,"lon":5.1201,"type":"break","node_snap_tolerance":0},{"lat":52.0865512,"lon":5.1201,"type":"via","node_snap_tolerance":0},{"lat":52.0867449,"lon":5.12,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.12705182,"lon":5.0892165,"type":"break","node_snap_tolerance":0},{"lat":52.1267117,"lon":5.089842,"type":"via","node_snap_tolerance":0},{"lat":52.1261379,"lon":5.0907894,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.0865058,"lon":5.1201,"type":"break","node_snap_tolerance":0},{"lat":52.0865512,"lon":5.1201,"type":"break","node_snap_tolerance":0},{"lat":52.0867449,"lon":5.12,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.12705182,"lon":5.0892165,"type":"break","node_snap_tolerance":0},{"lat":52.1267117,"lon":5.089842,"type":"break","node_snap_tolerance":0},{"lat":52.1261379,"lon":5.0907894,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.0940283,"lon":5.1133286,"type":"break","node_snap_tolerance":0},{"lat":52.0938604,"lon":5.1133609,"type":"break","node_snap_tolerance":0},{"lat":52.0935827,"lon":5.1133893,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.0939489,"lon":5.1136976,"type":"break","node_snap_tolerance":0},{"lat":52.0939837,"lon":5.1139511,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.0957652,"lon":5.1101366,"type":"break","node_snap_tolerance":0},{"lat":52.0959457,"lon":5.1106847,"type":"break","node_snap_tolerance":0},{"lat":52.0962535,"lon":5.1116988,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.0957652,"lon":5.1101366,"type":"break","node_snap_tolerance":0},{"lat":52.0959457,"lon":5.1106847,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.0959457,"lon":5.1106847,"type":"break","node_snap_tolerance":0},{"lat":52.0962535,"lon":5.1116988,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.108781,"lon":5.1057369,"type":"break","node_snap_tolerance":0},{"lat":52.108982,"lon":5.1054472,"type":"break","node_snap_tolerance":0},{"lat":52.10918,"lon":5.1051449,"type":"break","node_snap_tolerance":0},{"lat":52.109407,"lon":5.1047962,"type":"break","node_snap_tolerance":0},{"lat":52.109589,"lon":5.1044422,"type":"break","node_snap_tolerance":0},{"lat":52.109806,"lon":5.1041525,"type":"break","node_snap_tolerance":0},{"lat":52.11003,"lon":5.1038306,"type":"break","node_snap_tolerance":0},{"lat":52.110244,"lon":5.1034766,"type":"break","node_snap_tolerance":0},{"lat":52.110521,"lon":5.1031029,"type":"break","node_snap_tolerance":0},{"lat":52.110735,"lon":5.1027846,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.0826293,"lon":5.1267623,"type":"break","node_snap_tolerance":0},{"lat":52.0835867,"lon":5.1276355,"type":"break","node_snap_tolerance":0},{"lat":52.0837127,"lon":5.1277763,"type":"break","node_snap_tolerance":0},{"lat":52.0839615,"lon":5.1280204,"type":"break","node_snap_tolerance":0},{"lat":52.0841756,"lon":5.1282906,"type":"break","node_snap_tolerance":0}],
+    [{"lat":52.0609108,"lon":5.0924059,"type":"break","node_snap_tolerance":0},{"lat":52.0605926,"lon":5.0962937,"type":"break","node_snap_tolerance":0},{"lat":52.0604866,"lon":5.0975675,"type":"break","node_snap_tolerance":0},{"lat":52.0601766,"lon":5.1005663,"type":"break","node_snap_tolerance":0}]
+  ],
+  "test_discontinuity_on_same_edge": [
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.0948884,"lon":5.1112737,"type":"break"},{"lat":52.0949312,"lon":5.1118285,"type":"break"},{"lat":52.1054861,"lon":5.1289207,"type":"break"},{"lat":52.094892,"lon":5.1113874,"type":"break"},{"lat":52.0949182,"lon":5.1116986,"type":"break"}]},
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.0962541,"lon":5.1129487,"type":"break"},{"lat":52.0959946,"lon":5.1120336,"type":"break"},{"lat":52.1054861,"lon":5.1289207,"type":"break"},{"lat":52.096176,"lon":5.1126547,"type":"break"},{"lat":52.0960736,"lon":5.1123291,"type":"break"}]},
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.0963956,"lon":5.1133696,"type":"break"},{"lat":52.0959223,"lon":5.1118128,"type":"break"},{"lat":52.1108625,"lon":5.1325334,"type":"break"},{"lat":52.0962053,"lon":5.1128136,"type":"break"},{"lat":52.0960736,"lon":5.1123291,"type":"break"},{"lat":52.0963029,"lon":5.1131075,"type":"break"},{"lat":52.0959906,"lon":5.112059,"type":"break"}]},
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.095611,"lon":5.0978352,"type":"break"},{"lat":52.0956407,"lon":5.0974388,"type":"break"},{"lat":52.0956612,"lon":5.0971513,"type":"break"},{"lat":52.0956258,"lon":5.0973227,"type":"break"},{"lat":52.0956068,"lon":5.0976801,"type":"break"},{"lat":52.0956105,"lon":5.0975165,"type":"break"},{"lat":52.0956333,"lon":5.0972287,"type":"break"}]}
+  ],
+  "test_discontinuity_duration_trimming": [
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.1055358,"lon":5.1208866,"type":"break"},{"lat":52.1044362,"lon":5.1259572,"type":"break"},{"lat":52.1130862,"lon":5.1445529,"type":"break"},{"lat":52.113046,"lon":5.1444851,"type":"break"},{"lat":52.1130186,"lon":5.1444687,"type":"break"}]},
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.1047614,"lon":5.1245468,"type":"break"},{"lat":52.1022218,"lon":5.1299002,"type":"break"},{"lat":52.1131029,"lon":5.1440879,"type":"break"},{"lat":52.113135,"lon":5.1440195,"type":"break"},{"lat":52.1131857,"lon":5.1439104,"type":"break"}]},
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.1089306,"lon":5.1226142,"type":"break"},{"lat":52.1060622,"lon":5.1256574,"type":"break"},{"lat":52.0873837,"lon":5.1442371,"type":"break"},{"lat":52.087297,"lon":5.1439155,"type":"break"},{"lat":52.0872151,"lon":5.1436803,"type":"break"}]}
+  ],
+  "test_transition_matching": [
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.1003455,"lon":5.1194303,"type":"break"},{"lat":52.1003954,"lon":5.119022,"type":"break"}]},
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.1011859,"lon":5.1209135,"type":"break"},{"lat":52.1009284,"lon":5.1204603,"type":"break"}]}
+  ],
+  "test_loop_matching": [
+    {"shape":[{"lat":52.0992698,"lon":5.1071285,"type":"break_through","node_snap_tolerance":0},{"lat":52.0990768,"lon":5.1069392,"type":"break_through","node_snap_tolerance":0},{"lat":52.0995259,"lon":5.1073563,"type":"break_through","node_snap_tolerance":0}],"costing":"auto","shape_match":"map_snap"},
+    {"shape":[{"lat":52.1183497,"lon":5.1171364,"type":"break_through","node_snap_tolerance":0},{"lat":52.1181338,"lon":5.1188697,"type":"break_through","node_snap_tolerance":0},{"lat":52.1182095,"lon":5.1170544,"type":"break_through","node_snap_tolerance":0}],"costing":"auto","shape_match":"map_snap"},
+    {"shape":[{"lat":52.1181394,"lon":5.1168568,"type":"break_through","node_snap_tolerance":0},{"lat":52.1181338,"lon":5.1188697,"type":"break_through","node_snap_tolerance":0},{"lat":52.1183749,"lon":5.1173171,"type":"break_through","node_snap_tolerance":0}],"costing":"auto","shape_match":"map_snap"},
+    {"shape":[{"lat":52.1185567,"lon":5.1226105,"type":"break_through","node_snap_tolerance":0},{"lat":52.1189432,"lon":5.1244406,"type":"break_through","node_snap_tolerance":0},{"lat":52.1183977,"lon":5.1223398,"type":"break_through","node_snap_tolerance":0}],"costing":"auto","shape_match":"map_snap"},
+    {"shape":[{"lat":52.1201857,"lon":5.1153547,"type":"break_through","node_snap_tolerance":0},{"lat":52.1191862,"lon":5.116568,"type":"break_through","node_snap_tolerance":0},{"lat":52.1206734,"lon":5.1161527,"type":"break_through","node_snap_tolerance":0}],"costing":"auto","shape_match":"map_snap"},
+    {"shape":[{"lat":52.119192,"lon":5.1026068,"type":"break_through","node_snap_tolerance":0},{"lat":52.1189946,"lon":5.1029042,"type":"break_through","node_snap_tolerance":0},{"lat":52.1192212,"lon":5.1024556,"type":"break_through","node_snap_tolerance":0}],"costing":"auto","shape_match":"map_snap"}
+  ],
+  "test_loop_matching_walk_or_snap": [
+    {"shape_match":"walk_or_snap","shape":[{"lat":52.11870746741026,"lon":5.117783546447755,"type":"break","node_snap_tolerance":0},{"lat":52.11905661947785,"lon":5.118234157562257,"type":"via","node_snap_tolerance":0},{"lat":52.11934977334695,"lon":5.117751359939576,"type":"via","node_snap_tolerance":0},{"lat":52.118852398789194,"lon":5.116935968399049,"type":"via","node_snap_tolerance":0},{"lat":52.11852959643748,"lon":5.117445588111878,"type":"via","node_snap_tolerance":0},{"lat":52.11870746741026,"lon":5.117783546447755,"type":"break","node_snap_tolerance":0}],"costing":"auto"}
+  ],
+  "test_intersection_matching": [
+    {"shape":[{"lat":52.098127,"lon":5.129618,"type":"break","node_snap_tolerance":0},{"lat":52.098128,"lon":5.129725,"type":"break","node_snap_tolerance":0}],"costing":"auto","shape_match":"map_snap"},
+    {"shape":[{"lat":52.098134,"lon":5.130043,"type":"break","node_snap_tolerance":5},{"lat":52.098125,"lon":5.130946,"type":"break","node_snap_tolerance":5},{"lat":52.098064,"lon":5.131499,"type":"break","node_snap_tolerance":5},{"lat":52.098087,"lon":5.131504,"type":"break","node_snap_tolerance":5}],"costing":"auto","shape_match":"map_snap"},
+    {"shape":[{"lat":52.095164,"lon":5.12856,"type":"break","node_snap_tolerance":5},{"lat":52.095295,"lon":5.130906,"type":"break","node_snap_tolerance":5},{"lat":52.094478,"lon":5.130406,"type":"break","node_snap_tolerance":5}],"costing":"auto","shape_match":"map_snap"}
+  ],
+  "test_degenerate_match": [
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.098128,"lon":5.129725,"type":"break","time":10},{"lat":52.098128,"lon":5.129725,"type":"break","time":169}],"trace_options":{"interpolation_distance":0}}
+  ],
+  "interpolation": [
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.082829,"lon":5.087129,"type":"break"},{"lat":52.08287,"lon":5.086956,"type":"break"},{"lat":52.08287,"lon":5.08696,"type":"break"},{"lat":52.082855,"lon":5.087024,"type":"break"}]},
+    {"trace_options":{"interpolation_distance":20},"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lat":52.0749799,"lon":5.1141067,"type":"break"},{"lat":52.0750399,"lon":5.1141172,"type":"break"},{"lat":52.0750431,"lon":5.1141172,"type":"break"},{"lat":52.0750392,"lon":5.1141197,"type":"break"}]}
+  ],
+  "duplicated_end_points": [
+    {"shape":[{"lat":52.09617,"lon":5.121475,"type":"break","radius":10},{"lat":52.09617,"lon":5.121475,"type":"break","radius":10},{"lat":52.09617,"lon":5.121475,"type":"break","radius":10}],"costing":"auto","format":"osrm","shape_match":"map_snap","trace_options":{"interpolation_distance":30}},
+    {"shape":[{"lat":52.1214847,"lon":5.1011657,"type":"break"},{"lat":52.1214847,"lon":5.1011657,"type":"break"},{"lat":52.1214847,"lon":5.1011657,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"},{"lat":52.1217638,"lon":5.1011698,"type":"break"}],"costing":"auto","format":"osrm","shape_match":"map_snap"},
+    {"shape":[{"lat":52.1214847,"lon":5.1011657,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"},{"lat":52.1217638,"lon":5.1011698,"type":"break"}],"costing":"auto","format":"osrm","shape_match":"map_snap"},
+    {"shape":[{"lat":52.1214847,"lon":5.1011657,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"}],"costing":"auto","format":"osrm","shape_match":"map_snap"},
+    {"shape":[{"lat":52.1214847,"lon":5.1011657,"type":"break"},{"lat":52.1214847,"lon":5.1011657,"type":"break"},{"lat":52.1214847,"lon":5.1011657,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"},{"lat":52.1215641,"lon":5.1010741,"type":"break"}],"costing":"auto","format":"osrm","shape_match":"map_snap","trace_options":{"interpolation_distance":0}},
+    {"shape":[{"lat":52.09531,"lon":5.11413,"type":"break"},{"lat":52.09531,"lon":5.11413,"type":"break"},{"lat":52.09531,"lon":5.11413,"type":"break"}],"costing":"auto","format":"osrm","shape_match":"map_snap","trace_options":{"interpolation_distance":0}},
+    {"shape":[{"lat":52.09531,"lon":5.11413,"type":"break"},{"lat":52.09531,"lon":5.11413,"type":"break"},{"lat":52.09531,"lon":5.11413,"type":"break"}],"costing":"auto","format":"osrm","shape_match":"map_snap"}
+  ],
+  "no_edge_candidates": [
+    {"shape":[{"lat":"52.0954408","lon":"5.1135341","type":"break","radius":15},{"lat":"52.0954819","lon":"5.1135190","type":"break","radius":15}],"costing":"auto","shape_match":"map_snap","format":"osrm","trace_options":{"interpolation_distance":0}},
+    {"shape":[{"lat":"52.0954408","lon":"5.1135341","type":"break","radius":15},{"lat":"52.0954819","lon":"5.1135190","type":"break","radius":15},{"lat":"52.0954010","lon":"5.1135599","type":"break","radius":15}],"costing":"auto","shape_match":"map_snap","format":"osrm","trace_options":{"interpolation_distance":0}},
+    {"shape":[{"lat":"52.0954342","lon":"5.1140063","type":"break","radius":15},{"lat":"52.0954819","lon":"5.1135190","type":"break","radius":15}],"costing":"auto","shape_match":"map_snap","format":"osrm","trace_options":{"interpolation_distance":0}}
+  ],
+  "test_breakage_distance_error_handling": [
+    {"costing":"auto","shape_match":"edge_walk","shape":[{"lat":52.0764279,"lon":5.0323097,"type":"break","radius":15},{"lat":52.1022785,"lon":5.1391531,"type":"break","radius":15}]}
+  ],
+  "openlr_parameter_true_osrm_api": [
+    {"costing":"auto","linear_references":true,"format":"osrm","shape_match":"map_snap","shape":[{"lon":5.08531221,"lat":52.0938563,"type":"break"},{"lon":5.0865867,"lat":52.0930211,"type":"break"}]}
+  ],
+  "openlr_parameter_true_native_api": [
+    {"costing":"auto","linear_references":true,"shape_match":"map_snap","shape":[{"lon":5.08531221,"lat":52.0938563,"type":"break"},{"lon":5.0865867,"lat":52.0930211,"type":"break"}]}
+  ],
+  "openlr_parameter_falsy_api": [
+    {"costing":"auto","linear_references":false,"format":"osrm","shape_match":"map_snap","shape":[{"lon":5.08531221,"lat":52.0938563,"type":"break"},{"lon":5.0865867,"lat":52.0930211,"type":"break"}]},
+    {"costing":"auto","format":"osrm","shape_match":"map_snap","shape":[{"lon":5.08531221,"lat":52.0938563,"type":"break"},{"lon":5.0865867,"lat":52.0930211,"type":"break"}]}
+  ],
+  "openlr_parameter_falsy_native_api": [
+    {"costing":"auto","linear_references":false,"shape_match":"map_snap","shape":[{"lon":5.08531221,"lat":52.0938563,"type":"break"},{"lon":5.0865867,"lat":52.0930211,"type":"break"}]},
+    {"costing":"auto","shape_match":"map_snap","shape":[{"lon":5.08531221,"lat":52.0938563,"type":"break"},{"lon":5.0865867,"lat":52.0930211,"type":"break"}]}
+  ]
+}
