@@ -13,6 +13,9 @@ const Blocks = @import("../graph/blocks.zig").Blocks;
 const transit_coverage = @import("../graph/transit_coverage.zig");
 const coverage = @import("../graph/coverage.zig");
 const recent_places = @import("../graph/recent.zig");
+const range_cache = @import("../graph/range_cache.zig");
+const range_http = @import("../graph/range_http.zig");
+const range_manifest = @import("../graph/range_manifest.zig");
 const Coordinate = @import("../graph/format.zig").Coordinate;
 const candidates = @import("../snap/search.zig");
 const cache = @import("../accel/cache.zig");
@@ -24,9 +27,29 @@ const ArenaOptions = @import("../infra/arena.zig").ArenaOptions;
 const Allocator = std.mem.Allocator;
 const Flag = std.atomic.Value(bool);
 
+/// Connections that fetch what a server needs before it can begin.
+const fetchers = 4;
+
+/// Where a bundle is, if not on this machine.
+pub const Origin = struct {
+    /// The sections are below this address, for `Range` requests.
+    url: []const u8,
+    /// The file that `zr bundle-manifest` wrote, read again at each reload.
+    manifest: []const u8,
+    /// How long to wait after the rest of the bundle could not be fetched.
+    retry_ms: u32 = 10_000,
+};
+
+const never: Flag = .init(false);
+
 pub const Settings = struct {
-    /// The bundle directory, looked up again at each reload.
+    /// The bundle directory, looked up again at each reload. With an origin
+    /// the directory to keep its sections in.
     path: []const u8,
+    /// Serve a bundle while it is being fetched.
+    origin: ?Origin = null,
+    /// Gives up on fetching what a dataset needs to open.
+    stopping: *const Flag = &never,
     /// Memory for metrics that are in no file and for building one. Zero
     /// serves without them.
     metric_bytes: u64 = 0,
@@ -49,10 +72,86 @@ pub const Settings = struct {
     search_bytes: usize = (ArenaOptions{}).cap_bytes,
 };
 
+/// A bundle that is served while the rest of it is being fetched.
+const Remote = struct {
+    gpa: Allocator,
+    manifest: []const u8,
+    origin: range_http.Origin,
+    cache: range_cache.Cache,
+    retry_ms: u32,
+    worker: ?std.Thread = null,
+
+    /// Fetch what the searches read. After an error the next attempt goes on
+    /// from there, also in another process.
+    fn open(gpa: Allocator, settings: Settings, from: Origin) !*Remote {
+        const self = try gpa.create(Remote);
+        errdefer gpa.destroy(self);
+        self.* = .{ .gpa = gpa, .manifest = try readManifest(gpa, from.manifest), .origin = undefined, .cache = undefined, .retry_ms = from.retry_ms };
+        errdefer gpa.free(self.manifest);
+        self.origin = try .open(gpa, from.url);
+        errdefer self.origin.close(gpa);
+        const parent = try io.Directory.open(settings.path);
+        defer parent.close();
+        self.cache = try .open(gpa, parent, self.manifest, self.origin.source(), .{}, .none);
+        errdefer self.cache.close();
+        try self.cache.fetchAll(range_cache.later.complement(), fetchers, settings.stopping);
+        return self;
+    }
+
+    fn readManifest(gpa: Allocator, path: []const u8) ![]const u8 {
+        const file = try io.Mapping.mapFile(path, .read_only);
+        defer file.unmap();
+        return gpa.dupe(u8, file.bytes);
+    }
+
+    /// Fetch the rest beside the requests.
+    fn start(self: *Remote) !void {
+        self.worker = try std.Thread.spawn(.{}, complete, .{self});
+    }
+
+    fn complete(self: *Remote) void {
+        const buffer = self.gpa.alloc(u8, range_cache.next_bytes) catch |err| return self.giveUp(err);
+        defer self.gpa.free(buffer);
+        var at: range_cache.Cache.Position = .{};
+        var failing = false;
+        while (!self.cache.abandoned.load(.acquire)) {
+            const more = self.cache.fetchNext(&at, buffer) catch |err| {
+                if (!failing and err != error.Cancelled) std.log.warn("the rest of the graph cannot be fetched now, another attempt follows every {d} ms ({t})", .{ self.retry_ms, err });
+                failing = true;
+                var waited: u32 = 0;
+                while (waited < self.retry_ms and !self.cache.abandoned.load(.acquire)) : (waited += 50) io.sleepMs(50);
+                continue;
+            };
+            if (failing) std.log.info("the rest of the graph is being fetched again", .{});
+            failing = false;
+            if (more) continue;
+            self.cache.finish() catch |err| return self.giveUp(err);
+            std.log.info("the whole graph is on this machine now", .{});
+            return;
+        }
+    }
+
+    fn giveUp(_: *Remote, err: anyerror) void {
+        std.log.warn("the rest of the graph is only fetched as requests need it ({t})", .{err});
+    }
+
+    /// Ends the worker, which can take as long as one transfer.
+    fn close(self: *Remote) void {
+        self.cache.abandoned.store(true, .release);
+        if (self.worker) |worker| worker.join();
+        self.cache.close();
+        self.origin.close(self.gpa);
+        self.gpa.free(self.manifest);
+        self.gpa.destroy(self);
+    }
+};
+
 /// A graph with everything that is derived from it. It does not move,
 /// because the metrics point into it.
 pub const Dataset = struct {
     gpa: Allocator,
+    /// Only for a bundle with an origin.
+    remote: ?*Remote = null,
     /// The bundle's, also when the path leads to another one by now.
     directory: io.Directory,
     bundle: reader.Bundle,
@@ -84,14 +183,20 @@ pub const Dataset = struct {
         errdefer gpa.destroy(blocks);
         blocks.* = .{ .gpa = gpa };
         if (diagnostic) |d| d.section = null;
-        const directory = try io.Directory.open(settings.path);
+        const remote: ?*Remote = if (settings.origin) |origin| try .open(gpa, settings, origin) else null;
+        errdefer if (remote) |from| from.close();
+        const directory = if (remote) |from| try from.cache.dir.again() else try io.Directory.open(settings.path);
         errdefer directory.close();
         self.* = .{
             .gpa = gpa,
+            .remote = remote,
             .blocks = blocks,
             .directory = directory,
-            .bundle = try reader.Bundle.openInDir(directory, diagnostic),
-            .last_modified = io.lastModifiedSeconds(settings.path),
+            .bundle = if (remote) |from|
+                try reader.Bundle.openRemote(&from.cache, .none, diagnostic)
+            else
+                try reader.Bundle.openInDir(directory, diagnostic),
+            .last_modified = io.lastModifiedSeconds(if (settings.origin) |origin| origin.manifest else settings.path),
         };
         errdefer self.bundle.close();
         self.serving = .init(&self.bundle.view);
@@ -125,6 +230,8 @@ pub const Dataset = struct {
         if (settings.metric_bytes != 0 and (self.bundle.view.live_traffic != null or self.bundle.view.predicted_traffic != null))
             try self.limitSpeeds(&self.bundle.view);
         try self.openMetrics(settings);
+        errdefer self.closeMetrics();
+        if (remote) |from| try from.start();
         return self;
     }
 
@@ -234,19 +341,28 @@ pub const Dataset = struct {
             .topology = topology,
             .settings = .{ .max_bytes = settings.metric_bytes, .max_file_bytes = settings.metric_file_bytes, .threads = settings.metric_threads },
             .graph_hash = self.bundle.view.contentHash(),
-            .directory = try io.Directory.open(settings.metric_dir orelse settings.path),
+            .directory = if (settings.metric_dir) |path| try io.Directory.open(path) else try self.directory.again(),
         };
         errdefer metrics.directory.?.close();
         try metrics.start();
         self.metrics = metrics;
     }
 
+    fn closeMetrics(self: *Dataset) void {
+        const metrics = self.metrics orelse return;
+        metrics.deinit();
+        self.gpa.destroy(metrics);
+    }
+
+    /// Bytes of the bundle that are on this machine, and all of them. Null for
+    /// a bundle that was complete from the start.
+    pub fn fetched(self: *const Dataset) ?range_cache.Progress {
+        return if (self.remote) |remote| remote.cache.progress() else null;
+    }
+
     /// Call when no request can use the dataset any more.
     pub fn close(self: *Dataset) void {
-        if (self.metrics) |metrics| {
-            metrics.deinit();
-            self.gpa.destroy(metrics);
-        }
+        self.closeMetrics();
         self.dropLimits();
         self.dropRecent();
         if (self.responses) |kept| {
@@ -266,6 +382,7 @@ pub const Dataset = struct {
         }
         self.bundle.close();
         self.directory.close();
+        if (self.remote) |remote| remote.close();
         self.gpa.destroy(self);
     }
 
@@ -326,6 +443,8 @@ pub const Dataset = struct {
 pub const Report = struct {
     /// The section file that was refused, if it was one.
     section: ?[]const u8 = null,
+    /// The manifest is the one that is served, so there was nothing to do.
+    unchanged: bool = false,
 };
 
 pub const Current = struct {
@@ -361,8 +480,10 @@ pub const Current = struct {
         const pins = try gpa.alloc(Pin, workers);
         errdefer gpa.free(pins);
         @memset(pins, .{});
-        const first = try Dataset.open(gpa, settings, diagnostic);
-        return .{ .gpa = gpa, .settings = settings, .active = .init(first), .pins = pins, .stopping = stopping };
+        var opened = settings;
+        opened.stopping = stopping;
+        const first = try Dataset.open(gpa, opened, diagnostic);
+        return .{ .gpa = gpa, .settings = opened, .active = .init(first), .pins = pins, .stopping = stopping };
     }
 
     /// Call when all workers and reloads have ended.
@@ -415,6 +536,16 @@ pub const Current = struct {
         defer self.reloading.store(false, .release);
         if (self.stopping.load(.acquire)) return error.Cancelled;
 
+        if (self.settings.origin) |origin| {
+            // Its directory belongs to the dataset that is served.
+            const manifest = try Remote.readManifest(self.gpa, origin.manifest);
+            defer self.gpa.free(manifest);
+            const key = std.fmt.bytesToHex(try range_manifest.digestFile(manifest, .none), .lower);
+            if (std.mem.eql(u8, &key, &self.active.load(.acquire).remote.?.cache.key)) {
+                report.unchanged = true;
+                return;
+            }
+        }
         var diagnostic: reader.Diagnostic = .{};
         const next = Dataset.open(self.gpa, self.settings, &diagnostic) catch |err| {
             if (diagnostic.section) |kind| report.section = kind.filename();

@@ -84,10 +84,15 @@ pub const Admin = struct {
             try writer.field("error", @as([]const u8, @errorName(err)));
             if (report.section) |section| try writer.field("section", section);
         }
+        if (report.unchanged) try writer.field("unchanged", true);
         const uuid = std.fmt.bytesToHex(pinned.dataset.bundle.view.dataset_uuid, .lower);
         try writer.field("dataset", @as([]const u8, &uuid));
         try writer.field("tileset_last_modified", @as(u64, pinned.dataset.last_modified));
         try writer.field("reloads", region.datasets.reloads.load(.monotonic));
+        if (pinned.dataset.fetched()) |progress| {
+            try writer.field("fetched_bytes", progress.present);
+            try writer.field("total_bytes", progress.total);
+        }
         try writer.endObject();
     }
 

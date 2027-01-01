@@ -77,7 +77,7 @@ pub const Runtime = struct {
 
     /// `workers` is how many requests can be under way at once.
     pub fn openGraph(self: *Runtime, settings: config.Config.ZigRouting, workers: usize, with_metrics: bool) !void {
-        const only: [1]config.Config.Bundle = .{.{ .name = "", .path = settings.bundle_path orelse "" }};
+        const only: [1]config.Config.Bundle = .{.{ .name = "", .path = settings.bundle_path orelse "", .origin = settings.bundle_origin, .manifest = settings.bundle_manifest }};
         const bundles = if (settings.bundle_path != null) &only else settings.bundles;
         if (bundles.len == 0) return;
         try self.graphs.ensureTotalCapacity(gpa, bundles.len);
@@ -95,6 +95,7 @@ pub const Runtime = struct {
     fn openBundle(self: *Runtime, settings: config.Config.ZigRouting, bundle: config.Config.Bundle, workers: usize, with_metrics: bool) !dataset.Current {
         var opened = graphSettings(settings);
         opened.path = bundle.path;
+        if (bundle.origin) |url| opened.origin = .{ .url = url, .manifest = bundle.manifest.? };
         // They would take each other's metrics for old ones.
         if (with_metrics and bundle.name.len != 0) if (settings.metric_dir) |directory| {
             opened.metric_dir = try std.fs.path.join(self.paths.allocator(), &.{ directory, bundle.name });
@@ -183,7 +184,7 @@ pub const Runtime = struct {
         var report: dataset.Report = .{};
         const space = if (region.name.len == 0) "" else " ";
         if (region.datasets.reload(&self.svc, &report)) |_| {
-            std.log.info("the graph{s}{s} was reloaded", .{ space, region.name });
+            std.log.info("the graph{s}{s} {s}", .{ space, region.name, if (report.unchanged) "is the newest one already" else "was reloaded" });
         } else |err| switch (err) {
             error.ReloadInProgress => io.reload_requested.store(true, .release),
             error.Cancelled => {},

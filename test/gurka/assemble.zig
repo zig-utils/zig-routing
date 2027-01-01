@@ -9364,6 +9364,198 @@ test "a server reads ahead at its start where requests went before" {
     try testing.expectEqual(before.len, (try recent_places.read(a, directory)).?.len);
 }
 
+/// Serves the files of a bundle in ranges, as a store of objects does.
+const SectionServer = struct {
+    bundle: std.atomic.Value(*const routing.graph.reader.Bundle),
+    calls: std.atomic.Value(u32) = .init(0),
+    down: std.atomic.Value(bool) = .init(false),
+    /// Refuse the long ranges of the worker that fetches the rest.
+    short_only: std.atomic.Value(bool) = .init(false),
+
+    fn handle(context: *anyopaque, _: *routing.server.http.Ctx, req: *const routing.server.http.Request, res: *routing.server.http.Response) void {
+        const self: *SectionServer = @ptrCast(@alignCast(context));
+        self.reply(req, res) catch {
+            res.status = 503;
+            res.body.clearRetainingCapacity();
+        };
+    }
+
+    fn reply(self: *SectionServer, req: *const routing.server.http.Request, res: *routing.server.http.Response) !void {
+        if (self.down.load(.acquire)) return error.Down;
+        const kind = for (std.enums.values(format.SectionKind)) |kind| {
+            if (std.mem.eql(u8, kind.filename(), std.fs.path.basename(req.path))) break kind;
+        } else return error.UnknownFile;
+        const bytes = self.bundle.load(.acquire).mappings.get(kind).bytes;
+        const range = (req.header("range") orelse return error.MissingRange)["bytes=".len..];
+        const dash = std.mem.indexOfScalar(u8, range, '-') orelse return error.InvalidRange;
+        const first = try std.fmt.parseUnsigned(usize, range[0..dash], 10);
+        const last = try std.fmt.parseUnsigned(usize, range[dash + 1 ..], 10);
+        if (first > last or last >= bytes.len) return error.InvalidRange;
+        if (routing.graph.range_cache.later.contains(kind) and self.short_only.load(.acquire) and last - first >= routing.graph.range_manifest.extent_size) return error.Refused;
+        _ = self.calls.fetchAdd(1, .monotonic);
+        res.status = 206;
+        res.content_type = "application/octet-stream";
+        try res.addHeader(try std.fmt.allocPrint(res.gpa, "Content-Range: bytes {d}-{d}/{d}", .{ first, last, bytes.len }));
+        try res.writeBody(bytes[first .. last + 1]);
+    }
+};
+
+test "a graph is served while it is being fetched" {
+    const Current = routing.api.dataset.Current;
+    const range_manifest = routing.graph.range_manifest;
+    const Bundle = routing.graph.reader.Bundle;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var random = std.Random.DefaultPrng.init(105);
+    // Every street has a long name of its own, so that they fill many extents.
+    var town = try townDataset(a, random.random(), 20, 20);
+    const ways = try a.dupe(gurka.OsmWay, town.ways);
+    for (ways, 0..) |*way, i| {
+        var tags: std.ArrayList(gurka.Tag) = .empty;
+        for (way.tags) |tag| if (!std.mem.eql(u8, tag.key, "name")) try tags.append(a, tag);
+        var name: [200]u8 = undefined;
+        for (&name) |*letter| letter.* = random.random().intRangeAtMost(u8, 'a', 'z');
+        try tags.append(a, .{ .key = "name", .value = try std.fmt.allocPrint(a, "Street {d} {s}", .{ i, name }) });
+        way.tags = tags.items;
+    }
+    town.ways = ways;
+    const options: build.assemble.Options = .{ .scratch_dir = "", .workers = 2, .ordering = .{ .kind = .nested_dissection, .leaf_edges = 24 } };
+    var built = try Built.assembleWithOptions(town, options);
+    defer built.deinit();
+    var newer = try Built.assembleWithOptions(try townDataset(a, random.random(), 6, 6), options);
+    defer newer.deinit();
+    try testing.expect(built.bundle.mappings.get(.cold).bytes.len > 6 * range_manifest.extent_size);
+
+    const copy = try built.root.createChild("copy");
+    defer built.root.deleteTree("copy") catch {};
+    defer copy.close();
+    const manifest = try range_manifest.encode(a, &built.bundle, .none);
+    try copy.writeAtomic("manifest", manifest);
+    const root = try std.fmt.allocPrint(a, "{s}/copy", .{built.name});
+
+    var sections: SectionServer = .{ .bundle = .init(&built.bundle), .short_only = .init(true) };
+    var server = routing.server.http.Server.init(testing.allocator, .{ .address = .loopback_any_port, .threads = 2 }, .{ .context = &sections, .handle = SectionServer.handle });
+    try server.start();
+    defer server.stop();
+
+    var stopping: std.atomic.Value(bool) = .init(false);
+    const settings: routing.api.dataset.Settings = .{
+        .path = root,
+        .recent_places = 3,
+        .origin = .{
+            .url = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}/graph", .{server.port}),
+            .manifest = try std.fmt.allocPrint(a, "{s}/manifest", .{root}),
+            .retry_ms = 50,
+        },
+    };
+    const kept = try std.fmt.allocPrint(a, "{s}/{s}", .{ root, std.fmt.bytesToHex(range_manifest.digest(manifest), .lower) });
+    var whole: routing.api.service.Service = .{ .graph = &built.bundle.view };
+    var svc: routing.api.service.Service = .{};
+    for ([_]*routing.api.service.Service{ &whole, &svc }) |each| {
+        each.register(.route, routing.api.street_route.handle);
+        each.register(.locate, routing.api.locate_action.handle);
+        each.register(.isochrone, routing.api.isochrone_action.handle);
+        each.register(.trace_route, routing.api.trace_route_action.handle);
+        each.register(.trace_attributes, routing.api.trace_attributes_action.handle);
+    }
+    var asked: std.ArrayList([2][]const u8) = .empty;
+    for (0..40) |i| {
+        const ends = [_]routing.geo.PointLL{ town.nodes[random.random().uintLessThan(usize, town.nodes.len)].location, town.nodes[random.random().uintLessThan(usize, town.nodes.len)].location };
+        const costing = ([_][]const u8{ "auto", "bicycle", "pedestrian" })[i % 3];
+        const places = try placesJson(a, &ends);
+        try asked.append(a, .{ "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":{s}}}", .{ costing, places }) });
+        if (i % 4 == 0) {
+            try asked.append(a, .{ "/locate", try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"verbose\":true,\"locations\":{s}}}", .{ costing, places }) });
+            try asked.append(a, .{ "/isochrone", try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"locations\":{s},\"contours\":[{{\"time\":3}}]}}", .{ costing, try placesJson(a, ends[0..1]) }) });
+            for ([_][]const u8{ "/trace_route", "/trace_attributes" }) |path|
+                try asked.append(a, .{ path, try std.fmt.allocPrint(a, "{{\"costing\":\"{s}\",\"shape_match\":\"map_snap\",\"trace_options\":{{\"breakage_distance\":9000}},\"shape\":{s}}}", .{ costing, places }) });
+        }
+    }
+    var local = Endpoint.init(&whole);
+    defer local.deinit();
+    {
+        var current = try Current.init(testing.allocator, settings, 1, &stopping, null);
+        defer current.deinit();
+        const graphs = [_]routing.api.regions.Region{.{ .datasets = &current }};
+        svc.graphs = &graphs;
+        var endpoint = Endpoint.init(&svc);
+        defer endpoint.deinit();
+        const start = current.active.raw.fetched().?;
+        try testing.expect(start.present < start.total);
+        try testing.expectError(error.IncompleteBundle, Bundle.open(kept));
+
+        // A request that needs more than what is here waits no longer than
+        // for the attempts, and the next one works again.
+        sections.down.store(true, .release);
+        var late: usize = 0;
+        for (asked.items) |request| {
+            const expected = try local.ask(request[0], &.{}, request[1]);
+            const found = try endpoint.ask(request[0], &.{}, request[1]);
+            if (found.status == 504) {
+                late += 1;
+            } else try testing.expectEqualStrings(expected.body.items, found.body.items);
+        }
+        try testing.expect(late > asked.items.len / 2);
+        sections.down.store(false, .release);
+
+        var routes: usize = 0;
+        for (asked.items) |request| {
+            const expected = try local.ask(request[0], &.{}, request[1]);
+            const found = try endpoint.send(request[0], &.{}, request[1], expected.status);
+            try testing.expectEqualStrings(expected.body.items, found.body.items);
+            if (expected.status == 200) routes += 1;
+        }
+        try testing.expect(routes > asked.items.len / 2);
+        const used = current.active.raw.fetched().?;
+        try testing.expect(used.present > start.present and used.present < used.total);
+
+        // The same manifest is the same graph.
+        var report: routing.api.dataset.Report = .{};
+        try current.reload(&svc, &report);
+        try testing.expect(report.unchanged);
+        try testing.expectEqual(0, current.reloads.load(.monotonic));
+
+        sections.short_only.store(false, .release);
+        const marker = routing.graph.range_cache.incomplete_marker;
+        for (0..600) |_| {
+            (current.active.raw.directory.readFile(marker) catch break).close();
+            io.sleepMs(50);
+        } else return error.StillIncomplete;
+        const all = current.active.raw.fetched().?;
+        try testing.expectEqual(all.total, all.present);
+        sections.down.store(true, .release);
+        for (asked.items) |request| {
+            const expected = try local.ask(request[0], &.{}, request[1]);
+            try testing.expectEqualStrings(expected.body.items, (try endpoint.ask(request[0], &.{}, request[1])).body.items);
+        }
+    }
+
+    // Now it is a bundle like any other, and the server starts without the
+    // origin.
+    {
+        var bundle = try Bundle.openVerified(kept, .none, null);
+        defer bundle.close();
+        for (std.enums.values(format.SectionKind)) |kind| try testing.expectEqualSlices(u8, built.bundle.mappings.get(kind).bytes, bundle.mappings.get(kind).bytes);
+    }
+    const calls = sections.calls.load(.acquire);
+    var current = try Current.init(testing.allocator, settings, 1, &stopping, null);
+    defer current.deinit();
+    try testing.expectEqual(calls, sections.calls.load(.acquire));
+
+    // A new manifest that cannot be fetched leaves the old graph in place.
+    const next = try range_manifest.encode(a, &newer.bundle, .none);
+    try copy.writeAtomic("manifest", next);
+    var report: routing.api.dataset.Report = .{};
+    try testing.expect(std.meta.isError(current.reload(&svc, &report)));
+    try testing.expectEqualSlices(u8, &built.bundle.view.dataset_uuid, &current.active.raw.bundle.view.dataset_uuid);
+    sections.bundle.store(&newer.bundle, .release);
+    sections.down.store(false, .release);
+    try current.reload(&svc, &report);
+    try testing.expect(!report.unchanged);
+    try testing.expectEqual(newer.bundle.view.edges.len, current.active.raw.bundle.view.edges.len);
+}
+
 test "a new graph takes over without an error, and a broken one is refused" {
     const Current = routing.api.dataset.Current;
     const http = routing.server.http;

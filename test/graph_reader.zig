@@ -714,6 +714,7 @@ fn removeRangeCache(root: io.Directory, key: [:0]const u8) void {
         const bitmap = std.fmt.bufPrintSentinel(&name_buf, "{s}.fill", .{kind.filename()}, 0) catch unreachable;
         cache.deleteFile(bitmap) catch {};
     }
+    cache.deleteFile(range_cache.incomplete_marker) catch {};
     cache.close();
     root.deleteDir(key) catch {};
 }
@@ -769,6 +770,8 @@ test "HTTP range cache shares a verified retry, bounds stalled transfers and rec
         try testing.expect(timer.read() < std.time.ns_per_s);
         handler.stall.store(false, .release);
 
+        // Nobody takes the part that is here for a bundle.
+        try testing.expectError(error.IncompleteBundle, reader.Bundle.openInDir(cache.dir, null));
         const recent = [_]range_cache.Range{.{ .kind = .cold, .offset = format.payload_offset, .len = 4 }};
         try cache.fill(&recent, .fromNowMs(4000));
         var restored = try reader.Bundle.openInDir(cache.dir, null);

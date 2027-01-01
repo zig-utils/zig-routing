@@ -151,7 +151,7 @@ pub const Bundle = struct {
         const span = records.chunkSpan(cell.cold_begin, cell.cold_end) catch return;
         if (self.remote) |remote| {
             // Without them the requests fetch what they need.
-            _ = remote.read(.{ .kind = .cold, .offset = format.payload_offset + span.start, .len = span.len }, .none) catch {};
+            _ = remote.read(.{ .kind = .cold, .offset = format.payload_offset + span.start, .len = span.len }, .fromNowMs(5_000)) catch {};
             return;
         }
         self.mappings.get(.cold).touch(format.payload_offset + span.start, span.len, stopping);

@@ -189,6 +189,10 @@ serving and the reason is logged and returned. Put the new bundle in a directory
 to. During a change both bundles are open, and each has its own `metric_cache_bytes`,
 `response_cache_bytes` and `guide_cache_bytes`.
 
+A new machine need not copy the bundle first: with `bundle_origin` the server fetches it over HTTP
+and answers as soon as it has what the searches read, while the names and shapes still come.
+[Bundles over HTTP](docs/design/range-bundles.md)
+
 One server can have the graphs of several regions, listed in `bundles` instead of `bundle_path`:
 
 ```json

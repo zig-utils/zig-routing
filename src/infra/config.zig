@@ -132,12 +132,25 @@ pub const Config = struct {
     pub const Checksum = enum { md5, sha256 };
 
     /// One of several graphs that a server has.
-    pub const Bundle = struct { name: []const u8, path: []const u8 };
+    pub const Bundle = struct {
+        name: []const u8,
+        path: []const u8,
+        /// As `bundle_origin` and `bundle_manifest`, for this one.
+        origin: ?[]const u8 = null,
+        manifest: ?[]const u8 = null,
+    };
 
     pub const ZigRouting = struct {
         build: Build = .{},
         refresh: Refresh = .{},
         bundle_path: ?[]const u8 = null,
+        /// An address with the files of the bundle, which are then fetched
+        /// into `bundle_path`. The server answers as soon as it has what the
+        /// searches need, and fetches names and shapes meanwhile.
+        bundle_origin: ?[]const u8 = null,
+        /// The file that `zr bundle-manifest` wrote for that bundle. A reload
+        /// reads it again.
+        bundle_manifest: ?[]const u8 = null,
         /// A folder of `zr geocode build` and `zr geocode index`, to search
         /// places in.
         geocode_path: ?[]const u8 = null,
@@ -315,8 +328,12 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
     if (!(config.zig_routing.refresh.corpus_share >= 0 and config.zig_routing.refresh.corpus_share <= 1)) return error.InvalidCorpusShare;
     const bundles = config.zig_routing.bundles;
     if (bundles.len > regions.most or (bundles.len != 0 and config.zig_routing.bundle_path != null)) return error.InvalidBundles;
+    const single = config.zig_routing;
+    if ((single.bundle_origin == null) != (single.bundle_manifest == null) or (single.bundle_origin != null and single.bundle_path == null))
+        return error.InvalidBundleOrigin;
     for (bundles, 0..) |bundle, i| {
         if (!regions.isName(bundle.name)) return error.InvalidBundleName;
+        if ((bundle.origin == null) != (bundle.manifest == null)) return error.InvalidBundleOrigin;
         for (bundles[0..i]) |other| if (std.mem.eql(u8, bundle.name, other.name)) return error.InvalidBundleName;
     }
     if (config.zig_routing.refresh.bundle) |name| if (!regions.isName(name)) return error.InvalidBundleName;
@@ -460,7 +477,11 @@ test "environment overrides file, which overrides typed defaults" {
         "\"bundles\":[{\"name\":\"us\",\"path\":\"a\"},{\"name\":\"us\",\"path\":\"b\"}]",
         "\"bundles\":[{\"name\":\"../us\",\"path\":\"a\"}]",
         "\"refresh\":{\"bundle\":\"a&b\"}",
-    }, [_]anyerror{ error.InvalidBundles, error.InvalidBundleName, error.InvalidBundleName, error.InvalidBundleName }) |text, expected| {
+        "\"bundle_path\":\"a\",\"bundle_origin\":\"http://a\"",
+        "\"bundle_path\":\"a\",\"bundle_manifest\":\"a\"",
+        "\"bundle_origin\":\"http://a\",\"bundle_manifest\":\"a\"",
+        "\"bundles\":[{\"name\":\"us\",\"path\":\"a\",\"origin\":\"http://a\"}]",
+    }, [_]anyerror{ error.InvalidBundles, error.InvalidBundleName, error.InvalidBundleName, error.InvalidBundleName, error.InvalidBundleOrigin, error.InvalidBundleOrigin, error.InvalidBundleOrigin, error.InvalidBundleOrigin }) |text, expected| {
         const whole = try std.fmt.allocPrint(state.allocator(), "{{\"zig_routing\":{{{s}}}}}", .{text});
         try testing.expectError(expected, decode(state.allocator(), whole, "", null, null));
     }

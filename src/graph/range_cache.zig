@@ -37,9 +37,14 @@ pub const Options = struct {
     attempts: u8 = 3,
     /// Upper bound for one transfer, even outside a request.
     transfer_timeout_ms: u32 = 2_000,
-    /// The same for a run of extents that no request waits for.
+    /// The same for a long run of extents in `fetchAll`.
     run_timeout_ms: u32 = 15_000,
+    /// The same for a run in `fetchNext`. Whoever stops the worker may have to
+    /// wait as long.
+    next_timeout_ms: u32 = 5_000,
 };
+
+pub const Progress = struct { present: u64, total: u64 };
 
 pub const Range = struct {
     kind: Kind,
@@ -115,6 +120,8 @@ pub const Cache = struct {
     options: Options,
     /// Milliseconds of the last complaint about the source.
     complained: std.atomic.Value(u64) = .init(0),
+    /// Nobody waits any more, so that a transfer that failed is not repeated.
+    abandoned: std.atomic.Value(bool) = .init(false),
 
     /// `manifest_bytes` and `source.context` must outlive the cache. Each
     /// manifest owns a separate directory, locked until its workers finish.
@@ -148,7 +155,7 @@ pub const Cache = struct {
     }
 
     /// Bytes that are here and checked, and those of the whole bundle.
-    pub fn progress(self: *const Cache) struct { present: u64, total: u64 } {
+    pub fn progress(self: *const Cache) Progress {
         var present: u64 = 0;
         var total: u64 = 0;
         for (kinds) |kind| {
@@ -279,7 +286,7 @@ pub const Cache = struct {
         }
 
         fn work(self: *Job, buffer: []u8) void {
-            while (self.take()) |run| self.cache.fetchRange(run, buffer) catch |err| {
+            while (self.take()) |run| self.cache.fetchRange(run, buffer, self.cache.options.run_timeout_ms) catch |err| {
                 self.mutex.lock();
                 defer self.mutex.unlock();
                 if (self.failure == null) self.failure = err;
@@ -301,7 +308,7 @@ pub const Cache = struct {
             while (at.next < local.extents.len) : (at.next += 1) {
                 if (local.extents[at.next].load(.acquire) == @backingInt(Stat.present)) continue;
                 const end = @min(local.extents.len, at.next + next_extents);
-                try self.fetchRange(.{ .kind = kinds[at.kind], .first = at.next, .end = end }, buffer);
+                try self.fetchRange(.{ .kind = kinds[at.kind], .first = at.next, .end = end }, buffer, self.options.next_timeout_ms);
                 at.next = end;
                 return true;
             }
@@ -309,7 +316,7 @@ pub const Cache = struct {
         return false;
     }
 
-    fn fetchRange(self: *const Cache, run: Run, buffer: []u8) !void {
+    fn fetchRange(self: *const Cache, run: Run, buffer: []u8, timeout_ms: u32) !void {
         const section = self.manifest.sections.get(run.kind).?;
         const local = self.files.get(run.kind).?;
         var next = run.first;
@@ -317,10 +324,10 @@ pub const Cache = struct {
             const start = next;
             while (next < run.end and self.claim(section, local, next)) next += 1;
             if (next != start) {
-                try self.fetch(run.kind, section, local, start, next, buffer, self.options.run_timeout_ms, .none);
+                try self.fetch(run.kind, section, local, start, next, buffer, timeout_ms, .none);
             } else {
                 // Present, or a request is about to have it.
-                try self.ensure(run.kind, section, local, next, .fromNowMs(self.options.run_timeout_ms));
+                try self.ensure(run.kind, section, local, next, .fromNowMs(timeout_ms));
                 next += 1;
             }
         }
@@ -372,6 +379,7 @@ pub const Cache = struct {
         for (0..self.options.attempts) |attempt| {
             if (deadline.expired()) return error.DeadlineExceeded;
             if (attempt > 0) {
+                if (self.abandoned.load(.acquire)) return error.Cancelled;
                 const delay = @as(u64, 10) << @as(u3, @intCast(@min(attempt - 1, 5)));
                 io.sleepMs(@min(delay, deadline.remainingNs() / std.time.ns_per_ms));
                 if (deadline.expired()) return error.DeadlineExceeded;
