@@ -170,17 +170,24 @@ const Worker = struct {
         };
         const entry: Posting = .{ .id = id, .importance = core.attr.importance };
         const iso = try self.data.countryIso(core.hierarchy.country);
-        const options = analysis.Options.forIso(iso);
+        var options = analysis.Options.forIso(iso);
+        options.whole_compounds = true;
         try self.addNames(a, .name, core.names, options, entry);
         if (document.kind == .street) try self.addNames(a, .street, core.names, options, entry);
         if (document.kind == .address) {
             const address = self.data.addresses[row];
             try self.addText(a, .name, try address.house_name.get(self.data.text), options, entry);
-            try self.addText(a, .street, try address.street.get(self.data.text), options, entry);
+            const street = try address.street.get(self.data.text);
+            const place = try address.place.get(self.data.text);
+            try self.addText(a, .street, if (street.len != 0) street else place, options, entry);
+            try self.addText(a, .city, place, options, entry);
             try self.addText(a, .house_number, try address.number.get(self.data.text), .{}, entry);
         }
-        if (try self.data.admin(core.hierarchy.city)) |city| {
-            try self.addNames(a, .city, city.names, options, entry);
+        for ([_]model.AdminId{ core.hierarchy.city, core.hierarchy.district }) |part| {
+            if (try self.data.admin(part)) |region| try self.addNames(a, .city, region.names, options, entry);
+        }
+        for ([_]model.AdminId{ core.hierarchy.county, core.hierarchy.state }) |part| {
+            if (try self.data.admin(part)) |region| try self.addNames(a, .region, region.names, options, entry);
         }
         try self.addPostcodes(a, try core.hierarchy.postcode.get(self.data.text), iso, options, entry);
     }
@@ -216,6 +223,8 @@ const Worker = struct {
                 const term = std.ascii.lowerString(&lower, code.bytes());
                 self.analyzed = std.math.add(u64, self.analyzed, term.len) catch return error.GeocodeIndexTooLarge;
                 try self.addTerm(a, .postcode, term, entry);
+                // Few know the last four digits of a ZIP code.
+                if (std.mem.eql(u8, iso, "US") and term.len == 10 and term[5] == '-') try self.addTerm(a, .postcode, term[0..5], entry);
             } else {
                 try self.addText(a, .postcode, part, options, entry);
             }

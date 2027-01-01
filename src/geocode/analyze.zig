@@ -18,6 +18,9 @@ pub const Options = struct {
     language: Language = .und,
     country: Country = .unknown,
     prefix_last: bool = false,
+    /// Hauptstrasse is a word of its own too, besides Haupt and Strasse. The
+    /// index has it for who has not finished it or mistyped it.
+    whole_compounds: bool = false,
 
     pub fn forIso(iso: []const u8) Options {
         const country = Country.fromIso(iso);
@@ -124,6 +127,11 @@ pub const Scratch = struct {
             } else if (lexicon.compoundStreetType(options.language, word)) |compound| {
                 try self.emitWord(allocator, compound.stem, .word, deadline);
                 try self.emitWord(allocator, compound.suffix.text, compound.suffix.kind, deadline);
+                if (options.whole_compounds) {
+                    const whole = try std.mem.concat(allocator, u8, &.{ compound.stem, compound.suffix.text });
+                    defer allocator.free(whole);
+                    try self.emitWord(allocator, whole, .word, deadline);
+                }
                 seen_name = true;
             } else {
                 try self.emitWord(allocator, word, .word, deadline);

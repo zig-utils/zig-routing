@@ -171,10 +171,9 @@ fn buildRankOrder(
     const token: parse.Term = .{ .text = key, .kind = if (std.ascii.isDigit(key[0])) .house_number else .word, .prefix = true };
     for (format.fields, row.lists) |field, list| {
         const strength = retrieve.fieldWeight(token, field) orelse continue;
-        if (list) |value| try clauses[0].add(a, value, strength);
+        if (list) |value| try clauses[0].add(a, value, strength, field);
     }
-    var search: retrieve.Intersection = .{ .clauses = &clauses, .data = data, .counts = counts };
-    try search.start(deadline);
+    var search: retrieve.Intersection = try .start(a, &clauses, data, counts, deadline);
     var top: rank.Top = .{ .entries = try a.alloc(rank.Ranked, max_results) };
     var located: std.ArrayList(Located) = .empty;
     while (try search.next(deadline)) |match| {

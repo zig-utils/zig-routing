@@ -58,6 +58,8 @@ const Hypothesis = struct {
 pub const Engine = struct {
     bundle: bundle.Bundle,
     index: index.Index,
+    /// How texts are read in its countries, as far as that is known.
+    locales: []const analysis.Options,
     country_memory: std.heap.ArenaAllocator,
     regions: []const Region,
     aliases: []const CountryAlias,
@@ -96,9 +98,15 @@ pub const Engine = struct {
                 }
             }
         }
+        var locales: std.ArrayList(analysis.Options) = .empty;
+        for (regions.items) |region| {
+            const locale = analysis.Options.forIso(region.iso);
+            if (!std.meta.eql(locale, .{})) try addLocale(owned, &locales, locale);
+        }
         return .{
             .bundle = source,
             .index = dictionary,
+            .locales = locales.items,
             .country_memory = country_memory,
             .regions = regions.items,
             .aliases = aliases.items,
@@ -120,21 +128,24 @@ pub const Engine = struct {
         if (request.filters.layers.count() == 0) return &.{};
         var analyzer: analysis.Scratch = .{};
         defer analyzer.deinit(arena);
-        var variants: [2]Hypothesis = undefined;
-        const hypotheses = try self.interpret(arena, request, &analyzer, &variants, deadline);
+        const hypotheses = try self.interpret(arena, request, &analyzer, deadline);
         if (hypotheses.len == 0) return &.{};
 
         const scratch = try arena.alloc(u8, self.index.view.scratchBytes());
         var top: rank.Top = .{ .entries = try arena.alloc(rank.Ranked, request.limit) };
-        var prepared: [2][]retrieve.Clause = undefined;
-        for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, *clauses| {
+        const prepared = try arena.alloc([]retrieve.Clause, hypotheses.len);
+        for (hypotheses, prepared) |hypothesis, *clauses| {
             clauses.* = try arena.alloc(retrieve.Clause, hypothesis.terms.len);
             for (hypothesis.terms, clauses.*) |term, *clause|
                 clause.* = try retrieve.exact(arena, self.index.view, term, scratch, deadline);
-            try self.collect(hypothesis.scope, clauses.*, request.filters, &top, deadline);
+            try self.collect(arena, hypothesis.scope, clauses.*, request.filters, &top, deadline);
+        }
+        if (top.len == 0 and request.text == .free) {
+            for (hypotheses, prepared) |hypothesis, clauses|
+                try self.collectJoined(arena, hypothesis, clauses, false, scratch, request.filters, &top, deadline);
         }
         if (top.len == 0 and request.typos) {
-            for (hypotheses, prepared[0..hypotheses.len]) |hypothesis, clauses| {
+            for (hypotheses, prepared) |hypothesis, clauses| {
                 var had_exact: [parse.max_tokens]bool = undefined;
                 var all_found = true;
                 for (hypothesis.terms, clauses, 0..) |term, *clause, i| {
@@ -144,14 +155,101 @@ pub const Engine = struct {
                         try retrieve.addEdits(arena, clause, self.index.view, term, scratch, deadline);
                     }
                 }
-                if (!all_found) try self.collect(hypothesis.scope, clauses, request.filters, &top, deadline);
+                if (!all_found) try self.collect(arena, hypothesis.scope, clauses, request.filters, &top, deadline);
                 if (top.len != 0) continue;
                 for (hypothesis.terms, clauses, had_exact[0..clauses.len]) |term, *clause, had|
                     if (had) try retrieve.addEdits(arena, clause, self.index.view, term, scratch, deadline);
-                try self.collect(hypothesis.scope, clauses, request.filters, &top, deadline);
+                try self.collect(arena, hypothesis.scope, clauses, request.filters, &top, deadline);
             }
         }
+        if (top.len == 0 and request.typos and request.text == .free) {
+            for (hypotheses, prepared) |hypothesis, clauses|
+                try self.collectJoined(arena, hypothesis, clauses, true, scratch, request.filters, &top, deadline);
+        }
+        if (top.len == 0 and request.text == .free) {
+            for (hypotheses, prepared) |hypothesis, clauses|
+                try self.collectWithout(arena, hypothesis, clauses, request.filters, &top, deadline);
+        }
         return rank.assembleAll(arena, self.bundle.data, top, request.filters.language, deadline);
+    }
+
+    /// Oude Gracht may be written as one word here. `clauses` are those of the
+    /// words on their own.
+    fn collectJoined(self: *const Engine, a: Allocator, hypothesis: Hypothesis, clauses: []const retrieve.Clause, mistyped: bool, scratch: []u8, filters: Filters, top: *rank.Top, deadline: io.Deadline) !void {
+        const terms = hypothesis.terms;
+        if (terms.len < 2) return;
+        const some = try a.alloc(retrieve.Clause, terms.len - 1);
+        for (terms[0 .. terms.len - 1], terms[1..], 0..) |first, second, i| {
+            if (isNumber(first) or isNumber(second)) continue;
+            const joined: parse.Term = .{
+                .text = try std.mem.concat(a, u8, &.{ first.text, second.text }),
+                .latin = if (first.latin.len + second.latin.len == 0) "" else try std.mem.concat(a, u8, &.{
+                    if (first.latin.len == 0) first.text else first.latin,
+                    if (second.latin.len == 0) second.text else second.latin,
+                }),
+            };
+            var clause: retrieve.Clause = .{};
+            if (mistyped)
+                try retrieve.addEdits(a, &clause, self.index.view, joined, scratch, deadline)
+            else
+                try retrieve.addExacts(a, &clause, self.index.view, joined, scratch, deadline);
+            if (clause.streams.items.len == 0) continue;
+            @memcpy(some[0..i], clauses[0..i]);
+            some[i] = clause;
+            @memcpy(some[i + 1 ..], clauses[i + 2 ..]);
+            try self.collect(a, hypothesis.scope, some, filters, top, deadline);
+        }
+    }
+
+    /// Nothing has all words, so one or two of them may be wrong or unknown
+    /// here: the house number, the postcode, a quarter. Most have to be right.
+    fn collectWithout(self: *const Engine, a: Allocator, hypothesis: Hypothesis, all: []const retrieve.Clause, filters: Filters, top: *rank.Top, deadline: io.Deadline) !void {
+        var known: std.ArrayList(retrieve.Clause) = .empty;
+        var names: usize = 0;
+        for (all, hypothesis.terms) |clause, term| if (clause.streams.items.len != 0) {
+            // The names go first, see below.
+            if (isNumber(term)) try known.append(a, clause) else {
+                try known.insert(a, names, clause);
+                names += 1;
+            }
+        };
+        const count = known.items.len;
+        const left_out = all.len - count;
+        const some = try a.alloc(retrieve.Clause, count);
+        if (left_out != 0 and enough(names, count, all.len)) {
+            @memcpy(some, known.items);
+            try self.collect(a, hypothesis.scope, some, filters, top, deadline);
+            if (top.len != 0) return;
+        }
+        if (count < 2) return;
+        for (0..count) |i| {
+            if (!enough(names - @intFromBool(i < names), count - 1, all.len)) continue;
+            try self.collect(a, hypothesis.scope, without(some, known.items, i, i), filters, top, deadline);
+        }
+        if (top.len != 0) return;
+        for (0..count) |i| for (i + 1..count) |j| {
+            if (!enough(names - @intFromBool(i < names) - @intFromBool(j < names), count - 2, all.len)) continue;
+            try self.collect(a, hypothesis.scope, without(some, known.items, i, j), filters, top, deadline);
+        };
+    }
+
+    fn without(out: []retrieve.Clause, all: []const retrieve.Clause, i: usize, j: usize) []retrieve.Clause {
+        var count: usize = 0;
+        for (all, 0..) |clause, k| {
+            if (k == i or k == j) continue;
+            out[count] = clause;
+            count += 1;
+        }
+        return out[0..count];
+    }
+
+    /// `names` of the `left` words are no numbers.
+    fn enough(names: usize, left: usize, all: usize) bool {
+        return names != 0 and 2 * left > all;
+    }
+
+    fn isNumber(term: parse.Term) bool {
+        return term.kind == .house_number or term.kind == .postcode;
     }
 
     /// The most important records that the filters let through.
@@ -166,62 +264,97 @@ pub const Engine = struct {
         return if (self.regions.len == 1) self.regions[0].iso else "";
     }
 
+    /// How a text may be read: in the language asked for, or without one, and
+    /// as in the country `iso`, or as in each country here. `Str.` is a Straße
+    /// in Bremen, whatever language the answer is to be in, and D-28195 is a
+    /// postcode.
+    pub fn readings(self: *const Engine, a: Allocator, language: []const u8, iso: []const u8) ![]analysis.Options {
+        var all: std.ArrayList(analysis.Options) = .empty;
+        try all.append(a, options(language, iso));
+        if (iso.len != 0) {
+            try addLocale(a, &all, .forIso(iso));
+        } else for (self.locales) |locale| try addLocale(a, &all, locale);
+        return all.items;
+    }
+
+    fn addLocale(a: Allocator, all: *std.ArrayList(analysis.Options), new: analysis.Options) !void {
+        for (all.items) |old| if (std.meta.eql(old, new)) return;
+        try all.append(a, new);
+    }
+
+    /// The country whose name the last `words` of a text are.
+    pub const Ending = struct { region: Region, words: usize };
+
+    pub fn countryAtEnd(self: *const Engine, terms: []const parse.Term, deadline: io.Deadline) !?Ending {
+        var found: ?Ending = null;
+        for (self.aliases) |alias| {
+            if (deadline.expired()) return error.DeadlineExceeded;
+            const words = alias.terms.len;
+            if (words > terms.len or (found != null and words <= found.?.words)) continue;
+            if (parse.sameSequence(terms[terms.len - words ..], alias.terms)) found = .{ .region = alias.region, .words = words };
+        }
+        return found;
+    }
+
+    pub fn within(ending: Ending) Scope {
+        return .{ .country = ending.region.id, .country_score = @as(u32, @intCast(ending.words)) * retrieve.weights.city };
+    }
+
     fn interpret(
         self: *const Engine,
         a: Allocator,
         request: Request,
         scratch: *analysis.Scratch,
-        out: *[2]Hypothesis,
         deadline: io.Deadline,
     ) ![]const Hypothesis {
         const default_iso = self.defaultIso();
+        const language = request.filters.language;
+        var out: std.ArrayList(Hypothesis) = .empty;
         switch (request.text) {
             .structured => |fields| {
-                const region = if (fields.country.len == 0) Region{ .id = .unknown, .iso = default_iso } else (try self.resolveCountry(a, fields.country, scratch, deadline) orelse return out[0..0]);
-                out[0] = .{
-                    .terms = try parse.parse(a, request.text, options(request.filters.language, region.iso), region.iso, scratch, deadline),
-                    .scope = .{ .country = region.id },
-                };
-                return out[0..1];
+                const region = if (fields.country.len == 0) Region{ .id = .unknown, .iso = default_iso } else (try self.resolveCountry(a, fields.country, scratch, deadline) orelse return out.items);
+                for (try self.readings(a, language, region.iso)) |locale| {
+                    try add(a, &out, .{
+                        .terms = try parse.parse(a, request.text, locale, region.iso, scratch, deadline),
+                        .scope = .{ .country = region.id },
+                    });
+                }
             },
             .free => |value| {
                 if (std.mem.lastIndexOfScalar(u8, value, ',')) |comma| {
                     const suffix = std.mem.trim(u8, value[comma + 1 ..], " \r\n\t");
                     if (try self.resolveCountry(a, suffix, scratch, deadline)) |region| {
-                        const locale = options(request.filters.language, region.iso);
-                        out[0] = .{
-                            .terms = try parse.parse(a, .{ .free = value[0..comma] }, locale, region.iso, scratch, deadline),
-                            .scope = .{ .country = region.id },
-                        };
-                        if (std.ascii.eqlIgnoreCase(suffix, region.iso)) return out[0..1];
-                        // Country names such as Luxembourg can also be cities.
-                        // Keep the city-qualified interpretation inside that country.
-                        const full = try parse.parse(a, request.text, locale, region.iso, scratch, deadline);
-                        out[0].scope.country_score = @as(u32, @intCast(full.len -| out[0].terms.len)) * retrieve.weights.city;
-                        out[1] = .{ .terms = full, .scope = .{ .country = region.id } };
-                        return out[0..2];
+                        for (try self.readings(a, language, region.iso)) |locale| {
+                            const before = try parse.parse(a, .{ .free = value[0..comma] }, locale, region.iso, scratch, deadline);
+                            if (std.ascii.eqlIgnoreCase(suffix, region.iso)) {
+                                try add(a, &out, .{ .terms = before, .scope = .{ .country = region.id } });
+                                continue;
+                            }
+                            // Country names such as Luxembourg can also be cities.
+                            // Keep the city-qualified interpretation inside that country.
+                            const full = try parse.parse(a, request.text, locale, region.iso, scratch, deadline);
+                            const score = @as(u32, @intCast(full.len -| before.len)) * retrieve.weights.city;
+                            try add(a, &out, .{ .terms = before, .scope = .{ .country = region.id, .country_score = score } });
+                            try add(a, &out, .{ .terms = full, .scope = .{ .country = region.id } });
+                        }
+                        return out.items;
                     }
                 }
-                const terms = try parse.parse(a, request.text, options(request.filters.language, default_iso), default_iso, scratch, deadline);
-                out[0] = .{ .terms = terms };
-                var consumed: usize = 0;
-                for (self.aliases) |alias| {
-                    if (deadline.expired()) return error.DeadlineExceeded;
-                    if (alias.terms.len <= consumed or alias.terms.len > terms.len) continue;
-                    const remaining = terms.len - alias.terms.len;
-                    if (!parse.sameSequence(terms[remaining..], alias.terms)) continue;
-                    consumed = alias.terms.len;
-                    out[1] = .{
-                        .terms = terms[0..remaining],
-                        .scope = .{
-                            .country = alias.region.id,
-                            .country_score = @as(u32, @intCast(consumed)) * retrieve.weights.city,
-                        },
-                    };
+                for (try self.readings(a, language, default_iso)) |locale| {
+                    const terms = try parse.parse(a, request.text, locale, default_iso, scratch, deadline);
+                    try add(a, &out, .{ .terms = terms });
+                    if (try self.countryAtEnd(terms, deadline)) |ending|
+                        try add(a, &out, .{ .terms = terms[0 .. terms.len - ending.words], .scope = within(ending) });
                 }
-                return out[0..if (consumed == 0) 1 else 2];
             },
         }
+        return out.items;
+    }
+
+    /// Most texts are the same in every language.
+    fn add(a: Allocator, all: *std.ArrayList(Hypothesis), new: Hypothesis) !void {
+        for (all.items) |old| if (std.meta.eql(old.scope, new.scope) and parse.allSame(old.terms, new.terms)) return;
+        try all.append(a, new);
     }
 
     fn resolveCountry(self: *const Engine, a: Allocator, raw: []const u8, scratch: *analysis.Scratch, deadline: io.Deadline) !?Region {
@@ -240,8 +373,9 @@ pub const Engine = struct {
 
     pub fn collect(
         self: *const Engine,
+        a: Allocator,
         scope: Scope,
-        clauses: []retrieve.Clause,
+        clauses: []const retrieve.Clause,
         filters: Filters,
         top: *rank.Top,
         deadline: io.Deadline,
@@ -252,16 +386,23 @@ pub const Engine = struct {
             if (scope.country != .unknown) try self.collectAll(scope, filters, top, deadline);
             return;
         }
-        var upper: u32 = scope.country_score + rank.maxBonus(filters);
-        for (clauses) |clause| {
-            if (clause.streams.items.len == 0) return;
-            upper += clause.max_strength;
-        }
-        var matches: retrieve.Intersection = .{ .clauses = clauses, .data = data, .counts = counts };
-        try matches.start(deadline);
+        for (clauses) |clause| if (clause.streams.items.len == 0) return;
+        var matches: retrieve.Intersection = try .start(a, clauses, data, counts, deadline);
+        defer matches.deinit();
+        var reach: ?rank.Reach = if (filters.near) |near| .init(near, filters.pull) else null;
+        const given = scope.country_score + rank.languageBonus(filters);
         while (try matches.next(deadline)) |match| {
-            if (!top.canImprove(upper + rank.importance(match.hit.importance))) return;
-            if (try rank.evaluate(data, counts, match.hit, match.text_score + scope.country_score, scope.country, filters, deadline)) |candidate|
+            const document = counts.document(match.hit.id).?;
+            const least = top.floor();
+            // The places come by their importance.
+            const importance = rank.importance(match.hit.importance);
+            matches.leaveOut(least, scope.country_score + rank.maxBonus(filters) + importance);
+            const most = given + match.text_score + match.asked.mostForWholeName() + importance + retrieve.weights.layers[@backingInt(document.kind)];
+            if (most < least) {
+                if (reach == null or !reach.?.mayGet(least - most, retrieve.record(data, document).coordinate)) continue;
+            }
+            const text = try rank.textScore(data, document, match.text_score, match.asked);
+            if (try rank.evaluate(data, counts, match.hit, text + scope.country_score, scope.country, filters, deadline)) |candidate|
                 top.add(candidate);
         }
     }
