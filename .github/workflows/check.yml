@@ -1,0 +1,42 @@
+name: Moving clock
+on:
+  push:
+    branches: ['check/fifo']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  bounds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: tables
+      - uses: actions/cache@v4
+        with:
+          path: r.osm.pbf
+          key: region-netherlands-260101
+      - run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sed -i '/addExecutable(.{ .name = "bench-potentials"/,/addRunArtifact(bench_potentials)/s/const run_bench_potentials/b.installArtifact(bench_potentials);\n    const run_bench_potentials/' build.zig
+          zig build install -Doptimize=ReleaseFast
+          cp zig-out/bin/bench-potentials moving
+          sed -i 's/const clock = try routing.search.multi.startTiming(view, pair\[0\]/var clock = try routing.search.multi.startTiming(view, pair[0]/; s/^\( *\)const timer = io.Timer.start();\n//' test/bench_potentials.zig
+          python3 -I - <<'P'
+          p='test/bench_potentials.zig'; s=open(p).read()
+          i=s.index('var clock = try routing.search.multi.startTiming(view, pair[0]'); j=s.index('\n', i)
+          s=s[:j]+'\n                clock.invariant = true;'+s[j:]
+          open(p,'w').write(s)
+          P
+          zig build install -Doptimize=ReleaseFast
+          cp zig-out/bin/bench-potentials still
+          [ -s r.osm.pbf ] || curl -sfL --retry 30 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o r.osm.pbf https://download.geofabrik.de/europe/netherlands-260101.osm.pbf
+          zig-out/bin/zr build r.osm.pbf --output nl --work-dir work --threads 4 --order nested_dissection > build.log 2>&1 || { tail -c 2000 build.log; exit 1; }
+          rm -rf work
+          for part in traffic jams; do for clock in moving still; do echo "| CLOCK $clock $part |"; timeout 2400 ./$clock nl 300 4 $part 2>&1 | grep --line-buffered -E "^\||rror|panic" || true; done; done
