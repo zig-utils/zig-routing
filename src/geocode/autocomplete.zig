@@ -108,7 +108,7 @@ pub const Engine = struct {
                 if (reading.finished) |word| try retrieve.addExacts(arena, clause, view, word, buffer, deadline);
             }
             std.mem.sortUnstable(retrieve.Clause, clauses, {}, retrieve.Clause.smaller);
-            try self.search.collect(scope, clauses, filters, top, deadline);
+            try self.search.collect(arena, scope, clauses, filters, top, deadline);
         }
     }
 
