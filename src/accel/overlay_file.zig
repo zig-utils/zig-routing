@@ -18,7 +18,7 @@ const Key = compiled.MetricKey;
 /// Raise this when cells are cut in another way, when tables get another
 /// layout or when `overlay` prices in another way. The costing has a version
 /// of its own.
-pub const version: u32 = 1;
+pub const version: u32 = 2;
 const max_levels = 16;
 
 pub const BordersHeader = extern struct {

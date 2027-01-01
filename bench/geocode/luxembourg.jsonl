@@ -278,116 +278,116 @@
 {"q":"4 Rue des Prés, Perlé","kind":"address","osm":["W166993704"],"street":"Rue des Prés","number":"4","box":[5.76441,49.8091,5.76463,49.80925],"within":100}
 {"q":"3 Rue de Grumelange, Grumelange","kind":"address","osm":["W398262151"],"street":"Rue de Grumelange","number":"3","box":[5.74353,49.8405,5.74375,49.84061],"within":100}
 {"q":"3 Rue Knupp, Eselborn","kind":"address","osm":["W812873490"],"street":"Rue Knupp","number":"3","box":[6.00126,50.06357,6.00157,50.06377],"within":100}
-{"q":"Schulweg Übereisenbach","kind":"street","osm":["W191774735"],"name":"Schulweg","box":[6.14682,49.9999,6.14715,50.00074],"within":100}
+{"q":"Rue du Deich Ettelbruck","kind":"street","osm":["W191875417","W602172576","W868277591"],"name":"Rue du Deich","box":[6.09459,49.84193,6.0985,49.84417],"within":100}
 {"q":"Réimecherwee, Welfrange","kind":"street","osm":["W117048041","W520727491"],"name":"Réimecherwee","box":[6.28376,49.53965,6.28659,49.54211],"within":100}
 {"q":"Rue Paul Noesen Erpeldange","kind":"street","osm":["W104153887"],"name":"Rue Paul Noesen","box":[6.32525,49.54361,6.3263,49.54494],"within":100}
 {"q":"op d'spréckt, wincrange","kind":"street","osm":["W285968374"],"name":"Op d'Spréckt","box":[5.9176,50.04997,5.91901,50.05032],"within":100}
 {"q":"Beieknapp Holler","kind":"street","osm":["W117964521"],"name":"Beieknapp","box":[6.0445,50.12428,6.04544,50.12491],"within":100}
 {"q":"Duerfstrooss, Doncols","kind":"street","osm":["W145562712","W263967326","W263967331","W561531890"],"name":"Duerfstrooss","box":[5.83468,49.96887,5.84706,49.97331],"within":100}
-{"q":"Leienfeld Pratz","kind":"street","osm":["W28311934"],"name":"Leienfeld","box":[5.93846,49.80194,5.94008,49.80211],"within":100}
+{"q":"Um Alebierg Pratz","kind":"street","osm":["W28311935"],"name":"Um Alebierg","box":[5.93092,49.80278,5.93274,49.80312],"within":100}
 {"q":"Akescht, Wahlhausen","kind":"street","osm":["W205261554","W25589531","W26586699","W26586720","W29844863","W607417533","W617551724","W66824940","W833964340"],"name":"Akescht","box":[6.11833,49.97363,6.12725,49.98124],"within":100}
 {"q":"Rue des Bleuets Weiler-la-Tour","kind":"street","osm":["W194349158"],"name":"Rue des Bleuets","box":[6.20376,49.54559,6.20426,49.54591],"within":100}
-{"q":"op der léi, drauffelt","kind":"street","osm":["W26546508"],"name":"Op der Léi","box":[6.00038,50.0143,6.00505,50.01618],"within":100}
-{"q":"an der gewan, erpeldange","kind":"street","osm":["W96394777"],"name":"An der Gewan","box":[5.94675,49.97498,5.94801,49.97742],"within":100}
-{"q":"Rue Bel'Air, Contern","kind":"street","osm":["W185581919","W27808528"],"name":"Rue Bel'Air","box":[6.22136,49.57935,6.22332,49.58131],"within":100}
+{"q":"rue de gibraltar, luxembourg","kind":"street","osm":["W26555933"],"name":"Rue de Gibraltar","box":[6.12204,49.62494,6.12396,49.62503],"within":100}
+{"q":"rue aline grün, kockelscheuer","kind":"street","osm":["W96438532"],"name":"Rue Aline Grün","box":[6.11379,49.5598,6.11443,49.56027],"within":100}
+{"q":"Beim Schmilberbour, Contern","kind":"street","osm":["W27808529"],"name":"Beim Schmilberbour","box":[6.21925,49.58209,6.22085,49.58331],"within":100}
 {"q":"rue de l'innovation, kockelscheuer","kind":"street","osm":["W1159917292","W1453387321","W592981715","W953428008"],"name":"Rue de l'Innovation","box":[6.09547,49.55639,6.09879,49.56056],"within":100}
-{"q":"Um Hongerbuer Aspelt","kind":"street","osm":["W108524603","W108524686"],"name":"Um Hongerbuer","box":[6.23071,49.52262,6.23198,49.52366],"within":100}
-{"q":"Rue Klapscht, Redange","kind":"street","osm":["W28753436"],"name":"Rue Klapscht","box":[5.88812,49.76711,5.88984,49.76749],"within":100}
-{"q":"Rue Principale, Gralingen","kind":"street","osm":["W28761782","W400508637","W808277432","W961009577","W961009578","W961009593"],"name":"Rue Principale","box":[6.09883,49.93334,6.10548,49.94027],"within":100}
+{"q":"Unter dem Berg Dasburg","kind":"street","osm":["W108549751"],"name":"Unter dem Berg","box":[6.12786,50.04764,6.12984,50.04865],"within":100}
+{"q":"Bockeberg, Redange","kind":"street","osm":["W28753446"],"name":"Bockeberg","box":[5.89275,49.76604,5.8954,49.76748],"within":100}
+{"q":"Um Bongert, Gralingen","kind":"street","osm":["W269665896","W28762461"],"name":"Um Bongert","box":[6.09961,49.93513,6.10033,49.93631],"within":100}
 {"q":"Cité Aubière Grevenmacher","kind":"street","osm":["W111640233","W111640235"],"name":"Cité Aubière","box":[6.4382,49.67498,6.43973,49.6762],"within":100}
 {"q":"rue michel rodange, schifflange","kind":"street","osm":["W22918401"],"name":"Rue Michel Rodange","box":[6.01818,49.50516,6.01883,49.50689],"within":100}
-{"q":"Rue de l'École Angelsberg","kind":"street","osm":["W25363454"],"name":"Rue de l'École","box":[6.15917,49.76248,6.15998,49.76372],"within":100}
-{"q":"Um Buer, Mompach","kind":"street","osm":["W788009799","W95152614"],"name":"Um Buer","box":[6.46349,49.75157,6.46424,49.75249],"within":100}
+{"q":"Rue de l'Église Angelsberg","kind":"street","osm":["W25363457","W26866388","W29734822"],"name":"Rue de l'Église","box":[6.15193,49.7599,6.16088,49.76434],"within":100}
+{"q":"Route de Luxembourg, Consdorf","kind":"street","osm":["W111762433","W1218696379","W1218696380","W136337294","W136337295","W686248835","W838325327","W95163174","W95164126","W95243991","W95243994","W953818222","W953818223","W954318884","W954318886","W954318890","W965034575","W972843450"],"name":"Route de Luxembourg","box":[6.33656,49.77073,6.34127,49.77968],"within":100}
 {"q":"Um Schank Ell","kind":"street","osm":["W323478466"],"name":"Um Schank","box":[5.84907,49.7676,5.85195,49.76846],"within":100}
-{"q":"Rue des Carrières Bridel","kind":"street","osm":["W24013369"],"name":"Rue des Carrières","box":[6.07941,49.64963,6.08297,49.65047],"within":100}
+{"q":"Beim Antonskräiz Bridel","kind":"street","osm":["W24013378"],"name":"Beim Antonskräiz","box":[6.08584,49.64806,6.08773,49.64859],"within":100}
 {"q":"Rue Émile Laux, Mersch","kind":"street","osm":["W26141676"],"name":"Rue Émile Laux","box":[6.09917,49.74704,6.10018,49.74765],"within":100}
-{"q":"montée thommes, luxembourg","kind":"street","osm":["W211819126","W30326131"],"name":"Montée Thommes","box":[6.10578,49.62092,6.10706,49.62241],"within":100}
-{"q":"rue de la fail, niederfeulen","kind":"street","osm":["W144449172","W170022774","W38802178","W987002701"],"name":"Rue de la Fail","box":[6.04376,49.85469,6.051,49.85596],"within":100}
+{"q":"duerefstrooss, boevange","kind":"street","osm":["W30346404","W901994289","W901994290","W901994291","W901994292","W901994293"],"name":"Duerefstrooss","box":[5.92987,50.04304,5.93685,50.0484],"within":100}
+{"q":"urenerweeg, weiswampach","kind":"street","osm":["W1061872849","W38811509"],"name":"Urenerweeg","box":[6.07948,50.13964,6.08364,50.14019],"within":100}
 {"q":"rue charlemagne, luxembourg","kind":"street","osm":["W107361490","W128825666","W26362121"],"name":"Rue Charlemagne","box":[6.09773,49.60706,6.10676,49.60831],"within":100}
-{"q":"Rue Bellevue Canach","kind":"street","osm":["W89746722"],"name":"Rue Bellevue","box":[6.31473,49.60566,6.31683,49.60727],"within":100}
+{"q":"Am Meeseflass Canach","kind":"street","osm":["W89746751"],"name":"Am Meeseflass","box":[6.31749,49.6054,6.31867,49.60781],"within":100}
 {"q":"rue charles vi luxembourg","kind":"street","osm":["W24789382"],"name":"Rue Charles VI","box":[6.13471,49.60417,6.13561,49.60428],"within":100}
-{"q":"route de boevange, bissen","kind":"street","osm":["W158059767","W525433410"],"name":"Route de Boevange","box":[6.05571,49.78635,6.06381,49.78933],"within":100}
+{"q":"route du vin, wormeldange","kind":"street","osm":["W1122945337","W117964513","W158421327","W158421340","W166367584","W166472962","W425334221","W425334222","W550662420","W550662422","W701750043"],"name":"Route du Vin","box":[6.39069,49.60073,6.4221,49.62514],"within":100}
 {"q":"Um Iewent Ehnen","kind":"street","osm":["W327519433"],"name":"Um Iewent","box":[6.39346,49.60326,6.39407,49.60434],"within":100}
 {"q":"rue du village schoenfels","kind":"street","osm":["W1282566250","W1282566254","W525383711"],"name":"Rue du Village","box":[6.08994,49.71645,6.09268,49.71983],"within":100}
 {"q":"cité millewee, bertrange","kind":"street","osm":["W1020364833","W1020364834","W122455230","W122455231","W124523982","W124523983","W124523987","W26333009","W26434743","W952988508","W952988509","W952988510","W952988512"],"name":"Cité Millewee","box":[6.04804,49.61812,6.05244,49.62191],"within":100}
-{"q":"Käschtegässel, Junglinster","kind":"street","osm":["W927298485"],"name":"Käschtegässel","box":[6.25291,49.71019,6.2537,49.71044],"within":100}
-{"q":"an der ee, reisdorf","kind":"street","osm":["W327244984","W327518139"],"name":"An der Ee","box":[6.26999,49.8688,6.27503,49.87035],"within":100}
-{"q":"Ëlwenterstrooss, Drinklange","kind":"street","osm":["W27909539"],"name":"Ëlwenterstrooss","box":[6.01531,50.13432,6.01802,50.1366],"within":100}
-{"q":"Rue des Bains, Luxembourg","kind":"street","osm":["W421947535","W425084917","W456977879","W50769125","W709151790","W9618107"],"name":"Rue des Bains","box":[6.12669,49.61301,6.12964,49.61364],"within":100}
-{"q":"rue du château d'eau kleinbettingen","kind":"street","osm":["W24804631","W24804640"],"name":"Rue du Château d'Eau","box":[5.90753,49.64648,5.9144,49.65],"within":100}
+{"q":"Eechegässel, Junglinster","kind":"street","osm":["W927298486"],"name":"Eechegässel","box":[6.25321,49.70979,6.254,49.71005],"within":100}
+{"q":"rue de l'industrie, sanem","kind":"street","osm":["W327245757","W840265994"],"name":"Rue de l'Industrie","box":[5.90991,49.5407,5.91642,49.54147],"within":100}
+{"q":"Huldangerweeg, Goedange","kind":"street","osm":["W193352936","W27909543","W79095379"],"name":"Huldangerweeg","box":[6.01069,50.14329,6.0164,50.14875],"within":100}
+{"q":"Rue de Gasperich, Hesperange","kind":"street","osm":["W1106105902","W144731514","W159638642","W24755999","W248901919","W36055253","W727700864","W89081021","W89081033","W9609870","W9609871","W96136614"],"name":"Rue de Gasperich","box":[6.13638,49.57131,6.15203,49.57641],"within":100}
+{"q":"rue du château d'eau kleinbettingen","kind":"street","osm":["W178377516","W178377519","W24804631","W24804640"],"name":"Rue du Château d'Eau","box":[5.90295,49.64648,5.9144,49.65758],"within":100}
 {"q":"Rue des Acacias, Mersch","kind":"street","osm":["W1113705494","W26141710","W34912601"],"name":"Rue des Acacias","box":[6.09407,49.74342,6.09589,49.74485],"within":100}
-{"q":"bei de fëschweieren lintgen","kind":"street","osm":["W1358411880","W1358411881","W23866078"],"name":"Bei de Fëschweieren","box":[6.1432,49.72078,6.14492,49.72104],"within":100}
-{"q":"um goldkneppchen, wallendorf-pont","kind":"street","osm":["W28737000"],"name":"Um Goldkneppchen","box":[6.28842,49.87239,6.28873,49.87371],"within":100}
+{"q":"rue august theodor schmitz lintgen","kind":"street","osm":["W1344826204","W23866089","W314107395"],"name":"Rue August Theodor Schmitz","box":[6.12296,49.72048,6.12394,49.72261],"within":100}
+{"q":"neie wee, wallendorf-pont","kind":"street","osm":["W28737002","W511753123"],"name":"Neie Wee","box":[6.28873,49.87194,6.29104,49.87263],"within":100}
 {"q":"Growelterwee, Wiltz","kind":"street","osm":["W967341130"],"name":"Growelterwee","box":[5.93437,49.95621,5.93472,49.95709],"within":100}
 {"q":"rue belle-vue howald","kind":"street","osm":["W9356176"],"name":"Rue Belle-Vue","box":[6.14726,49.58771,6.14858,49.58883],"within":100}
 {"q":"Rue Mathias Hartz, Echternach","kind":"street","osm":["W1020327014","W1020327015","W1153488289"],"name":"Rue Mathias Hartz","box":[6.41723,49.80526,6.42222,49.80868],"within":100}
 {"q":"Hamesgaass Greiveldange","kind":"street","osm":["W5016932","W85292331","W85318082"],"name":"Hamesgaass","box":[6.36383,49.58547,6.37204,49.58656],"within":100}
-{"q":"rue de rindschleiden, grevels","kind":"street","osm":["W1209272206","W28575840","W387877395","W790553777","W790553778","W866678061"],"name":"Rue de Rindschleiden","box":[5.90127,49.84859,5.90984,49.85109],"within":100}
+{"q":"rue principale, grevels","kind":"street","osm":["W28575849","W605888760","W83075106","W83075108","W900776669"],"name":"Rue Principale","box":[5.90724,49.84771,5.92042,49.85851],"within":100}
 {"q":"Place Ferdinand Dostert Lorentzweiler","kind":"street","osm":["W580270166"],"name":"Place Ferdinand Dostert","box":[6.14114,49.7015,6.14121,49.70175],"within":100}
 {"q":"Place Léon Jouhaux, Esch-sur-Alzette","kind":"street","osm":["W24045374"],"name":"Place Léon Jouhaux","box":[5.97182,49.50162,5.97246,49.50176],"within":100}
-{"q":"Grand-Rue, Esch-sur-Alzette","kind":"street","osm":["W23965140","W23978400","W262236770","W381551785","W389379729","W389697288","W713094114","W835570767"],"name":"Grand-Rue","box":[5.98073,49.49606,5.98566,49.49736],"within":100}
+{"q":"Rue des Argentins, Esch-sur-Alzette","kind":"street","osm":["W23977917"],"name":"Rue des Argentins","box":[5.97449,49.49398,5.97529,49.49487],"within":100}
 {"q":"hëpperdangerstrooss urspelt","kind":"street","osm":["W26429121","W611970928","W856515915"],"name":"Hëpperdangerstrooss","box":[6.04283,50.07177,6.04487,50.07844],"within":100}
-{"q":"Rue Pietert Grevenmacher","kind":"street","osm":["W429052859","W87498057"],"name":"Rue Pietert","box":[6.43594,49.67588,6.43843,49.6788],"within":100}
-{"q":"An der Schmelz, Esch-sur-Alzette","kind":"street","osm":["W71786407","W71786409","W71786412"],"name":"An der Schmelz","box":[5.96612,49.49569,5.96837,49.49599],"within":100}
-{"q":"Laangefuert Septfontaines","kind":"street","osm":["W1394884537","W23876080","W24856373","W24859319","W386857592"],"name":"Laangefuert","box":[5.96324,49.69491,5.96566,49.69852],"within":100}
-{"q":"Rue du Ruisseau, Vianden","kind":"street","osm":["W1051639404","W1134488263","W1134488264","W148373035"],"name":"Rue du Ruisseau","box":[6.20691,49.93274,6.20972,49.93348],"within":100}
-{"q":"Rue de la Chapelle Harlange","kind":"street","osm":["W92837711"],"name":"Rue de la Chapelle","box":[5.79281,49.929,5.79349,49.92983],"within":100}
+{"q":"Passage Grevenmacher","kind":"street","osm":["W87498058"],"name":"Passage","box":[6.44283,49.67958,6.44319,49.6798],"within":100}
+{"q":"Rue des Vergers, Rosport","kind":"street","osm":["W71834421"],"name":"Rue des Vergers","box":[6.49885,49.80822,6.49982,49.80848],"within":100}
+{"q":"Arelerstrooss Septfontaines","kind":"street","osm":["W23876093","W386857593","W450324792"],"name":"Arelerstrooss","box":[5.96245,49.70031,5.96649,49.70177],"within":100}
+{"q":"Montée du Beffroi, Vianden","kind":"street","osm":["W148373060"],"name":"Montée du Beffroi","box":[6.20199,49.93382,6.20249,49.93387],"within":100}
+{"q":"Rue de la Paix Koetschette","kind":"street","osm":["W429061967","W608698930","W92870264"],"name":"Rue de la Paix","box":[5.83788,49.83943,5.84005,49.84017],"within":100}
 {"q":"Rue Paul Eyschen, Mullendorf","kind":"street","osm":["W17472370","W95260947"],"name":"Rue Paul Eyschen","box":[6.125,49.67815,6.1324,49.67914],"within":100}
-{"q":"Rue du Vieux Marché, Vianden","kind":"street","osm":["W1060478469","W129451385","W24285404","W26471348","W603101578","W603101610","W787988618"],"name":"Rue du Vieux Marché","box":[6.20375,49.93367,6.20734,49.9394],"within":100}
+{"q":"Maulesmillen, Maulusmühle","kind":"street","osm":["W24286491"],"name":"Maulesmillen","box":[6.02419,50.09505,6.02625,50.09516],"within":100}
 {"q":"rue nicolas luxen, hesperange","kind":"street","osm":["W24753845"],"name":"Rue Nicolas Luxen","box":[6.14985,49.57293,6.15181,49.57303],"within":100}
 {"q":"rue vieille, bettembourg","kind":"street","osm":["W140034096","W4309884"],"name":"Rue Vieille","box":[6.09848,49.51912,6.09983,49.52029],"within":100}
 {"q":"Allée Saint-Hubert, Bridel","kind":"street","osm":["W122176895","W169141536"],"name":"Allée Saint-Hubert","box":[6.07742,49.65306,6.0832,49.65575],"within":100}
-{"q":"um bongert gralingen","kind":"street","osm":["W269665896","W28762461"],"name":"Um Bongert","box":[6.09961,49.93513,6.10033,49.93631],"within":100}
-{"q":"Rue du Saint-Esprit, Luxembourg","kind":"street","osm":["W126475740","W146190959","W32821375","W50786529","W50792542","W55544123"],"name":"Rue du Saint-Esprit","box":[6.13274,49.60817,6.13427,49.61068],"within":100}
+{"q":"an der gruecht berbourg","kind":"street","osm":["W28770145"],"name":"An der Gruecht","box":[6.38923,49.73441,6.39284,49.73732],"within":100}
+{"q":"Boulevard Prince Henri, Luxembourg","kind":"street","osm":["W1096396106","W1183417986","W122763197","W166994266","W281193249","W32849249","W49915723","W50049298","W917427767","W954999568"],"name":"Boulevard Prince Henri","box":[6.12416,49.60904,6.1287,49.6148],"within":100}
 {"q":"Millewee Herborn","kind":"street","osm":["W132645288","W26013980"],"name":"Millewee","box":[6.42485,49.743,6.42587,49.7451],"within":100}
-{"q":"Rue de la Fontaine, Schouweiler","kind":"street","osm":["W25376123"],"name":"Rue de la Fontaine","box":[5.95414,49.58134,5.9553,49.58173],"within":100}
-{"q":"Mierschterwee Hoscheid","kind":"street","osm":["W1281386754","W1302051549","W143724986","W28463319"],"name":"Mierschterwee","box":[6.08044,49.94684,6.08281,49.95071],"within":100}
-{"q":"rue giedertseck, schrondweiler","kind":"street","osm":["W29117691"],"name":"Rue Giedertseck","box":[6.15692,49.80591,6.15817,49.80664],"within":100}
+{"q":"Rue d'Eschweiler, Rodenbourg","kind":"street","osm":["W1206332200","W25376774"],"name":"Rue d'Eschweiler","box":[6.28829,49.68867,6.29179,49.69179],"within":100}
+{"q":"Steiwee Hoscheid","kind":"street","osm":["W28464747"],"name":"Steiwee","box":[6.07536,49.94464,6.07936,49.9482],"within":100}
+{"q":"an der laach, berdorf","kind":"street","osm":["W29144494","W29144495"],"name":"An der Laach","box":[6.34969,49.82167,6.35307,49.82229],"within":100}
 {"q":"am kreppent, berdorf","kind":"street","osm":["W95146835"],"name":"Am Kreppent","box":[6.35141,49.82453,6.35276,49.82477],"within":100}
-{"q":"An der Kiirt Wilwerdange","kind":"street","osm":["W27885995","W27885996","W27885999"],"name":"An der Kiirt","box":[6.01764,50.13961,6.02186,50.14198],"within":100}
+{"q":"Op der Schrot Wilwerdange","kind":"street","osm":["W27886000"],"name":"Op der Schrot","box":[6.02199,50.13985,6.02352,50.14072],"within":100}
 {"q":"Burgronn, Esch-sur-Alzette","kind":"street","osm":["W1097273314","W1097273318","W1279275424","W1279275425","W490664006","W927821218"],"name":"Burgronn","box":[5.99363,49.48517,5.99563,49.49244],"within":100}
 {"q":"Rue de la Forêt Capellen","kind":"street","osm":["W122526361","W124190170","W624055901"],"name":"Rue de la Forêt","box":[5.99779,49.64404,6.00116,49.64641],"within":100}
 {"q":"rue isaac newton, luxembourg","kind":"street","osm":["W1081171786","W1165562525","W283268718","W521562075","W651674597","W661590617","W934342063"],"name":"Rue Isaac Newton","box":[6.11902,49.5797,6.12543,49.5814],"within":100}
 {"q":"Rue Albert Lentz Beringen","kind":"street","osm":["W682004687"],"name":"Rue Albert Lentz","box":[6.1145,49.761,6.11532,49.76177],"within":100}
 {"q":"Laang Roepper, Schoos","kind":"street","osm":["W25064405","W962495881"],"name":"Laang Roepper","box":[6.16201,49.74755,6.16781,49.75308],"within":100}
-{"q":"rue jean friedrich dudelange","kind":"street","osm":["W111345108","W147157044"],"name":"Rue Jean Friedrich","box":[6.076,49.47802,6.07982,49.4796],"within":100}
+{"q":"zone d'activité économique wolser f bettembourg","kind":"street","osm":["W1112370614","W111449179","W111449182","W1171278398","W1171278399","W162865203","W162871820","W230677140","W267441548","W275569932","W275569933","W326338402","W414575239","W415782731","W952678761"],"name":"Zone d'Activité Économique Wolser F","box":[6.10011,49.50114,6.11427,49.50959],"within":100}
 {"q":"am pleiter schieren","kind":"street","osm":["W125154710","W169227210"],"name":"Am Pleiter","box":[6.10402,49.82532,6.1046,49.82572],"within":100}
 {"q":"Route de Diekirch, Moestroff","kind":"street","osm":["W159226363","W769729457"],"name":"Route de Diekirch","box":[6.23794,49.86218,6.24802,49.87261],"within":100}
 {"q":"ditzebierg, niederpallen","kind":"street","osm":["W25340174","W25340202"],"name":"Ditzebierg","box":[5.90473,49.75541,5.90876,49.75808],"within":100}
-{"q":"an der fraesbich, redange","kind":"street","osm":["W447280935","W85565772"],"name":"An der Fraesbich","box":[5.88063,49.76485,5.88258,49.7725],"within":100}
+{"q":"haaptstrooss, rippweiler","kind":"street","osm":["W449450663","W449450668","W85565778"],"name":"Haaptstrooss","box":[5.95038,49.74857,5.95724,49.75222],"within":100}
 {"q":"Cité Joseph Bech, Gonderange","kind":"street","osm":["W1390488692","W1390488693","W22921101","W44744798","W65251712","W65251713"],"name":"Cité Joseph Bech","box":[6.24555,49.69461,6.2493,49.69583],"within":100}
 {"q":"Kierchewee, Welscheid","kind":"street","osm":["W124185146","W1346719544","W1346719545","W26279011","W854524582"],"name":"Kierchewee","box":[6.05686,49.88549,6.06648,49.88767],"within":100}
 {"q":"A Beetel, Niederwampach","kind":"street","osm":["W673617375"],"name":"A Beetel","box":[5.83857,50.00983,5.84038,50.01071],"within":100}
 {"q":"Rue Pierre Braun Goeblange","kind":"street","osm":["W24879821","W24879858","W24879866"],"name":"Rue Pierre Braun","box":[5.96231,49.66828,5.96546,49.66991],"within":100}
-{"q":"Op der Baach, Arsdorf","kind":"street","osm":["W143544641","W28973108","W317811959"],"name":"Op der Baach","box":[5.84858,49.85655,5.84953,49.85905],"within":100}
-{"q":"Kinnekswee Cruchten","kind":"street","osm":["W27913111"],"name":"Kinnekswee","box":[6.13178,49.79862,6.13348,49.79877],"within":100}
+{"q":"Beim Weiher, Büderscheid","kind":"street","osm":["W28979652"],"name":"Beim Weiher","box":[5.93771,49.93363,5.93929,49.93379],"within":100}
+{"q":"Rue de Koerich Windhof","kind":"street","osm":["W27919347","W964067164"],"name":"Rue de Koerich","box":[5.95545,49.6474,5.95555,49.64887],"within":100}
 {"q":"Rue de la Cité, Remich","kind":"street","osm":["W1204183299","W232136710","W482117738","W5018323","W73901748"],"name":"Rue de la Cité","box":[6.37468,49.54918,6.37644,49.55536],"within":100}
 {"q":"route de diekirch, helmsange","kind":"street","osm":["W1101971125","W1368055371","W1368055372","W1368055373","W1368055374","W1368055376","W1368055377","W1368055378","W1368055379","W1368055380","W1368055381","W1368055382","W1368055468","W1373841697","W22964079","W26982744","W363231016","W368608512","W481946809","W80500567","W80500568","W85959630","W85959631","W88593715","W88593731","W88593732","W900761930","W900761931"],"name":"Route de Diekirch","box":[6.13002,49.65902,6.13508,49.66841],"within":100}
-{"q":"Um Essig Ell","kind":"street","osm":["W101036625"],"name":"Um Essig","box":[5.85673,49.76043,5.85897,49.76091],"within":100}
+{"q":"Schousterwee Ringel","kind":"street","osm":["W101572700","W667310063"],"name":"Schousterwee","box":[6.01032,49.91566,6.01441,49.9165],"within":100}
 {"q":"Rue Ermesinde Steinfort","kind":"street","osm":["W502483497"],"name":"Rue Ermesinde","box":[5.9188,49.65835,5.91969,49.65983],"within":100}
-{"q":"hubertusstraße ralingen","kind":"street","osm":["W33187593"],"name":"Hubertusstraße","box":[6.51502,49.80589,6.5154,49.80642],"within":100}
+{"q":"rue kurzacht grevenmacher","kind":"street","osm":["W118810029","W33450567"],"name":"Rue Kurzacht","box":[6.44686,49.68095,6.44895,49.68186],"within":100}
 {"q":"Op der Gare, Wilwerwiltz","kind":"street","osm":["W156922281","W26619178","W28578582","W427622470","W548600904","W616064685"],"name":"Op der Gare","box":[5.99924,49.98813,6.00152,49.98952],"within":100}
-{"q":"Am Weier Mondercange","kind":"street","osm":["W25355985","W25355986","W31822010","W32151049"],"name":"Am Weier","box":[5.98143,49.53804,5.98291,49.54003],"within":100}
-{"q":"Kierfechtstrooss, Dahlem","kind":"street","osm":["W35262577"],"name":"Kierfechtstrooss","box":[5.94408,49.60161,5.94661,49.60238],"within":100}
+{"q":"Op Féilëschterkëppchen Mondercange","kind":"street","osm":["W1101402149","W25355990","W25355991","W32147195"],"name":"Op Féilëschterkëppchen","box":[5.98413,49.53956,5.98579,49.54137],"within":100}
+{"q":"Rue des Tisserands, Schouweiler","kind":"street","osm":["W35270726"],"name":"Rue des Tisserands","box":[5.95926,49.57948,5.96157,49.58056],"within":100}
 {"q":"Rue Neuve, Perlé","kind":"street","osm":["W24778247"],"name":"Rue Neuve","box":[5.7636,49.81028,5.76533,49.81133],"within":100}
 {"q":"Ënnescht Duerf Enscherange","kind":"street","osm":["W26619177","W28408561","W28408562","W28511962"],"name":"Ënnescht Duerf","box":[5.99073,49.99683,5.9947,49.9986],"within":100}
 {"q":"Millewiss, Ell","kind":"street","osm":["W533583962","W533585541"],"name":"Millewiss","box":[5.85908,49.7619,5.86088,49.76296],"within":100}
 {"q":"rue pilate schieren","kind":"street","osm":["W296143846"],"name":"Rue Pilate","box":[6.09622,49.82657,6.09673,49.82664],"within":100}
-{"q":"rue principale, kahler","kind":"street","osm":["W232065869","W232065870","W232065873","W27455837","W27455844","W34747872","W34747873","W436111387","W82088170","W982251357"],"name":"Rue Principale","box":[5.91452,49.62726,5.92016,49.6373],"within":100}
-{"q":"Square Aloyse Meyer Luxembourg","kind":"street","osm":["W161784442","W34868903"],"name":"Square Aloyse Meyer","box":[6.14426,49.60645,6.14498,49.60688],"within":100}
+{"q":"rue de dahlem, hivange","kind":"street","osm":["W27455871","W418256282"],"name":"Rue de Dahlem","box":[5.92691,49.60082,5.93169,49.60354],"within":100}
+{"q":"Rue Dominique Lang Luxembourg","kind":"street","osm":["W34871859"],"name":"Rue Dominique Lang","box":[6.17254,49.61959,6.1749,49.61982],"within":100}
 {"q":"Hanner der Kërrech Grevenmacher","kind":"street","osm":["W927615758"],"name":"Hanner der Kërrech","box":[6.44148,49.67843,6.44193,49.67891],"within":100}
-{"q":"rue d'itzig sandweiler","kind":"street","osm":["W117515354","W127679990","W127679991","W1304047623","W174303793","W380408340","W44383243","W489800633","W489814676","W489814677","W489814679","W489814681","W775809044"],"name":"Rue d'Itzig","box":[6.20597,49.61107,6.22294,49.61546],"within":100}
+{"q":"rue d'itzig sandweiler","kind":"street","osm":["W117515354","W127679990","W127679991","W1304047623","W174303793","W190137695","W23509875","W35763518","W380408340","W44383243","W489800633","W489814676","W489814677","W489814679","W489814681","W775809044","W987133298"],"name":"Rue d'Itzig","box":[6.20017,49.60953,6.22294,49.61546],"within":100}
 {"q":"Am Wëllemt Derenbach","kind":"street","osm":["W673587153"],"name":"Am Wëllemt","box":[5.88811,50.0129,5.88984,50.01378],"within":100}
-{"q":"Rue du Faubourg Kayl","kind":"street","osm":["W126550060","W1301822155","W1303891782","W1303891783","W404258925","W404258926"],"name":"Rue du Faubourg","box":[6.03707,49.48031,6.03931,49.48537],"within":100}
-{"q":"an der hiel, lellig","kind":"street","osm":["W172567383","W28906822"],"name":"An der Hiel","box":[6.43386,49.72033,6.43589,49.72471],"within":100}
-{"q":"rue eugène nickels, lorentzweiler","kind":"street","osm":["W24235523"],"name":"Rue Eugène Nickels","box":[6.1397,49.70474,6.14261,49.70582],"within":100}
-{"q":"schléf cruchten","kind":"street","osm":["W1082253339","W175929257"],"name":"Schléf","box":[6.12398,49.79561,6.12494,49.79694],"within":100}
+{"q":"Rue Georges Weber Capellen","kind":"street","osm":["W126724591","W468510108"],"name":"Rue Georges Weber","box":[5.98229,49.64078,5.98431,49.641],"within":100}
+{"q":"op de scheedbierg, lellig","kind":"street","osm":["W28906967"],"name":"Op de Scheedbierg","box":[6.43581,49.72098,6.43813,49.72129],"within":100}
+{"q":"rue de la vallée, lorentzweiler","kind":"street","osm":["W24235535","W261385211"],"name":"Rue de la Vallée","box":[6.14474,49.70232,6.14954,49.70255],"within":100}
+{"q":"rue de l'école bettborn","kind":"street","osm":["W1060354805","W1060354807","W1060354835","W176179867"],"name":"Rue de l'École","box":[5.93796,49.79557,5.93932,49.79586],"within":100}
 {"q":"Rue Luc, Bettembourg","kind":"street","osm":["W1214841114","W8907561","W9814681","W9814710"],"name":"Rue Luc","box":[6.10313,49.51848,6.1048,49.52065],"within":100}
-{"q":"Rue Knaeppchen, Medernach","kind":"street","osm":["W105202496","W1282989797","W1284816670","W513309179","W823917954"],"name":"Rue Knaeppchen","box":[6.21604,49.80657,6.21839,49.80967],"within":100}
-{"q":"Am Dellewee, Merkholtz","kind":"street","osm":["W26585424","W26585425"],"name":"Am Dellewee","box":[5.97979,49.96205,5.981,49.96702],"within":100}
-{"q":"Diänjer Wee, Stockem","kind":"street","osm":["W93213832"],"name":"Diänjer Wee","box":[5.95658,50.07624,5.95735,50.07767],"within":100}
-{"q":"val des bons-malades, luxembourg","kind":"street","osm":["W24804772","W55151429","W55151440","W95542177"],"name":"Val des Bons-Malades","box":[6.13263,49.62061,6.15334,49.62907],"within":100}
-{"q":"Rue des Champs Remich","kind":"street","osm":["W1365437705","W1365437706","W60534604"],"name":"Rue des Champs","box":[6.36451,49.54667,6.36501,49.54913],"within":100}
+{"q":"Am Scheerleck, Wecker-Gare","kind":"street","osm":["W105267908","W105292477","W1307006209"],"name":"Am Scheerleck","box":[6.38655,49.69857,6.39219,49.70026],"within":100}
+{"q":"Rue du Grünewald, Senningerberg","kind":"street","osm":["W1219539857","W26121556","W26121558","W26586230","W353454862","W353454863","W353454864","W418383258","W450748286","W450748287","W516232794","W516232795","W546123607","W66467171","W715395738","W836546783","W85594280","W85594286","W88130510","W955280635","W998390029"],"name":"Rue du Grünewald","box":[6.16317,49.64968,6.22708,49.66478],"within":100}
+{"q":"Place de l'Église, Surré","kind":"street","osm":["W93270896"],"name":"Place de l'Église","box":[5.77739,49.90199,5.77895,49.90218],"within":100}
+{"q":"rue du moulin, kleinbettingen","kind":"street","osm":["W237924657","W24806754","W24806756","W675650180","W790557758","W790557760"],"name":"Rue du Moulin","box":[5.91572,49.64352,5.92817,49.64502],"within":100}
+{"q":"Wueswee Remich","kind":"street","osm":["W60535513"],"name":"Wueswee","box":[6.37217,49.54652,6.3729,49.54692],"within":100}
 {"q":"rue du moulin, mertzig","kind":"street","osm":["W105350782"],"name":"Rue du Moulin","box":[5.99878,49.82916,6.00087,49.82982],"within":100}
 {"q":"Rue du Traité de Londres Sanem","kind":"street","osm":["W25379706","W379974211","W379974574"],"name":"Rue du Traité de Londres","box":[5.91839,49.54771,5.92206,49.54816],"within":100}
 {"q":"grand-rue, eischen","kind":"street","osm":["W1000551453","W196368652","W196490997","W196490998","W24824916","W24825373","W281842629"],"name":"Grand-Rue","box":[5.87341,49.68419,5.87994,49.68558],"within":100}
@@ -395,47 +395,47 @@
 {"q":"Op d'Millen Schimpach","kind":"street","osm":["W232983857","W232983861"],"name":"Op d'Millen","box":[5.84862,50.01032,5.84985,50.01124],"within":100}
 {"q":"Rue de l'École Garnich","kind":"street","osm":["W123152476","W168286823","W232066596","W232066599","W234239267","W234239268","W24789923","W57092146"],"name":"Rue de l'École","box":[5.94622,49.61481,5.95716,49.61693],"within":100}
 {"q":"Am Aeppelwee Rameldange","kind":"street","osm":["W8112758"],"name":"Am Aeppelwee","box":[6.23278,49.6634,6.23533,49.66407],"within":100}
-{"q":"Rue Joseph Kieffer, Esch-sur-Alzette","kind":"street","osm":["W1104114334","W1104114335","W1104114336","W381988711","W394318270","W89968628"],"name":"Rue Joseph Kieffer","box":[5.96821,49.5098,5.97732,49.51002],"within":100}
-{"q":"Am Grëndchen, Wilwerwiltz","kind":"street","osm":["W26619181","W809431367"],"name":"Am Grëndchen","box":[6.00062,49.98878,6.0035,49.98942],"within":100}
-{"q":"Um Weiher Rodershausen","kind":"street","osm":["W159399001","W859166803","W909798092"],"name":"Um Weiher","box":[6.12772,50.04057,6.13185,50.04102],"within":100}
+{"q":"Rue Grande-Duchesse Charlotte, Gonderange","kind":"street","osm":["W89971008"],"name":"Rue Grande-Duchesse Charlotte","box":[6.24355,49.69509,6.24442,49.69604],"within":100}
+{"q":"Houserstrooss, Wilwerwiltz","kind":"street","osm":["W156922279","W26619182"],"name":"Houserstrooss","box":[6.00152,49.98678,6.00729,49.98881],"within":100}
+{"q":"Um Weiher Rodershausen","kind":"street","osm":["W159399001","W221383315","W859166803","W909798092"],"name":"Um Weiher","box":[6.12343,50.04057,6.13185,50.04102],"within":100}
 {"q":"Rue des Champs Welsdorf","kind":"street","osm":["W1218325211","W329249087"],"name":"Rue des Champs","box":[6.08691,49.81722,6.09179,49.81914],"within":100}
-{"q":"Fossé des Tanneurs Grevenmacher","kind":"street","osm":["W33707294"],"name":"Fossé des Tanneurs","box":[6.44056,49.68114,6.44133,49.68161],"within":100}
-{"q":"Place Virchow Luxembourg","kind":"street","osm":["W127549574"],"name":"Place Virchow","box":[6.13917,49.60203,6.13974,49.60226],"within":100}
-{"q":"rue de nagem, redange","kind":"street","osm":["W24920923","W387804335"],"name":"Rue de Nagem","box":[5.87712,49.76579,5.87926,49.76915],"within":100}
-{"q":"Rue de Roodt Nospelt","kind":"street","osm":["W1010213308","W1010213309","W23941252","W721525093"],"name":"Rue de Roodt","box":[6.00813,49.67804,6.0086,49.68127],"within":100}
+{"q":"Rue des Fleurs Grevenmacher","kind":"street","osm":["W144079207","W144079211","W33708032"],"name":"Rue des Fleurs","box":[6.43706,49.67578,6.4406,49.67752],"within":100}
+{"q":"Rue de la Gare Sandweiler","kind":"street","osm":["W127581716"],"name":"Rue de la Gare","box":[6.21414,49.60978,6.21571,49.61353],"within":100}
+{"q":"rue de nagem, hostert","kind":"street","osm":["W24921012"],"name":"Rue de Nagem","box":[5.86552,49.80526,5.86682,49.80787],"within":100}
+{"q":"Rue de Dondelange Nospelt","kind":"street","osm":["W1010213306","W1010213307","W233529404","W233529405","W23941273","W409579310","W85564751"],"name":"Rue de Dondelange","box":[6.00818,49.67559,6.0131,49.68069],"within":100}
 {"q":"kierfechtswee, heiderscheid","kind":"street","osm":["W167318254"],"name":"Kierfechtswee","box":[5.97556,49.88832,5.97733,49.88852],"within":100}
 {"q":"Op Posselt Berdorf","kind":"street","osm":["W548525577"],"name":"Op Posselt","box":[6.37769,49.81269,6.38065,49.81424],"within":100}
-{"q":"Chemin Rouge Belvaux","kind":"street","osm":["W1206241892","W25482995","W376941274","W376941288","W376941298","W387749439"],"name":"Chemin Rouge","box":[5.93822,49.51042,5.95064,49.51459],"within":100}
+{"q":"Rue Belair Belvaux","kind":"street","osm":["W25482999","W298316658"],"name":"Rue Belair","box":[5.92947,49.51297,5.93136,49.51387],"within":100}
 {"q":"schoulstrooss christnach","kind":"street","osm":["W1079833164","W26197819","W53500817","W53500820"],"name":"Schoulstrooss","box":[6.27305,49.78793,6.27327,49.7897],"within":100}
 {"q":"kallekewee, lorentzweiler","kind":"street","osm":["W26141236"],"name":"Kallekewee","box":[6.14515,49.70263,6.14751,49.70353],"within":100}
 {"q":"Bohey Doncols","kind":"street","osm":["W126353327","W143542529","W785639112"],"name":"Bohey","box":[5.84402,49.97464,5.84837,49.9768],"within":100}
-{"q":"Rue du Scheid Oberanven","kind":"street","osm":["W80206213","W993867190"],"name":"Rue du Scheid","box":[6.23619,49.65795,6.23766,49.6592],"within":100}
-{"q":"rue des jardins strassen","kind":"street","osm":["W193223249"],"name":"Rue des Jardins","box":[6.06799,49.61603,6.06916,49.61611],"within":100}
+{"q":"Rue des Carrières Surré","kind":"street","osm":["W159419013","W609005162","W80238893","W80274053"],"name":"Rue des Carrières","box":[5.77528,49.89702,5.78072,49.90213],"within":100}
+{"q":"rue du grünewald asselscheuer","kind":"street","osm":["W193260269","W502644438"],"name":"Rue du Grünewald","box":[6.17037,49.6889,6.17313,49.69147],"within":100}
 {"q":"Rue des Vignes, Lenningen","kind":"street","osm":["W1052895187","W1052895188","W257006637","W26472657","W921091886"],"name":"Rue des Vignes","box":[6.36283,49.60227,6.36825,49.60493],"within":100}
 {"q":"Biergstrooss Dalheim","kind":"street","osm":["W5017618"],"name":"Biergstrooss","box":[6.25827,49.54531,6.25895,49.54688],"within":100}
 {"q":"Place de l'Université Esch-sur-Alzette","kind":"street","osm":["W353178841","W932154854","W932154855"],"name":"Place de l'Université","box":[5.94893,49.50404,5.94945,49.50495],"within":100}
 {"q":"Rue des Vignes, Wormeldange","kind":"street","osm":["W46991568"],"name":"Rue des Vignes","box":[6.40382,49.61338,6.40629,49.61388],"within":100}
 {"q":"Kierfechtstrooss, Aspelt","kind":"street","osm":["W130569922","W195665803","W25963084"],"name":"Kierfechtstrooss","box":[6.21939,49.52058,6.22318,49.5232],"within":100}
 {"q":"Rue Lina Lippmann Heisdorf","kind":"street","osm":["W953009072"],"name":"Rue Lina Lippmann","box":[6.13648,49.6754,6.13724,49.67688],"within":100}
-{"q":"rue du relais gostingen","kind":"street","osm":["W313769296","W33134661","W36854070","W38238329","W885275151","W885275152"],"name":"Rue du Relais","box":[6.35314,49.6183,6.35705,49.62044],"within":100}
+{"q":"rue de la poste esch-sur-sûre","kind":"street","osm":["W33136327"],"name":"Rue de la Poste","box":[5.93481,49.91082,5.93533,49.912],"within":100}
 {"q":"Allée Klaus-Michael Kühne, Contern","kind":"street","osm":["W263052671","W304427795","W304427799"],"name":"Allée Klaus-Michael Kühne","box":[6.21632,49.59279,6.22294,49.59361],"within":100}
-{"q":"rue de la montagne esch-sur-alzette","kind":"street","osm":["W23965089"],"name":"Rue de la Montagne","box":[5.98227,49.49622,5.9828,49.49671],"within":100}
-{"q":"Um Schlammestee Weiler-la-Tour","kind":"street","osm":["W161789212","W288290672"],"name":"Um Schlammestee","box":[6.1795,49.53376,6.18278,49.5347],"within":100}
-{"q":"duarrefstrooss holler","kind":"street","osm":["W1349818822","W561556057","W78829520"],"name":"Duarrefstrooss","box":[6.0458,50.12131,6.04843,50.12298],"within":100}
+{"q":"rue de l'église esch-sur-alzette","kind":"street","osm":["W23965090","W23978399"],"name":"Rue de l'Église","box":[5.98184,49.49651,5.98366,49.49812],"within":100}
+{"q":"Rue de Dalheim Hassel","kind":"street","osm":["W161797533","W176605241","W176605244","W520760251","W520760254"],"name":"Rue de Dalheim","box":[6.20785,49.54853,6.21474,49.55062],"within":100}
+{"q":"haaptstrooss marnach","kind":"street","osm":["W1379175444","W318523657","W664887469","W78829533","W78829553"],"name":"Haaptstrooss","box":[6.05894,50.05024,6.06525,50.05437],"within":100}
 {"q":"Rue Flebour, Baschleiden","kind":"street","osm":["W155567263","W159414939"],"name":"Rue Flebour","box":[5.81066,49.89609,5.81173,49.90114],"within":100}
-{"q":"Chemin de l'Église Hostert","kind":"street","osm":["W319611601"],"name":"Chemin de l'Église","box":[5.86646,49.80964,5.86786,49.81022],"within":100}
-{"q":"Rue du Parc, Pétange","kind":"street","osm":["W398409027","W785786633","W975380059","W998392374"],"name":"Rue du Parc","box":[5.87661,49.55669,5.87813,49.55919],"within":100}
-{"q":"Rue General Omar N. Bradley Luxembourg","kind":"street","osm":["W26336154","W26336158"],"name":"Rue General Omar N. Bradley","box":[6.09904,49.60637,6.10205,49.60724],"within":100}
+{"q":"Um Ge'pchen Kautenbach","kind":"street","osm":["W319651962"],"name":"Um Ge'pchen","box":[6.01228,49.95353,6.01273,49.95453],"within":100}
+{"q":"Hauptstraße, Dasburg","kind":"street","osm":["W398573509"],"name":"Hauptstraße","box":[6.13254,50.04584,6.13844,50.04883],"within":100}
+{"q":"Rue Jules-Auguste Lemire Luxembourg","kind":"street","osm":["W123159634","W26336282"],"name":"Rue Jules-Auguste Lemire","box":[6.11248,49.60828,6.11297,49.6095],"within":100}
 {"q":"faehrwee welfrange","kind":"street","osm":["W34001520"],"name":"Faehrwee","box":[6.28755,49.53871,6.28909,49.54021],"within":100}
-{"q":"rue de roodt-sur-syre olingen","kind":"street","osm":["W1201856860","W1206332124","W1206332125","W27614677","W683477955","W69110992","W967851591"],"name":"Rue de Roodt-sur-Syre","box":[6.30946,49.67699,6.31493,49.68031],"within":100}
+{"q":"rue de la ferme troisvierges","kind":"street","osm":["W27615503","W826993292"],"name":"Rue de la Ferme","box":[6.00252,50.12007,6.00401,50.12115],"within":100}
 {"q":"rue jérôme de busleyden boulaide","kind":"street","osm":["W143415063","W1452657926","W1452657927","W157884556","W159414936","W159414943","W511535071"],"name":"Rue Jérôme de Busleyden","box":[5.813,49.88469,5.8181,49.89277],"within":100}
-{"q":"Place Jean-Pierre Manternach Esch-sur-Alzette","kind":"street","osm":["W27826095"],"name":"Place Jean-Pierre Manternach","box":[5.98076,49.50767,5.98145,49.50798],"within":100}
-{"q":"Rue Jean-Baptiste Schwartz Heisdorf","kind":"street","osm":["W193453776","W24953576"],"name":"Rue Jean-Baptiste Schwartz","box":[6.14269,49.67341,6.14353,49.67597],"within":100}
+{"q":"Rue de la Colline Esch-sur-Alzette","kind":"street","osm":["W27826100","W337572713","W337572714","W44060595"],"name":"Rue de la Colline","box":[5.98273,49.50747,5.98366,49.50872],"within":100}
+{"q":"Rue du Village Ersange","kind":"street","osm":["W24954056"],"name":"Rue du Village","box":[6.27412,49.57618,6.27543,49.57905],"within":100}
 {"q":"Rue Neuve Bereldange","kind":"street","osm":["W25787435"],"name":"Rue Neuve","box":[6.12194,49.64988,6.1242,49.65016],"within":100}
-{"q":"Rue de Gondelange, Waldbredimus","kind":"street","osm":["W1184834152","W162617520","W44366225","W925076070","W925076071"],"name":"Rue de Gondelange","box":[6.27079,49.54567,6.28284,49.55477],"within":100}
-{"q":"Rue Jules Wilhelm Luxembourg","kind":"street","osm":["W126603960","W1443789569","W166629237","W286837364","W29496459","W456378193","W456378194","W50033553","W542470955","W546408779","W546408780","W683477937","W727189298","W727189532"],"name":"Rue Jules Wilhelm","box":[6.13863,49.6139,6.15176,49.61984],"within":100}
-{"q":"Zone Artisanale et Commerciale Ettelbruck","kind":"street","osm":["W1010337747","W1044046116","W1079384218","W490031239","W77909095"],"name":"Zone Artisanale et Commerciale","box":[6.09359,49.83836,6.09754,49.83986],"within":100}
-{"q":"Route de Hunsdorf, Prettingen","kind":"street","osm":["W1194915325","W1202836163","W157601570","W272992802","W34147826"],"name":"Route de Hunsdorf","box":[6.11915,49.71668,6.1206,49.71963],"within":100}
+{"q":"Rue Docteur Louise Welter, Erpeldange-sur-Sûre","kind":"street","osm":["W1031033352"],"name":"Rue Docteur Louise Welter","box":[6.11757,49.85753,6.11782,49.85895],"within":100}
+{"q":"Parkstrooss Mondercange","kind":"street","osm":["W29496475"],"name":"Parkstrooss","box":[5.98966,49.53753,5.991,49.53853],"within":100}
+{"q":"Impasse Prince Henri Ettelbruck","kind":"street","osm":["W78006527"],"name":"Impasse Prince Henri","box":[6.10437,49.84719,6.1048,49.84776],"within":100}
+{"q":"Rue Aline Mayrisch-de Saint-Hubert, Dudelange","kind":"street","osm":["W1005829650","W1460133481","W1460133482","W34156026","W34156028","W587044823","W996859833"],"name":"Rue Aline Mayrisch-de Saint-Hubert","box":[6.09995,49.47936,6.10275,49.4836],"within":100}
 {"q":"Wengertswee, Stadtbredimus","kind":"street","osm":["W176434165","W176434166","W176434167","W5017220","W5017423","W5017506","W5017819"],"name":"Wengertswee","box":[6.35627,49.56424,6.36416,49.56798],"within":100}
 {"q":"rue antoine zinnen, dudelange","kind":"street","osm":["W24739317","W24739320","W24893493","W24893494","W926764685"],"name":"Rue Antoine Zinnen","box":[6.0861,49.47848,6.08878,49.47967],"within":100}
 {"q":"rue kondel differdange","kind":"street","osm":["W74019619"],"name":"Rue Kondel","box":[5.88837,49.51622,5.88967,49.5183],"within":100}
@@ -448,74 +448,74 @@
 {"q":"Kalkesbaacherstrooss, Kalkesbach","kind":"street","osm":["W143029997","W330572322"],"name":"Kalkesbaacherstrooss","box":[6.35028,49.80106,6.35853,49.80168],"within":100}
 {"q":"Rue Docteur Marie-Paule Molitor-Peffer, Bertrange","kind":"street","osm":["W123875811"],"name":"Rue Docteur Marie-Paule Molitor-Peffer","box":[6.05047,49.61644,6.05263,49.61656],"within":100}
 {"q":"rue bourg, eischen","kind":"street","osm":["W196490996","W196491438","W196491440","W196491442","W24825148","W24825311","W429356176"],"name":"Rue Bourg","box":[5.87301,49.68025,5.87789,49.68365],"within":100}
-{"q":"Route de Finsterthal Bissen","kind":"street","osm":["W26863510","W371090137","W551463436"],"name":"Route de Finsterthal","box":[6.04089,49.76487,6.0657,49.78775],"within":100}
-{"q":"Rue Pierre Weydert, Fentange","kind":"street","osm":["W26953002","W36055267","W787685405"],"name":"Rue Pierre Weydert","box":[6.15272,49.56652,6.15476,49.56781],"within":100}
+{"q":"Rue des Moulins Bissen","kind":"street","osm":["W26864353","W26864905","W49811138","W542832853"],"name":"Rue des Moulins","box":[6.06746,49.78766,6.07613,49.79364],"within":100}
+{"q":"Route de Thionville, Hesperange","kind":"street","osm":["W1102413842","W1117454158","W172157531","W26953048","W26953050","W27835285","W29389012","W29389017","W329019855","W420809024","W432648022","W48915858","W517549004","W56760938","W938342746","W938342749","W938342750"],"name":"Route de Thionville","box":[6.15212,49.57227,6.15962,49.57875],"within":100}
 {"q":"rue hans adam, berchem","kind":"street","osm":["W458558639"],"name":"Rue Hans Adam","box":[6.1293,49.5403,6.13195,49.54256],"within":100}
-{"q":"Porte des Ardennes, Erpeldange-sur-Sûre","kind":"street","osm":["W1054196500","W1054196501","W1054196526","W1054196529","W1333256333","W143248429","W173669663","W173669664","W253512810","W26267400","W37756824","W37756825","W398573527","W43197370","W603954216","W603954220","W603954221","W668253683","W668253689","W668253692"],"name":"Porte des Ardennes","box":[6.1121,49.8514,6.11512,49.86841],"within":100}
+{"q":"Porte des Ardennes, Erpeldange-sur-Sûre","kind":"street","osm":["W1026105820","W1026105821","W1052076334","W1054196500","W1054196501","W1054196526","W1054196529","W1333256333","W143248429","W173669663","W173669664","W253512810","W26267400","W37756824","W37756825","W398573527","W43197370","W603954216","W603954220","W603954221","W668253683","W668253689","W668253692","W833118076","W987213591","W987213592","W987213593","W987213594","W987213596","W987213597","W99382782"],"name":"Porte des Ardennes","box":[6.1121,49.8514,6.12986,49.87032],"within":100}
 {"q":"Route de Filsdorf, Altwies","kind":"street","osm":["W1395853105","W255404489","W924432721"],"name":"Route de Filsdorf","box":[6.25295,49.51186,6.25685,49.51258],"within":100}
-{"q":"rue driecht kuborn","kind":"street","osm":["W83075262"],"name":"Rue Driecht","box":[5.89935,49.86967,5.90003,49.87077],"within":100}
+{"q":"rue de wiltz grosbous","kind":"street","osm":["W157316821","W605884096","W802366837","W83075265","W900776675","W932207230"],"name":"Rue de Wiltz","box":[5.93002,49.82908,5.96644,49.86509],"within":100}
 {"q":"Hauptstrooss Kalborn","kind":"street","osm":["W1161770355","W1161770356","W160413048","W607262964"],"name":"Hauptstrooss","box":[6.11117,50.10113,6.11384,50.10352],"within":100}
-{"q":"Boulevard Charles de Gaulle Esch-sur-Alzette","kind":"street","osm":["W1005408531","W1005408532","W1005662451","W1104403321","W188215407","W23019727","W388006867","W388211543","W393248455","W393249358","W393878678","W96202384"],"name":"Boulevard Charles de Gaulle","box":[5.95361,49.50168,5.9658,49.50923],"within":100}
-{"q":"Hauptstrooss, Hupperdange","kind":"street","osm":["W159352553","W607258145","W839942570","W848033717"],"name":"Hauptstrooss","box":[6.0493,50.0905,6.06421,50.09791],"within":100}
-{"q":"rue de l'étang, bertrange","kind":"street","osm":["W113018038"],"name":"Rue de l'Étang","box":[6.04163,49.60984,6.04163,49.61042],"within":100}
-{"q":"rue de luxembourg, heisdorf","kind":"street","osm":["W1368055385","W1368055386","W1368055389","W1368055390","W1368055392","W1368055393","W1368055394","W338101372","W369392083","W88593721"],"name":"Rue de Luxembourg","box":[6.13504,49.66841,6.1384,49.68035],"within":100}
-{"q":"Rue de la Lei Wathermal","kind":"street","osm":["W724229692"],"name":"Rue de la Lei","box":[5.9743,50.17628,5.97916,50.17885],"within":100}
-{"q":"Rue d'Esch Leudelange","kind":"street","osm":["W333537251","W70606568","W83676071"],"name":"Rue d'Esch","box":[6.05682,49.55847,6.06589,49.56247],"within":100}
+{"q":"Boulevard Charles de Gaulle Esch-sur-Alzette","kind":"street","osm":["W1005275268","W1005408531","W1005408532","W1005662451","W1104403321","W1451933404","W188215407","W23019727","W23019741","W388006867","W388211543","W393248455","W393249358","W393878678","W73204670","W96202384"],"name":"Boulevard Charles de Gaulle","box":[5.95361,49.50002,5.96801,49.50923],"within":100}
+{"q":"Hauptstrooss, Hupperdange","kind":"street","osm":["W159352553","W607258145","W839942570","W848033717","W856515916"],"name":"Hauptstrooss","box":[6.04487,50.07844,6.06421,50.09791],"within":100}
+{"q":"rue roger wercollier, alzingen","kind":"street","osm":["W113274810","W1138238603","W1138238604","W1138336225"],"name":"Rue Roger Wercollier","box":[6.16009,49.5713,6.16316,49.57228],"within":100}
+{"q":"rue anne frank, grevenmacher","kind":"street","osm":["W88712095"],"name":"Rue Anne Frank","box":[6.44556,49.68777,6.44658,49.68853],"within":100}
+{"q":"Rue de la Lei Wathermal","kind":"street","osm":["W333394156","W724229692"],"name":"Rue de la Lei","box":[5.96618,50.17281,5.97916,50.17885],"within":100}
+{"q":"Rue de la Montagne Crauthem","kind":"street","osm":["W70675849"],"name":"Rue de la Montagne","box":[6.14595,49.5331,6.14787,49.53398],"within":100}
 {"q":"Rue Gaffelt Dudelange","kind":"street","osm":["W1365426247","W1460133632","W24825687","W335038402","W335038403","W335038404","W335038405","W335316817"],"name":"Rue Gaffelt","box":[6.07985,49.48024,6.08079,49.4833],"within":100}
-{"q":"rue centrale fingig","kind":"street","osm":["W24708124","W24708156","W425704226","W82135189","W82135193","W82135197"],"name":"Rue Centrale","box":[5.89676,49.6017,5.90428,49.60363],"within":100}
+{"q":"rue michelacker fingig","kind":"street","osm":["W24708166"],"name":"Rue Michelacker","box":[5.9013,49.60333,5.90266,49.60363],"within":100}
 {"q":"Munnereferstrooss Frisange","kind":"street","osm":["W140514945","W195664565","W195664566","W444385871","W5017222","W828798545"],"name":"Munnereferstrooss","box":[6.18794,49.51582,6.20247,49.51701],"within":100}
 {"q":"route d'arlon luxembourg","kind":"street","osm":["W125051749","W125051754","W295253829","W363116300","W430741821","W430741822","W430741823","W430741825","W430741826","W430741827","W430741828","W430741829","W50047647","W557092168","W557092178","W606808093","W721554097","W85383975","W85383977","W94661903","W95025027"],"name":"Route d'Arlon","box":[6.09583,49.61333,6.1195,49.61683],"within":100}
 {"q":"Rue des Traceurs Dudelange","kind":"street","osm":["W25671464"],"name":"Rue des Traceurs","box":[6.07801,49.49523,6.07802,49.49557],"within":100}
-{"q":"Rue Ermesinde Echternach","kind":"street","osm":["W28442549","W72597095"],"name":"Rue Ermesinde","box":[6.41517,49.81434,6.41696,49.81615],"within":100}
-{"q":"Om Brill, Binsfeld","kind":"street","osm":["W313968518","W313968519"],"name":"Om Brill","box":[6.03974,50.1182,6.04078,50.11851],"within":100}
+{"q":"Mierschterwee Hoscheid","kind":"street","osm":["W1281386754","W1302051549","W143724986","W28463319"],"name":"Mierschterwee","box":[6.08044,49.94684,6.08281,49.95071],"within":100}
+{"q":"Rue du Moulin, Reckange","kind":"street","osm":["W314107016","W314107017"],"name":"Rue du Moulin","box":[6.08282,49.74863,6.08725,49.75043],"within":100}
 {"q":"rue de goetzingen, goeblange","kind":"street","osm":["W153606109","W246485875"],"name":"Rue de Goetzingen","box":[5.96546,49.66759,5.9704,49.66944],"within":100}
-{"q":"Fattert, Niederpallen","kind":"street","osm":["W1060444408","W127268790","W85565379","W85565383"],"name":"Fattert","box":[5.91308,49.75439,5.92479,49.75583],"within":100}
+{"q":"Schweecherdaulerstrooss, Noerdange","kind":"street","osm":["W186701431","W564148517","W564148518","W85565380"],"name":"Schweecherdaulerstrooss","box":[5.91422,49.72846,5.92449,49.74161],"within":100}
 {"q":"Reineschhaff Medernach","kind":"street","osm":["W143941612"],"name":"Reineschhaff","box":[6.2348,49.81099,6.23511,49.81349],"within":100}
-{"q":"op der gare noerdange","kind":"street","osm":["W1262141332","W24796477","W282863017","W34296308","W564148516"],"name":"Op der Gare","box":[5.92223,49.74153,5.92259,49.74446],"within":100}
+{"q":"réidenerwee beckerich","kind":"street","osm":["W1286840566","W24796562"],"name":"Réidenerwee","box":[5.88796,49.73328,5.88888,49.73467],"within":100}
 {"q":"luuchtebierg, mertzig","kind":"street","osm":["W25703500"],"name":"Luuchtebierg","box":[5.99826,49.83104,6.00072,49.83274],"within":100}
 {"q":"Rue de Longuyon Bereldange","kind":"street","osm":["W24456798"],"name":"Rue de Longuyon","box":[6.1158,49.65363,6.11651,49.65528],"within":100}
-{"q":"Aalewee Büderscheid","kind":"street","osm":["W1263237268","W28964933"],"name":"Aalewee","box":[5.93542,49.93458,5.9364,49.93489],"within":100}
-{"q":"Chemin de la Chapelle, Goeblange","kind":"street","osm":["W27919371"],"name":"Chemin de la Chapelle","box":[5.96399,49.66882,5.96475,49.66952],"within":100}
+{"q":"An der Hiehl Godbrange","kind":"street","osm":["W28965498","W941097034"],"name":"An der Hiehl","box":[6.23316,49.73296,6.2341,49.73457],"within":100}
+{"q":"Rue du Village, Brouch","kind":"street","osm":["W27919456","W450322156","W450322931","W534342590"],"name":"Rue du Village","box":[6.01453,49.73544,6.02095,49.73909],"within":100}
 {"q":"rue de l'industrie, windhof","kind":"street","osm":["W24894696","W24894699","W357321011","W357321013","W357321015"],"name":"Rue de l'Industrie","box":[5.96125,49.6467,5.96494,49.64921],"within":100}
 {"q":"rue tajel, schouweiler","kind":"street","osm":["W470569472"],"name":"Rue Tajel","box":[5.95746,49.58165,5.95817,49.58264],"within":100}
 {"q":"Klaensberreg, Stadtbredimus","kind":"street","osm":["W1217763940","W5017050","W902232955","W986996061"],"name":"Klaensberreg","box":[6.3645,49.56273,6.36462,49.56379],"within":100}
-{"q":"Rue Alexandre Fleming, Luxembourg","kind":"street","osm":["W69991400"],"name":"Rue Alexandre Fleming","box":[6.09866,49.61883,6.09877,49.61939],"within":100}
+{"q":"Rue Alexandre Fleming, Strassen","kind":"street","osm":["W117479947","W117480016","W69991402"],"name":"Rue Alexandre Fleming","box":[6.09649,49.61939,6.09867,49.61982],"within":100}
 {"q":"Rue du Moulin Brouch","kind":"street","osm":["W159139939","W199235379"],"name":"Rue du Moulin","box":[6.01372,49.73898,6.01696,49.74195],"within":100}
-{"q":"Rue Janglisbunn Remich","kind":"street","osm":["W24959671","W417042718"],"name":"Rue Janglisbunn","box":[6.35636,49.5441,6.36084,49.5463],"within":100}
+{"q":"Rue Killen Ellange","kind":"street","osm":["W24960244"],"name":"Rue Killen","box":[6.29511,49.52103,6.29751,49.52228],"within":100}
 {"q":"Marbuergerstrooss, Marnach","kind":"street","osm":["W1037827414","W143572731","W26474946","W398573524","W529982605","W617971587"],"name":"Marbuergerstrooss","box":[6.06869,50.05091,6.07263,50.0546],"within":100}
-{"q":"Op der Baach, Soleuvre","kind":"street","osm":["W118373131"],"name":"Op der Baach","box":[5.91483,49.52166,5.91503,49.52198],"within":100}
+{"q":"Haaptstrooss, Liefrange","kind":"street","osm":["W118437451","W1341858979","W192420186","W192420193"],"name":"Haaptstrooss","box":[5.87351,49.9085,5.87722,49.91199],"within":100}
 {"q":"Groeknapp Graulinster","kind":"street","osm":["W1071087812","W324189294","W576682720"],"name":"Groeknapp","box":[6.28931,49.74175,6.29565,49.74384],"within":100}
 {"q":"Rue de la Libération, Mondorf-les-Bains","kind":"street","osm":["W1419939765","W26452358"],"name":"Rue de la Libération","box":[6.28422,49.50629,6.28589,49.50678],"within":100}
 {"q":"Cité Waertzgaertchen Elvange","kind":"street","osm":["W104165837","W104165838","W104165839","W104168482","W1294775189","W26452537","W26452540","W30833101"],"name":"Cité Waertzgaertchen","box":[6.31405,49.50245,6.3187,49.50408],"within":100}
 {"q":"Route d'Esch Luxembourg","kind":"street","osm":["W1095900803","W1170393712","W1170393713","W1236058873","W137883110","W150013355","W150541459","W167457461","W185506088","W209630672","W24387497","W24387498","W25329253","W27606556","W332892406","W350034064","W37359420","W37359421","W423082317","W423089516","W425058817","W447080486","W447080487","W50015346","W50015349","W50015351","W50015356","W50015375","W50015376","W50051478","W50051544","W50759586","W513305158","W516427106","W516427107","W52095278","W549420315","W549420316","W549420317","W58880016","W58880044","W645974325","W647528114","W703954368","W709020942","W710630156","W710630157","W710630158","W740404364","W740404366","W742450533","W742450534","W742450535","W742450539","W744421940","W755004765","W755170810","W755170811","W81017972","W888906777","W9073188","W95751234","W95932237","W97223028"],"name":"Route d'Esch","box":[6.11188,49.57616,6.12081,49.60648],"within":100}
-{"q":"Um Goldbierchen, Aspelt","kind":"street","osm":["W237531205","W69221188"],"name":"Um Goldbierchen","box":[6.22264,49.51704,6.22453,49.5193],"within":100}
+{"q":"Route d'Ellange, Mondorf-les-Bains","kind":"street","osm":["W1061008205","W1061008206","W1061008208","W176720802","W26396148","W517431198","W672651326","W69329966"],"name":"Route d'Ellange","box":[6.27799,49.509,6.29157,49.5188],"within":100}
 {"q":"Rue Michel Lentz Niederanven","kind":"street","osm":["W76089931"],"name":"Rue Michel Lentz","box":[6.25067,49.65277,6.25433,49.65715],"within":100}
-{"q":"rue giesenbour rosport","kind":"street","osm":["W232176289","W238869761","W264108021","W324899856","W42876601","W832223023","W832223024","W964897275","W965368775"],"name":"Rue Giesenbour","box":[6.49255,49.80539,6.50295,49.81142],"within":100}
-{"q":"klaus greiveldange","kind":"street","osm":["W124803433","W85318583"],"name":"Klaus","box":[6.36446,49.58699,6.36901,49.58905],"within":100}
-{"q":"Am Pesch, Frisange","kind":"street","osm":["W27718266"],"name":"Am Pesch","box":[6.19099,49.51766,6.19156,49.51833],"within":100}
-{"q":"rue du charly, luxembourg","kind":"street","osm":["W58071055"],"name":"Rue du Charly","box":[6.11575,49.61436,6.11761,49.61477],"within":100}
+{"q":"am dueref derenbach","kind":"street","osm":["W42888801","W42888944","W675783228","W675783229","W675783230"],"name":"Am Dueref","box":[5.88362,50.01087,5.89055,50.01492],"within":100}
+{"q":"avenue de la gare luxembourg","kind":"street","osm":["W126475745","W85427247","W856864164"],"name":"Avenue de la Gare","box":[6.13302,49.60075,6.13345,49.6046],"within":100}
+{"q":"Op der Gëll, Frisange","kind":"street","osm":["W140514947","W150096808","W150189928","W150189929","W150189930","W27718294","W581570376","W60693897","W60693898","W60693899","W60693900","W699628492"],"name":"Op der Gëll","box":[6.18702,49.51651,6.19432,49.51969],"within":100}
+{"q":"rue léon metzler, luxembourg","kind":"street","osm":["W58774701"],"name":"Rue Léon Metzler","box":[6.14889,49.5963,6.14914,49.59713],"within":100}
 {"q":"Avenue Monterey Luxembourg","kind":"street","osm":["W1092175652","W1241655411","W450748281","W456814181","W482932753","W483211310","W50049296","W514317547","W53349126","W638707115","W638888263","W638888264","W727976061","W772250040","W772250041","W854487815","W860342805","W9619014"],"name":"Avenue Monterey","box":[6.11935,49.60964,6.12966,49.61109],"within":100}
 {"q":"rue d'orval luxembourg","kind":"street","osm":["W25392950"],"name":"Rue d'Orval","box":[6.1018,49.60584,6.10251,49.60742],"within":100}
 {"q":"Route du Vin, Mertert","kind":"street","osm":["W133403694","W172571689","W367317031","W367317032","W601304598","W601304599","W702397377","W8067965","W93783079","W93783080","W963708463","W975220092"],"name":"Route du Vin","box":[6.47044,49.69849,6.47608,49.7035],"within":100}
-{"q":"An der Kéier Berdorf","kind":"street","osm":["W28908005"],"name":"An der Kéier","box":[6.34922,49.81995,6.35021,49.82069],"within":100}
+{"q":"Um Millewee Berdorf","kind":"street","osm":["W232176302","W28908030","W388579018","W388579019","W388579020","W388579026","W389538776"],"name":"Um Millewee","box":[6.33971,49.82052,6.34667,49.82305],"within":100}
 {"q":"schullerwee, goeblange","kind":"street","osm":["W24888048"],"name":"Schullerwee","box":[5.9672,49.66881,5.96779,49.67001],"within":100}
-{"q":"Rue de Colmar-Berg, Mertzig","kind":"street","osm":["W1245826471","W173576663","W173576665","W177531217","W77234735"],"name":"Rue de Colmar-Berg","box":[6.00859,49.83335,6.01675,49.83529],"within":100}
-{"q":"Rue Luc Housse Luxembourg","kind":"street","osm":["W110161975","W26244972"],"name":"Rue Luc Housse","box":[6.1088,49.5954,6.10989,49.59607],"within":100}
+{"q":"Route de Vichten, Michelbouch","kind":"street","osm":["W450261401","W77343338"],"name":"Route de Vichten","box":[6.01524,49.81671,6.01899,49.81841],"within":100}
+{"q":"Rue Christophe Colomb Luxembourg","kind":"street","osm":["W208158925","W26245068","W512366051","W774943210"],"name":"Rue Christophe Colomb","box":[6.12296,49.58841,6.12746,49.59006],"within":100}
 {"q":"duerfstrooss tarchamps","kind":"street","osm":["W163952968"],"name":"Duerfstrooss","box":[5.79216,49.94874,5.80422,49.95353],"within":100}
 {"q":"Rue du Bois Niederanven","kind":"street","osm":["W149099378","W8112644","W8112646","W823945727"],"name":"Rue du Bois","box":[6.25745,49.65221,6.2615,49.6561],"within":100}
-{"q":"rue de la libération, dudelange","kind":"street","osm":["W1001781425","W1001781426","W1071846498","W137374591","W150451709","W24825879","W24825881","W273971687","W273971695","W327517164","W370776269","W370843818","W444136611","W601305662","W711296566"],"name":"Rue de la Libération","box":[6.08223,49.46913,6.08498,49.47829],"within":100}
-{"q":"rue principale oberglabach","kind":"street","osm":["W1277678734","W1277678735","W546126914","W599416623","W61269536","W792670250"],"name":"Rue Principale","box":[6.14792,49.78347,6.1673,49.79358],"within":100}
-{"q":"Pützstraße, Oberbillig","kind":"street","osm":["W31025962"],"name":"Pützstraße","box":[6.50517,49.71159,6.50519,49.71229],"within":100}
-{"q":"Rue Jean Soupert Luxembourg","kind":"street","osm":["W50769131","W82452312"],"name":"Rue Jean Soupert","box":[6.11234,49.62192,6.11371,49.62268],"within":100}
-{"q":"kierfechtstrooss rodershausen","kind":"street","osm":["W26598091"],"name":"Kierfechtstrooss","box":[6.1296,50.03731,6.13062,50.03944],"within":100}
+{"q":"schwaarze wee, dudelange","kind":"street","osm":["W24825976","W619465731"],"name":"Schwaarze Wee","box":[6.08375,49.47724,6.08425,49.47829],"within":100}
+{"q":"rue de l'église fischbach","kind":"street","osm":["W61269543"],"name":"Rue de l'Église","box":[6.18542,49.74613,6.1863,49.74699],"within":100}
+{"q":"Schloßstraße, Temmels","kind":"street","osm":["W31026355"],"name":"Schloßstraße","box":[6.4668,49.69091,6.46758,49.69233],"within":100}
+{"q":"Avenue Pasteur Luxembourg","kind":"street","osm":["W1131772030","W1131772031","W117794634","W126342682","W150093529","W150093552","W150093555","W150093561","W214272336","W481435947","W481946812","W50769133","W525318510","W52836646","W52836647","W542821814","W542821815","W55891537","W58482182","W645300757","W96681649"],"name":"Avenue Pasteur","box":[6.10889,49.618,6.12433,49.62821],"within":100}
+{"q":"hualwee lieler","kind":"street","osm":["W26601027","W26601034"],"name":"Hualwee","box":[6.10705,50.1237,6.1091,50.12471],"within":100}
 {"q":"Op Prämert Goetzingen","kind":"street","osm":["W1052332328"],"name":"Op Prämert","box":[5.97996,49.66056,5.98052,49.66061],"within":100}
-{"q":"um schlooss berbourg","kind":"street","osm":["W1335099756","W38777141","W87258911"],"name":"Um Schlooss","box":[6.39136,49.73183,6.39291,49.73265],"within":100}
-{"q":"rue michel rodange bertrange","kind":"street","osm":["W38115353"],"name":"Rue Michel Rodange","box":[6.05462,49.60573,6.05538,49.60701],"within":100}
+{"q":"féischterbierg bourscheid","kind":"street","osm":["W1267984567","W223918096","W38802164","W38802166","W840914538"],"name":"Féischterbierg","box":[6.0631,49.90976,6.06812,49.92003],"within":100}
+{"q":"rosbësch wecker","kind":"street","osm":["W38127665","W38127688"],"name":"Rosbësch","box":[6.37975,49.69191,6.38259,49.69459],"within":100}
 {"q":"duerfstrooss knaphoscheid","kind":"street","osm":["W157052882","W183556661","W183556662","W611875500","W943466855","W943466856"],"name":"Duerfstrooss","box":[5.96226,50.01067,5.96674,50.02014],"within":100}
-{"q":"Rue d'Ell, Redange","kind":"street","osm":["W1272200483","W1286840497","W1286840498","W156502808","W156512197"],"name":"Rue d'Ell","box":[5.87413,49.76485,5.88127,49.76705],"within":100}
+{"q":"Rue de Redange, Ospern","kind":"street","osm":["W156506318"],"name":"Rue de Redange","box":[5.90067,49.78219,5.90164,49.78365],"within":100}
 {"q":"Scharewee, Reuler","kind":"street","osm":["W1443331740","W26431039"],"name":"Scharewee","box":[6.0363,50.0547,6.04029,50.05526],"within":100}
 {"q":"cité fritz rasqué, roodt","kind":"street","osm":["W166655182","W166655183"],"name":"Cité Fritz Rasqué","box":[5.81874,49.7951,5.82169,49.79612],"within":100}
-{"q":"millewee, strassen","kind":"street","osm":["W1362274905","W30265397"],"name":"Millewee","box":[6.06172,49.62504,6.06388,49.62793],"within":100}
+{"q":"place françois-joseph dargent, luxembourg","kind":"street","osm":["W1031598163","W1031598164","W1104149586","W30269188","W432397722","W82886369"],"name":"Place François-Joseph Dargent","box":[6.1298,49.6272,6.13067,49.62842],"within":100}
 {"q":"rue du moulin larochette","kind":"street","osm":["W418383256","W426185858"],"name":"Rue du Moulin","box":[6.21865,49.77938,6.21972,49.78269],"within":100}
 {"q":"op der woelt, ernster","kind":"street","osm":["W1284599465","W64156522"],"name":"Op der Woelt","box":[6.25195,49.68211,6.25231,49.68407],"within":100}
 {"q":"Kopstal","kind":"place","osm":["N259041507"],"name":"Kopstal","box":[6.07319,49.66451,6.07319,49.66451],"within":3000}
@@ -899,321 +899,321 @@
 {"q":"8282","kind":"postcode","postcode":"8282","box":[6.03223,49.66875,6.03729,49.67137],"within":500}
 {"q":"3761 Tétange","kind":"postcode","postcode":"3761","box":[6.03613,49.47526,6.04086,49.47653],"within":500}
 {"q":"École fondamentale de Modercange, Mondercange","kind":"misspelt","osm":["W31856510"],"name":"École fondamentale de Mondercange","box":[5.98558,49.52893,5.98603,49.52948],"within":100}
-{"q":"Duarrefstross, Weiswampach","kind":"misspelt","osm":["W1349818801","W1349818802","W331295429","W392740037","W87336184"],"name":"Duarrefstrooss","box":[6.07423,50.13216,6.07928,50.13987],"within":100}
-{"q":"Buerg Stolzeebuerg, Stolzembourg","kind":"misspelt","osm":["W836167643"],"name":"Buerg Stolzebuerg","box":[6.16588,49.96571,6.16638,49.96587],"within":100}
-{"q":"Rue des Vilettes, Itzig","kind":"misspelt","osm":["W26582465"],"name":"Rue des Violettes","box":[6.16938,49.5881,6.17083,49.58891],"within":100}
+{"q":"Kirichenek, Weiswampach","kind":"misspelt","osm":["W115602606","W1349818804","W1349818805","W392740038","W87336490"],"name":"Kiricheneck","box":[6.07209,50.13592,6.07551,50.1381],"within":100}
+{"q":"Petit Restaurant / City Corrner, Vianden","kind":"misspelt","osm":["W836346150"],"name":"Petit Restaurant / City Corner","box":[6.20633,49.9339,6.20656,49.93402],"within":100}
+{"q":"Rue des Arustes, Itzig","kind":"misspelt","osm":["W26582466"],"name":"Rue des Arbustes","box":[6.17008,49.58866,6.17159,49.58949],"within":100}
 {"q":"Motor Center Diekiirch, Diekirch","kind":"misspelt","osm":["W836019845"],"name":"Motor Center Diekirch","box":[6.16206,49.86468,6.16269,49.86508],"within":100}
-{"q":"Neieweee, Selscheid","kind":"misspelt","osm":["W157009599","W663021756"],"name":"Neiewee","box":[5.94619,50.01632,5.94783,50.0169],"within":100}
-{"q":"Lhisse Pierre, Echternach","kind":"misspelt","osm":["N8959909621"],"name":"Lohisse Pierre","box":[6.41583,49.81511,6.41583,49.81511],"within":100}
-{"q":"Youth Hosstel Luxembourg-City, Luxembourg","kind":"misspelt","osm":["W52091728"],"name":"Youth Hostel Luxembourg-City","box":[6.13769,49.61273,6.1382,49.61326],"within":100}
-{"q":"Rue Micheel Lentz, Bertrange","kind":"misspelt","osm":["W26237043","W389849274"],"name":"Rue Michel Lentz","box":[6.05248,49.60597,6.05384,49.60705],"within":100}
-{"q":"Rue Michel Gloeesner, Esch-sur-Alzette","kind":"misspelt","osm":["W778410111"],"name":"Rue Michel Gloesener","box":[5.96845,49.50864,5.97097,49.50875],"within":100}
+{"q":"Route de Winseleer, Wiltz","kind":"misspelt","osm":["W157045260","W175629152","W222823802","W222823803","W222826777","W239843689"],"name":"Route de Winseler","box":[5.89949,49.9621,5.92441,49.96538],"within":100}
+{"q":"Oweiler, Echternach","kind":"misspelt","osm":["N8959909622"],"name":"Osweiler","box":[6.42404,49.81081,6.42404,49.81081],"within":100}
+{"q":"École Priivée Fieldgen, Luxembourg","kind":"misspelt","osm":["W52093589"],"name":"École Privée Fieldgen","box":[6.12762,49.6017,6.13075,49.60324],"within":100}
+{"q":"CIS Schiffange, Schifflange","kind":"misspelt","osm":["W357365506"],"name":"CIS Schifflange","box":[6.00759,49.51209,6.00796,49.51282],"within":100}
+{"q":"Am Päecsh, Lieler","kind":"misspelt","osm":["W779346105"],"name":"Am Päesch","box":[6.11229,50.12517,6.11261,50.12553],"within":100}
 {"q":"Bikebox Christnach Duerplaz, Christnach","kind":"misspelt","osm":["W1267674939"],"name":"Bikebox Christnach Duerfplaz","box":[6.27337,49.78859,6.27345,49.78864],"within":100}
 {"q":"Fräi-Öffentlech Waldorfscohul, Luxembourg","kind":"misspelt","osm":["W25405121"],"name":"Fräi-Öffentlech Waldorfschoul","box":[6.11676,49.6257,6.11933,49.62657],"within":100}
-{"q":"Gäilicherweeeg, Hautbellain","kind":"misspelt","osm":["W28045477"],"name":"Gäilicherweeg","box":[5.97533,50.15834,5.97677,50.16084],"within":100}
-{"q":"Burrger King, Wasserbillig","kind":"misspelt","osm":["W314086892"],"name":"Burger King","box":[6.49258,49.72732,6.49321,49.72779],"within":100}
-{"q":"Cetre QT, Pétange","kind":"misspelt","osm":["W164004085"],"name":"Centre QT","box":[5.86669,49.55717,5.86774,49.55807],"within":100}
-{"q":"Auberge Rodubaach, Platen","kind":"misspelt","osm":["N7799406923"],"name":"Auberge Roudbaach","box":[5.93392,49.7791,5.93392,49.7791],"within":100}
+{"q":"Am Lehmecck, Basbellain","kind":"misspelt","osm":["W28046728","W307952340","W511289897","W511289898"],"name":"Am Lehmeck","box":[5.98334,50.14589,5.98739,50.14684],"within":100}
+{"q":"Administration commuunale, Mersch","kind":"misspelt","osm":["W314299205"],"name":"Administration communale","box":[6.10299,49.74774,6.10333,49.74801],"within":100}
+{"q":"Briherhof, Luxembourg","kind":"misspelt","osm":["W164074494"],"name":"Bricherhof","box":[6.16526,49.62765,6.16587,49.62801],"within":100}
+{"q":"L'Ecervisse, Platen","kind":"misspelt","osm":["N7799406924"],"name":"L'Ecrevisse","box":[5.93396,49.7791,5.93396,49.7791],"within":100}
 {"q":"Keppeszausen","kind":"misspelt","osm":["N240035175"],"name":"Keppeshausen","box":[6.17068,49.96367,6.17068,49.96367],"within":3000}
-{"q":"Bâloisse, Luxembourg","kind":"misspelt","osm":["N2056856621"],"name":"Bâloise","box":[6.13815,49.59755,6.13815,49.59755],"within":100}
-{"q":"Hall ployvalent, Clervaux","kind":"misspelt","osm":["W204310501"],"name":"Hall polyvalent","box":[6.01661,50.06149,6.01751,50.06189],"within":100}
-{"q":"Rue Blair, Pétange","kind":"misspelt","osm":["W24400104"],"name":"Rue Belair","box":[5.87006,49.56072,5.87194,49.56493],"within":100}
-{"q":"Al Strooys, Platen","kind":"misspelt","osm":["W143200157","W29207177","W974093300"],"name":"Al Strooss","box":[5.93349,49.793,5.93489,49.79543],"within":100}
+{"q":"Cabinet Véterinaire Bonnevooie, Luxembourg","kind":"misspelt","osm":["N2056856622"],"name":"Cabinet Véterinaire Bonnevoie","box":[6.13856,49.59843,6.13856,49.59843],"within":100}
+{"q":"Louis Dlehaize, Rombach-Martelange","kind":"misspelt","osm":["W204506304"],"name":"Louis Delhaize","box":[5.74095,49.83318,5.74126,49.83336],"within":100}
+{"q":"Rue de Lnger, Pétange","kind":"misspelt","osm":["W24400426"],"name":"Rue de Linger","box":[5.87199,49.56073,5.87585,49.56154],"within":100}
+{"q":"Chemin de Kehmyn, Niederfeulen","kind":"misspelt","osm":["W29217095"],"name":"Chemin de Kehmen","box":[6.04597,49.85707,6.04789,49.85743],"within":100}
 {"q":"Monderacnge","kind":"misspelt","osm":["N266212134"],"name":"Mondercange","box":[5.98703,49.53208,5.98703,49.53208],"within":3000}
-{"q":"Mcanauto, Howald","kind":"misspelt","osm":["W96537673"],"name":"Mecanauto","box":[6.13621,49.57891,6.13693,49.57952],"within":100}
+{"q":"Trnhal, Sandweiler","kind":"misspelt","osm":["W96561289"],"name":"Turnhal","box":[6.21621,49.61543,6.21672,49.6158],"within":100}
 {"q":"Piscine Filno, Larochette","kind":"misspelt","osm":["W542586108"],"name":"Piscine Filano","box":[6.2077,49.78509,6.20828,49.78543],"within":100}
-{"q":"The Canndle Shop, Rumelange","kind":"misspelt","osm":["N5867863344"],"name":"The Candle Shop","box":[6.03059,49.4615,6.03059,49.4615],"within":100}
-{"q":"CIS Osweilr, Osweiler","kind":"misspelt","osm":["W87759800"],"name":"CIS Osweiler","box":[6.44201,49.78709,6.44234,49.78728],"within":100}
-{"q":"Mairei de Walferdange, Walferdange","kind":"misspelt","osm":["W120682775"],"name":"Mairie de Walferdange","box":[6.13016,49.65843,6.13082,49.65866],"within":100}
-{"q":"Route Ntaionale 1, Grevenmacher","kind":"misspelt","osm":["W118809066"],"name":"Route Nationale 1","box":[6.40177,49.67313,6.41906,49.67688],"within":100}
-{"q":"Koppphaff, Pontpierre","kind":"misspelt","osm":["N9169436054"],"name":"Kopphaff","box":[6.01909,49.53739,6.01909,49.53739],"within":100}
-{"q":"Antoniuhof","kind":"misspelt","osm":["N313122317"],"name":"Antoniushof","box":[5.93278,50.06773,5.93278,50.06773],"within":3000}
-{"q":"Rue Auguset Dutreux, Kockelscheuer","kind":"misspelt","osm":["W25155033"],"name":"Rue Auguste Dutreux","box":[6.10406,49.55431,6.10601,49.5556],"within":100}
-{"q":"PatkUp, Troisvierges","kind":"misspelt","osm":["N8775734220"],"name":"PackUp","box":[6.001,50.1258,6.001,50.1258],"within":100}
-{"q":"Am Prael, Uebersyren","kind":"misspelt","osm":["W4277656"],"name":"Am Pratel","box":[6.27228,49.63067,6.27502,49.6322],"within":100}
-{"q":"Servior Geenzbeléi, Wiltz","kind":"misspelt","osm":["W512681352"],"name":"Servior Geenzebléi","box":[5.93473,49.96278,5.93694,49.96403],"within":100}
-{"q":"Clinique Saainte Marie, Esch-sur-Alzette","kind":"misspelt","osm":["W381951079"],"name":"Clinique Sainte Marie","box":[5.9852,49.50064,5.98652,49.50168],"within":100}
-{"q":"Rue Docteru Michel Welter, Oberkorn","kind":"misspelt","osm":["W306257373","W309367186","W39053582"],"name":"Rue Docteur Michel Welter","box":[5.89203,49.50782,5.89347,49.50905],"within":100}
-{"q":"Administration de l'Envirnment, Luxembourg","kind":"misspelt","osm":["N2184846667"],"name":"Administration de l'Environment","box":[6.11711,49.59208,6.11711,49.59208],"within":100}
-{"q":"Coilux, Crauthem","kind":"misspelt","osm":["N1263912472"],"name":"Cosilux","box":[6.14468,49.53874,6.14468,49.53874],"within":100}
-{"q":"Bowwentwee, Liefrange","kind":"misspelt","osm":["W28876909","W771755132","W967215886","W967215887"],"name":"Bowentwee","box":[5.8753,49.91136,5.87798,49.91456],"within":100}
-{"q":"Horos, Luxembourg","kind":"misspelt","osm":["N13278527000"],"name":"Hortos","box":[6.12802,49.61114,6.12802,49.61114],"within":100}
-{"q":"Rue de Roesr, Alzingen","kind":"misspelt","osm":["W1078283861","W67030171"],"name":"Rue de Roeser","box":[6.16205,49.56005,6.16316,49.56366],"within":100}
-{"q":"Mnharaja, Luxembourg","kind":"misspelt","osm":["W169236861"],"name":"Maharaja","box":[6.12888,49.61049,6.12898,49.61071],"within":100}
-{"q":"Rue d'Amsternam, Luxembourg","kind":"misspelt","osm":["W23283779","W95025012"],"name":"Rue d'Amsterdam","box":[6.10714,49.61034,6.10766,49.61265],"within":100}
-{"q":"Halrmillen, Haller","kind":"misspelt","osm":["W327883969"],"name":"Halermillen","box":[6.2802,49.82286,6.28097,49.82318],"within":100}
-{"q":"Artkur, Ettelbruck","kind":"misspelt","osm":["N8980102607"],"name":"Arthur","box":[6.09764,49.84633,6.09764,49.84633],"within":100}
-{"q":"Service des Dommages de Guerre Corporles, Luxembourg","kind":"misspelt","osm":["N2205954308"],"name":"Service des Dommages de Guerre Corporels","box":[6.12834,49.60488,6.12834,49.60488],"within":100}
-{"q":"Brasserie Guillaaume, Luxembourg","kind":"misspelt","osm":["W170447998"],"name":"Brasserie Guillaume","box":[6.13038,49.61092,6.13059,49.61105],"within":100}
-{"q":"Just Fanling, Luxembourg","kind":"misspelt","osm":["N970004086"],"name":"Just Falling","box":[6.13908,49.61673,6.13908,49.61673],"within":100}
-{"q":"Rue Théodore de Wacquat, Esch-sur-Alzette","kind":"misspelt","osm":["W24045863"],"name":"Rue Théodore de Wacquant","box":[5.99023,49.50817,5.99337,49.50951],"within":100}
-{"q":"Ceentre Culturel, Folschette","kind":"misspelt","osm":["N8189017204"],"name":"Centre Culturel","box":[5.87291,49.81484,5.87291,49.81484],"within":100}
-{"q":"Zittiig","kind":"misspelt","osm":["N272740326"],"name":"Zittig","box":[6.34397,49.74511,6.34397,49.74511],"within":3000}
-{"q":"Centre Pontalzie, Ettelbruck","kind":"misspelt","osm":["W148762697"],"name":"Centre Pontalize","box":[6.09732,49.84294,6.09869,49.84401],"within":100}
-{"q":"Sainte-Trinitté, Sandweiler","kind":"misspelt","osm":["W239344586"],"name":"Sainte-Trinité","box":[6.21815,49.61587,6.21873,49.61604],"within":100}
-{"q":"NTT Lurembourg PSF, Capellen","kind":"misspelt","osm":["N5153211092"],"name":"NTT Luxembourg PSF","box":[6.00746,49.64017,6.00746,49.64017],"within":100}
-{"q":"Théâre Gallo-Romain, Dalheim","kind":"misspelt","osm":["W123229279"],"name":"Théâtre Gallo-Romain","box":[6.25655,49.54038,6.25751,49.54106],"within":100}
-{"q":"Crèche Zwergn op der Heckt, Dahl","kind":"misspelt","osm":["W655426230"],"name":"Crèche Zwergen op der Heckt","box":[5.97328,49.93524,5.97363,49.93559],"within":100}
-{"q":"Bienevnue à Esch Belval, Esch-sur-Alzette","kind":"misspelt","osm":["N11553944113"],"name":"Bienvenue à Esch Belval","box":[5.94629,49.50176,5.94629,49.50176],"within":100}
-{"q":"Squarre Hans Adam, Schifflange","kind":"misspelt","osm":["N7203418898"],"name":"Square Hans Adam","box":[6.00074,49.50425,6.00074,49.50425],"within":100}
-{"q":"Rue Henri Kiirpach, Mamer","kind":"misspelt","osm":["W23279868"],"name":"Rue Henri Kirpach","box":[6.0204,49.62934,6.02109,49.63221],"within":100}
-{"q":"SUUDVET, Differdange","kind":"misspelt","osm":["N13013150701"],"name":"SUDVET","box":[5.88899,49.51877,5.88899,49.51877],"within":100}
-{"q":"Duerefstrosos, Allerborn","kind":"misspelt","osm":["W117964527","W609507220","W800768057"],"name":"Duerefstrooss","box":[5.86805,50.03449,5.87348,50.03754],"within":100}
-{"q":"Rue des Hêtrs, Bridel","kind":"misspelt","osm":["W136742968","W32787885"],"name":"Rue des Hêtres","box":[6.07581,49.65397,6.07902,49.65492],"within":100}
-{"q":"Rue Isidor Lippret, Bettange-sur-Mess","kind":"misspelt","osm":["W113391278"],"name":"Rue Isidor Lippert","box":[5.98589,49.57587,5.98826,49.57647],"within":100}
-{"q":"Mvchael Kors, Luxembourg","kind":"misspelt","osm":["W169658016"],"name":"Michael Kors","box":[6.1281,49.6103,6.1283,49.61039],"within":100}
-{"q":"Rue Princiipale, Eschette","kind":"misspelt","osm":["W168197355","W168197356","W605660395"],"name":"Rue Principale","box":[5.88562,49.82157,5.88784,49.82443],"within":100}
-{"q":"Beim Waassertueem, Dippach","kind":"misspelt","osm":["W184495077"],"name":"Beim Waassertuerm","box":[5.97423,49.58808,5.97456,49.58904],"within":100}
-{"q":"Café beim Mëlner, Limpach","kind":"misspelt","osm":["N10212696604"],"name":"Café beim Mëller","box":[5.9788,49.55777,5.9788,49.55777],"within":100}
-{"q":"Rabelaiis, Luxembourg","kind":"misspelt","osm":["W54155848"],"name":"Rabelais","box":[6.12936,49.61155,6.12949,49.61167],"within":100}
-{"q":"Rue Lina Lppmann, Heisdorf","kind":"misspelt","osm":["W953009072"],"name":"Rue Lina Lippmann","box":[6.13648,49.6754,6.13724,49.67688],"within":100}
-{"q":"Chalet Lagwiss, Pétange","kind":"misspelt","osm":["N366558142"],"name":"Chalet Langwiss","box":[5.85988,49.55738,5.85988,49.55738],"within":100}
-{"q":"Eise Krichsfafer 1940-1945, Elvange","kind":"misspelt","osm":["N1449560200"],"name":"Eise Krichsaffer 1940-1945","box":[6.31508,49.50559,6.31508,49.50559],"within":100}
-{"q":"Mur de Wencerlas, Luxembourg","kind":"misspelt","osm":["W831169742"],"name":"Mur de Wenceslas","box":[6.1372,49.61143,6.13738,49.61167],"within":100}
-{"q":"Willebrorduskierch, Hellange","kind":"misspelt","osm":["W88739970"],"name":"Willibrorduskierch","box":[6.1489,49.50741,6.14929,49.50754],"within":100}
-{"q":"Fraterrnité, Luxembourg","kind":"misspelt","osm":["W130395637"],"name":"Fraternité","box":[6.14269,49.60077,6.14347,49.60132],"within":100}
-{"q":"Potaschbeerg, Grevenmacher","kind":"misspelt","osm":["W107281954","W154937990","W154937992","W156338688","W22768826","W28103907","W548450609","W548450610","W548450611","W548450613","W742491366","W87309675","W87309677","W87310339","W87310341","W87310560","W87310561","W87310562","W87499523","W87499536"],"name":"Potaschberg","box":[6.39176,49.67688,6.40177,49.68046],"within":100}
-{"q":"Bistrt de la Presse, Luxembourg","kind":"misspelt","osm":["W171829819"],"name":"Bistrot de la Presse","box":[6.13246,49.61048,6.1327,49.61064],"within":100}
-{"q":"Alzirgen - Parking rue Seitert, Alzingen","kind":"misspelt","osm":["N5481378195"],"name":"Alzingen - Parking rue Seitert","box":[6.1664,49.57358,6.1664,49.57358],"within":100}
-{"q":"Rue Princippale, Gralingen","kind":"misspelt","osm":["W28761782","W400508637","W808277432","W961009577","W961009578","W961009593"],"name":"Rue Principale","box":[6.09883,49.93334,6.10548,49.94027],"within":100}
-{"q":"Scvengerwis, Remerschen","kind":"misspelt","osm":["W1008123457","W1008123458","W1008167163","W1024592874","W1201907880","W1302126597","W1302126598","W5017390","W522076937","W560815238"],"name":"Schengerwis","box":[6.36243,49.47949,6.36582,49.4822],"within":100}
-{"q":"Rue des Roomains, Helmsange","kind":"misspelt","osm":["W88593719"],"name":"Rue des Romains","box":[6.13534,49.66776,6.13717,49.66799],"within":100}
-{"q":"Ritz Elusabeth, Echternach","kind":"misspelt","osm":["N8959909625"],"name":"Ritz Elisabeth","box":[6.43104,49.80835,6.43104,49.80835],"within":100}
-{"q":"Fréier Molkerji, Basbellain","kind":"misspelt","osm":["W245989690"],"name":"Fréier Molkerei","box":[5.98413,50.1445,5.98432,50.14461],"within":100}
-{"q":"Loenidas, Remich","kind":"misspelt","osm":["N3447315120"],"name":"Leonidas","box":[6.36071,49.54827,6.36071,49.54827],"within":100}
-{"q":"150 Joer Onofhängegeet 1989, Biwisch","kind":"misspelt","osm":["N8732317756"],"name":"150 Joer Onofhängegkeet 1989","box":[5.97946,50.11686,5.97946,50.11686],"within":100}
-{"q":"Sentfer de l'Église, Lorentzweiler","kind":"misspelt","osm":["W580270161"],"name":"Sentier de l'Église","box":[6.14405,49.70125,6.14429,49.70226],"within":100}
-{"q":"Beedewee, Sassel","kind":"misspelt","osm":["W117464127","W117464129","W117464130","W117464133","W117464142","W362761393","W494580438"],"name":"Breedewee","box":[5.99907,50.09828,6.00137,50.09919],"within":100}
-{"q":"Palten","kind":"misspelt","osm":["N270157535"],"name":"Platen","box":[5.93514,49.79321,5.93514,49.79321],"within":3000}
-{"q":"Untesrauer Pfad / Sentier de la Basse-Sûre, Moersdorf","kind":"misspelt","osm":["N8494621852"],"name":"Untersauer Pfad / Sentier de la Basse-Sûre","box":[6.49752,49.74523,6.49752,49.74523],"within":100}
-{"q":"Rodenoburg","kind":"misspelt","osm":["N289182356"],"name":"Rodenbourg","box":[6.29041,49.68688,6.29041,49.68688],"within":3000}
-{"q":"The Coppper, Belvaux","kind":"misspelt","osm":["N4437681089"],"name":"The Copper","box":[5.94357,49.50123,5.94357,49.50123],"within":100}
-{"q":"Dupontsgäsel, Grevenmacher","kind":"misspelt","osm":["W1044651281"],"name":"Dupontsgässel","box":[6.44119,49.67854,6.44137,49.67865],"within":100}
-{"q":"Rendezvous Biojux, Echternach","kind":"misspelt","osm":["N6010851096"],"name":"Rendezvous Bijoux","box":[6.40512,49.80499,6.40512,49.80499],"within":100}
-{"q":"Rue du Cloîrte, Arlon","kind":"misspelt","osm":["W196366003","W332208587","W670665947"],"name":"Rue du Cloître","box":[5.87702,49.6695,5.88137,49.67326],"within":100}
-{"q":"Sinte-Aldegonde, Reckange-sur-Mess","kind":"misspelt","osm":["W108692681"],"name":"Sainte-Aldegonde","box":[6.00695,49.56189,6.00729,49.56217],"within":100}
-{"q":"Beezebiexg, Heffingen","kind":"misspelt","osm":["W28090345","W28090354"],"name":"Beezebierg","box":[6.23017,49.76855,6.23274,49.77083],"within":100}
-{"q":"Rue Saint-Maartin, Wasserbillig","kind":"misspelt","osm":["W26570674","W826117470","W826117471"],"name":"Rue Saint-Martin","box":[6.49974,49.71387,6.50108,49.71505],"within":100}
-{"q":"Route d'Usedange, Vichten","kind":"misspelt","osm":["W605828570","W79648708"],"name":"Route d'Useldange","box":[5.99263,49.79966,5.99903,49.80445],"within":100}
-{"q":"Kieerchewee, Nocher","kind":"misspelt","osm":["W23733738"],"name":"Kierchewee","box":[5.97767,49.94603,5.97774,49.94706],"within":100}
-{"q":"Confederation Générale de la Foncction Publique, Luxembourg","kind":"misspelt","osm":["N2056856629"],"name":"Confederation Générale de la Fonction Publique","box":[6.13458,49.59693,6.13458,49.59693],"within":100}
-{"q":"Rue de la Réistance, Strassen","kind":"misspelt","osm":["W26313976"],"name":"Rue de la Résistance","box":[6.07337,49.61503,6.07564,49.61588],"within":100}
-{"q":"Atelier de retoches Edite, Luxembourg","kind":"misspelt","osm":["N6658455977"],"name":"Atelier de retouches Edite","box":[6.13735,49.63244,6.13735,49.63244],"within":100}
-{"q":"Haremskéjer, Senningerberg","kind":"misspelt","osm":["N12895292729"],"name":"Haremskéier","box":[6.23359,49.64232,6.23359,49.64232],"within":100}
-{"q":"Renkeierg, Medernach","kind":"misspelt","osm":["W1020356195","W1227447730","W1369380105","W842248514","W964496231","W964496232"],"name":"Renkebierg","box":[6.20601,49.80873,6.21245,49.8097],"within":100}
-{"q":"Ënnetr dem Bierg, Sandweiler","kind":"misspelt","osm":["W24458119"],"name":"Ënnert dem Bierg","box":[6.21153,49.61638,6.21484,49.61709],"within":100}
-{"q":"Marquues, Reisdorf","kind":"misspelt","osm":["W506975645"],"name":"Marques","box":[6.26449,49.86787,6.26487,49.86808],"within":100}
-{"q":"Novotel Luhembourg Kirchberg, Luxembourg","kind":"misspelt","osm":["W51768388"],"name":"Novotel Luxembourg Kirchberg","box":[6.14437,49.62064,6.1459,49.62143],"within":100}
-{"q":"Place du Marcéh, Grevenmacher","kind":"misspelt","osm":["W32720080","W927615757"],"name":"Place du Marché","box":[6.44154,49.67909,6.4428,49.6796],"within":100}
-{"q":"Parc bei der Shwemm, Bettembourg","kind":"misspelt","osm":["W579154547"],"name":"Parc bei der Schwemm","box":[6.09763,49.51574,6.09893,49.51656],"within":100}
-{"q":"European Volleyball Confedhration, Luxembourg","kind":"misspelt","osm":["N2408327608"],"name":"European Volleyball Confederation","box":[6.0844,49.60367,6.0844,49.60367],"within":100}
-{"q":"Hollermileln","kind":"misspelt","osm":["N870803952"],"name":"Hollermillen","box":[6.05313,50.11694,6.05313,50.11694],"within":3000}
-{"q":"Veneziao, Luxembourg","kind":"misspelt","osm":["W243097462"],"name":"Veneziano","box":[6.12992,49.61095,6.13004,49.61109],"within":100}
-{"q":"Passerellle, Senningerberg","kind":"misspelt","osm":["W508441684"],"name":"Passerelle","box":[6.21338,49.6329,6.21587,49.63386],"within":100}
-{"q":"Rue Phhilippe Manternach, Ettelbruck","kind":"misspelt","osm":["W26145270","W74321214"],"name":"Rue Philippe Manternach","box":[6.08133,49.84896,6.09361,49.85042],"within":100}
-{"q":"Dr Carole Heisborg, Schifflange","kind":"misspelt","osm":["N4972833948"],"name":"Dr Carole Heisbourg","box":[6.00925,49.50496,6.00925,49.50496],"within":100}
-{"q":"Rue du Ctuvent, Rumelange","kind":"misspelt","osm":["W129366834","W134636231","W134636354","W365080088"],"name":"Rue du Couvent","box":[6.02823,49.46062,6.02945,49.46121],"within":100}
-{"q":"Grnodschoul Veianen, Vianden","kind":"misspelt","osm":["W129450562"],"name":"Grondschoul Veianen","box":[6.20631,49.93434,6.20793,49.93525],"within":100}
-{"q":"An der Lokoll, Garnich","kind":"misspelt","osm":["W25398528"],"name":"An der Lakoll","box":[5.95464,49.61487,5.95716,49.61566],"within":100}
-{"q":"Rue de Roodenhof, Osweiler","kind":"misspelt","osm":["W28475467"],"name":"Rue de Rodenhof","box":[6.4378,49.78554,6.43973,49.7878],"within":100}
-{"q":"Rdckids, Luxembourg","kind":"misspelt","osm":["N6693560618"],"name":"Rockids","box":[6.1107,49.61809,6.1107,49.61809],"within":100}
-{"q":"SkinExpeits, Luxembourg","kind":"misspelt","osm":["N13164581514"],"name":"SkinExperts","box":[6.1026,49.6041,6.1026,49.6041],"within":100}
-{"q":"Rue Paul Esychen, Steinsel","kind":"misspelt","osm":["W123435460","W387234673","W481687728","W503329197"],"name":"Rue Paul Eyschen","box":[6.12354,49.6768,6.12519,49.67816],"within":100}
-{"q":"Lannegäässel, Junglinster","kind":"misspelt","osm":["W781125544"],"name":"Lannegässel","box":[6.25262,49.71056,6.25342,49.71081],"within":100}
-{"q":"Stteekaul, Berbourg","kind":"misspelt","osm":["W28770163","W327130831"],"name":"Steekaul","box":[6.39393,49.73572,6.39611,49.73712],"within":100}
-{"q":"Rue des Fraisse, Mullendorf","kind":"misspelt","osm":["W120144135","W95260945"],"name":"Rue des Fraises","box":[6.12518,49.67708,6.13173,49.67879],"within":100}
-{"q":"Boevange/Atttert - Parking École, Boevange-sur-Attert","kind":"misspelt","osm":["N5653350697"],"name":"Boevange/Attert - Parking École","box":[6.01896,49.77182,6.01896,49.77182],"within":100}
-{"q":"Gemliux Sàrl, Troisvierges","kind":"misspelt","osm":["W93228803"],"name":"Gemilux Sàrl","box":[6.00784,50.1269,6.00876,50.12759],"within":100}
-{"q":"Rue de Kvispelt, Kehlen","kind":"misspelt","osm":["W100009723","W23925454","W517349454","W517349455"],"name":"Rue de Keispelt","box":[6.03453,49.66873,6.03719,49.6718],"within":100}
-{"q":"Place de la Frontire, Esch-sur-Alzette","kind":"misspelt","osm":["W260329395"],"name":"Place de la Frontière","box":[5.97707,49.48888,5.97831,49.48925],"within":100}
-{"q":"FC Racing Heischent-Escdhöerf, Eschdorf","kind":"misspelt","osm":["W167954282"],"name":"FC Racing Heischent-Eschdöerf","box":[5.93731,49.87831,5.93902,49.87938],"within":100}
-{"q":"Shlapp, Brandenbourg","kind":"misspelt","osm":["W1281411326","W144070827"],"name":"Schlapp","box":[6.13354,49.90983,6.13583,49.91143],"within":100}
-{"q":"L'Angoo Divino, Soleuvre","kind":"misspelt","osm":["N6274959906"],"name":"L'Angolo Divino","box":[5.9213,49.52222,5.9213,49.52222],"within":100}
-{"q":"Rolinger, Walferdange","kind":"misspelt","osm":["W96756281"],"name":"Rollinger","box":[6.13407,49.65117,6.13484,49.65156],"within":100}
-{"q":"VdL - Cents - Centre Sociétaire Schwaartz Haus, Luxembourg","kind":"misspelt","osm":["N8500760595"],"name":"VdL - Cents - Centre Sociétaire Schwaarzt Haus","box":[6.16452,49.61652,6.16452,49.61652],"within":100}
-{"q":"Jakob 'Jacqques' Hayum, Mondorf-les-Bains","kind":"misspelt","osm":["N13050197219"],"name":"Jakob 'Jacques' Hayum","box":[6.28006,49.50403,6.28006,49.50403],"within":100}
-{"q":"Stenisel","kind":"misspelt","osm":["N130933138"],"name":"Steinsel","box":[6.12447,49.67747,6.12447,49.67747],"within":3000}
-{"q":"Huncherange - Parikng route de Noertzange, Huncherange","kind":"misspelt","osm":["N8767699397"],"name":"Huncherange - Parking route de Noertzange","box":[6.06439,49.51645,6.06439,49.51645],"within":100}
-{"q":"Dudelange - Parking rue Marthe Bigelbach-Forhmann, Dudelange","kind":"misspelt","osm":["N8215513591"],"name":"Dudelange - Parking rue Marthe Bigelbach-Fohrmann","box":[6.09849,49.47994,6.09849,49.47994],"within":100}
-{"q":"Oktav-Amaweus, Echternach","kind":"misspelt","osm":["N1475234977"],"name":"Oktav-Amadeus","box":[6.41724,49.81539,6.41724,49.81539],"within":100}
-{"q":"Gcsond.lu, Diekirch","kind":"misspelt","osm":["N8569464559"],"name":"Gesond.lu","box":[6.15907,49.86969,6.15907,49.86969],"within":100}
-{"q":"Bouulevard des Scillas, Howald","kind":"misspelt","osm":["W1155824081","W1203118434","W1204150844","W1303019400","W1303019405","W185503154","W290760294","W30710067","W30710068","W843979539","W843981441","W9356136"],"name":"Boulevard des Scillas","box":[6.13319,49.57828,6.13656,49.58521],"within":100}
-{"q":"Maison Reelais Spillhaus, Esch-sur-Alzette","kind":"misspelt","osm":["N9223666948"],"name":"Maison Relais Spillhaus","box":[5.97849,49.49891,5.97849,49.49891],"within":100}
-{"q":"CIS Becckerich, Beckerich","kind":"misspelt","osm":["W235963450"],"name":"CIS Beckerich","box":[5.8992,49.72494,5.89961,49.72521],"within":100}
-{"q":"Place du Marcxé, Mersch","kind":"misspelt","osm":["N10293369097"],"name":"Place du Marché","box":[6.10384,49.74727,6.10384,49.74727],"within":100}
-{"q":"Vertias, Bertrange","kind":"misspelt","osm":["N2318974405"],"name":"Veritas","box":[6.0488,49.62317,6.0488,49.62317],"within":100}
-{"q":"Bahnnhof, Rumelange","kind":"misspelt","osm":["N1480024193"],"name":"Bahnhof","box":[6.03227,49.45984,6.03227,49.45984],"within":100}
-{"q":"Bei der Aanrescht, Oberanven","kind":"misspelt","osm":["W303330295","W303330296","W76561499"],"name":"Bei der Aarnescht","box":[6.24862,49.65858,6.25278,49.66159],"within":100}
-{"q":"Unitd Colors of Benetton, Remerschen","kind":"misspelt","osm":["N5771877148"],"name":"United Colors of Benetton","box":[6.36556,49.48156,6.36556,49.48156],"within":100}
-{"q":"Neimilllen, Hoffelt","kind":"misspelt","osm":["W645746850","W673601137","W839813965","W979757899"],"name":"Neimillen","box":[5.92083,50.07964,5.92247,50.08258],"within":100}
-{"q":"Arelerstqooss, Beckerich","kind":"misspelt","osm":["W450664013","W801866237","W801866238","W801875764"],"name":"Arelerstrooss","box":[5.85173,49.73081,5.8816,49.73287],"within":100}
-{"q":"Europacr, Senningerberg","kind":"misspelt","osm":["N11518538282"],"name":"Europcar","box":[6.2161,49.63451,6.2161,49.63451],"within":100}
-{"q":"Ciemtière, Bascharage","kind":"misspelt","osm":["W24964030"],"name":"Cimetière","box":[5.90887,49.56889,5.90939,49.56967],"within":100}
-{"q":"Rochuskieich, Ell","kind":"misspelt","osm":["W337538288"],"name":"Rochuskierch","box":[5.85278,49.7623,5.85308,49.76264],"within":100}
-{"q":"Millescleck, Biwer","kind":"misspelt","osm":["W39828501"],"name":"Millescheck","box":[6.37221,49.7067,6.37278,49.70745],"within":100}
-{"q":"Wesiwampach","kind":"misspelt","osm":["N312949026"],"name":"Weiswampach","box":[6.07532,50.13972,6.07532,50.13972],"within":3000}
-{"q":"Rue de l'Orpheliat, Itzig","kind":"misspelt","osm":["W28770920"],"name":"Rue de l'Orphelinat","box":[6.17257,49.58607,6.17418,49.58683],"within":100}
-{"q":"Centre Hopitalier du Nord, Wiltz","kind":"misspelt","osm":["W887577792"],"name":"Centre Hospitalier du Nord","box":[5.93312,49.96493,5.93504,49.96594],"within":100}
-{"q":"Oratoier Notre-Dame, Bous","kind":"misspelt","osm":["W1290091882"],"name":"Oratoire Notre-Dame","box":[6.32596,49.55446,6.32601,49.5545],"within":100}
+{"q":"Fleeurs Karblum, Rumelange","kind":"misspelt","osm":["N5867863345"],"name":"Fleurs Karblum","box":[6.03058,49.46155,6.03058,49.46155],"within":100}
+{"q":"Parikng privé, Arlon","kind":"misspelt","osm":["W291751675"],"name":"Parking privé","box":[5.87953,49.66872,5.88046,49.66938],"within":100}
+{"q":"Rue du Saint-Essprit, Luxembourg","kind":"misspelt","osm":["W126475740","W146190959","W32821375","W50786529","W50792542","W55544123"],"name":"Rue du Saint-Esprit","box":[6.13274,49.60817,6.13427,49.61068],"within":100}
+{"q":"Srgeccia, Soleuvre","kind":"misspelt","osm":["N625988029"],"name":"Sgreccia","box":[5.93179,49.5238,5.93179,49.5238],"within":100}
+{"q":"Honorary Consuiate of the Czech Republic, Luxembourg","kind":"misspelt","osm":["N5493271895"],"name":"Honorary Consulate of the Czech Republic","box":[6.13714,49.59477,6.13714,49.59477],"within":100}
+{"q":"Petroliaa, Marnach","kind":"misspelt","osm":["N8775803628"],"name":"Petroliana","box":[6.07012,50.05352,6.07012,50.05352],"within":100}
+{"q":"Schweich Mraoquinerie, Strassen","kind":"misspelt","osm":["N2070940945"],"name":"Schweich Maroquinerie","box":[6.05179,49.62304,6.05179,49.62304],"within":100}
+{"q":"Rue de Goebllnge, Nospelt","kind":"misspelt","osm":["W23941516"],"name":"Rue de Goeblange","box":[5.99842,49.67402,6.0055,49.67437],"within":100}
+{"q":"Bgionville","kind":"misspelt","osm":["N266201034"],"name":"Bigonville","box":[5.79237,49.84984,5.79237,49.84984],"within":3000}
+{"q":"Ferienwohnunng Erna, Langsur","kind":"misspelt","osm":["N1305193935"],"name":"Ferienwohnung Erna","box":[6.50227,49.75232,6.50227,49.75232],"within":100}
+{"q":"Rue des Jrrdins, Olm","kind":"misspelt","osm":["W35220443"],"name":"Rue des Jardins","box":[5.99924,49.65578,6.00006,49.65643],"within":100}
+{"q":"Im Woohweg, Moestroff","kind":"misspelt","osm":["W175128779","W24619880","W27920198","W29694577","W825779768"],"name":"Im Wohweg","box":[6.23603,49.86634,6.23859,49.86938],"within":100}
+{"q":"Rue des Jrdins, Vianden","kind":"misspelt","osm":["W26566058","W490683181"],"name":"Rue des Jardins","box":[6.21066,49.93254,6.21315,49.93416],"within":100}
+{"q":"Altliinster","kind":"misspelt","osm":["N280666677"],"name":"Altlinster","box":[6.21625,49.72152,6.21625,49.72152],"within":3000}
+{"q":"Capus Geenzepark, Wiltz","kind":"misspelt","osm":["W1032619836"],"name":"Campus Geenzepark","box":[5.92403,49.96645,5.92653,49.96724],"within":100}
+{"q":"Hammmeknupp, Bech","kind":"misspelt","osm":["W28897009"],"name":"Hammeknupp","box":[6.36425,49.75118,6.36781,49.75319],"within":100}
+{"q":"Douos, Luxembourg","kind":"misspelt","osm":["N13281370029"],"name":"Douros","box":[6.12739,49.61198,6.12739,49.61198],"within":100}
+{"q":"Kettewthill, Mersch","kind":"misspelt","osm":["N5649370660"],"name":"Ketterthill","box":[6.1065,49.75054,6.1065,49.75054],"within":100}
+{"q":"Gemengenhauus Groussbus, Grosbous","kind":"misspelt","osm":["W854442383"],"name":"Gemengenhaus Groussbus","box":[5.96476,49.82738,5.96512,49.82764],"within":100}
+{"q":"Agence eSantté, Strassen","kind":"misspelt","osm":["N13266883462"],"name":"Agence eSanté","box":[6.0937,49.61563,6.0937,49.61563],"within":100}
+{"q":"Rue Mihel Lentz, Bettembourg","kind":"misspelt","osm":["W1248933069","W329123785","W558310531"],"name":"Rue Michel Lentz","box":[6.09926,49.52087,6.10227,49.52216],"within":100}
+{"q":"Weehmer Myriam, Beyren","kind":"misspelt","osm":["N9105472787"],"name":"Wehmer Myriam","box":[6.33448,49.63281,6.33448,49.63281],"within":100}
+{"q":"Ministère des Affaires étrangères et euroéennes, Luxembourg","kind":"misspelt","osm":["N3517376313"],"name":"Ministère des Affaires étrangères et européennes","box":[6.1148,49.61427,6.1148,49.61427],"within":100}
+{"q":"Stade Émile Biytner, Luxembourg","kind":"misspelt","osm":["W58774669"],"name":"Stade Émile Bintner","box":[6.12989,49.59124,6.13159,49.59233],"within":100}
+{"q":"Nails Delue, Echternach","kind":"misspelt","osm":["N10031802912"],"name":"Nails Deluxe","box":[6.4208,49.81293,6.4208,49.81293],"within":100}
+{"q":"Renret, Luxembourg","kind":"misspelt","osm":["N621847732"],"name":"Renert","box":[6.13086,49.61033,6.13086,49.61033],"within":100}
+{"q":"Koenner, Clervaux","kind":"misspelt","osm":["W810486948"],"name":"Koener","box":[6.03049,50.05291,6.03111,50.05328],"within":100}
+{"q":"Dr Warkvn, Contern","kind":"misspelt","osm":["N3483656935"],"name":"Dr Warken","box":[6.22624,49.58445,6.22624,49.58445],"within":100}
+{"q":"Les Ptits Bouchonns, Foetz","kind":"misspelt","osm":["N8771214866"],"name":"Les Ptits Bouchons","box":[6.01066,49.52459,6.01066,49.52459],"within":100}
+{"q":"Rue Aloyse Kayseer, Differdange","kind":"misspelt","osm":["W25470205"],"name":"Rue Aloyse Kayser","box":[5.89638,49.51796,5.89756,49.51909],"within":100}
+{"q":"Cardle-Line, Bascharage","kind":"misspelt","osm":["N9837097460"],"name":"Carole-Line","box":[5.90901,49.56606,5.90901,49.56606],"within":100}
+{"q":"McDonld's, Bascharage","kind":"misspelt","osm":["W779043104"],"name":"McDonald's","box":[5.89656,49.56105,5.897,49.56132],"within":100}
+{"q":"Wellemspesyh, Noertrange","kind":"misspelt","osm":["W315682926"],"name":"Wellemspesch","box":[5.90974,49.97813,5.91039,49.97836],"within":100}
+{"q":"Rue Lehbberg, Schieren","kind":"misspelt","osm":["W1218952803","W1219358573","W125122535","W246052055"],"name":"Rue Lehberg","box":[6.09757,49.83206,6.10408,49.8332],"within":100}
+{"q":"Rue Lydie Shmit, Mamer","kind":"misspelt","osm":["W125693101","W23936576"],"name":"Rue Lydie Schmit","box":[6.00834,49.62361,6.0122,49.62461],"within":100}
+{"q":"Internat Saite-Marie, Mertzig","kind":"misspelt","osm":["N9059217500"],"name":"Internat Sainte-Marie","box":[6.0085,49.83489,6.0085,49.83489],"within":100}
+{"q":"Holzwicht, Hosingen","kind":"misspelt","osm":["W1096386746","W1096386748","W1450882801","W1450882802","W29704790","W29705038","W29705064"],"name":"Holzbicht","box":[6.09183,50.01456,6.09422,50.01663],"within":100}
+{"q":"Burschterwee, Welscheid","kind":"misspelt","osm":["W124192603","W178927465","W178927478","W178927486","W178927493","W178927495","W179006874","W26267540","W787786691"],"name":"Buurschterwee","box":[6.05845,49.88692,6.06474,49.90181],"within":100}
+{"q":"Ambietne, Luxembourg","kind":"misspelt","osm":["W157934779"],"name":"Ambiente","box":[6.09774,49.61616,6.09797,49.61627],"within":100}
+{"q":"Hugo Cofee & Brunch, Bridel","kind":"misspelt","osm":["N12979257901"],"name":"Hugo Coffee & Brunch","box":[6.08465,49.64928,6.08465,49.64928],"within":100}
+{"q":"PacfUp, Reisdorf","kind":"misspelt","osm":["N11506309183"],"name":"PackUp","box":[6.26331,49.86765,6.26331,49.86765],"within":100}
+{"q":"Rue Jean-Piere Thoma, Luxembourg","kind":"misspelt","osm":["W25830998"],"name":"Rue Jean-Pierre Thoma","box":[6.10142,49.58488,6.10291,49.58571],"within":100}
+{"q":"M Prtners, Luxembourg","kind":"misspelt","osm":["N2406455007"],"name":"M Partners","box":[6.10533,49.60232,6.10533,49.60232],"within":100}
+{"q":"Minna Sarah Freeymann, Esch-sur-Alzette","kind":"misspelt","osm":["N13050678361"],"name":"Minna Sarah Freymann","box":[5.97858,49.49287,5.97858,49.49287],"within":100}
+{"q":"Administrtaion Communale de Pétange, Pétange","kind":"misspelt","osm":["W26116186"],"name":"Administration Communale de Pétange","box":[5.87699,49.55675,5.87765,49.5572],"within":100}
+{"q":"Laprrre, Luxembourg","kind":"misspelt","osm":["N2417887718"],"name":"Laperre","box":[6.11343,49.60824,6.11343,49.60824],"within":100}
+{"q":"Spillplza Bambësch, Luxembourg","kind":"misspelt","osm":["W33792857"],"name":"Spillplaz Bambësch","box":[6.11341,49.63206,6.11511,49.63294],"within":100}
+{"q":"Rue Micel Weiler, Ettelbruck","kind":"misspelt","osm":["W490031248"],"name":"Rue Michel Weiler","box":[6.10512,49.84795,6.10589,49.84837],"within":100}
+{"q":"Grand Auditoorium, Luxembourg","kind":"misspelt","osm":["W1213675378"],"name":"Grand Auditorium","box":[6.14215,49.61812,6.14273,49.61875],"within":100}
+{"q":"Tenris Club Esch, Esch-sur-Alzette","kind":"misspelt","osm":["W834634780"],"name":"Tennis Club Esch","box":[5.98746,49.4908,5.98869,49.49196],"within":100}
+{"q":"Burer Groedschoul, Born","kind":"misspelt","osm":["W89683277"],"name":"Burer Grondschoul","box":[6.50221,49.75546,6.50454,49.75696],"within":100}
+{"q":"Huefdrééisch, Wecker","kind":"misspelt","osm":["W130526960"],"name":"Huefdréisch","box":[6.38228,49.69585,6.3826,49.69615],"within":100}
+{"q":"Volkswagsn, Bereldange","kind":"misspelt","osm":["W112319581","W120512626"],"name":"Volkswagen","box":[6.12909,49.65348,6.13023,49.65447],"within":100}
+{"q":"Rue Benedikt Zehder, Echternach","kind":"misspelt","osm":["W24810042"],"name":"Rue Benedikt Zender","box":[6.43942,49.80536,6.44258,49.80776],"within":100}
+{"q":"Pisicne scolaire, Luxembourg","kind":"misspelt","osm":["W107241690"],"name":"Piscine scolaire","box":[6.11492,49.62155,6.11545,49.62192],"within":100}
+{"q":"150 Joer Onofhängeggkeet vu Lëtzebuerg, Holzthum","kind":"misspelt","osm":["N8730335331"],"name":"150 Joer Onofhängegkeet vu Lëtzebuerg","box":[6.07246,49.98458,6.07246,49.98458],"within":100}
+{"q":"Bdulevard Prince Félix, Luxembourg","kind":"misspelt","osm":["W149684329","W25634914","W336799599","W95542198"],"name":"Boulevard Prince Félix","box":[6.13671,49.62475,6.14338,49.62746],"within":100}
+{"q":"Raeelach, Esch-sur-Alzette","kind":"misspelt","osm":["N12246295395"],"name":"Ratelach","box":[5.98866,49.5038,5.98866,49.5038],"within":100}
+{"q":"Boutiue, Luxembourg","kind":"misspelt","osm":["N4906469775"],"name":"Boutique","box":[6.13675,49.61047,6.13675,49.61047],"within":100}
+{"q":"Kierchestrowss, Heinerscheid","kind":"misspelt","osm":["N12513962015"],"name":"Kierchestrooss","box":[6.09207,50.09228,6.09207,50.09228],"within":100}
+{"q":"Fctory 4, Luxembourg","kind":"misspelt","osm":["W1222279488","W35603244"],"name":"Factory 4","box":[6.11826,49.58752,6.11916,49.58822],"within":100}
+{"q":"Arrtium Art Gallery Verlag, Roedgen","kind":"misspelt","osm":["N8585664538"],"name":"Artium Art Gallery Verlag","box":[6.03203,49.57161,6.03203,49.57161],"within":100}
+{"q":"Clinture Beau-Site, Fentange","kind":"misspelt","osm":["W25798317","W25798318","W25836260"],"name":"Ceinture Beau-Site","box":[6.14282,49.57013,6.14529,49.57185],"within":100}
+{"q":"Maartina Galiano, Luxembourg","kind":"misspelt","osm":["N2311110425"],"name":"Martina Galiano","box":[6.12811,49.61024,6.12811,49.61024],"within":100}
+{"q":"Rue de Mutfort, Ersange","kind":"misspelt","osm":["W117577977"],"name":"Rue de Moutfort","box":[6.27259,49.57677,6.27413,49.57737],"within":100}
+{"q":"Lveelange","kind":"misspelt","osm":["N270793728"],"name":"Levelange","box":[5.85566,49.73889,5.85566,49.73889],"within":3000}
+{"q":"Chargy Ok - Envoos - Parking Burgoard, Esch-sur-Alzette","kind":"misspelt","osm":["N8500760599"],"name":"Chargy Ok - Enovos - Parking Burgoard","box":[5.98899,49.49784,5.98899,49.49784],"within":100}
+{"q":"Fourhen","kind":"misspelt","osm":["N289379989"],"name":"Fouhren","box":[6.19512,49.9138,6.19512,49.9138],"within":3000}
+{"q":"Saijon Art, Grevenmacher","kind":"misspelt","osm":["N1636530414"],"name":"Saison Art","box":[6.4416,49.67748,6.4416,49.67748],"within":100}
+{"q":"Rue de Kocklscheuer, Bivange","kind":"misspelt","osm":["W194108531","W226947863","W290214084","W327262655","W9803518"],"name":"Rue de Kockelscheuer","box":[6.12178,49.54444,6.13729,49.54633],"within":100}
+{"q":"Union Luxmbourgeoise des Consommateurs, Howald","kind":"misspelt","osm":["N2045347736"],"name":"Union Luxembourgeoise des Consommateurs","box":[6.13808,49.57856,6.13808,49.57856],"within":100}
+{"q":"Loreenz Michèle, Echternach","kind":"misspelt","osm":["N8959909618"],"name":"Lorenz Michèle","box":[6.42207,49.81235,6.42207,49.81235],"within":100}
+{"q":"Mëllerbacah, Bastendorf","kind":"misspelt","osm":["W32008443"],"name":"Mëllerbaach","box":[6.16379,49.89108,6.16574,49.89382],"within":100}
+{"q":"Centre de Jeunesse Weicherdagne, Weicherdange","kind":"misspelt","osm":["W662993554"],"name":"Centre de Jeunesse Weicherdange","box":[5.99276,50.03764,5.99302,50.03785],"within":100}
+{"q":"Rue Jean-Pierre Beckisu, Mertert","kind":"misspelt","osm":["W1049128692","W1456328965","W31105004","W31105005","W31105007","W31105008","W31105009","W544136425","W601304603","W601304610","W94088906","W98711400"],"name":"Rue Jean-Pierre Beckius","box":[6.47946,49.70173,6.48417,49.70497],"within":100}
+{"q":"Der Gemeindewlad Strassen, Bridel","kind":"misspelt","osm":["N1430499946"],"name":"Der Gemeindewald Strassen","box":[6.07865,49.65055,6.07865,49.65055],"within":100}
+{"q":"Route de Lonwy, Luxembourg","kind":"misspelt","osm":["W1104648050","W1104786616","W1228578448","W122950825","W123652862","W123652863","W1279710091","W208789767","W208798250","W221839333","W241720828","W24939829","W24939831","W25329552","W26661022","W27107784","W313966385","W313966390","W342129873","W342129874","W363129086","W648087684"],"name":"Route de Longwy","box":[6.08067,49.60304,6.10644,49.6064],"within":100}
+{"q":"De Blannne Theis, Grevenmacher","kind":"misspelt","osm":["N8093918804"],"name":"De Blannen Theis","box":[6.44192,49.67903,6.44192,49.67903],"within":100}
+{"q":"Campinng du Parc, Mertert","kind":"misspelt","osm":["W216930230"],"name":"Camping du Parc","box":[6.47418,49.70078,6.47748,49.70253],"within":100}
+{"q":"Bikebbox Pétange, Pétange","kind":"misspelt","osm":["W975380060"],"name":"Bikebox Pétange","box":[5.87872,49.55431,5.87883,49.55437],"within":100}
+{"q":"Passserelle, Senningerberg","kind":"misspelt","osm":["W508441684"],"name":"Passerelle","box":[6.21338,49.6329,6.21587,49.63386],"within":100}
+{"q":"Bxicherhaff, Luxembourg","kind":"misspelt","osm":["N390981141"],"name":"Bricherhaff","box":[6.17034,49.63208,6.17034,49.63208],"within":100}
+{"q":"Rue des Primevèrse, Strassen","kind":"misspelt","osm":["W117969594"],"name":"Rue des Primevères","box":[6.07534,49.62195,6.07543,49.62347],"within":100}
+{"q":"Meemorial Fola, Esch-sur-Alzette","kind":"misspelt","osm":["N11269496553"],"name":"Memorial Fola","box":[5.98964,49.49295,5.98964,49.49295],"within":100}
+{"q":"Metzleei vum Séi, Heiderscheid","kind":"misspelt","osm":["N1787227855"],"name":"Metzlerei vum Séi","box":[5.9852,49.88502,5.9852,49.88502],"within":100}
+{"q":"Esch-sur-Alzette - Parking rue Rosalind Frynklin, Esch-sur-Alzette","kind":"misspelt","osm":["N9081726164"],"name":"Esch-sur-Alzette - Parking rue Rosalind Franklin","box":[5.97161,49.50749,5.97161,49.50749],"within":100}
+{"q":"Sasel","kind":"misspelt","osm":["N1392080848"],"name":"Sassel","box":[5.99495,50.09966,5.99495,50.09966],"within":3000}
+{"q":"Fleurs Millenoaht, Junglinster","kind":"misspelt","osm":["N11327845080"],"name":"Fleurs Millenoacht","box":[6.25415,49.70709,6.25415,49.70709],"within":100}
+{"q":"Stade Achile Hammhrel, Luxembourg","kind":"misspelt","osm":["W161086071"],"name":"Stade Achile Hammerel","box":[6.13964,49.60409,6.14163,49.60511],"within":100}
+{"q":"AMS Ppomotions, Hautcharage","kind":"misspelt","osm":["W235725781"],"name":"AMS Promotions","box":[5.91988,49.57151,5.92005,49.57163],"within":100}
+{"q":"An der Mééilchen, Hosingen","kind":"misspelt","osm":["W143209074","W1450882784","W26145701"],"name":"An der Méilchen","box":[6.08626,50.01404,6.08823,50.01514],"within":100}
+{"q":"Rue de Donken, Machtum","kind":"misspelt","osm":["W189268743","W232176296","W323936681","W62690429"],"name":"Rue de Donven","box":[6.43044,49.657,6.43405,49.66009],"within":100}
+{"q":"Poceau de Harlange","kind":"misspelt","osm":["N9638817881"],"name":"Poteau de Harlange","box":[5.80849,49.90785,5.80849,49.90785],"within":3000}
+{"q":"Bnojour, Rosport","kind":"misspelt","osm":["N12541011134"],"name":"Bonjour","box":[6.50734,49.80196,6.50734,49.80196],"within":100}
+{"q":"Brassreie Guillaume, Luxembourg","kind":"misspelt","osm":["W170447998"],"name":"Brasserie Guillaume","box":[6.13038,49.61092,6.13059,49.61105],"within":100}
+{"q":"E.Lecleerc, Capellen","kind":"misspelt","osm":["N4088657773"],"name":"E.Leclerc","box":[5.99773,49.64348,5.99773,49.64348],"within":100}
+{"q":"Tmieless, Bertrange","kind":"misspelt","osm":["N2022313001"],"name":"Timeless","box":[6.06561,49.60109,6.06561,49.60109],"within":100}
+{"q":"Cdiffeur Beim Figaro, Strassen","kind":"misspelt","osm":["N6693568571"],"name":"Coiffeur Beim Figaro","box":[6.09555,49.61862,6.09555,49.61862],"within":100}
+{"q":"Rue Goerge C. Marshall, Luxembourg","kind":"misspelt","osm":["W123658656"],"name":"Rue George C. Marshall","box":[6.13773,49.60357,6.13855,49.60443],"within":100}
+{"q":"Zone d'activités Grousswwiss, Biwer","kind":"misspelt","osm":["W785607373","W785607374","W910911787"],"name":"Zone d'activités Grousswiss","box":[6.38046,49.69734,6.38237,49.69905],"within":100}
+{"q":"Rue Beechel, Gralingen","kind":"misspelt","osm":["W28774608"],"name":"Rue Bechel","box":[6.10067,49.93488,6.10121,49.93581],"within":100}
+{"q":"Fgscher, Soleuvre","kind":"misspelt","osm":["N533894039"],"name":"Fischer","box":[5.93698,49.52227,5.93698,49.52227],"within":100}
+{"q":"Schuglarten, Bertrange","kind":"misspelt","osm":["W486634471"],"name":"Schulgarten","box":[6.03718,49.61659,6.03774,49.61701],"within":100}
+{"q":"Fallstooss, Erpeldange","kind":"misspelt","osm":["W1217133219","W175629141","W175629142"],"name":"Fallstrooss","box":[5.94506,49.97714,5.94537,49.97829],"within":100}
+{"q":"ChoasStuff, Luxembourg","kind":"misspelt","osm":["N3699150325"],"name":"ChaosStuff","box":[6.12263,49.62073,6.12263,49.62073],"within":100}
+{"q":"Business Office Serviices, Luxembourg","kind":"misspelt","osm":["W95631691"],"name":"Business Office Services","box":[6.11886,49.58198,6.11933,49.58238],"within":100}
+{"q":"Redange-sur-Attert - Parking rue Seitrt, Redange","kind":"misspelt","osm":["N8215513592"],"name":"Redange-sur-Attert - Parking rue Seitert","box":[5.89717,49.768,5.89717,49.768],"within":100}
+{"q":"Plateua du Rham, Luxembourg","kind":"misspelt","osm":["W1031148567","W1031148568","W310227231","W310227232","W48994394","W48994397","W48994398","W48994399"],"name":"Plateau du Rham","box":[6.13682,49.60891,6.13924,49.61039],"within":100}
+{"q":"Rue Egglebert Neveu, Luxembourg","kind":"misspelt","osm":["W889515256","W8899946"],"name":"Rue Englebert Neveu","box":[6.15304,49.60393,6.15427,49.60586],"within":100}
+{"q":"Rue Hrkes, Beringen","kind":"misspelt","osm":["W195619381","W26268693"],"name":"Rue Hurkes","box":[6.11573,49.75615,6.12172,49.75813],"within":100}
+{"q":"Monumdnts aux morts 1939-1945, Luxembourg","kind":"misspelt","osm":["N1303641442"],"name":"Monuments aux morts 1939-1945","box":[6.11841,49.60026,6.11841,49.60026],"within":100}
+{"q":"Raifeisen, Dudelange","kind":"misspelt","osm":["N2231663833"],"name":"Raiffeisen","box":[6.08529,49.48041,6.08529,49.48041],"within":100}
+{"q":"Memorial of 25 years of Schengen Traty, Schengen","kind":"misspelt","osm":["N2420585855"],"name":"Memorial of 25 years of Schengen Treaty","box":[6.36661,49.47087,6.36661,49.47087],"within":100}
+{"q":"Rue d'Emerage, Elvange","kind":"misspelt","osm":["W1363674313","W148292980","W24351964","W987971614"],"name":"Rue d'Emerange","box":[6.30914,49.49898,6.31615,49.5055],"within":100}
+{"q":"Quargier Wendel, Schifflange","kind":"misspelt","osm":["W8376742"],"name":"Quartier Wendel","box":[6.01277,49.50736,6.01439,49.50799],"within":100}
+{"q":"Rue de Buschdofr, Brouch","kind":"misspelt","osm":["W159139930","W25606835"],"name":"Rue de Buschdorf","box":[6.01432,49.73738,6.01935,49.7439],"within":100}
+{"q":"Dräifaltegkeetkierch, Binsfeld","kind":"misspelt","osm":["W110263568"],"name":"Dräifaltegkeetskierch","box":[6.03627,50.1181,6.03669,50.1182],"within":100}
+{"q":"Églse Saint-Albin, Évrange","kind":"misspelt","osm":["W155466486"],"name":"Église Saint-Albin","box":[6.19387,49.50491,6.19413,49.50521],"within":100}
+{"q":"Amdinistration communale Remich, Remich","kind":"misspelt","osm":["W153535392"],"name":"Administration communale Remich","box":[6.36903,49.54489,6.36941,49.54512],"within":100}
+{"q":"Baschaarage - Parking du Centre, Bascharage","kind":"misspelt","osm":["N7442293752"],"name":"Bascharage - Parking du Centre","box":[5.90703,49.56607,5.90703,49.56607],"within":100}
+{"q":"Meedical, Luxembourg","kind":"misspelt","osm":["N9259048926"],"name":"Medical","box":[6.16498,49.62231,6.16498,49.62231],"within":100}
+{"q":"Foodsaring Point Esch/Alzette, Esch-sur-Alzette","kind":"misspelt","osm":["N11282249361"],"name":"Foodsharing Point Esch/Alzette","box":[5.9751,49.49253,5.9751,49.49253],"within":100}
+{"q":"Denise Kersxh, Beringen","kind":"misspelt","osm":["N10294187165"],"name":"Denise Kersch","box":[6.11839,49.75819,6.11839,49.75819],"within":100}
+{"q":"Markéta Kodymová pssychologue diplômée, Bivange","kind":"misspelt","osm":["N5375056275"],"name":"Markéta Kodymová psychologue diplômée","box":[6.13536,49.54474,6.13536,49.54474],"within":100}
+{"q":"Al Bitchter Pomjeen, Büderscheid","kind":"misspelt","osm":["N3987384864"],"name":"Al Bitschter Pomjeen","box":[5.93704,49.93436,5.93704,49.93436],"within":100}
+{"q":"Lengeerwiss, Schrondweiler","kind":"misspelt","osm":["W25315139","W807702063"],"name":"Lengerwiss","box":[6.15555,49.80702,6.1561,49.80747],"within":100}
+{"q":"Rue de Begggen, Luxembourg","kind":"misspelt","osm":["W1104149587","W167352069","W29279236","W327687706","W372399573","W51075294","W51075296","W958981944"],"name":"Rue de Beggen","box":[6.12771,49.63208,6.13549,49.64978],"within":100}
+{"q":"Rue Léopqld Hoffmann, Luxembourg","kind":"misspelt","osm":["W454289782"],"name":"Rue Léopold Hoffmann","box":[6.11565,49.59287,6.11698,49.59296],"within":100}
+{"q":"Herz Jesu Kapelel, Mamer","kind":"misspelt","osm":["N11521893186"],"name":"Herz Jesu Kapelle","box":[6.0224,49.63146,6.0224,49.63146],"within":100}
+{"q":"Pakrschoul, Pétange","kind":"misspelt","osm":["W25376887"],"name":"Parkschoul","box":[5.8756,49.55811,5.87676,49.55905],"within":100}
+{"q":"Evangelisch Kircie Bollendorf, Bollendorf","kind":"misspelt","osm":["W340483017"],"name":"Evangelisch Kirche Bollendorf","box":[6.3697,49.84714,6.36998,49.84732],"within":100}
+{"q":"Exaltation-de-la-Saine-Croix, Ahn","kind":"misspelt","osm":["W110149286"],"name":"Exaltation-de-la-Sainte-Croix","box":[6.42082,49.62731,6.42121,49.62748],"within":100}
+{"q":"Adinistration communale de Mertert, Wasserbillig","kind":"misspelt","osm":["W379549230"],"name":"Administration communale de Mertert","box":[6.49858,49.71338,6.49886,49.71364],"within":100}
+{"q":"Kierhcewee, Noerdange","kind":"misspelt","osm":["W25200557","W34296309"],"name":"Kierchewee","box":[5.9225,49.74102,5.92445,49.74156],"within":100}
+{"q":"CNFPC Etelbruck, Ettelbruck","kind":"misspelt","osm":["W892816739"],"name":"CNFPC Ettelbruck","box":[6.09496,49.83922,6.09716,49.84033],"within":100}
+{"q":"Brasserie du Cercel, Luxembourg","kind":"misspelt","osm":["W1292936289"],"name":"Brasserie du Cercle","box":[6.12972,49.61156,6.12995,49.61163],"within":100}
 {"q":"Rue Schtezel, Oberanven","kind":"misspelt","osm":["W8112506"],"name":"Rue Schetzel","box":[6.23766,49.6592,6.2393,49.65922],"within":100}
-{"q":"AJ Car Concevt, Schouweiler","kind":"misspelt","osm":["W49160419"],"name":"AJ Car Concept","box":[5.9606,49.58161,5.96137,49.58196],"within":100}
-{"q":"Park Ouerebtt, Kayl","kind":"misspelt","osm":["W126548639"],"name":"Park Ouerbett","box":[6.03991,49.48329,6.04252,49.48543],"within":100}
-{"q":"Laboratoires réuniis, Luxembourg","kind":"misspelt","osm":["N6032890211"],"name":"Laboratoires réunis","box":[6.11304,49.61715,6.11304,49.61715],"within":100}
-{"q":"Lippersched","kind":"misspelt","osm":["N268808700"],"name":"Lipperscheid","box":[6.08525,49.91729,6.08525,49.91729],"within":3000}
-{"q":"Ruckn, Marnach","kind":"misspelt","osm":["N8775803623"],"name":"Rucken","box":[6.07025,50.05303,6.07025,50.05303],"within":100}
-{"q":"Happy Potaoe, Luxembourg","kind":"misspelt","osm":["N11046524869"],"name":"Happy Potatoe","box":[6.13104,49.61294,6.13104,49.61294],"within":100}
-{"q":"Saint-Paul Luxemourg, Luxembourg","kind":"misspelt","osm":["W101160881","W208158932"],"name":"Saint-Paul Luxembourg","box":[6.11682,49.58754,6.12051,49.58956],"within":100}
-{"q":"Cahussée Saint-Martin, Senningen","kind":"misspelt","osm":["W121852043","W422173419"],"name":"Chaussée Saint-Martin","box":[6.24116,49.64895,6.24205,49.64946],"within":100}
-{"q":"Mubai Flavors, Luxembourg","kind":"misspelt","osm":["N2285589604"],"name":"Mumbai Flavors","box":[6.12844,49.6452,6.12844,49.6452],"within":100}
-{"q":"Total Starssen, Strassen","kind":"misspelt","osm":["W196797955"],"name":"Total Strassen","box":[6.09518,49.617,6.09564,49.61731],"within":100}
-{"q":"Um Icker, Mersch","kind":"misspelt","osm":["W108429992","W1112552462","W34912575"],"name":"Um Iecker","box":[6.09411,49.7444,6.09534,49.74549],"within":100}
-{"q":"Gutt ënnerwee mam Vëlo am Westeen, Colpach-Bas","kind":"misspelt","osm":["N7563351717"],"name":"Gutt ënnerwee mam Vëlo am Westen","box":[5.82322,49.76208,5.82322,49.76208],"within":100}
-{"q":"Strasen, Strassen","kind":"misspelt","osm":["N1701665699"],"name":"Strassen","box":[6.07187,49.61899,6.07187,49.61899],"within":100}
-{"q":"Asprot, Ingeldorf","kind":"misspelt","osm":["N370569667"],"name":"Asport","box":[6.13858,49.85964,6.13858,49.85964],"within":100}
-{"q":"Smartux GmbH, Born","kind":"misspelt","osm":["N2552600573"],"name":"Smartlux GmbH","box":[6.51246,49.75975,6.51246,49.75975],"within":100}
-{"q":"Cjapelle Saint-Remacle, Ehner","kind":"misspelt","osm":["W243744649"],"name":"Chapelle Saint-Remacle","box":[5.94806,49.71688,5.9482,49.71695],"within":100}
-{"q":"Nolet Laureine, Clemency","kind":"misspelt","osm":["N9104793378"],"name":"Nolet Laureline","box":[5.8673,49.60052,5.8673,49.60052],"within":100}
-{"q":"Titzeierg, Calmus","kind":"misspelt","osm":["W446554297"],"name":"Titzebierg","box":[5.96538,49.72764,5.96624,49.72805],"within":100}
-{"q":"Optical Centter, Strassen","kind":"misspelt","osm":["N2072359715"],"name":"Optical Center","box":[6.07616,49.61944,6.07616,49.61944],"within":100}
-{"q":"Le Sonnebierg, réserve natuurelle, Helmsange","kind":"misspelt","osm":["N12554596313"],"name":"Le Sonnebierg, réserve naturelle","box":[6.14381,49.66074,6.14381,49.66074],"within":100}
-{"q":"Rue Ausoe, Mersch","kind":"misspelt","osm":["W26141672"],"name":"Rue Ausone","box":[6.09718,49.74557,6.09777,49.74632],"within":100}
-{"q":"Rue de la Libératon, Linger","kind":"misspelt","osm":["W232673879","W24400464","W24435520","W24548550","W31672216","W452127297","W514943281","W79492658"],"name":"Rue de la Libération","box":[5.87585,49.56154,5.89021,49.56628],"within":100}
-{"q":"Rue Eugène Con","kind":"partial","osm":["W24483912"],"name":"Rue Eugène Conrad","box":[6.07798,49.4847,6.0808,49.48533],"within":100}
-{"q":"Ceinture Um Sc","kind":"partial","osm":["W1106105903","W144731513","W24753835","W24753837","W24753838","W24753847","W542736869","W542736870","W542736871","W727700865","W727700866","W96136608","W96136609"],"name":"Ceinture Um Schlass","box":[6.14355,49.572,6.15289,49.57375],"within":100}
+{"q":"Lycée des Garçovs Luxembourg, Luxembourg","kind":"misspelt","osm":["W50041772"],"name":"Lycée des Garçons Luxembourg","box":[6.12039,49.61915,6.12244,49.62039],"within":100}
+{"q":"Etude Patrick Mulller, Diekirch","kind":"misspelt","osm":["N10872190153"],"name":"Etude Patrick Muller","box":[6.16188,49.86325,6.16188,49.86325],"within":100}
+{"q":"Moselsttraße, Wellen","kind":"misspelt","osm":["W149724861","W262048928","W29900465","W451408519","W451408522","W550514431","W562303931","W894863544","W9813648"],"name":"Moselstraße","box":[6.43085,49.6684,6.43677,49.67085],"within":100}
+{"q":"Shoe Discoutn, Sandweiler","kind":"misspelt","osm":["N4365507489"],"name":"Shoe Discount","box":[6.2083,49.61574,6.2083,49.61574],"within":100}
+{"q":"CIS Kayl-Tétagne, Kayl","kind":"misspelt","osm":["N1641900510"],"name":"CIS Kayl-Tétange","box":[6.04038,49.48521,6.04038,49.48521],"within":100}
+{"q":"Rue Seitret, Alzingen","kind":"misspelt","osm":["W560673579"],"name":"Rue Seitert","box":[6.16552,49.57318,6.16657,49.57359],"within":100}
+{"q":"Rue de Lvnnen, Nagem","kind":"misspelt","osm":["W1263880613","W948962327"],"name":"Rue de Lannen","box":[5.85442,49.78624,5.85512,49.7863],"within":100}
+{"q":"Rue des Cetles, Bertrange","kind":"misspelt","osm":["W1054778633","W924563563"],"name":"Rue des Celtes","box":[6.05878,49.61597,6.06161,49.61614],"within":100}
+{"q":"Lëtzebueregrstrooss, Filsdorf","kind":"misspelt","osm":["W81427622"],"name":"Lëtzebuergerstrooss","box":[6.24344,49.53409,6.24744,49.53675],"within":100}
+{"q":"An Erzet, Bertrange","kind":"misspelt","osm":["W910431621","W910431622"],"name":"An Erzelt","box":[6.04511,49.6058,6.04706,49.60629],"within":100}
+{"q":"Parking Hôpital Steeinfort, Steinfort","kind":"misspelt","osm":["W24753861"],"name":"Parking Hôpital Steinfort","box":[5.9119,49.66137,5.91293,49.66172],"within":100}
+{"q":"Am Bäschterbbierg, Welscheid","kind":"misspelt","osm":["W1178151178"],"name":"Am Bäschterbierg","box":[6.06528,49.87716,6.06792,49.87723],"within":100}
+{"q":"CIS Kiischelt, Enscherange","kind":"misspelt","osm":["N6810267753"],"name":"CIS Kiischpelt","box":[5.98906,50.00001,5.98906,50.00001],"within":100}
+{"q":"Dr. Maitry-Schilzt Sylvie, Dudelange","kind":"misspelt","osm":["N3711005098"],"name":"Dr. Maitry-Schiltz Sylvie","box":[6.08384,49.47974,6.08384,49.47974],"within":100}
+{"q":"Saint-Nncolas, Moestroff","kind":"misspelt","osm":["W245107474"],"name":"Saint-Nicolas","box":[6.23814,49.86613,6.23848,49.86638],"within":100}
+{"q":"Appoloinakapell, Kalborn","kind":"misspelt","osm":["W662758767"],"name":"Appoloniakapell","box":[6.11158,50.10203,6.11177,50.10217],"within":100}
+{"q":"Rue de Soleuve, Belvaux","kind":"misspelt","osm":["W24442491"],"name":"Rue de Soleuvre","box":[5.92962,49.51164,5.93594,49.51763],"within":100}
+{"q":"TotalEnegies, Esch-sur-Alzette","kind":"misspelt","osm":["N9120226159"],"name":"TotalEnergies","box":[5.94577,49.49809,5.94577,49.49809],"within":100}
+{"q":"Cooiffure Beringer, Mersch","kind":"misspelt","osm":["W1225495082"],"name":"Coiffure Beringer","box":[6.10458,49.74884,6.10476,49.74895],"within":100}
+{"q":"Kneppche","kind":"partial","osm":["W24484415"],"name":"Kneppchen","box":[5.90354,49.72187,5.90597,49.72353],"within":100}
+{"q":"Rue du 31 août","kind":"partial","osm":["W24753839"],"name":"Rue du 31 août 1942","box":[6.14477,49.57265,6.1449,49.5735],"within":100}
+{"q":"Rue Félix J","kind":"partial","osm":["W28260776"],"name":"Rue Félix Jemming","box":[5.91572,49.62855,5.91745,49.62881],"within":100}
 {"q":"Place de l'Univers","kind":"partial","osm":["W353178841","W932154854","W932154855"],"name":"Place de l'Université","box":[5.94893,49.50404,5.94945,49.50495],"within":100}
 {"q":"Rue Jean Antoine","kind":"partial","osm":["W8907823"],"name":"Rue Jean Antoine Zinnen","box":[6.10251,49.51667,6.104,49.51731],"within":100}
 {"q":"Zerrewis","kind":"partial","osm":["W236197651"],"name":"Zerrewiss","box":[6.00298,49.7708,6.00399,49.77122],"within":100}
-{"q":"Am Kéiler","kind":"partial","osm":["W28580796","W561469052"],"name":"Am Kéilert","box":[5.88101,49.89735,5.88707,49.90033],"within":100}
+{"q":"Op der Zen","kind":"partial","osm":["W1076149412","W1341859026","W28589643"],"name":"Op der Zeng","box":[5.89625,49.91894,5.89988,49.91981],"within":100}
+{"q":"Ierweschte","kind":"partial","osm":["W26568217"],"name":"Ierweschte Wee","box":[6.00628,49.99233,6.0105,49.99358],"within":100}
 {"q":"Rue Docteur Willy Thin","kind":"partial","osm":["W148924510"],"name":"Rue Docteur Willy Thinnes","box":[6.09843,49.75331,6.10019,49.75414],"within":100}
-{"q":"Rue Gabriel M","kind":"partial","osm":["W27414440"],"name":"Rue Gabriel Maugas","box":[5.91364,49.51887,5.91433,49.51919],"within":100}
 {"q":"Rue Juckenfel","kind":"partial","osm":["W87611562"],"name":"Rue Juckenfeld","box":[6.367,49.78551,6.36981,49.79206],"within":100}
 {"q":"Nothu","kind":"partial","osm":["N268976989"],"name":"Nothum","box":[5.88202,49.94046,5.88202,49.94046],"within":3000}
 {"q":"Rue Charles K","kind":"partial","osm":["W1217712402"],"name":"Rue Charles Kieffer","box":[5.88828,49.63402,5.89833,49.63567],"within":100}
-{"q":"Cité Rosen","kind":"partial","osm":["W24754042"],"name":"Cité Rosenberg","box":[5.91246,49.65691,5.91471,49.65816],"within":100}
-{"q":"Rue des Sept-Fontai","kind":"partial","osm":["W132442664","W32622781","W32622782"],"name":"Rue des Sept-Fontaines","box":[6.10017,49.62678,6.10414,49.62737],"within":100}
-{"q":"Rue Grend","kind":"partial","osm":["W27911519"],"name":"Rue Grendel","box":[6.11448,49.73755,6.11722,49.73833],"within":100}
-{"q":"Zum Holzbac","kind":"partial","osm":["W165281094"],"name":"Zum Holzbach","box":[6.16857,49.96375,6.17045,49.96713],"within":100}
-{"q":"Cité Ku","kind":"partial","osm":["W478150964"],"name":"Cité Kurend","box":[5.81551,49.88947,5.8165,49.89039],"within":100}
+{"q":"Um Wanger","kind":"partial","osm":["W1390488764","W32641701"],"name":"Um Wangert","box":[6.30253,49.73007,6.30404,49.73234],"within":100}
+{"q":"Rue Camille Kl","kind":"partial","osm":["W1024992644","W1024992645","W1024992646","W27911559"],"name":"Rue Camille Kleber","box":[6.07675,49.74633,6.0789,49.74727],"within":100}
+{"q":"Rue Paul Reute","kind":"partial","osm":["W165330895","W785701054"],"name":"Rue Paul Reuter","box":[6.16572,49.57151,6.16661,49.57291],"within":100}
+{"q":"Am Zärep","kind":"partial","osm":["W480740121","W480740122"],"name":"Am Zärepesch","box":[5.98509,49.72753,5.98667,49.72875],"within":100}
 {"q":"Am Faleschb","kind":"partial","osm":["W122371522"],"name":"Am Faleschbierig","box":[5.87702,50.0631,5.87957,50.06355],"within":100}
 {"q":"Rue Docteur Philippe Ba","kind":"partial","osm":["W148619724"],"name":"Rue Docteur Philippe Bastian","box":[5.98869,49.49395,5.98985,49.49467],"within":100}
-{"q":"Route de Capelle","kind":"partial","osm":["W1072856778","W1363674388","W1377840991","W1377840992","W23954659","W245996007","W26665476","W50048422"],"name":"Route de Capellen","box":[5.97753,49.61447,5.98995,49.62856],"within":100}
-{"q":"Hëlzc","kind":"partial","osm":["W36891301"],"name":"Hëlzchen","box":[6.04831,50.12275,6.04985,50.12508],"within":100}
+{"q":"Route de Capelle","kind":"partial","osm":["W1072856778","W1072856779","W1363674388","W1377840991","W1377840992","W168315732","W23954659","W24540149","W24540160","W24540191","W245996007","W26665473","W26665476","W50048422"],"name":"Route de Capellen","box":[5.97746,49.61447,5.98995,49.63848],"within":100}
 {"q":"Im Da","kind":"partial","osm":["W92505591"],"name":"Im Dahl","box":[5.96474,50.0163,5.96817,50.01797],"within":100}
-{"q":"Montée Pil","kind":"partial","osm":["W122816071","W1346447082","W26452488"],"name":"Montée Pilate","box":[6.12303,49.63065,6.13328,49.64283],"within":100}
-{"q":"Avenue Prince","kind":"partial","osm":["W1436269363","W34916451"],"name":"Avenue Prince Henri","box":[6.44499,49.67977,6.44574,49.68018],"within":100}
+{"q":"Rue Pierre Died","kind":"partial","osm":["W104168481","W1294775184","W26452533"],"name":"Rue Pierre Diederich","box":[6.31491,49.50067,6.31857,49.50498],"within":100}
+{"q":"Rue Mathias Schou (Blann","kind":"partial","osm":["W1004433585","W34916453"],"name":"Rue Mathias Schou (Blannen Theis)","box":[6.44141,49.6764,6.44289,49.67729],"within":100}
 {"q":"Grendelers","kind":"partial","osm":["W223455147","W421762738"],"name":"Grendelerstrooss","box":[5.81773,49.7552,5.82565,49.75778],"within":100}
-{"q":"Zone artisanale um Lënste","kind":"partial","osm":["W1064487926","W1366027559","W192142684","W535522840","W540377809","W540377810"],"name":"Zone artisanale um Lënster Bierg","box":[6.2663,49.71548,6.26817,49.71776],"within":100}
+{"q":"Alhec","kind":"partial","osm":["W192667171"],"name":"Alheck","box":[6.11345,49.74359,6.11897,49.74441],"within":100}
 {"q":"Place Bernard","kind":"partial","osm":["W5018497"],"name":"Place Bernard Weber","box":[6.27042,49.50465,6.27077,49.50515],"within":100}
-{"q":"Hënnischt Huer","kind":"partial","osm":["W89400178"],"name":"Hënnischt Huerkels","box":[5.858,50.01326,5.86464,50.01494],"within":100}
-{"q":"Rue Batty Bi","kind":"partial","osm":["W1089524488","W25364762","W426763746"],"name":"Rue Batty Biver","box":[5.94361,49.59716,5.94457,49.59873],"within":100}
+{"q":"Viischt Huer","kind":"partial","osm":["W326311551","W89400180"],"name":"Viischt Huerkels","box":[5.85806,50.01388,5.86384,50.0155],"within":100}
+{"q":"Um Paerch","kind":"partial","osm":["W114813034","W114813035","W25364769","W837490530"],"name":"Um Paerchen","box":[5.94594,49.59712,5.94887,49.59746],"within":100}
 {"q":"Om Fur","kind":"partial","osm":["W673382533"],"name":"Om Furt","box":[5.93588,50.049,5.93637,50.04946],"within":100}
 {"q":"Dippach-Ga","kind":"partial","osm":["N268302531"],"name":"Dippach-Gare","box":[5.99591,49.57288,5.99591,49.57288],"within":3000}
 {"q":"Rue Nicolas Re","kind":"partial","osm":["W106487253"],"name":"Rue Nicolas Reiser","box":[6.03963,49.66743,6.04136,49.66824],"within":100}
 {"q":"Rue Auguste Let","kind":"partial","osm":["W9238916"],"name":"Rue Auguste Letellier","box":[6.13942,49.59374,6.13994,49.59545],"within":100}
-{"q":"Ale Biergw","kind":"partial","osm":["W28637126"],"name":"Ale Biergwee","box":[6.46842,49.81833,6.47071,49.8194],"within":100}
+{"q":"Herdermille","kind":"partial","osm":["W111500608","W902232956","W902232957"],"name":"Herdermillen","box":[6.33612,49.55244,6.33989,49.55613],"within":100}
+{"q":"Frummeschgaa","kind":"partial","osm":["W1342483663","W1342483664","W28648036","W28648037","W323875926"],"name":"Frummeschgaass","box":[6.03747,50.03172,6.04129,50.03281],"within":100}
 {"q":"Vir Reisch","kind":"partial","osm":["W333772695","W836885179","W836885180","W8597508"],"name":"Vir Reischtert","box":[6.24874,49.64175,6.25963,49.64801],"within":100}
 {"q":"Rue Henri Kirpa","kind":"partial","osm":["W23279868"],"name":"Rue Henri Kirpach","box":[6.0204,49.62934,6.02109,49.63221],"within":100}
 {"q":"Reilandermille","kind":"partial","osm":["N1370364530"],"name":"Reilandermillen","box":[6.27062,49.75217,6.27062,49.75217],"within":3000}
 {"q":"Rue de Gost","kind":"partial","osm":["W542231738","W93566530"],"name":"Rue de Gostingen","box":[6.32675,49.61196,6.33684,49.61298],"within":100}
 {"q":"Rue Woellent","kind":"partial","osm":["W28958233"],"name":"Rue Woellenter","box":[5.90298,49.86967,5.90439,49.87135],"within":100}
-{"q":"Eesber","kind":"partial","osm":["W143216960","W143216961","W1450882789","W1450882790","W26772364","W26772672","W29705612","W398573493","W398573505","W837246160","W837246161"],"name":"Eesberwee","box":[6.08987,50.01216,6.09651,50.01373],"within":100}
+{"q":"An d'Laute","kind":"partial","osm":["W26772501"],"name":"An d'Lauterbaach","box":[6.22154,49.91255,6.22297,49.91343],"within":100}
 {"q":"Rue du Parc de Gerl","kind":"partial","osm":["W29178432","W985976781"],"name":"Rue du Parc de Gerlache","box":[5.88884,49.52322,5.89096,49.52361],"within":100}
 {"q":"Rue des Arque","kind":"partial","osm":["W1031866955","W215832282","W215832283","W23283884"],"name":"Rue des Arquebusiers","box":[6.10655,49.61261,6.10712,49.61406],"within":100}
-{"q":"Schéifer","kind":"partial","osm":["W25644291"],"name":"Schéiferwee","box":[5.95004,49.58093,5.95093,49.58125],"within":100}
 {"q":"Rue du Coud","kind":"partial","osm":["W490031242","W490031243","W490031244"],"name":"Rue du Coude","box":[6.09679,49.84643,6.09739,49.84667],"within":100}
-{"q":"Lommerscherwe","kind":"partial","osm":["W28045469"],"name":"Lommerscherweeg","box":[5.96976,50.1546,5.9762,50.15541],"within":100}
+{"q":"Gäilicherwee","kind":"partial","osm":["W28045477"],"name":"Gäilicherweeg","box":[5.97533,50.15834,5.97677,50.16084],"within":100}
 {"q":"Cité Op der","kind":"partial","osm":["W927245119"],"name":"Cité Op der Kast","box":[6.49815,49.71871,6.49915,49.71954],"within":100}
 {"q":"Impasse Nicolas Mer","kind":"partial","osm":["W65562505"],"name":"Impasse Nicolas Meris","box":[6.09788,49.81529,6.09932,49.81568],"within":100}
-{"q":"Rue Bonger","kind":"partial","osm":["W1224798279","W1224798292","W26726843"],"name":"Rue Bongert","box":[6.02042,50.05252,6.02325,50.05529],"within":100}
+{"q":"Rue Schlof","kind":"partial","osm":["W26727175","W71144556","W79433049"],"name":"Rue Schloff","box":[6.02922,50.05435,6.0308,50.05481],"within":100}
 {"q":"Rue du Réserv","kind":"partial","osm":["W169604337"],"name":"Rue du Réservoir","box":[6.09087,49.88295,6.09111,49.88495],"within":100}
-{"q":"Am Daerch","kind":"partial","osm":["W25376935"],"name":"Am Daerchen","box":[6.25062,49.58674,6.25224,49.58789],"within":100}
-{"q":"Am Pättche","kind":"partial","osm":["W27879560"],"name":"Am Pättchen","box":[6.01754,50.13293,6.01785,50.13419],"within":100}
+{"q":"Rue Baron de To","kind":"partial","osm":["W25379668"],"name":"Rue Baron de Tornaco","box":[5.92191,49.54537,5.92311,49.54721],"within":100}
+{"q":"Lampertskau","kind":"partial","osm":["W27879563"],"name":"Lampertskaul","box":[6.00555,50.1287,6.01081,50.13132],"within":100}
 {"q":"Kuarrega","kind":"partial","osm":["W115602604","W349452984"],"name":"Kuarregaart","box":[6.07166,50.13763,6.0747,50.14133],"within":100}
 {"q":"Rue de Pont-Re","kind":"partial","osm":["W157004409","W285826182","W510021106","W82886374","W9245300"],"name":"Rue de Pont-Remy","box":[6.14357,49.59233,6.14506,49.5964],"within":100}
 {"q":"Op Hite","kind":"partial","osm":["W308112634"],"name":"Op Hitelen","box":[6.01483,50.13432,6.01531,50.1348],"within":100}
 {"q":"Frongfe","kind":"partial","osm":["W1118136735","W1118136736"],"name":"Frongfeld","box":[6.08786,50.01587,6.09022,50.01674],"within":100}
-{"q":"Rue Jean-Pierre Mol","kind":"partial","osm":["W142576161"],"name":"Rue Jean-Pierre Molitor","box":[6.25347,49.50974,6.25436,49.51058],"within":100}
-{"q":"Kunnenhie","kind":"partial","osm":["W25764440"],"name":"Kunnenhiel","box":[5.93259,49.78678,5.93466,49.78722],"within":100}
+{"q":"Cité Charles de Gau","kind":"partial","osm":["W109652992","W109652993","W25767194","W82893644"],"name":"Cité Charles de Gaulle","box":[5.92159,49.55966,5.92472,49.56103],"within":100}
 {"q":"Rue Émile Du","kind":"partial","osm":["W9238943"],"name":"Rue Émile Duployé","box":[6.14457,49.59796,6.14477,49.5984],"within":100}
-{"q":"Rue Jean Clau","kind":"partial","osm":["W26175404"],"name":"Rue Jean Claus","box":[6.02264,49.50611,6.02491,49.50633],"within":100}
+{"q":"Cité Beren","kind":"partial","osm":["W118221923","W26175449","W27008093"],"name":"Cité Berens","box":[6.04115,49.48133,6.04287,49.48202],"within":100}
 {"q":"Op der Hes","kind":"partial","osm":["W126764426"],"name":"Op der Hessel","box":[6.29853,49.66752,6.30043,49.66808],"within":100}
 {"q":"Goetzin","kind":"partial","osm":["N266690587"],"name":"Goetzingen","box":[5.98122,49.65984,5.98122,49.65984],"within":3000}
-{"q":"Rue Marie-Thérèse Glaesener-H","kind":"partial","osm":["W35274121"],"name":"Rue Marie-Thérèse Glaesener-Hartmann","box":[6.1016,49.61158,6.10189,49.61226],"within":100}
+{"q":"Boulevard Grande-Duchesse Joséphine-","kind":"partial","osm":["W35274122","W500892667"],"name":"Boulevard Grande-Duchesse Joséphine-Charlotte","box":[6.09755,49.60984,6.10607,49.61159],"within":100}
 {"q":"Rue Victor W","kind":"partial","osm":["W26938388"],"name":"Rue Victor Wilhelm","box":[5.97805,49.50942,5.97933,49.50988],"within":100}
 {"q":"Op der Zoep","kind":"partial","osm":["W1213919584","W314739891"],"name":"Op der Zoepp","box":[6.31639,49.50556,6.31702,49.50594],"within":100}
-{"q":"Konstemerstro","kind":"partial","osm":["W1004041620","W148312358","W156148022","W229067934","W23734676","W28305890","W31501518","W392813339","W810218950"],"name":"Konstemerstrooss","box":[6.01719,49.95097,6.0249,49.9526],"within":100}
+{"q":"Konstemerstro","kind":"partial","osm":["W1004041620","W148312358","W156148022","W229066834","W229067934","W23734676","W28305890","W31501518","W392813339","W72615174","W810218950"],"name":"Konstemerstrooss","box":[6.01719,49.95097,6.04811,49.96947],"within":100}
 {"q":"Schleifmi","kind":"partial","osm":["W126408269"],"name":"Schleifmillen","box":[5.85726,49.98937,5.85968,49.99025],"within":100}
 {"q":"Am Ede","kind":"partial","osm":["W550621108"],"name":"Am Eder","box":[6.51263,49.76021,6.51292,49.76059],"within":100}
 {"q":"Rue Fred A. Gil","kind":"partial","osm":["W105350780"],"name":"Rue Fred A. Gilson","box":[5.99928,49.8288,6.00017,49.82954],"within":100}
 {"q":"Rue Baron de Blochaus","kind":"partial","osm":["W1195555711"],"name":"Rue Baron de Blochausen","box":[6.09649,49.83447,6.09676,49.83479],"within":100}
 {"q":"Huesepa","kind":"partial","osm":["W231337642"],"name":"Huesepad","box":[6.25369,49.61441,6.25561,49.61527],"within":100}
 {"q":"Um Biergw","kind":"partial","osm":["W213727210","W221393396","W363100621","W363100627"],"name":"Um Biergwee","box":[5.89332,49.50547,5.89438,49.50827],"within":100}
-{"q":"Schmaddeg","kind":"partial","osm":["W91518273"],"name":"Schmaddegaass","box":[6.25816,49.54243,6.25867,49.54284],"within":100}
-{"q":"Duarrefwee","kind":"partial","osm":["W1366064072","W27879557"],"name":"Duarrefweeg","box":[6.01531,50.13171,6.0188,50.13432],"within":100}
-{"q":"Am Kaes","kind":"partial","osm":["W26268752"],"name":"Am Kaesch","box":[6.11344,49.75884,6.11512,49.75932],"within":100}
-{"q":"Um Kécke","kind":"partial","osm":["W1144643254","W163964611","W422190461","W87829754"],"name":"Um Kécker","box":[6.38859,49.60176,6.39526,49.60528],"within":100}
+{"q":"Schnutzeg","kind":"partial","osm":["W91518276"],"name":"Schnutzegaass","box":[6.25778,49.54208,6.25853,49.54254],"within":100}
+{"q":"Am Pättche","kind":"partial","osm":["W27879560"],"name":"Am Pättchen","box":[6.01754,50.13293,6.01785,50.13419],"within":100}
+{"q":"Am Sprange","kind":"partial","osm":["W26268763","W264762144"],"name":"Am Sprangert","box":[6.11437,49.75983,6.11549,49.76469],"within":100}
+{"q":"Riesenhafferwe","kind":"partial","osm":["W87858846","W987949695"],"name":"Riesenhafferwee","box":[5.82619,49.85436,5.8274,49.85793],"within":100}
 {"q":"Hollenfe","kind":"partial","osm":["N1615318346"],"name":"Hollenfels","box":[6.04837,49.71282,6.04837,49.71282],"within":3000}
 {"q":"Rue Éras","kind":"partial","osm":["W1153373023","W1153373024","W268506370","W423972923","W423972924","W424621799","W48963882","W48964267","W48977754","W501063658","W541362887","W541362890","W542857778","W56640724","W822459565","W9041740","W9041896","W95511872","W95511877","W95511881","W95511894","W95542155"],"name":"Rue Érasme","box":[6.14775,49.62156,6.15195,49.62571],"within":100}
-{"q":"Neidiirf","kind":"partial","osm":["W134682110","W134682113","W336716183","W962242218","W962242219"],"name":"Neidiirfchen","box":[6.36307,49.75201,6.36636,49.75688],"within":100}
+{"q":"Kreizenh","kind":"partial","osm":["W135191926","W1376742053","W482800999","W515745322","W967834187"],"name":"Kreizenheicht","box":[6.31783,49.74887,6.3211,49.75085],"within":100}
 {"q":"Weidendal","kind":"partial","osm":["N1375332011"],"name":"Weidendall","box":[6.06705,49.65741,6.06705,49.65741],"within":3000}
-{"q":"Boulevard du B","kind":"partial","osm":["W131343105","W144843911","W144843912","W190236503"],"name":"Boulevard du Brill","box":[6.09913,49.58598,6.09929,49.59034],"within":100}
-{"q":"Um Leppschterhaf","kind":"partial","osm":["W1076140104","W28590604"],"name":"Um Leppschterhaff","box":[5.94186,49.87717,5.94435,49.88026],"within":100}
-{"q":"Hueschterkna","kind":"partial","osm":["W66472512"],"name":"Hueschterknapp","box":[5.84444,49.80776,5.8599,49.81086],"within":100}
+{"q":"Impasse des Bou","kind":"partial","osm":["W131510426"],"name":"Impasse des Bouchers","box":[5.74051,49.83142,5.7407,49.83222],"within":100}
+{"q":"Rue Joséphine Welu-Scher","kind":"partial","osm":["W28592919","W383817158","W383817162","W383817166","W383817173"],"name":"Rue Joséphine Welu-Scherer","box":[5.92081,49.50218,5.92373,49.50282],"within":100}
+{"q":"Rue Gaess","kind":"partial","osm":["W1134488259","W66984991","W834604902"],"name":"Rue Gaessel","box":[6.20042,49.93233,6.20131,49.93538],"within":100}
 {"q":"Rue Docteur Camille Gu","kind":"partial","osm":["W129447585"],"name":"Rue Docteur Camille Guérin","box":[6.21445,49.94097,6.21524,49.94149],"within":100}
 {"q":"Am kaulege","kind":"partial","osm":["W535522846"],"name":"Am kaulege Feld","box":[6.25961,49.71145,6.26034,49.71181],"within":100}
-{"q":"Rue de la Malte","kind":"partial","osm":["W31526140"],"name":"Rue de la Malterie","box":[6.14156,49.61538,6.14221,49.61563],"within":100}
-{"q":"Rue du Tramw","kind":"partial","osm":["W1104403323","W27414767"],"name":"Rue du Tramway","box":[5.96207,49.50477,5.964,49.50574],"within":100}
+{"q":"Bockelsgründch","kind":"partial","osm":["W31571666"],"name":"Bockelsgründchen","box":[5.95866,49.85886,5.96011,49.85898],"within":100}
+{"q":"Rue Nicolas Mann","kind":"partial","osm":["W1065283782","W1065283783","W1065283784","W1065283785","W27444058","W27550033"],"name":"Rue Nicolas Mannes","box":[5.97933,49.50772,5.9798,49.50943],"within":100}
 {"q":"Ceinture des Ros","kind":"partial","osm":["W9356144","W9356146","W9356152"],"name":"Ceinture des Rosiers","box":[6.14084,49.58459,6.14406,49.58626],"within":100}
-{"q":"Rue Jean-Pierre Orig","kind":"partial","osm":["W24770835"],"name":"Rue Jean-Pierre Origer","box":[5.90866,49.57602,5.91028,49.57632],"within":100}
-{"q":"Rue de Schuttra","kind":"partial","osm":["W1289199635","W1289199636","W226050773","W333328169","W968457570"],"name":"Rue de Schuttrange","box":[6.3051,49.60815,6.31688,49.61465],"within":100}
+{"q":"Rue du Choeu","kind":"partial","osm":["W24770899"],"name":"Rue du Choeur","box":[5.91108,49.57483,5.9117,49.576],"within":100}
+{"q":"Rue de Schuttra","kind":"partial","osm":["W1052895192","W1289199635","W1289199636","W226050773","W333328169","W968457569","W968457570"],"name":"Rue de Schuttrange","box":[6.2922,49.60815,6.31688,49.61661],"within":100}
 {"q":"Rollingergr","kind":"partial","osm":["N667900568"],"name":"Rollingergrund","box":[6.10554,49.62049,6.10554,49.62049],"within":3000}
 {"q":"Avenue du Luxem","kind":"partial","osm":["W1095445754","W1095445755","W1096718318","W1124612338","W1124612339","W1124612340","W1124612341","W24726665","W25020639","W425309930","W50681719","W916669896","W997217324","W997217325"],"name":"Avenue du Luxembourg","box":[5.80793,49.53745,5.81405,49.54062],"within":100}
 {"q":"Rue Auguste T","kind":"partial","osm":["W1099320579","W1099320581","W28144155","W52096617"],"name":"Rue Auguste Trémont","box":[6.16768,49.62069,6.17541,49.62253],"within":100}
 {"q":"Um Kuelebi","kind":"partial","osm":["W537497646"],"name":"Um Kuelebierg","box":[6.2411,49.60779,6.24241,49.60888],"within":100}
-{"q":"Rue Ronnwise","kind":"partial","osm":["W1044651298"],"name":"Rue Ronnwisen","box":[5.89304,49.51174,5.89333,49.51233],"within":100}
-{"q":"Moienfli","kind":"partial","osm":["W232176269"],"name":"Moienflissen","box":[6.19937,49.87683,6.21105,49.87822],"within":100}
-{"q":"Rue Wolwener","kind":"partial","osm":["W24815132","W921501822"],"name":"Rue Wolwener Klaus","box":[5.77915,49.83191,5.78357,49.8389],"within":100}
+{"q":"Rue Jean-Jacques Rouss","kind":"partial","osm":["W1044651304","W1058504246"],"name":"Rue Jean-Jacques Rousseau","box":[5.94148,49.50329,5.94236,49.50483],"within":100}
+{"q":"Rue Gabriel Mau","kind":"partial","osm":["W27414440"],"name":"Rue Gabriel Maugas","box":[5.91364,49.51887,5.91433,49.51919],"within":100}
+{"q":"Moienfli","kind":"partial","osm":["W232176269","W850441902"],"name":"Moienflissen","box":[6.19937,49.87675,6.21136,49.87822],"within":100}
+{"q":"Martelerst","kind":"partial","osm":["W1076140096","W229205215","W229205216","W24815227","W28575905"],"name":"Martelerstrooss","box":[5.92744,49.86988,5.93062,49.87337],"within":100}
 {"q":"Um Hinfer","kind":"partial","osm":["W98661921","W98661925"],"name":"Um Hinfert","box":[6.00602,49.831,6.00888,49.83269],"within":100}
-{"q":"Al Géidg","kind":"partial","osm":["W142892397","W749603611"],"name":"Al Géidgen","box":[6.02134,50.1477,6.02532,50.14971],"within":100}
+{"q":"Um Gehaansrä","kind":"partial","osm":["W143023053"],"name":"Um Gehaansräich","box":[6.25591,49.69033,6.25754,49.69238],"within":100}
 {"q":"Stengige Be","kind":"partial","osm":["W1117909218","W144023031"],"name":"Stengige Besch","box":[5.87767,49.91038,5.87968,49.91161],"within":100}
 {"q":"Bonna","kind":"partial","osm":["N266202219"],"name":"Bonnal","box":[5.88838,49.90233,5.88838,49.90233],"within":3000}
-{"q":"Op d'Geissbré","kind":"partial","osm":["N6202323173"],"name":"Op d'Geissbréck","box":[5.9842,50.13344,5.9842,50.13344],"within":3000}
-{"q":"Leithu","kind":"partial","osm":["N2539578268"],"name":"Leithum","box":[6.10839,50.16047,6.10839,50.16047],"within":3000}
-{"q":"Dosberstroo","kind":"partial","osm":["W1037827417","W1037827418","W225167958","W26726214","W607124707"],"name":"Dosberstrooss","box":[6.07256,50.05001,6.07602,50.05156],"within":100}
-{"q":"Rue Kultursch","kind":"partial","osm":["W1419158441","W26167376","W394627767","W394627771","W394627777","W399428831","W399428842","W399428852","W399431638"],"name":"Rue Kulturschapp","box":[5.9626,49.52078,5.96503,49.52229],"within":100}
-{"q":"Kiischtew","kind":"partial","osm":["W29389223"],"name":"Kiischtewee","box":[6.23468,49.62361,6.23752,49.6245],"within":100}
-{"q":"Lengerw","kind":"partial","osm":["W25315139","W807702063"],"name":"Lengerwiss","box":[6.15555,49.80702,6.1561,49.80747],"within":100}
-{"q":"Rue Pierre d'As","kind":"partial","osm":["W24911922","W24911929"],"name":"Rue Pierre d'Aspelt","box":[6.11978,49.60829,6.12252,49.60883],"within":100}
-{"q":"Rue Charles Da","kind":"partial","osm":["W1165006674","W283268715","W477757144","W477757145","W647529752","W703940182","W703940183","W703940184","W703940192","W750470066","W750470067","W752947648","W752947651","W773115729","W773115730","W778104137","W778104138","W778104139","W778104145","W896016512","W896016513","W993062545","W993062546","W993062547"],"name":"Rue Charles Darwin","box":[6.12228,49.5842,6.12532,49.58685],"within":100}
+{"q":"Rue de Lennin","kind":"partial","osm":["W1052895191","W1289199619","W385124222","W917724541","W93568817"],"name":"Rue de Lenningen","box":[6.32542,49.60914,6.33498,49.60979],"within":100}
+{"q":"Hueschterkna","kind":"partial","osm":["W66472512"],"name":"Hueschterknapp","box":[5.84444,49.80776,5.8599,49.81086],"within":100}
+{"q":"Rue de la Carr","kind":"partial","osm":["W29389226"],"name":"Rue de la Carrière","box":[6.23313,49.6241,6.23556,49.62494],"within":100}
+{"q":"Rue Marie-Louise Tid","kind":"partial","osm":["W25328663"],"name":"Rue Marie-Louise Tidick-Ulveling","box":[6.12609,49.59221,6.12726,49.59327],"within":100}
+{"q":"Jos-Seyler-Str","kind":"partial","osm":["W1178775484","W1178775485","W148595008","W24921267","W801875760"],"name":"Jos-Seyler-Strooss","box":[5.89623,49.7238,5.89962,49.7262],"within":100}
+{"q":"Rue Isaac Ne","kind":"partial","osm":["W1081171786","W1165562525","W283268718","W521562075","W651674597","W661590617","W934342063"],"name":"Rue Isaac Newton","box":[6.11902,49.5797,6.12543,49.5814],"within":100}
 {"q":"Rue Jean Jami","kind":"partial","osm":["W9805903","W9805913"],"name":"Rue Jean Jaminet","box":[6.13281,49.52663,6.13484,49.5283],"within":100}
-{"q":"Rue François Noc","kind":"partial","osm":["W502281317","W921909019","W926912034","W953551935"],"name":"Rue François Nockels","box":[5.98012,49.64388,5.98169,49.64477],"within":100}
+{"q":"A Kartze","kind":"partial","osm":["W171986489"],"name":"A Kartzen","box":[5.97461,49.88671,5.97701,49.8891],"within":100}
+{"q":"Um Hiwwe","kind":"partial","osm":["W502481548","W551508319","W560747554","W560747555"],"name":"Um Hiwwel","box":[5.91406,49.65392,5.91741,49.65574],"within":100}
 {"q":"Rue Michel Thi","kind":"partial","osm":["W1206109083","W175629149","W533074374","W533074378","W607937845","W665192599","W665192600","W675784119","W675784121","W81084596","W948091766"],"name":"Rue Michel Thilges","box":[5.91801,49.95984,5.9306,49.96683],"within":100}
+{"q":"Rue Henri Fu","kind":"partial","osm":["W25835616","W415725895"],"name":"Rue Henri Funck","box":[5.98562,49.64379,5.9869,49.64514],"within":100}
 {"q":"Rue Huelba","kind":"partial","osm":["W536996084","W536996085"],"name":"Rue Huelbaach","box":[6.06769,49.79192,6.06829,49.79244],"within":100}
+{"q":"Rue Saint-Vi","kind":"partial","osm":["W1220991315","W149871225","W23965026","W381551792","W381551793","W381551804","W381551805","W389379726","W389379728"],"name":"Rue Saint-Vincent","box":[5.98047,49.4954,5.9846,49.49692],"within":100}
 {"q":"Impasse Jean-Baptiste d","kind":"partial","osm":["W742983641","W762707726"],"name":"Impasse Jean-Baptiste de Seyl","box":[6.18334,49.69199,6.18416,49.69235],"within":100}
-{"q":"Um Wandh","kind":"partial","osm":["W1284395109","W23872669","W23872675","W23872676"],"name":"Um Wandhaff","box":[6.04356,49.71106,6.04613,49.71359],"within":100}
-{"q":"Rue Bel-","kind":"partial","osm":["W26738110"],"name":"Rue Bel-Air","box":[6.06452,49.62243,6.06644,49.62255],"within":100}
+{"q":"Laangefu","kind":"partial","osm":["W1394884537","W23876080","W24856373","W24859319","W386857592"],"name":"Laangefuert","box":[5.96324,49.69491,5.96566,49.69852],"within":100}
 {"q":"An de Burfe","kind":"partial","osm":["W1373596752","W1373596753","W1373596754","W1373596755","W1373596756","W1373596757","W902585281"],"name":"An de Burfelder","box":[6.12317,49.65855,6.1242,49.65949],"within":100}
 {"q":"Pëtzw","kind":"partial","osm":["W88732687"],"name":"Pëtzwee","box":[6.51281,49.75973,6.51338,49.76012],"within":100}
-{"q":"Rue Henri Pens","kind":"partial","osm":["W25328902"],"name":"Rue Henri Pensis","box":[6.11698,49.59173,6.12083,49.59287],"within":100}
+{"q":"Rue Richard Wagn","kind":"partial","osm":["W25328957","W55546011"],"name":"Rue Richard Wagner","box":[6.12342,49.58762,6.12532,49.59003],"within":100}
 {"q":"Luxens","kind":"partial","osm":["W927615759"],"name":"Luxensee","box":[6.44007,49.67868,6.4405,49.67906],"within":100}
 {"q":"Goebelsmühl","kind":"partial","osm":["N268808712"],"name":"Goebelsmühle","box":[6.05401,49.92118,6.05401,49.92118],"within":3000}
-{"q":"Rue de Senning","kind":"partial","osm":["W166794485","W166794486","W206725573","W24478412","W36673747","W843063014","W890800372","W890800373"],"name":"Rue de Senningen","box":[6.24126,49.62274,6.24665,49.6315],"within":100}
-{"q":"Plateau Altmü","kind":"partial","osm":["W26749914"],"name":"Plateau Altmünster","box":[6.13972,49.61258,6.14215,49.61321],"within":100}
-{"q":"Rue du 31 août 19","kind":"partial","osm":["W24753839"],"name":"Rue du 31 août 1942","box":[6.14477,49.57265,6.1449,49.5735],"within":100}
+{"q":"Rue Pierre Grégoi","kind":"partial","osm":["W24478588","W24478592","W372378142","W372378154"],"name":"Rue Pierre Grégoire","box":[5.86726,49.55487,5.86872,49.55705],"within":100}
+{"q":"Rue Broo","kind":"partial","osm":["W26765803","W313969391"],"name":"Rue Brooch","box":[6.02533,50.05369,6.02812,50.05463],"within":100}
+{"q":"Rue Jules Diederi","kind":"partial","osm":["W24753840"],"name":"Rue Jules Diederich","box":[6.14586,49.57222,6.1459,49.57351],"within":100}
 {"q":"Rue Willma","kind":"partial","osm":["W517647127","W8878422","W8878427"],"name":"Rue Willmar","box":[6.09352,49.51707,6.09374,49.51829],"within":100}
 {"q":"Gartenw","kind":"partial","osm":["W448464042"],"name":"Gartenweg","box":[6.44093,49.65264,6.44283,49.65308],"within":100}
-{"q":"Rue Jean Baptist","kind":"partial","osm":["W25203755"],"name":"Rue Jean Baptiste Wolff","box":[6.06664,49.48815,6.06814,49.48863],"within":100}
+{"q":"Seckerbaa","kind":"partial","osm":["W230478257","W44044998"],"name":"Seckerbaach","box":[6.36454,49.47581,6.36601,49.4764],"within":100}
 {"q":"Rue Stres","kind":"partial","osm":["W311986876"],"name":"Rue Stressel","box":[5.94161,49.79474,5.94631,49.79499],"within":100}
-{"q":"Rue Lauenbu","kind":"partial","osm":["W112441709","W25671193","W370600803","W711296564"],"name":"Rue Lauenburg","box":[6.07555,49.49618,6.07893,49.49691],"within":100}
+{"q":"Rue des Mouleu","kind":"partial","osm":["W1043528667","W112441712","W112441713","W133342000","W135950798","W25671319","W370600801","W370600807","W379941514","W379944386"],"name":"Rue des Mouleurs","box":[6.07534,49.49475,6.08327,49.49524],"within":100}
 {"q":"Rue Gustave Wilhel","kind":"partial","osm":["W1024992634","W1451392936","W314622645","W314622646","W314622647"],"name":"Rue Gustave Wilhelmy","box":[6.11544,49.74261,6.11935,49.74387],"within":100}
-{"q":"Rue du Fort Élisa","kind":"partial","osm":["W1450658444","W50032816"],"name":"Rue du Fort Élisabeth","box":[6.13162,49.60389,6.1319,49.60491],"within":100}
+{"q":"Rue de la Bouch","kind":"partial","osm":["W50035273"],"name":"Rue de la Boucherie","box":[6.13238,49.61141,6.13344,49.61149],"within":100}
+{"q":"Um Bisser","kind":"partial","osm":["W26141630"],"name":"Um Bisserwee","box":[6.09594,49.75635,6.09753,49.75708],"within":100}
 {"q":"Rue Isidore","kind":"partial","osm":["W5018126"],"name":"Rue Isidore Comes","box":[6.38612,49.60166,6.38708,49.60179],"within":100}
 {"q":"Montée de la Mos","kind":"partial","osm":["W1137427678","W41194495","W41194496","W41194497"],"name":"Montée de la Moselle","box":[6.50331,49.71356,6.50351,49.71447],"within":100}
-{"q":"Hëttermill","kind":"partial","osm":["N2805943924"],"name":"Hëttermillen","box":[6.37133,49.58728,6.37133,49.58728],"within":3000}
-{"q":"Oberfeule","kind":"partial","osm":["N7215296709"],"name":"Oberfeulen","box":[6.03371,49.84775,6.03371,49.84775],"within":3000}
-{"q":"Op Besch","kind":"partial","osm":["W68030266"],"name":"Op Bescheler","box":[5.77706,49.92787,5.78327,49.93126],"within":100}
-{"q":"An der Hoef","kind":"partial","osm":["W455515172","W455515173","W866273899","W866273900","W892458294","W892458307","W96394690"],"name":"An der Hoeff","box":[5.94753,49.97742,5.95306,49.98019],"within":100}
-{"q":"Ernest-Krier","kind":"partial","osm":["W627023027","W627023029","W627023030"],"name":"Ernest-Krier-Wee","box":[5.98597,50.03816,5.98878,50.03969],"within":100}
+{"q":"Schmaddega","kind":"partial","osm":["W91518273"],"name":"Schmaddegaass","box":[6.25816,49.54243,6.25867,49.54284],"within":100}
+{"q":"Ale Biergwe","kind":"partial","osm":["W28637126"],"name":"Ale Biergwee","box":[6.46842,49.81833,6.47071,49.8194],"within":100}
+{"q":"Um Keisb","kind":"partial","osm":["W68175103"],"name":"Um Keisbierg","box":[6.17539,49.79703,6.17616,49.79753],"within":100}
+{"q":"Op Bolich","kind":"partial","osm":["W175629159","W867797740","W96394696","W96394699"],"name":"Op Bolicht","box":[5.94173,49.97694,5.94528,49.97843],"within":100}
+{"q":"Jean-Pierre-Zanen-S","kind":"partial","osm":["W627023032"],"name":"Jean-Pierre-Zanen-Strooss","box":[5.98512,50.03815,5.98682,50.03983],"within":100}
 {"q":"Rue Kléngel","kind":"partial","osm":["W1044651282","W1044651283"],"name":"Rue Kléngelbur","box":[5.91743,49.69091,5.91811,49.69251],"within":100}
 {"q":"Terrasses de la Vi","kind":"partial","osm":["W1325269041","W285188905","W563679073"],"name":"Terrasses de la Ville","box":[5.8835,49.52312,5.8883,49.52434],"within":100}
 {"q":"Rue Eugène Si","kind":"partial","osm":["W1365424221","W1365424222","W1365424225","W693359137","W693359144","W74183985","W762647100","W762647981"],"name":"Rue Eugène Simon","box":[6.08674,49.84398,6.09033,49.84558],"within":100}
