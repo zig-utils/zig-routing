@@ -173,8 +173,7 @@ fn buildRankOrder(
         const strength = retrieve.fieldWeight(token, field) orelse continue;
         if (list) |value| try clauses[0].add(a, value, strength, field);
     }
-    var search: retrieve.Intersection = .{ .clauses = &clauses, .data = data, .counts = counts };
-    try search.start(deadline);
+    var search: retrieve.Intersection = try .start(a, &clauses, data, counts, deadline);
     var top: rank.Top = .{ .entries = try a.alloc(rank.Ranked, max_results) };
     var located: std.ArrayList(Located) = .empty;
     while (try search.next(deadline)) |match| {
