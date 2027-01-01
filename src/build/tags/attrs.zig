@@ -71,6 +71,8 @@ pub const WayAttrs = struct {
     backward_lanes: u4 = 0,
     layer: i8 = 0,
     level: ?[]const u8 = null,
+    /// Closed to cars unless they have business there.
+    private: bool = false,
     flags: Flags = .{},
     names: Names = .{},
     turn_lanes: TurnLanes = .{},
@@ -146,6 +148,8 @@ pub const NodeAttrs = struct {
     exit_to: ?[]const u8 = null,
     step_count: ?u32 = null,
     tactile_paving: ?TactilePaving = null,
+    /// Tagged as part of a town.
+    urban: bool = false,
 
     pub const Flags = packed struct(u16) {
         named_intersection: bool = false,

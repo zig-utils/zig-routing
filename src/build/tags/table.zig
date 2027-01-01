@@ -174,6 +174,7 @@ pub const Key = enum(u8) {
     building_entrance,
     elevator,
     cash_only_toll,
+    urban,
     @"cycleway:both:buffer",
     @"cycleway:left:buffer",
     @"cycleway:right:buffer",

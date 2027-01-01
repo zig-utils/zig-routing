@@ -29,6 +29,12 @@ pub const Config = struct {
     pub const Mjolnir = struct {
         dataset_id: ?u64 = null,
         reclassify_links: ?bool = null,
+        include_driveways: ?bool = null,
+        include_construction: ?bool = null,
+        include_platforms: ?bool = null,
+        include_driving: ?bool = null,
+        include_bicycle: ?bool = null,
+        include_pedestrian: ?bool = null,
         default_speeds_config: ?[]const u8 = null,
         data_processing: struct {
             infer_turn_channels: ?bool = null,
@@ -37,6 +43,8 @@ pub const Config = struct {
             use_admin_db: ?bool = null,
             allow_alt_name: ?bool = null,
             use_direction_on_ways: ?bool = null,
+            use_rest_area: ?bool = null,
+            use_urban_tag: ?bool = null,
         } = .{},
     };
 
