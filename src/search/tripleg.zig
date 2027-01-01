@@ -12,6 +12,7 @@ const Segment = @import("endpoints.zig").Segment;
 const multi = @import("multi.zig");
 const legs = @import("legs.zig");
 const heights = @import("heights.zig");
+const live_cuts = @import("live_cuts.zig");
 const transit = @import("transit_leg.zig");
 const Ride = @import("multimodal.zig").Ride;
 const Cost = @import("../costing/compiled.zig").Cost;
@@ -37,6 +38,8 @@ pub const Input = struct {
     /// Where the heights along the edges come from.
     elevation: ?@import("../elevation/root.zig").Source = null,
     leg_count: u32 = 1,
+    /// The traffic on `geometry`, which has the points for it.
+    notes: live_cuts.Notes = .{},
 };
 
 pub const Locations = struct {
@@ -158,6 +161,8 @@ pub fn build(a: std.mem.Allocator, view: *const View, input: Input, control: Con
         .shape_attributes = try shapeAttributes(a, view, input, control),
         .level_changes = if (attrs.has(.@"edge.levels")) try levelChanges(a, geometry.edges, nodes, locations, control) else &.{},
         .algorithms = input.algorithms,
+        .closures = input.notes.closures,
+        .incidents = input.notes.incidents,
         .summary = .{
             .length = @floatCast(geometry.summary.length_m / 1000),
             .time = geometry.summary.time,
@@ -393,7 +398,7 @@ fn shapeAttributes(a: std.mem.Allocator, view: *const View, input: Input, contro
             if (with_length) length[written] = try roundedAttribute(distance * 10);
             if (with_speed) speed[written] = try roundedAttribute(if (seconds == 0) 0 else distance * 10 / seconds);
             if (with_limit) limit[written] = speed_limit;
-            if (with_congestion) congestion[written] = 0;
+            if (with_congestion) congestion[written] = if (written < input.notes.congestion.len) input.notes.congestion[written] else 0;
             written += 1;
         }
     }

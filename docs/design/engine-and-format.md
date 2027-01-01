@@ -296,6 +296,37 @@ validation and publication path as the one-shot command.
 zig build bench-traffic-feed -Doptimize=ReleaseFast
 ```
 
+### Incidents
+
+`zr traffic incidents BUNDLE FILE` replaces all incidents by those of a JSON
+lines file, and `POST /incidents` on `zr traffic serve` does the same with an
+`application/x-ndjson` body. An empty file removes them all. Every line is one
+incident with the streets it is on:
+
+```json
+{"id":1234,"type":"construction","impact":"major","description":"Bridge works","end_time":1798761600,"road_closed":true,"locations":[{"edge_key":"88293320,1025569552,1025568991,reverse","begin":0.25,"end":0.75}]}
+```
+
+`id`, `type` and `locations` are required. `begin` and `end` are fractions of
+the directed street and default to its ends. The other fields are those of
+Valhalla's incident metadata: `impact`, `description`, `long_description`,
+`sub_type`, `sub_type_description`, `creation_time`, `start_time`, `end_time`,
+`road_closed`, `lanes_blocked`, `num_lanes_blocked`, `clear_lanes`, `length`,
+`alertc_codes`, `congestion` and `display_ll` with `lat` and `lon`.
+`type` and `impact` take the names that the OSRM format writes. Times are Unix
+seconds, and an incident whose `end_time` has passed is left out. The report
+counts the incidents, their streets, unknown keys and invalid lines.
+
+The feeder writes `traffic-incidents.bin` atomically and then sets the incident
+bit in the live record of each street. Setting or expiring a speed leaves that
+bit alone. A request opens the file only when a street of its answer has the
+bit, so a graph without incidents pays nothing. A missing or damaged file costs
+the incidents and not the route. Incidents describe the road. They do not
+change speeds or close streets: send a speed of zero for that.
+
+Routes and traces list them with the filter attribute `incidents`, verbose
+`/locate` with each street, and `/tile` as the layer `incidents`.
+
 ### Predicted traffic profiles
 
 `zr traffic add-predicted BUNDLE FILE` reads a CSV with a quoted stable edge
