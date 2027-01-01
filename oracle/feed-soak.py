@@ -7,8 +7,13 @@ whether the routes of a server follow what the feed says.
 The feed is a server in this script. It has a new document every three minutes
 and answers late, not at all, with errors, with half a document or with the page
 of a proxy at times, and once it is gone for 40 minutes. After a quarter of the
-time a refresh replaces the graph. The run fails if the poller or the server ends, if a speed that is fresh enough is not in a route, or
-if the poller asks more often than it was told to."""
+time a refresh replaces the graph. The run fails if the poller or the server
+ends, if a speed that is fresh enough is not in a route, or if the poller asks
+more often than it was told to.
+
+A route takes the street's length at the speed of the feed, and some seconds at
+junctions. Those are the same for a street every time, so a route whose seconds
+there differ from the street's others did not have the feed's speed."""
 import argparse
 import base64
 import collections
@@ -19,6 +24,7 @@ import pathlib
 import random
 import shutil
 import signal
+import statistics
 import subprocess
 import sys
 import threading
@@ -207,6 +213,7 @@ programs = {
                                stdout=open(reports, "w"), stderr=open(work / "poller.log", "w"), start_new_session=True),
 }
 faults, checks, memory = [], collections.Counter(), []
+measured = collections.defaultdict(list)
 begin = time.time()
 until = begin + options.hours * 3600
 refresh_at = begin + (until - begin) / 4
@@ -259,12 +266,8 @@ try:
         if abs(length - metres) > 15:
             checks["another way"] += 1
             continue
-        speed = length / seconds * 3.6
-        if abs(speed - sent[1][code]) > 0.12 * sent[1][code] + 2:
-            checks["wrong"] += 1
-            print(f"{code}: {speed:.1f} km/h, the feed said {sent[1][code]}", flush=True)
-        else:
-            checks["right"] += 1
+        driven = length / sent[1][code] * 3.6
+        measured[code].append((round(time.time() - begin), sent[1][code], driven, seconds - driven))
 finally:
     ended = {}
     for name, program in programs.items():
@@ -279,6 +282,18 @@ finally:
         except ProcessLookupError:
             pass
 
+for code, rows in measured.items():
+    usual = statistics.median(left for *_, left in rows)
+    # Speeds are kept in steps of 2 km/h, and a few metres at the ends are not in the feed.
+    wrong = [row for row in rows if abs(row[3] - usual) > 1 + 0.06 * row[2]]
+    checks["wrong"] += len(wrong)
+    checks["right"] += len(rows) - len(wrong)
+    print(f"{code}: {len(rows)} routes, {usual:.1f} s at junctions, {min(left for *_, left in rows):.1f} to {max(left for *_, left in rows):.1f}", flush=True)
+    for second, said, driven, left in wrong:
+        print(f"{code}: after {second} s the feed said {said} km/h, which takes {driven:.1f} s, and the route took {driven + left:.1f} s", flush=True)
+    # A feed that is not followed at all has no usual seconds either, unless it says the same all day.
+    if not -2 < usual < 20:
+        faults.append(f"{code}: {usual:.1f} s at junctions")
 results = collections.Counter(json.loads(line)["result"] for line in reports.read_text().splitlines() if line.startswith("{"))
 if checks["right"] < 10 or checks["wrong"]:
     faults.append("routes did not follow the feed")
