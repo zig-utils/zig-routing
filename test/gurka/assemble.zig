@@ -8290,15 +8290,36 @@ test "a metric cache builds a repeated option set once and keeps metrics in use"
         lease.release();
         try testing.expect(cache.acquire(setups[1].key) == null);
     }
-    // After a restart the two files that were left are read.
-    var again: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{}, .directory = try io.Directory.open(&scratch.name) };
-    try again.start();
-    defer again.deinit();
-    for (&setups) |*setup| try again.want(view, setup.kernel(a), .{}, setup.key, true);
-    again.settle();
-    try testing.expectEqual(2, again.counters.built.load(.monotonic));
-    try testing.expectEqual(2, again.counters.opened.load(.monotonic));
-    for (setups) |setup| again.acquire(setup.key).?.release();
+    // After a restart the two files that were left are read, as soon as
+    // somebody asks and before anything is built. That is worth a wait.
+    {
+        var again: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{}, .directory = try io.Directory.open(&scratch.name) };
+        defer again.deinit();
+        for (setups[1..3]) |*setup| {
+            try again.want(view, setup.kernel(a), .{}, setup.key, true);
+            try testing.expect(again.await(setup.key, .none) == null);
+        }
+        for ([_]usize{ 0, 3 }) |i| try again.want(view, setups[i].kernel(a), .{}, setups[i].key, false);
+        try testing.expect(again.await(setups[3].key, .fromNowMs(1)) == null);
+        try again.start();
+        again.settleKept();
+        try testing.expectEqual(2, again.counters.opened.load(.monotonic));
+        for ([_]usize{ 3, 0 }) |i| again.await(setups[i].key, .none).?.release();
+        again.settle();
+        try testing.expectEqual(2, again.counters.built.load(.monotonic));
+        try testing.expectEqual(2, again.counters.opened.load(.monotonic));
+        for (setups) |setup| again.acquire(setup.key).?.release();
+    }
+    // A damaged one is made again.
+    try scratch.dir.writeAtomic(&accel.files.filename(.metric, setups[0].key), "ZR");
+    var last: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{}, .directory = try io.Directory.open(&scratch.name) };
+    defer last.deinit();
+    try last.want(view, setups[0].kernel(a), .{}, setups[0].key, false);
+    try last.start();
+    last.settle();
+    try testing.expectEqual(1, last.counters.built.load(.monotonic));
+    try testing.expectEqual(0, last.counters.opened.load(.monotonic));
+    last.acquire(setups[0].key).?.release();
 }
 
 /// A directory for the files of a cache.
