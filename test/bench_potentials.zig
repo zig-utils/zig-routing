@@ -3,7 +3,8 @@
 //! - of the same prices, with and without the cheapest turn into each edge,
 //! - of the default prices, scaled down for other options,
 //! - that allow for a time of day or for live traffic, where 30% of the streets
-//!   have half their speed.
+//!   have half their speed (`traffic`), or the larger streets around 300 places
+//!   a third of it (`jams`).
 //! `repeated` measures instead what it saves to keep the guides.
 //!
 //! bench-potentials <bundle> [routes per row] [threads] [pedestrian|bicycle|auto|traffic|jams|repeated]
@@ -172,7 +173,11 @@ const Setup = struct {
             .{ .name = "now, known limits", .kernel = jammed, .speeds = .{ .known = known }, .time = .current, .stored = undefined },
             .{ .name = "now, any speeds", .kernel = jammed, .speeds = .traffic, .time = .current, .stored = undefined },
         };
-        for (&cases) |*case| case.stored = try self.price(accel.guide.Bounds(Kernel){ .view = view, .kernel = case.kernel, .settings = .{ .speeds = case.speeds } });
+        for (&cases) |*case| {
+            const pricing = io.Timer.start();
+            case.stored = try self.price(accel.guide.Bounds(Kernel){ .view = view, .kernel = case.kernel, .settings = .{ .speeds = case.speeds } });
+            std.debug.print("| | | {s}: priced in {d} ms | | | | | | | | | | |\n", .{ case.name, pricing.read() / std.time.ns_per_ms });
+        }
         defer for (&cases) |*case| case.stored.deinit();
         var runner: Runner(Kernel) = undefined;
         try runner.init(self);
@@ -444,7 +449,10 @@ fn Runner(comptime Kernel: type) type {
                     differ += @intFromBool(!cut_off);
                     continue;
                 };
-                if (cost.* == null or @abs(cost.*.? - route.cost) > 0.01 + route.cost * 1e-5) differ += 1;
+                if (cost.* == null or @abs(cost.*.? - route.cost) > 0.01 + route.cost * 1e-5) {
+                    differ += 1;
+                    std.debug.print("| | {d} | cost {d} instead of {?d} | | | | | | | | | | |\n", .{ given.km, route.cost, cost.* });
+                }
                 const edges: f64 = @floatFromInt(route.segments.len);
                 const labels: f64 = @floatFromInt(route.settled);
                 try rows.edges.append(a, edges);
