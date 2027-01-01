@@ -229,7 +229,7 @@ fn writeEdgeInfo(w: *Writer, view: *const View, record: graph.cold.Record, class
         var i: usize = 0;
         while (try nodes.next()) |id| : (i += 1) {
             if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
-            try w.int(id);
+            try w.uint(id);
         }
         try w.endArray();
     }
