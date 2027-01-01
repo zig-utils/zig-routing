@@ -16,10 +16,15 @@ jobs:
         with:
           version: 0.17.0-dev.1857+3c46da14d
           cache-key: slow
+      - uses: actions/cache@v4
+        with:
+          path: region.osm.pbf
+          key: region-luxembourg-260101
       - run: |
           set -euo pipefail
           lscpu | grep "Model name"
-          curl -sfL --retry 15 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o $RUNNER_TEMP/region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf
+          [ -s region.osm.pbf ] || curl -sfL --retry 15 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf
+          cp region.osm.pbf $RUNNER_TEMP/region.osm.pbf
           cp -r probe $RUNNER_TEMP/probe
           for b in $(cat probe/branches); do
             git checkout -qf $b
