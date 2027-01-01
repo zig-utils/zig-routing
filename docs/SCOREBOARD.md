@@ -225,6 +225,31 @@ random, at half their speed. p95 is 279 ms over 10 km, 1,751 ms over 100 km and 
 [P10.06](https://github.com/zig-utils/zig-routing/issues/201) has to reach. There is no Valhalla
 baseline for it. [E7](../bench/experiments/E7.md)
 
+## Search
+
+The right place on top / in the first three, for the queries in
+[bench/geocode](../bench/geocode/README.md). All three had the same OSM files
+and ran on the same machine, one of GitHub's for each region
+([run](https://github.com/zig-utils/zig-routing/actions/runs/53043552008)).
+
+| Region | Queries | zig-routing | Photon | Nominatim |
+| --- | ---: | ---: | ---: | ---: |
+| Liechtenstein | 719 | 96.5% / 98.7% | 91.4% / 95.8% | 65.4% / 66.2% |
+| Luxembourg | 1,243 | 92.1% / 97.2% | 87.0% / 91.6% | 70.5% / 72.2% |
+| Bremen | 1,232 | 97.9% / 99.1% | 92.4% / 95.5% | 74.1% / 74.9% |
+| Utrecht | 1,150 | 98.1% / 99.1% | 86.9% / 89.0% | 62.6% / 63.3% |
+| Washington | 1,237 | 94.4% / 96.9% | 87.3% / 91.8% | 64.9% / 67.5% |
+
+Most of the lead is in names with a typing error and in postcodes, which Photon
+and Nominatim answer less often. With whole addresses all three are right at
+least 99% of the time. Photon is ahead on names of places (100.0% against
+99.7% in the first three) and on unfinished names (98.7% against 98.2%). The
+ranking was changed while looking at these regions, so they favour ours.
+
+Asked over HTTP one after another, half of the answers of our Nominatim
+endpoint take at most 0.06 to 0.16 ms. Photon takes 6.8 to 9.4 ms and Nominatim
+6.2 to 10.3 ms.
+
 ## Reproduction
 
 Use the pinned Zig toolchain and native Linux oracle image on a host with

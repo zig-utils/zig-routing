@@ -3,6 +3,7 @@ const std = @import("std");
 const geo = @import("../geo/point.zig");
 const polygon = @import("../geo/polygon.zig");
 const io = @import("../infra/io.zig");
+const patterns = @import("analysis_postcode.zig");
 
 pub const Code = struct {
     storage: [32]u8 = undefined,
@@ -17,13 +18,7 @@ pub const Code = struct {
     pub fn normalize(raw: []const u8, iso: []const u8) ?Code {
         if (raw.len > 128) return null;
         var value = std.mem.trim(u8, raw, " \t\r\n");
-        if (value.len >= 3 and value[2] == '-' and std.ascii.eqlIgnoreCase(value[0..2], iso)) {
-            value = value[3..];
-        } else if (value.len >= 2 and value[1] == '-' and std.ascii.toUpper(value[0]) == 'L' and
-            std.ascii.eqlIgnoreCase(iso, "LU"))
-        {
-            value = value[2..];
-        }
+        value = value[patterns.prefixLength(iso, value)..];
         var code: Code = .{};
         var final_letter_or_number = false;
         for (value) |byte| {
