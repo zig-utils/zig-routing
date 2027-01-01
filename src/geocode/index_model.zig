@@ -40,6 +40,17 @@ pub const RecordCounts = extern struct {
         return null;
     }
 
+    /// After the last ID of a kind.
+    pub fn end(self: RecordCounts, last: Kind) u64 {
+        const places: u64 = self.place;
+        return switch (last) {
+            .place => places,
+            .street => places + self.street,
+            .address => places + self.street + self.address,
+            .poi => self.total(),
+        };
+    }
+
     pub fn document(self: RecordCounts, record: RecordId) ?Document {
         var row = record;
         inline for (std.enums.values(Kind)) |kind| {
@@ -97,6 +108,7 @@ test "geocode index IDs round trip without an inverse table" {
         const record: u32 = @intCast(i);
         try std.testing.expectEqual(record, counts.id(counts.document(record).?).?);
     }
+    for ([_]Kind{ .place, .street, .address, .poi }, [_]u64{ 4, 4, 74, 86 }) |kind, end| try std.testing.expectEqual(end, counts.end(kind));
     try std.testing.expectEqual(null, counts.document(86));
     try std.testing.expectEqual(null, counts.id(.{ .kind = .street, .row = 0 }));
 }
