@@ -15531,6 +15531,7 @@ test "walks cross squares that are mapped as areas" {
         var town: OsrmTown = undefined;
         try town.startWith(a, try gurka.mapToCoordinates(case.map, case.grid), case.ways, &.{}, case.relations, .{ .scratch_dir = "", .workers = 1, .content = across_areas, .node_ids = .all });
         defer town.deinit();
+        town.svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
         const view = &town.built.bundle.view;
         try view.verify(.none, null);
         try testing.expectEqual(case.areas, town.built.stats.source.pedestrian_areas);
