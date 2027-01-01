@@ -14,7 +14,6 @@ const errors = @import("errors.zig");
 const json_writer = @import("json_writer.zig");
 const mvt = @import("../tiles/mvt.zig");
 const pbf = @import("pbf.zig");
-const candidates = @import("../snap/search.zig");
 const regions = @import("regions.zig");
 const responses_mod = @import("responses.zig");
 const traffic_live = @import("../traffic/live.zig");
@@ -44,6 +43,8 @@ pub const Limits = struct {
     /// the time of day. Upstream's default turns timed matrices off.
     max_timedep_distance_matrix: u32 = 0,
     allow_hard_exclusions: bool = false,
+    /// How to find the streets of a place that does not say.
+    places: @import("../snap/search.zig").Defaults = .{},
 };
 
 pub const CostingLimits = struct { max_distance: f32, max_locations: usize, max_matrix_distance: f32 = 0, max_matrix_location_pairs: usize = 0 };
@@ -419,7 +420,7 @@ pub const Service = struct {
             },
         }
         if (self.graphs.len > 1 and isOnOneGraph(options.action)) {
-            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, (candidates.Defaults{}).search_cutoff, ctx.deadline) catch |err| switch (err) {
+            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, self.limits.places.search_cutoff, ctx.deadline) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.DeadlineExceeded => {
                     res.status = 504;
