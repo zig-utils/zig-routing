@@ -189,7 +189,7 @@ pub const Dataset = struct {
         const view = &self.bundle.view;
         var arena: std.heap.ArenaAllocator = .init(self.gpa);
         defer arena.deinit();
-        var done: std.ArrayList(u32) = .empty;
+        var done: std.DynamicBitSetUnmanaged = try .initEmpty(self.gpa, view.dissection_cells.?.len);
         defer done.deinit(self.gpa);
         for (places) |place| {
             if (stopping.load(.acquire)) return;
@@ -203,16 +203,16 @@ pub const Dataset = struct {
             if (found.edges.len == 0) continue;
             const node = view.edges[@backingInt(found.edges[0].id)].head;
             recent.note(node, place.minute);
-            const cell = recent.cellOf(node) orelse return;
-            if (std.mem.indexOfScalar(u32, done.items, cell) != null) continue;
-            try done.append(self.gpa, cell);
-            self.bundle.warmCell(cell, stopping);
+            self.bundle.warmCell(recent.cellOf(node) orelse return, &done, stopping);
         }
     }
 
-    /// Read what most requests need, then what the last ones needed.
+    /// Read what the last requests needed, then what most of them need. The
+    /// first is small, and would wait behind the other on a slow disk.
     pub fn warm(self: *const Dataset, settings: Settings, stopping: *const Flag) !void {
-        self.bundle.warm(settings.lock_hot, stopping);
+        defer self.bundle.warm(settings.lock_hot, stopping);
+        // Every request needs them, and a slow disk does one thing at a time.
+        if (self.metrics) |metrics| metrics.settleKept();
         const recent = self.recent orelse return;
         if (stopping.load(.acquire)) return;
         // Also if the old list cannot be read, so that a new one is written.

@@ -147,7 +147,8 @@ too little of it to build uses only the files that are there: `zr metrics build 
 '{"costing":"auto"}'` makes them on another machine, for instance the one that builds the bundle.
 `metric_threads` sets how many threads build one. Routes cost the same with and without a metric.
 Until then the metric of similar options leads the search, scaled down to what the new options pay
-at least, or else the straight line to the destination.
+at least, or else the straight line to the destination. If there is a file with the metric, the first
+request that needs it has it opened and waits for that, for five seconds at most.
 `matrix_threads` bounds the threads of one matrix (half of the CPUs by default).
 
 Heavy requests have threads of their own, so that a large matrix keeps no route waiting.
@@ -168,7 +169,8 @@ traffic are the same, so it has the very bytes that were computed for it. Reques
 time are never answered that way.
 
 A server that starts reads ahead what the last requests before its stop needed: the streets around
-the last `recent_places` places (64 by default, zero turns this off), after what all requests need.
+the last `recent_places` places (64 by default, zero turns this off) and their part of the hierarchy.
+The files of `metric_preload` come before that, and what all requests need comes after it.
 For this it writes every five minutes and at its end which parts of the graph were asked for, each
 as the closest crossing to the last place in it and the minute, to `recent-places.bin` in
 `metric_dir` (the bundle by default). A graph that a reload brings gets the places of the one before.

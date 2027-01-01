@@ -87,13 +87,16 @@ async function stop(server: Server): Promise<void> {
   if (await server.process.exited !== 0) throw new Error('the server did not end well')
 }
 
+let refused = ''
+
 /** Milliseconds, or nothing if there is no route. */
 async function ask(server: Server, body: string): Promise<number | undefined> {
   const began = performance.now()
   const response = await fetch(`${server.url}/route`, { method: 'POST', body })
-  await response.arrayBuffer()
+  const text = await response.text()
   const took = performance.now() - began
   if (response.status >= 500) throw new Error(`${response.status} ${body}`)
+  if (!response.ok) refused = `${response.status} ${text}`
   return response.ok ? took : undefined
 }
 
@@ -127,26 +130,32 @@ try {
   const firsts = (times: number[]) => times.filter((_, i) => i % each === 0)
   const rows: Record<string, number | string>[] = [{ server: 'warm', first_p50: at(firsts(warm), 0.5), first_p99: at(firsts(warm), 0.99), next_p50: at(warm, 0.5), next_p99: at(warm, 0.99) }]
 
-  for (const places of values.places.map(Number)) {
-    for (const wait of values.wait.map(Number)) {
-      const [first, next, ready]: [number[], number[], number[]] = [[], [], []]
-      for (let round = 0; round < rounds; round++) {
-        if (round % 10 === 0) {
-          server = await start(places)
-          // It has to have read the list of the run before.
-          await Bun.sleep(1000)
-          for (const body of traffic) await ask(server, body)
-          await stop(server)
-        }
-        evict()
+  // A new process with all files in memory shows what is not about the disk.
+  const starts = [{ places: 0, wait: 2000, evicted: false }, ...values.places.map(Number).flatMap(places => values.wait.map(Number).map(wait => ({ places, wait, evicted: true })))]
+  for (const { places, wait, evicted } of starts) {
+    const [first, next, ready]: [number[], number[], number[]] = [[], [], []]
+    const errors: string[] = []
+    for (let round = 0; round < rounds; round++) {
+      if (round % 10 === 0) {
         server = await start(places)
-        ready.push(server.ready)
-        await Bun.sleep(wait)
-        for (let i = 0; i < each; i++) (i ? next : first).push((await ask(server, wanted[round * each + i]!))!)
+        // It has to have read the list of the run before.
+        await Bun.sleep(1000)
+        for (const body of traffic) await ask(server, body)
         await stop(server)
       }
-      rows.push({ server: `cold, ${places} places, asked after ${wait} ms`, ready_p99: at(ready, 0.99), first_p50: at(first, 0.5), first_p99: at(first, 0.99), next_p50: at(next, 0.5), next_p99: at(next, 0.99) })
+      if (evicted) evict()
+      server = await start(places)
+      ready.push(server.ready)
+      await Bun.sleep(wait)
+      for (let i = 0; i < each; i++) {
+        const took = await ask(server, wanted[round * each + i]!)
+        if (took === undefined) errors.push(refused)
+        else (i ? next : first).push(took)
+      }
+      await stop(server)
     }
+    for (const error of new Set(errors)) console.log(`REFUSED ${errors.filter(other => other === error).length} ${error}`)
+    rows.push({ refused: errors.length, server: `${evicted ? 'cold' : 'files in memory'}, ${places} places, asked after ${wait} ms`, ready_p99: at(ready, 0.99), first_p50: at(first, 0.5), first_p99: at(first, 0.99), next_p50: at(next, 0.5), next_p99: at(next, 0.99) })
   }
   for (const row of rows) console.log(`COLD ${JSON.stringify(row)}`)
   if (values.out) writeFileSync(values.out, `${JSON.stringify({ cpu: cpus()[0]?.model, cpus: cpus().length, costing: values.costing, centres, rounds, seed: Number(values.seed), milliseconds: rows }, null, 2)}\n`)
