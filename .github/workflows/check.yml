@@ -18,12 +18,16 @@ jobs:
         with:
           version: 0.17.0-dev.1857+3c46da14d
           cache-key: tables
+      - uses: actions/cache@v4
+        with:
+          path: r.osm.pbf
+          key: region-netherlands-260101
       - run: |
           set -euo pipefail
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           zig build install -Doptimize=ReleaseFast 2>&1 | grep -A8 "error:" | head -80 || true
           test -x zig-out/bin/zr
-          curl -sfL --retry 8 --retry-all-errors --retry-delay 20 --connect-timeout 20 -o r.osm.pbf https://download.geofabrik.de/europe/netherlands-latest.osm.pbf
+          [ -s r.osm.pbf ] || curl -sfL --retry 30 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o r.osm.pbf https://download.geofabrik.de/europe/netherlands-260101.osm.pbf
           zig-out/bin/zr build r.osm.pbf --output nl --work-dir work --threads 4 --order nested_dissection > build.log 2>&1 || { tail -c 2000 build.log; exit 1; }
           rm -rf work r.osm.pbf; du -sh nl; free -m; lscpu | grep "Model name"
           dd if=nl/edges.bin of=/dev/null bs=1M iflag=direct 2>&1 | tail -1
