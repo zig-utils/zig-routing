@@ -31,7 +31,8 @@ prefix length and the suffix bytes. A prefix search binary searches first
 terms and decodes from that position using caller-supplied scratch.
 
 Document IDs concatenate the place, street, address, and POI row numbers
-in the bundle. Posting lists sort by decreasing bundle importance and
+in the bundle. The rows of each kind follow a Hilbert curve, so that
+neighbours have similar numbers. Posting lists sort by decreasing bundle importance and
 then increasing ID. Singletons are stored inline in the dictionary.
 Multi-record lists start with fixed-width skip offsets, followed by groups
 of up to 64 records. Each group starts with an absolute ID. The remaining
