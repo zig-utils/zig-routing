@@ -1155,6 +1155,8 @@ test "Gurka locate reports directed shapes, snapped nodes and missing matches" {
             .{ .key = "name", .value = "Market St" },
             .{ .key = "oneway", .value = "yes" },
             .{ .key = "maxheight", .value = "3.8" },
+            .{ .key = "maxspeed", .value = "50" },
+            .{ .key = "maxspeed:conditional", .value = "30 @ (Mo-Fr 07:00-16:00; Sa 09:00-16:00)" },
         } },
     }, &.{}, &.{});
     var built = try Built.assemble(fixture.osm, 1);
@@ -1192,6 +1194,9 @@ test "Gurka locate reports directed shapes, snapped nodes and missing matches" {
     try testing.expect(edge.get("linear_reference").?.string.len >= 20);
     const info = edge.get("edge_info").?.object;
     try testing.expectEqualStrings("Market St", info.get("names").?.array.items[0].string);
+    const by_time = info.get("conditional_speed_limits").?.object;
+    try testing.expectEqual(2, by_time.count());
+    for ([_][]const u8{ "Mo-Fr 07:00-16:00", "Sa 09:00-16:00" }) |when| try testing.expectEqual(30, by_time.get(when).?.integer);
     const restriction = edge.get("access_restrictions").?.array.items[0].object;
     try testing.expectEqualStrings("max_height", restriction.get("type").?.string);
     try testing.expectApproxEqAbs(@as(f64, 3.8), restriction.get("value").?.float, 0.01);
@@ -6174,6 +6179,7 @@ test "Gurka trip leg retains a near-end trim, an interior via and the physical i
             .{ .key = "tunnel:name", .value = "East Tunnel" },
             .{ .key = "bicycle", .value = "dismount" },
             .{ .key = "level", .value = "1.2" },
+            .{ .key = "maxspeed:conditional", .value = "20 @ (Dec Fr[-1]-Jan Mo[2])" },
         } },
         .{ .label = "BD", .tags = &.{
             .{ .key = "highway", .value = "motorway_link" },
@@ -6254,6 +6260,18 @@ test "Gurka trip leg retains a near-end trim, an interior via and the physical i
     const leg = try tripleg.build(arena.allocator(), view, input, .{});
     try testing.expectEqual(@as(?u64, 1001), view.datasetId());
     try testing.expectEqual(1001, leg.osm_changeset);
+    // As in test/gurka/test_speeds.cc (Valhalla 3.9.3).
+    try testing.expectEqual(0, leg.node[0].edge.?.conditional_speed_limits.len);
+    try testing.expectEqualDeep(@as([]const routing.api.trip.ConditionalSpeedLimit, &.{.{ .speed_limit = 20, .condition = .{
+        .day_dow_type = .kNthDayOfWeek,
+        .dow_mask = 0x7f,
+        .begin_month = 12,
+        .begin_day_dow = 6,
+        .begin_week = 5,
+        .end_month = 1,
+        .end_day_dow = 2,
+        .end_week = 2,
+    } }}), leg.node[1].edge.?.conditional_speed_limits);
     var legacy = view.*;
     legacy.dataset_id = null;
     const legacy_leg = try tripleg.build(arena.allocator(), &legacy, input, .{});
@@ -7275,7 +7293,11 @@ test "staged nested-dissection builds resume after the order stage with identica
         }
     }.join;
     const grid = try path(a, &scratch.name, "grid.osm.pbf");
-    try (try gridDataset(a, 8, 7, 40)).writePbf(a, grid);
+    var streets = try gridDataset(a, 8, 7, 40);
+    const ways = try a.dupe(@typeInfo(@TypeOf(streets.ways)).pointer.child, streets.ways);
+    for (ways[0..3]) |*way| way.tags = try std.mem.concat(a, gurka.Tag, &.{ way.tags, &.{.{ .key = "maxspeed:conditional", .value = "30 @ (Mo-Fr 07:00-16:00; Sa 09:00-16:00)" }} });
+    streets.ways = ways;
+    try streets.writePbf(a, grid);
     var diagnostic: build.driver.Diagnostic = .{};
     const full = try build.driver.run(testing.allocator, .{
         .inputs = &.{grid},

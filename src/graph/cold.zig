@@ -6,6 +6,7 @@ const point = @import("../geo/point.zig");
 const polyline = @import("../geo/polyline.zig");
 const linguistics = @import("linguistics.zig");
 pub const access_restriction = @import("access_restriction.zig");
+const TimeDomain = @import("time_domain.zig").TimeDomain;
 const Allocator = std.mem.Allocator;
 
 pub const chunk_size = 256;
@@ -49,11 +50,32 @@ const IndoorHeader = extern struct {
 const ReverseHeader = extern struct {
     attr: packed struct(u32) {
         name_count: u8,
-        reserved: u21 = 0,
+        reserved: u20 = 0,
+        speed_limits: bool = false,
         name_details: bool = false,
         inherit_names: bool = false,
         restrictions: bool = false,
     },
+};
+
+/// A speed limit that holds at certain times, as in
+/// valhalla/baldr/conditional_speed_limit.h.
+pub const SpeedLimit = packed struct(u64) {
+    domain: u54,
+    kph: u8,
+    spare: u2 = 0,
+
+    pub fn init(domain: u64, kph: u8) SpeedLimit {
+        return .{ .domain = @truncate(domain), .kph = kph };
+    }
+
+    pub fn condition(self: SpeedLimit) TimeDomain {
+        return @bitCast(@as(u64, self.domain));
+    }
+
+    pub fn valid(self: SpeedLimit) bool {
+        return self.spare == 0 and self.condition().valid();
+    }
 };
 
 const NameDetailsHeader = extern struct {
@@ -345,6 +367,7 @@ pub const Record = struct {
     name_details: []const u8 = &.{},
     indoor: Indoor,
     access_limits: []align(1) const access_restriction.Entry = &.{},
+    speed_limits: []align(1) const SpeedLimit = &.{},
 
     fn parse(bytes: []const u8, reverse: bool, deadline: io.Deadline) !Record {
         if (bytes.len < @sizeOf(RecordHeader)) return error.TruncatedColdRecord;
@@ -359,6 +382,7 @@ pub const Record = struct {
         var reverse_references: ?[]const u8 = null;
         var name_details: []const u8 = &.{};
         var access_limits: []align(1) const access_restriction.Entry = &.{};
+        var speed_limits: []align(1) const SpeedLimit = &.{};
         const indoor: Indoor = if (trailer.len == 0) .{} else blk: {
             if (trailer.len < @sizeOf(IndoorHeader)) return error.InvalidColdIndoorData;
             const info = std.mem.bytesToValue(IndoorHeader, trailer[0..@sizeOf(IndoorHeader)]).attributes;
@@ -371,10 +395,22 @@ pub const Record = struct {
                 const rev = std.mem.bytesToValue(ReverseHeader, extra[0..@sizeOf(ReverseHeader)]).attr;
                 const refs_end = @sizeOf(ReverseHeader) + @as(usize, rev.name_count) * @sizeOf(u32);
                 if (rev.reserved != 0 or refs_end > extra.len or
-                    (rev.inherit_names and ((!rev.restrictions and !rev.name_details) or rev.name_count != 0)))
+                    (rev.inherit_names and ((!rev.restrictions and !rev.name_details and !rev.speed_limits) or rev.name_count != 0)))
                     return error.InvalidColdReverseNames;
                 if (!rev.inherit_names) reverse_references = extra[@sizeOf(ReverseHeader)..refs_end];
                 var limit_bytes = extra[refs_end..];
+                if (rev.speed_limits) {
+                    if (limit_bytes.len < @sizeOf(u32)) return error.InvalidColdSpeedLimits;
+                    const count = readInt(u32, limit_bytes, 0);
+                    limit_bytes = limit_bytes[@sizeOf(u32)..];
+                    if (count == 0 or count > limit_bytes.len / @sizeOf(SpeedLimit)) return error.InvalidColdSpeedLimits;
+                    speed_limits = std.mem.bytesAsSlice(SpeedLimit, limit_bytes[0 .. count * @sizeOf(SpeedLimit)]);
+                    limit_bytes = limit_bytes[count * @sizeOf(SpeedLimit) ..];
+                    for (speed_limits, 0..) |limit, i| {
+                        if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+                        if (!limit.valid()) return error.InvalidColdSpeedLimits;
+                    }
+                }
                 if (rev.name_details) {
                     if (limit_bytes.len < @sizeOf(u32)) return error.InvalidColdNameDetails;
                     const details_len = readInt(u32, limit_bytes, 0);
@@ -404,6 +440,7 @@ pub const Record = struct {
             .name_details = name_details,
             .indoor = indoor,
             .access_limits = access_limits,
+            .speed_limits = speed_limits,
         };
     }
 
@@ -496,6 +533,7 @@ pub const Trailer = struct {
     reverse_name_details: ?NameDetails = null,
     indoor: Indoor = .{},
     access_limits: []const access_restriction.Entry = &.{},
+    speed_limits: []const SpeedLimit = &.{},
 };
 
 fn readNameDetails(bytes: []const u8, names: usize, reverse: bool, deadline: io.Deadline) !NameDetails {
@@ -550,6 +588,11 @@ pub fn appendFullRecord(out: *std.ArrayList(u8), allocator: Allocator, way_id: u
         if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
         if (!entry.valid()) return error.InvalidColdAccessLimits;
     }
+    for (trailer.speed_limits, 0..) |limit, i| {
+        if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+        if (!limit.valid()) return error.InvalidColdSpeedLimits;
+    }
+    const speed_count = std.math.cast(u32, trailer.speed_limits.len) orelse return error.InvalidColdSpeedLimits;
     const point_count = std.math.cast(u32, vertices.len) orelse return error.ShapeTooLarge;
     const name_count = std.math.cast(u8, refs.len) orelse return error.TooManyEdgeNames;
     const reverse_count = std.math.cast(u8, (trailer.reverse_refs orelse refs).len) orelse return error.TooManyEdgeNames;
@@ -572,7 +615,7 @@ pub fn appendFullRecord(out: *std.ArrayList(u8), allocator: Allocator, way_id: u
     try out.appendSlice(allocator, std.mem.sliceAsBytes(refs));
     const indoor = trailer.indoor;
     const has_limits = trailer.access_limits.len != 0;
-    const has_reverse_header = trailer.reverse_refs != null or has_limits or has_details;
+    const has_reverse_header = trailer.reverse_refs != null or has_limits or has_details or speed_count != 0;
     if (indoor.layer != 0 or indoor.levels.len != 0 or has_reverse_header) {
         const count = std.math.cast(u24, indoor.levels.len) orelse return error.TooManyLevels;
         const indoor_header: IndoorHeader = .{ .attributes = .{ .layer = indoor.layer, .count = count } };
@@ -589,9 +632,14 @@ pub fn appendFullRecord(out: *std.ArrayList(u8), allocator: Allocator, way_id: u
             .name_details = has_details,
             .inherit_names = trailer.reverse_refs == null,
             .restrictions = has_limits,
+            .speed_limits = speed_count != 0,
         } };
         try out.appendSlice(allocator, std.mem.asBytes(&reverse_header));
         try out.appendSlice(allocator, std.mem.sliceAsBytes(names));
+        if (speed_count != 0) {
+            try out.appendSlice(allocator, std.mem.asBytes(&speed_count));
+            try out.appendSlice(allocator, std.mem.sliceAsBytes(trailer.speed_limits));
+        }
         if (has_details) try appendNameDetails(out, allocator, trailer.name_details, trailer.reverse_name_details);
         try out.appendSlice(allocator, std.mem.sliceAsBytes(trailer.access_limits));
     }
@@ -803,4 +851,31 @@ test "cold indoor metadata is optional and validates its range count" {
     const old = try Record.parse(bytes.items[0 .. bytes.items.len - @sizeOf(IndoorHeader) - @sizeOf(@TypeOf(ranges))], false, .none);
     try testing.expectEqual(0, old.indoor.layer);
     try testing.expectEqual(0, old.indoor.levels.len);
+}
+
+test "a record keeps the speed limits that hold at certain times" {
+    const testing = std.testing;
+    const a = testing.allocator;
+    const vertices = [_]point.FixedLL{ .{ .lat = 1, .lng = 2 }, .{ .lat = 3, .lng = 4 } };
+    const night: SpeedLimit = .init(@as(u64, @bitCast(TimeDomain{ .begin_hour = 19, .end_hour = 6 })), 120);
+    const limits = [_]SpeedLimit{ night, .init(@as(u64, @bitCast(TimeDomain{ .dow = 1 })), 255) };
+    const access: access_restriction.Entry = .{ .value = 3, .attr = .{ .kind = .maxweight, .direction = .both, .modes = 1 } };
+    for ([_]Trailer{
+        .{ .speed_limits = &limits },
+        .{ .speed_limits = &limits, .reverse_refs = &.{ 5, 6 }, .access_limits = &.{access}, .name_details = .{ .linguistic = &.{.{ .attr = .{ .name_index = 0, .language = .fr } }} } },
+    }) |trailer| {
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(a);
+        try appendFullRecord(&bytes, a, 1, 50, no_elevation, &vertices, &.{7}, trailer, .none);
+        const record = try Record.parse(bytes.items, true, .none);
+        try testing.expectEqual(limits.len, record.speed_limits.len);
+        for (limits, record.speed_limits) |limit, stored| try testing.expectEqual(limit, stored);
+        try testing.expectEqual(19, record.speed_limits[0].condition().begin_hour);
+        try testing.expectEqual(trailer.access_limits.len, record.access_limits.len);
+        for (0..bytes.items.len) |end| _ = Record.parse(bytes.items[0..end], true, .none) catch continue;
+    }
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(a);
+    const spoiled: SpeedLimit = .init(@as(u64, @bitCast(TimeDomain{ .begin_hour = 25 })), 1);
+    try testing.expectError(error.InvalidColdSpeedLimits, appendFullRecord(&bytes, a, 1, 0, no_elevation, &vertices, &.{}, .{ .speed_limits = &.{spoiled} }, .none));
 }
