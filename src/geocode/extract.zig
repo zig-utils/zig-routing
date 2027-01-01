@@ -15,6 +15,7 @@ const postcode_index = @import("postcode_index.zig");
 const address_index = @import("address_index.zig");
 const house = @import("house_number.zig");
 const settlements = @import("settlements.zig");
+const arrange = @import("zones.zig").arrange;
 const Allocator = std.mem.Allocator;
 const eql = std.mem.eql;
 
@@ -110,7 +111,7 @@ pub fn build(a: Allocator, input: []const u8, output: []const u8, options: Optio
 
 fn identity(files: []const pbf.file.File, deadline: io.Deadline) !model.DatasetUuid {
     var hash = std.crypto.hash.sha2.Sha256.init(.{});
-    hash.update(if (files.len == 1) "zr-geocode-v5" else "zr-geocode-admin-v5");
+    hash.update(if (files.len == 1) "zr-geocode-v6" else "zr-geocode-admin-v6");
     for (files) |*file| {
         const bytes = file.mapping.bytes;
         if (files.len > 1) {
@@ -307,6 +308,10 @@ const Extractor = struct {
         try self.postcodes.relations(source);
         try self.settle();
         try self.mergeStreets();
+        try arrange(model.Place, self.a, self.places.items, self.deadline);
+        try arrange(model.Address, self.a, self.addresses.items, self.deadline);
+        try arrange(model.Poi, self.a, self.pois.items, self.deadline);
+        try self.arrangeStreets();
         self.report.streets = self.streets.items.len;
         self.report.admins = self.admins.records.len;
     }
@@ -740,6 +745,21 @@ const Extractor = struct {
                 try self.pool.names.appendSlice(self.a, names.items);
             }
             try self.streets.append(self.a, .{ .record = record, .kind = first.kind, .ways = ways });
+        }
+    }
+
+    /// The ways of the streets have to stay in the order of the streets.
+    fn arrangeStreets(self: *Extractor) !void {
+        try arrange(model.Street, self.a, self.streets.items, self.deadline);
+        const before = try self.a.dupe(i64, self.street_ways.items);
+        defer self.a.free(before);
+        var next: usize = 0;
+        for (self.streets.items, 0..) |*street, i| {
+            if (i % 1024 == 0 and self.deadline.expired()) return error.DeadlineExceeded;
+            const ways = try street.ways.get(@as([]const i64, before));
+            @memcpy(self.street_ways.items[next..][0..ways.len], ways);
+            street.ways = try .init(next, ways.len);
+            next += ways.len;
         }
     }
 
