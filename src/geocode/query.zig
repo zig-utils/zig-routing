@@ -100,8 +100,7 @@ pub const Engine = struct {
         }
         var locales: std.ArrayList(analysis.Options) = .empty;
         for (regions.items) |region| {
-            const locale = analysis.Options.forIso(region.iso);
-            if (!std.meta.eql(locale, .{})) try addLocale(owned, &locales, locale);
+            if (analysis.Country.fromIso(region.iso) != .unknown) try addLocales(owned, &locales, region.iso);
         }
         return .{
             .bundle = source,
@@ -272,9 +271,14 @@ pub const Engine = struct {
         var all: std.ArrayList(analysis.Options) = .empty;
         try all.append(a, options(language, iso));
         if (iso.len != 0) {
-            try addLocale(a, &all, .forIso(iso));
+            try addLocales(a, &all, iso);
         } else for (self.locales) |locale| try addLocale(a, &all, locale);
         return all.items;
+    }
+
+    fn addLocales(a: Allocator, all: *std.ArrayList(analysis.Options), iso: []const u8) !void {
+        const country = analysis.Country.fromIso(iso);
+        for (analysis.Options.languages(country)) |language| try addLocale(a, all, .{ .country = country, .language = language });
     }
 
     fn addLocale(a: Allocator, all: *std.ArrayList(analysis.Options), new: analysis.Options) !void {

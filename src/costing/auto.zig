@@ -34,7 +34,7 @@ pub const Mode = enum {
 const assumed_speed = motor.assumed_speed;
 const highest_speed = base.fixed_speed_max;
 const alley_range: base.Range = .factor(1);
-const auto_config: base.Config = blk: {
+pub const auto_config: base.Config = blk: {
     var config: base.Config = .{};
     config.ranges.set(.service_penalty, .penalty(75));
     config.ranges.set(.use_tracks, .preference(0));
@@ -225,7 +225,7 @@ pub const Model = struct {
     }
 
     pub fn classFactor(profile: Profile, class: EdgeClass) !f32 {
-        if (!profile.may_allow_edges and !profile.pathClassAllowed(&class)) return std.math.inf(f32);
+        if (!profile.may_allow_edges and !profile.pathClassAllowed(&base.smooth(&class))) return std.math.inf(f32);
         return if (profile.shared.shortest) 1 else profile.classWeight(&class, 0);
     }
 };

@@ -14,7 +14,6 @@ const errors = @import("errors.zig");
 const json_writer = @import("json_writer.zig");
 const mvt = @import("../tiles/mvt.zig");
 const pbf = @import("pbf.zig");
-const candidates = @import("../snap/search.zig");
 const regions = @import("regions.zig");
 const responses_mod = @import("responses.zig");
 const traffic_live = @import("../traffic/live.zig");
@@ -44,6 +43,8 @@ pub const Limits = struct {
     /// the time of day. Upstream's default turns timed matrices off.
     max_timedep_distance_matrix: u32 = 0,
     allow_hard_exclusions: bool = false,
+    /// How to find the streets of a place that does not say.
+    places: @import("../snap/search.zig").Defaults = .{},
 };
 
 pub const CostingLimits = struct { max_distance: f32, max_locations: usize, max_matrix_distance: f32 = 0, max_matrix_location_pairs: usize = 0 };
@@ -59,12 +60,23 @@ pub fn CostingDefaults(comptime max_distance: f32, comptime max_locations: usize
     };
 }
 
+/// Metres that a trip with other parts may walk at its ends or between them.
+pub const PedestrianLimits = struct {
+    const defaults: CostingDefaults(250_000, 50, 200_000, 2500) = .{};
+    max_distance: f32 = defaults.max_distance,
+    max_locations: usize = defaults.max_locations,
+    max_matrix_distance: f32 = defaults.max_matrix_distance,
+    max_matrix_location_pairs: usize = defaults.max_matrix_location_pairs,
+    min_multimodal_walking_distance: u32 = 1,
+    max_multimodal_walking_distance: u32 = 10_000,
+};
+
 pub const RouteLimits = struct {
     auto: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
     bus: CostingDefaults(5_000_000, 50, 400_000, 2500) = .{},
     taxi: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
     truck: CostingDefaults(5_000_000, 20, 400_000, 2500) = .{},
-    pedestrian: CostingDefaults(250_000, 50, 200_000, 2500) = .{},
+    pedestrian: PedestrianLimits = .{},
     bicycle: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
     motor_scooter: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
     motorcycle: CostingDefaults(500_000, 50, 200_000, 2500) = .{},
@@ -179,6 +191,11 @@ pub const Heaviness = struct {
     trace_points: usize = 1000,
 };
 
+/// The live speeds of a graph that are new enough to count.
+pub fn liveSpeedsOf(view: *const @import("../graph/reader.zig").View) ?traffic_live.View {
+    return view.speedOverlays(@intCast(@max(0, io.wallSeconds())), traffic_live.default_max_age_seconds).view;
+}
+
 pub const Service = struct {
     limits: Limits = .{},
     heaviness: Heaviness = .{},
@@ -219,14 +236,19 @@ pub const Service = struct {
         return .{ .target = req.target, .body = req.body, .encoded = isEncoded(req), .traffic = self.trafficState() orelse return null };
     }
 
-    /// A number for the observations that searches use now, zero for none.
-    /// Null while they are being changed.
+    /// A number for the observations that searches use now and for the
+    /// incidents, zero without any. Null while they are being changed.
     fn trafficState(self: *const Service) ?u64 {
         const view = self.graph orelse return 0;
         const live = view.live_traffic orelse return 0;
         const state = live.metadata() orelse return null;
-        const overlays = view.speedOverlays(@intCast(@max(0, io.wallSeconds())), traffic_live.default_max_age_seconds);
-        return if (overlays.view == null) 0 else state.epoch *| 2 | 1;
+        // Old speeds count no more, but the incidents do.
+        return state.epoch *| 2 | @intFromBool(self.liveSpeeds() != null);
+    }
+
+    /// The live speeds that are new enough to count.
+    pub fn liveSpeeds(self: *const Service) ?traffic_live.View {
+        return liveSpeedsOf(self.graph orelse return null);
     }
 
     /// Whether the answer stays the same while the traffic does. It does not
@@ -240,7 +262,7 @@ pub const Service = struct {
             timed = true;
         };
         // Live speeds count less the further away the departure is.
-        return !timed or (self.trafficState() orelse 1) == 0;
+        return !timed or (self.trafficState() != null and self.liveSpeeds() == null);
     }
 
     /// The threads for a matrix or an isochrone of this request.
@@ -409,7 +431,7 @@ pub const Service = struct {
             },
         }
         if (self.graphs.len > 1 and isOnOneGraph(options.action)) {
-            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, (candidates.Defaults{}).search_cutoff, ctx.deadline) catch |err| switch (err) {
+            const choice = regions.choose(self.graphs, ctx.worker_id, ctx.arena, &options, self.limits.places.search_cutoff, ctx.deadline) catch |err| switch (err) {
                 error.OutOfMemory => return error.OutOfMemory,
                 error.DeadlineExceeded => {
                     res.status = 504;

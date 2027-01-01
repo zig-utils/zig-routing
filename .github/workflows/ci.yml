@@ -29,8 +29,8 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # A run takes a quarter of an hour. More means that a test waits forever.
-    timeout-minutes: 60
+    # A run takes half an hour, and twice as long on the slowest machines.
+    timeout-minutes: 100
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]

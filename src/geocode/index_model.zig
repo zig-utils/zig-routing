@@ -4,7 +4,7 @@ const model = @import("model.zig");
 
 pub const filename = "geocode-index.bin";
 pub const magic = "ZRGIDX02".*;
-pub const version: u32 = 2;
+pub const version: u32 = 3;
 pub const terms_per_block = 16;
 pub const max_term_bytes = std.math.maxInt(u16);
 pub const DatasetUuid = model.DatasetUuid;

@@ -80,6 +80,29 @@ Resume uses the completed checkpoints in the same work directory. The last
 stage publishes the verified bundle atomically. A repeat can reuse an identical
 published bundle, and an existing different bundle is preserved.
 
+### Choose which streets a graph holds
+
+The build reads Valhalla's options from the file that `--config` names:
+
+| Option | Default | What it does |
+|---|---|---|
+| `mjolnir.include_driveways` | `true` | Without it, private driveways are left out |
+| `mjolnir.include_construction` | `false` | Keep streets that are being built |
+| `mjolnir.include_platforms` | `false` | Keep the platforms of stations |
+| `mjolnir.include_driving` | `true` | Keep streets for motor vehicles |
+| `mjolnir.include_bicycle` | `true` | Keep streets for bicycles |
+| `mjolnir.include_pedestrian` | `true` | Keep streets for pedestrians |
+| `mjolnir.import_bike_share_stations` | `false` | Connect the stations of bike share schemes to the streets, for `bikeshare` |
+| `mjolnir.data_processing.use_rest_area` | `false` | Tell rest areas and service areas from other service roads |
+| `mjolnir.data_processing.use_urban_tag` | `false` | Take towns from the tag `urban` of the nodes instead of the density of streets |
+
+A street stays if one of the included ways to travel may use it. Other options than the defaults
+make another dataset, so a build does not resume from checkpoints that were made with other ones.
+
+Valhalla takes the streets for the excluded ways to travel out of a finished graph. Here they are
+left out from the start, by the access that their tags give. What is worked out from the streets
+nearby, such as density and whether a street leads anywhere, therefore counts only those that stay.
+
 `zr inspect BUNDLE` reports a graph bundle's sections, counts and sizes. Add `--verify` to
 check every payload checksum, `--edge ID` or `--node ID` to print a record, and `--json` for
 machine-readable output.
@@ -144,6 +167,13 @@ answer is kept with its request and is sent again only if the path, the query, t
 traffic are the same, so it has the very bytes that were computed for it. Requests for the current
 time are never answered that way.
 
+A server that starts reads ahead what the last requests before its stop needed: the streets around
+the last `recent_places` places (64 by default, zero turns this off), after what all requests need.
+For this it writes every five minutes and at its end which parts of the graph were asked for, each
+as the closest crossing to the last place in it and the minute, to `recent-places.bin` in
+`metric_dir` (the bundle by default). A graph that a reload brings gets the places of the one before.
+This needs a bundle built with `--order nested_dissection`.
+
 A destination that is asked for again gets a guide that later routes to it share, whichever worker
 they come to. The search then starts with what the others learned about the way there.
 `guide_cache_bytes` is the memory for these guides (256 MB by default, zero keeps none). Routes and
@@ -176,6 +206,9 @@ as before.
 `zr refresh` does all of that with newer map data: it downloads the extracts, builds and checks the
 bundle, replaces the link and has the server reload. `zr refresh --rollback` goes back.
 [Keeping the map data fresh](docs/runbooks/data-refresh.md)
+
+`zr traffic poll BUNDLE CONFIG` keeps the live speeds of a bundle up to date from JSON, CSV and OpenLR feeds.
+[Live speeds from feeds](docs/runbooks/traffic-feeds.md)
 
 `GET /metrics` on that listener has the server's counters for Prometheus, and
 `zig_routing.log_requests` turns on a log of requests. [Monitoring](docs/runbooks/monitoring.md)
@@ -237,6 +270,11 @@ optional median miss limit in nanoseconds. CI uses a 100 µs limit on Utrecht.
 These ReleaseFast timings were measured on an Apple M3 Pro. Cache storage is
 reserved at startup. Equal compiled tables share a 128-bit key, and the
 integer lower bounds account for declared cost and speed floors.
+
+### Soak test
+
+`bun bench/soak.ts` loads a server for a day and checks that its memory stays
+flat. See [docs/runbooks/soak.md](docs/runbooks/soak.md).
 
 ### HTTP echo benchmark
 

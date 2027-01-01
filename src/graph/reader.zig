@@ -3,6 +3,9 @@
 const std = @import("std");
 const live = @import("../traffic/live.zig");
 const predicted = @import("../traffic/predicted.zig");
+const Limits = @import("../traffic/limits.zig").Limits;
+const Recent = @import("recent.zig").Recent;
+const traffic_incidents = @import("../traffic/incidents.zig");
 const io = @import("../infra/io.zig");
 const format = @import("format.zig");
 const class_table = @import("class_table.zig");
@@ -31,6 +34,7 @@ pub const Bundle = struct {
     view: View,
     live_overlay: ?live.Reader = null,
     predicted_overlay: ?predicted.Reader = null,
+    incidents: ?traffic_incidents.Source = null,
 
     pub fn open(path: []const u8) !Bundle {
         return openDescribed(path, null);
@@ -80,6 +84,8 @@ pub const Bundle = struct {
         if (try live.Reader.open(dir, result.view.dataset_uuid, result.view.edges.len, deadline)) |overlay| {
             result.live_overlay = overlay;
             result.view.live_traffic = overlay.view;
+            result.incidents = .{ .dir = try dir.again(), .uuid = result.view.dataset_uuid, .edge_count = result.view.edges.len };
+            result.view.incidents = result.incidents;
         }
         if (try predicted.Reader.open(dir, result.view.dataset_uuid, result.view.edges.len, deadline)) |overlay| {
             result.predicted_overlay = overlay;
@@ -90,6 +96,7 @@ pub const Bundle = struct {
 
     pub noinline fn close(self: *Bundle) void {
         if (self.predicted_overlay) |overlay| overlay.close();
+        if (self.incidents) |source| source.dir.close();
         if (self.live_overlay) |overlay| overlay.close();
         for (kinds) |kind| self.mappings.get(kind).unmap();
         self.* = undefined;
@@ -102,6 +109,36 @@ pub const Bundle = struct {
             const mapping = self.mappings.get(kind);
             placeMapping(mapping, kind.placement(), lock_hot);
         }
+    }
+
+    /// Read the part that every section has for one cell of the node order.
+    /// The turns are not in the order of the nodes, and are read as a whole.
+    pub fn warmCell(self: *const Bundle, index: u32, stopping: *const std.atomic.Value(bool)) void {
+        const view = &self.view;
+        const cells = view.dissection_cells orelse return;
+        if (index >= cells.len) return;
+        const cell = cells[index];
+        if (cell.begin >= cell.end or cell.end > view.nodes.len) return;
+        for ([_]Kind{ .first_edge, .nodes, .coordinates, .components, .node_admins, .node_timezones }) |kind|
+            self.touch(kind, cell.begin, cell.end, stopping);
+        for ([_]Kind{ .edges, .cold_idx, .slopes, .headings }) |kind|
+            self.touch(kind, view.first_edge[cell.begin], view.first_edge[cell.end], stopping);
+        const records = view.cold_data orelse return;
+        const span = records.chunkSpan(cell.cold_begin, cell.cold_end) catch return;
+        self.mappings.get(.cold).touch(format.payload_offset + span.start, span.len, stopping);
+    }
+
+    fn touch(self: *const Bundle, kind: Kind, first: u64, end: u64, stopping: *const std.atomic.Value(bool)) void {
+        const span = self.recordSpan(kind, first, end) orelse return;
+        self.mappings.get(kind).touch(span.offset, span.len, stopping);
+    }
+
+    /// Where in the file some records of a section are.
+    pub fn recordSpan(self: *const Bundle, kind: Kind, first: u64, end: u64) ?struct { offset: usize, len: usize } {
+        const section = self.view.header(kind) orelse return null;
+        const from = @min(first, section.count) * section.record_size;
+        const to = @min(end, section.count) * section.record_size;
+        return if (from < to) .{ .offset = @intCast(format.payload_offset + from), .len = @intCast(to - from) } else null;
     }
 
     pub fn residentBytes(self: *const Bundle, kind: Kind, deadline: io.Deadline) !?usize {
@@ -156,6 +193,12 @@ pub const View = struct {
     headers: Headers,
     dataset_uuid: format.DatasetUuid,
     live_traffic: ?live.View = null,
+    /// Kept by a server that looks at new live speeds.
+    speed_limits: ?*const Limits = null,
+    /// Kept by a server that warms the same places at its next start.
+    recent: ?*const Recent = null,
+    /// Only a graph with live speeds has incidents.
+    incidents: ?traffic_incidents.Source = null,
     predicted_traffic: ?predicted.View = null,
     nodes: []const format.NodeHot,
     edges: []const format.EdgeHot,

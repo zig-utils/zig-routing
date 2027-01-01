@@ -110,6 +110,13 @@ pub fn lastModifiedSeconds(path: []const u8) u32 {
     return std.math.cast(u32, @divFloor(metadata.mtime.nanoseconds, std.time.ns_per_s)) orelse 0;
 }
 
+/// Tells a file from another one that takes its place. Null without a file.
+pub fn fileNumber(path: []const u8) ?u64 {
+    const io = std.Io.Threaded.global_single_threaded.io();
+    const metadata = std.Io.Dir.cwd().statFile(io, path, .{}) catch return null;
+    return @intCast(metadata.inode);
+}
+
 /// Measures elapsed time on the monotonic clock.
 pub const Timer = struct {
     start_ns: u64,
@@ -367,6 +374,11 @@ pub const Directory = struct {
 
     pub noinline fn close(self: Directory) void {
         _ = c.close(self.fd);
+    }
+
+    /// The same directory with a descriptor of its own.
+    pub noinline fn again(self: Directory) Error!Directory {
+        return .{ .fd = try checkInt(c.openat(self.fd, ".", directory_flags)) };
     }
 
     pub noinline fn child(self: Directory, name: [:0]const u8) Error!Directory {
@@ -740,6 +752,18 @@ pub const Mapping = struct {
 
     pub fn adviseAll(self: Mapping, advice: Advice) Error!void {
         return self.advise(0, self.bytes.len, advice);
+    }
+
+    /// Read a range before somebody needs it, until `stopping`.
+    pub fn touch(self: Mapping, offset: usize, len: usize, stopping: *const std.atomic.Value(bool)) void {
+        self.advise(offset, len, .will_need) catch {};
+        const page = std.heap.pageSize();
+        const end = @min(self.bytes.len, offset +| len);
+        var at = std.mem.alignBackward(usize, offset, page);
+        while (at < end) : (at += page) {
+            if (stopping.load(.monotonic)) return;
+            _ = @as(*const volatile u8, &self.bytes[at]).*;
+        }
     }
 
     /// Pins the whole mapping in memory. Fails with AccessDenied or
