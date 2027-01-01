@@ -984,8 +984,9 @@ the `utrecht` extract, with the OSM ways that each one is on. `openlr-match.py` 
 python3 oracle/openlr-match.py /tmp/zr-utrecht --zr zig-out/bin/zr
 ```
 
-At least 95% have to be right. `feed-soak.py` serves the same lines with changing
-speeds from a feed that often fails, and checks that routes follow it.
+At least 95% have to be right. `feed-soak.py` serves lines of the same file with changing
+speeds from a feed that often fails, and checks that routes follow it. The lines that it
+checks share no way with another one, so each street has one speed at a time.
 
 ```bash
 python3 oracle/feed-soak.py /tmp/zr-utrecht --zr zig-out/bin/zr --hours 4 --out /tmp/feed/soak.json
