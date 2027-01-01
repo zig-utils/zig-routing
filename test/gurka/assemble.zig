@@ -10463,6 +10463,7 @@ test "a trace of a route gives the route back with its maneuvers" {
     var svc: routing.api.service.Service = .{ .graph = &built.bundle.view };
     svc.register(.route, routing.api.street_route.handle);
     svc.register(.trace_route, routing.api.trace_route_action.handle);
+    svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
     var endpoint: Endpoint = .init(&svc);
     defer endpoint.deinit();
     const ends = [_]routing.geo.PointLL{ fixture.findNode("A").?.location, fixture.findNode("F").?.location };
