@@ -968,7 +968,7 @@ test "fuzz geocode-query" {
         .bundle = .{ .uuid = @splat(2), .data = data, .mappings = @splat(null) },
         .index = .{ .view = engine_index, .mapping = .{ .bytes = &.{} } },
         .locales = &.{ .forIso("DE"), .forIso("US") },
-        .country_memory = .init(a),
+        .memory = .init(a),
         .regions = &.{.{ .id = @fromBackingInt(1), .iso = "" }},
         .aliases = &.{.{
             .region = .{ .id = @fromBackingInt(1), .iso = "" },

@@ -27,4 +27,5 @@ test {
     _ = @import("index_postings.zig");
     _ = @import("query_edit.zig");
     _ = @import("query_retrieve.zig");
+    _ = @import("zones.zig");
 }
