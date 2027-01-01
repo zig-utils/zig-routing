@@ -335,10 +335,10 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
     if (!std.math.isFinite(spread) or spread < 0) return error.InvalidCentroidDistance;
     const trace = config.service_limits.trace;
     const matcher = config.meili.default;
-    for ([_]f32{ trace.max_distance, matcher.max_search_radius, matcher.sigma_z, matcher.beta, matcher.breakage_distance, matcher.interpolation_distance, matcher.max_route_distance_factor, matcher.max_route_time_factor }) |value| {
+    for ([_]f32{ trace.max_distance, matcher.max_search_radius, matcher.sigma_z, matcher.beta, matcher.breakage_distance, matcher.max_route_distance_factor, matcher.max_route_time_factor }) |value| {
         if (!(value > 0 and std.math.isFinite(value))) return error.InvalidTraceConfiguration;
     }
-    for ([_]f32{ trace.max_gps_accuracy, trace.max_search_radius, matcher.gps_accuracy, matcher.search_radius, matcher.turn_penalty_factor }) |value| {
+    for ([_]f32{ trace.max_gps_accuracy, trace.max_search_radius, matcher.gps_accuracy, matcher.search_radius, matcher.turn_penalty_factor, matcher.interpolation_distance }) |value| {
         if (!(value >= 0 and std.math.isFinite(value))) return error.InvalidTraceConfiguration;
     }
     const snap_tolerance = config.loki.service_defaults.node_snap_tolerance;
@@ -434,6 +434,10 @@ test "environment overrides file, which overrides typed defaults" {
         const text = try std.fmt.allocPrint(state.allocator(), "{{\"zig_routing\":{{\"log_requests\":{s}}}}}", .{share});
         try testing.expectError(error.InvalidLogShare, decode(state.allocator(), text, "", null, null));
     }
+    // Zero measures at every point of a trace, as in a request.
+    const every_point = try decode(state.allocator(), "{\"meili\":{\"default\":{\"interpolation_distance\":0}}}", "", null, null);
+    try testing.expectEqual(0, every_point.config.meili.default.interpolation_distance);
+    try testing.expectError(error.InvalidTraceConfiguration, decode(state.allocator(), "{\"meili\":{\"default\":{\"interpolation_distance\":-1}}}", "", null, null));
     const places_set = try decode(state.allocator(),
         \\{"service_limits":{"max_radius":7,"max_reachability":8},"loki":{"service_defaults":{"radius":1,"minimum_reachability":2,"search_cutoff":3,
         \\"node_snap_tolerance":4,"street_side_tolerance":5,"street_side_max_distance":6,"heading_tolerance":9}}}

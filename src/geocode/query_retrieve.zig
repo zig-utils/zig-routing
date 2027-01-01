@@ -14,6 +14,7 @@ pub const weights = struct {
     pub const name = 115;
     pub const street = 107;
     pub const city = 72;
+    pub const region = 45;
     pub const street_type = 128;
     pub const house_number = 149;
     pub const postal = 150;
@@ -24,6 +25,11 @@ pub const weights = struct {
     pub const importance_cap = 8192;
     pub const importance_divisor = 128;
     pub const language = 12;
+    /// For a name whose words were all asked for, and less for a longer one.
+    /// What a word of the longer one has over the name of a city goes too.
+    pub const whole_name = 48;
+    /// Off for a word that goes on after what was typed.
+    pub const unfinished = 12;
     pub const near = 160;
     pub const near_scale_m = 1500.0;
     pub const layers = [4]u16{ 18, 8, 0, 12 };
@@ -36,6 +42,7 @@ pub fn fieldWeight(term: parse.Term, field: format.Field) ?u16 {
         .name => weights.name,
         .street => if (term.kind == .street_type or term.kind == .direction) weights.street_type else weights.street,
         .city => weights.city,
+        .region => weights.region,
         .postcode => switch (term.kind) {
             .postcode => weights.postal,
             .house_number => weights.numeric_alternate,
@@ -71,6 +78,7 @@ const Stream = struct {
     cursor: postings.Iterator,
     current: ?Hit = null,
     strength: u16,
+    field: format.Field,
 
     fn step(self: *Stream, data: bundle.Data, counts: format.RecordCounts) !void {
         const id = try self.cursor.next() orelse {
@@ -128,7 +136,7 @@ pub const Clause = struct {
     max_strength: u16 = 0,
     size: u64 = 0,
 
-    pub fn add(self: *Clause, a: Allocator, list: postings.List, strength: u16) !void {
+    pub fn add(self: *Clause, a: Allocator, list: postings.List, strength: u16, field: format.Field) !void {
         // Alternate spellings can reach the same term. Keep its best score.
         for (self.streams.items) |*stream| {
             if (stream.cursor.list.bytes.ptr == list.bytes.ptr) {
@@ -137,11 +145,11 @@ pub const Clause = struct {
                 return;
             }
         }
-        try self.append(a, list, strength);
+        try self.append(a, list, strength, field);
     }
 
-    fn append(self: *Clause, a: Allocator, list: postings.List, strength: u16) !void {
-        try self.streams.append(a, .{ .cursor = list.iterator(), .strength = strength });
+    fn append(self: *Clause, a: Allocator, list: postings.List, strength: u16, field: format.Field) !void {
+        try self.streams.append(a, .{ .cursor = list.iterator(), .strength = strength, .field = field });
         self.max_strength = @max(self.max_strength, strength);
         self.size += list.count;
     }
@@ -158,12 +166,14 @@ pub const Clause = struct {
         return best;
     }
 
-    fn score(self: Clause, target: u64) u16 {
-        var strength: u16 = 0;
+    const Score = struct { strength: u16 = 0, field: format.Field = .region };
+
+    fn score(self: Clause, target: u64) Score {
+        var best: Score = .{};
         for (self.streams.items) |stream| if (stream.current) |hit| {
-            if (hit.order() == target) strength = @max(strength, stream.strength);
+            if (hit.order() == target and stream.strength > best.strength) best = .{ .strength = stream.strength, .field = stream.field };
         };
-        return strength;
+        return best;
     }
 };
 
@@ -175,17 +185,21 @@ pub fn exact(
     deadline: io.Deadline,
 ) !Clause {
     var clause: Clause = .{};
+    try addExacts(a, &clause, view, term, scratch, deadline);
+    return clause;
+}
+
+pub fn addExacts(a: Allocator, clause: *Clause, view: index.View, term: parse.Term, scratch: []u8, deadline: io.Deadline) !void {
     for (format.fields) |field| {
         const strength = fieldWeight(term, field) orelse continue;
-        try addExact(a, &clause, view, field, term.text, strength, scratch, deadline);
-        if (term.latin.len != 0) try addExact(a, &clause, view, field, term.latin, strength - weights.transliteration, scratch, deadline);
+        try addExact(a, clause, view, field, term.text, strength, scratch, deadline);
+        if (term.latin.len != 0) try addExact(a, clause, view, field, term.latin, strength - weights.transliteration, scratch, deadline);
         if (term.kind == .postcode and term.field == null and field == .house_number) {
             const house_key = std.mem.trimStart(u8, term.text, "0");
             if (house_key.len < term.text.len)
-                try addExact(a, &clause, view, field, if (house_key.len == 0) "0" else house_key, strength, scratch, deadline);
+                try addExact(a, clause, view, field, if (house_key.len == 0) "0" else house_key, strength, scratch, deadline);
         }
     }
-    return clause;
 }
 
 pub fn addPrefix(
@@ -199,7 +213,8 @@ pub fn addPrefix(
     deadline: io.Deadline,
 ) !void {
     var cursor = try view.prefix(field, text, scratch, deadline);
-    while (try cursor.next(deadline)) |term| try clause.append(a, term.list, strength);
+    while (try cursor.next(deadline)) |term|
+        try clause.append(a, term.list, if (term.text.len == text.len) strength else strength - weights.unfinished, field);
 }
 
 fn addExact(
@@ -214,7 +229,7 @@ fn addExact(
 ) !void {
     var cursor = try view.prefix(field, text, scratch, deadline);
     if (try cursor.next(deadline)) |term| {
-        if (std.mem.eql(u8, term.text, text)) try clause.add(a, term.list, strength);
+        if (std.mem.eql(u8, term.text, text)) try clause.add(a, term.list, strength, field);
     }
 }
 
@@ -239,7 +254,7 @@ pub fn addEdits(
                 const distance = latin_matcher.distance(word.text) orelse break :match 0;
                 break :match fuzzyScore(strength, distance, weights.transliteration);
             } else 0;
-            if (@max(direct, latin) != 0) try clause.add(a, word.list, @max(direct, latin));
+            if (@max(direct, latin) != 0) try clause.add(a, word.list, @max(direct, latin), field);
         }
     }
 }
@@ -248,6 +263,23 @@ fn fuzzyScore(strength: u16, distance: u8, penalty: u16) u16 {
     if (distance == 0) return 0;
     return @max(1, strength -| (@as(u16, distance) * weights.edit_cost + penalty));
 }
+
+/// What the words of a query are to a place that has them all.
+pub const Asked = struct {
+    /// Words of its own name, and of the street that it is on.
+    name: u32 = 0,
+    street: u32 = 0,
+    number: bool = false,
+
+    fn note(self: *Asked, field: format.Field) void {
+        switch (field) {
+            .name => self.name += 1,
+            .street => self.street += 1,
+            .house_number => self.number = true,
+            else => {},
+        }
+    }
+};
 
 pub const Intersection = struct {
     clauses: []Clause,
@@ -266,7 +298,7 @@ pub const Intersection = struct {
     }
 
     /// Every returned hit occurs in at least one field of each clause.
-    pub fn next(self: *Intersection, deadline: io.Deadline) !?struct { hit: Hit, text_score: u32 } {
+    pub fn next(self: *Intersection, deadline: io.Deadline) !?struct { hit: Hit, text_score: u32, asked: Asked } {
         if (self.clauses.len == 0) return null;
         var target: u64 = if (self.previous) |prior| prior.order() + 1 else 0;
         while (true) {
@@ -282,8 +314,13 @@ pub const Intersection = struct {
                 const hit = self.clauses[0].first().?;
                 self.previous = hit;
                 var score: u32 = 0;
-                for (self.clauses) |clause| score += clause.score(target);
-                return .{ .hit = hit, .text_score = score };
+                var asked: Asked = .{};
+                for (self.clauses) |clause| {
+                    const own = clause.score(target);
+                    score += own.strength;
+                    asked.note(own.field);
+                }
+                return .{ .hit = hit, .text_score = score, .asked = asked };
             }
         }
     }
@@ -315,14 +352,15 @@ test "intersection jumps to sparse hits across importance-ordered restart groups
     for (expected) |id| try sparse_writer.append(id);
     var clauses: [2]Clause = @splat(.{});
     defer for (&clauses) |*clause| clause.streams.deinit(a);
-    try clauses[0].add(a, try postings.List.init(try sparse_writer.finish(), expected.len), 10);
-    try clauses[1].add(a, try postings.List.init(try writer.finish(), places.len), 50);
+    try clauses[0].add(a, try postings.List.init(try sparse_writer.finish(), expected.len), 10, .name);
+    try clauses[1].add(a, try postings.List.init(try writer.finish(), places.len), 50, .city);
     var matches: Intersection = .{ .clauses = &clauses, .data = data, .counts = counts };
     try matches.start(.none);
     for (expected) |id| {
         const match = (try matches.next(.none)).?;
         try t.expectEqual(id, match.hit.id);
         try t.expectEqual(60, match.text_score);
+        try t.expectEqual(@as(Asked, .{ .name = 1 }), match.asked);
     }
     try t.expectEqual(null, try matches.next(.none));
 }

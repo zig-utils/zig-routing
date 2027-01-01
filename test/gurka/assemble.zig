@@ -12956,6 +12956,38 @@ test "a route tells what other vehicles need for it" {
     }
 }
 
+test "a walk finds the end of its first street among points that are close together" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var town: OsrmTown = undefined;
+    const street: []const gurka.Tag = &.{.{ .key = "highway", .value = "residential" }};
+    // The bend P is a metre before the crossing N.
+    try town.start(a, try gurka.mapToCoordinates(
+        \\X---------1-------------------------P
+        \\                                    N-------------------------E--------2---------F
+        \\                                    |                         |
+        \\                                    S                         T
+    , 1), &.{
+        .{ .label = "XPN", .tags = street },
+        .{ .label = "NE", .tags = street },
+        .{ .label = "EF", .tags = street },
+        .{ .label = "NS", .tags = street },
+        .{ .label = "ET", .tags = street },
+    }, &.{}, &.{});
+    defer town.deinit();
+    for ([_][2][]const u8{ .{ "1", "2" }, .{ "2", "1" } }) |trip| {
+        const points = try placesJson(a, &.{ town.fixture.layout.get(trip[0]).?, town.fixture.layout.get(trip[1]).? });
+        const route: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{points}), 200) };
+        const leg = (try dig(route, .{ "trip", "legs" })).array.items[0];
+        const line = (try dig(leg, .{"shape"})).string;
+        const walked: std.json.Value = .{ .object = try town.endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"edge_walk\",\"encoded_polyline\":{f}}}", .{std.json.fmt(line, .{})}), 200) };
+        const found = (try dig(walked, .{ "trip", "legs" })).array.items[0];
+        try testing.expectEqualStrings(line, (try dig(found, .{"shape"})).string);
+        try testing.expectApproxEqAbs(number(try dig(leg, .{ "summary", "length" })), number(try dig(found, .{ "summary", "length" })), 0.0011);
+    }
+}
+
 /// The first vehicle is the one of the route, and the last one may not take
 /// it. For a whole route the others are slower one after another.
 fn expectSlower(a: std.mem.Allocator, part: std.json.ObjectMap, own: []const u8, prefix: []const u8, names: []const []const u8, whole: bool) !void {
