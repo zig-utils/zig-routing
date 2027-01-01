@@ -9409,7 +9409,7 @@ test "a graph is served while it is being fetched" {
     const a = storage.allocator();
     var random = std.Random.DefaultPrng.init(105);
     // Every street has a long name of its own, so that they fill many extents.
-    var town = try townDataset(a, random.random(), 20, 20);
+    var town = try townDataset(a, random.random(), 36, 36);
     const ways = try a.dupe(gurka.OsmWay, town.ways);
     for (ways, 0..) |*way, i| {
         var tags: std.ArrayList(gurka.Tag) = .empty;
