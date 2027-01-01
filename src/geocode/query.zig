@@ -10,6 +10,7 @@ const model = @import("model.zig");
 const parse = @import("query_parse.zig");
 const rank = @import("query_rank.zig");
 const retrieve = @import("query_retrieve.zig");
+const Zones = @import("zones.zig").Zones;
 const Allocator = std.mem.Allocator;
 
 pub const Bounds = rank.Bounds;
@@ -60,9 +61,10 @@ pub const Engine = struct {
     index: index.Index,
     /// How texts are read in its countries, as far as that is known.
     locales: []const analysis.Options,
-    country_memory: std.heap.ArenaAllocator,
+    memory: std.heap.ArenaAllocator,
     regions: []const Region,
     aliases: []const CountryAlias,
+    zones: Zones = .{},
 
     pub fn open(a: Allocator, path: []const u8, deadline: io.Deadline) !Engine {
         const dir = try io.Directory.open(path);
@@ -74,9 +76,9 @@ pub const Engine = struct {
         if (!std.meta.eql(dictionary.view.header.records, try index_build.counts(source.data)))
             return error.GeocodeIndexRecordCountMismatch;
 
-        var country_memory: std.heap.ArenaAllocator = .init(a);
-        errdefer country_memory.deinit();
-        const owned = country_memory.allocator();
+        var memory: std.heap.ArenaAllocator = .init(a);
+        errdefer memory.deinit();
+        const owned = memory.allocator();
         var regions: std.ArrayList(Region) = .empty;
         var aliases: std.ArrayList(CountryAlias) = .empty;
         {
@@ -100,20 +102,23 @@ pub const Engine = struct {
         }
         var locales: std.ArrayList(analysis.Options) = .empty;
         for (regions.items) |region| {
-            if (analysis.Country.fromIso(region.iso) != .unknown) try addLocales(owned, &locales, region.iso);
+            const locale = analysis.Options.forIso(region.iso);
+            if (!std.meta.eql(locale, .{})) try addLocale(owned, &locales, locale);
         }
+        const zones: Zones = try .init(owned, source.data, dictionary.view.header.records, deadline);
         return .{
             .bundle = source,
             .index = dictionary,
             .locales = locales.items,
-            .country_memory = country_memory,
+            .memory = memory,
             .regions = regions.items,
             .aliases = aliases.items,
+            .zones = zones,
         };
     }
 
     pub fn close(self: *Engine) void {
-        self.country_memory.deinit();
+        self.memory.deinit();
         self.index.close();
         self.bundle.close();
         self.* = undefined;
@@ -137,7 +142,7 @@ pub const Engine = struct {
             clauses.* = try arena.alloc(retrieve.Clause, hypothesis.terms.len);
             for (hypothesis.terms, clauses.*) |term, *clause|
                 clause.* = try retrieve.exact(arena, self.index.view, term, scratch, deadline);
-            try self.collect(hypothesis.scope, clauses.*, request.filters, &top, deadline);
+            try self.collect(arena, hypothesis.scope, clauses.*, request.filters, &top, deadline);
         }
         if (top.len == 0 and request.text == .free) {
             for (hypotheses, prepared) |hypothesis, clauses|
@@ -154,11 +159,11 @@ pub const Engine = struct {
                         try retrieve.addEdits(arena, clause, self.index.view, term, scratch, deadline);
                     }
                 }
-                if (!all_found) try self.collect(hypothesis.scope, clauses, request.filters, &top, deadline);
+                if (!all_found) try self.collect(arena, hypothesis.scope, clauses, request.filters, &top, deadline);
                 if (top.len != 0) continue;
                 for (hypothesis.terms, clauses, had_exact[0..clauses.len]) |term, *clause, had|
                     if (had) try retrieve.addEdits(arena, clause, self.index.view, term, scratch, deadline);
-                try self.collect(hypothesis.scope, clauses, request.filters, &top, deadline);
+                try self.collect(arena, hypothesis.scope, clauses, request.filters, &top, deadline);
             }
         }
         if (top.len == 0 and request.typos and request.text == .free) {
@@ -196,7 +201,7 @@ pub const Engine = struct {
             @memcpy(some[0..i], clauses[0..i]);
             some[i] = clause;
             @memcpy(some[i + 1 ..], clauses[i + 2 ..]);
-            try self.collect(hypothesis.scope, some, filters, top, deadline);
+            try self.collect(a, hypothesis.scope, some, filters, top, deadline);
         }
     }
 
@@ -217,18 +222,18 @@ pub const Engine = struct {
         const some = try a.alloc(retrieve.Clause, count);
         if (left_out != 0 and enough(names, count, all.len)) {
             @memcpy(some, known.items);
-            try self.collect(hypothesis.scope, some, filters, top, deadline);
+            try self.collect(a, hypothesis.scope, some, filters, top, deadline);
             if (top.len != 0) return;
         }
         if (count < 2) return;
         for (0..count) |i| {
             if (!enough(names - @intFromBool(i < names), count - 1, all.len)) continue;
-            try self.collect(hypothesis.scope, without(some, known.items, i, i), filters, top, deadline);
+            try self.collect(a, hypothesis.scope, without(some, known.items, i, i), filters, top, deadline);
         }
         if (top.len != 0) return;
         for (0..count) |i| for (i + 1..count) |j| {
             if (!enough(names - @intFromBool(i < names) - @intFromBool(j < names), count - 2, all.len)) continue;
-            try self.collect(hypothesis.scope, without(some, known.items, i, j), filters, top, deadline);
+            try self.collect(a, hypothesis.scope, without(some, known.items, i, j), filters, top, deadline);
         };
     }
 
@@ -271,14 +276,9 @@ pub const Engine = struct {
         var all: std.ArrayList(analysis.Options) = .empty;
         try all.append(a, options(language, iso));
         if (iso.len != 0) {
-            try addLocales(a, &all, iso);
+            try addLocale(a, &all, .forIso(iso));
         } else for (self.locales) |locale| try addLocale(a, &all, locale);
         return all.items;
-    }
-
-    fn addLocales(a: Allocator, all: *std.ArrayList(analysis.Options), iso: []const u8) !void {
-        const country = analysis.Country.fromIso(iso);
-        for (analysis.Options.languages(country)) |language| try addLocale(a, all, .{ .country = country, .language = language });
     }
 
     fn addLocale(a: Allocator, all: *std.ArrayList(analysis.Options), new: analysis.Options) !void {
@@ -377,28 +377,59 @@ pub const Engine = struct {
 
     pub fn collect(
         self: *const Engine,
+        a: Allocator,
         scope: Scope,
-        clauses: []retrieve.Clause,
+        clauses: []const retrieve.Clause,
         filters: Filters,
         top: *rank.Top,
         deadline: io.Deadline,
     ) !void {
-        const data = self.bundle.data;
-        const counts = self.index.view.header.records;
         if (clauses.len == 0) {
             if (scope.country != .unknown) try self.collectAll(scope, filters, top, deadline);
             return;
         }
-        var upper: u32 = scope.country_score + rank.maxBonus(filters) + retrieve.weights.whole_name;
-        for (clauses) |clause| {
-            if (clause.streams.items.len == 0) return;
-            upper += clause.max_strength;
-        }
-        var matches: retrieve.Intersection = .{ .clauses = clauses, .data = data, .counts = counts };
-        try matches.start(deadline);
+        for (clauses) |clause| if (clause.streams.items.len == 0) return;
+        // The best ones around the point leave little to look for elsewhere.
+        const half: u32 = @intFromFloat(filters.pull.near / 2);
+        if (filters.near != null and half != 0) try self.collectFrom(a, scope, clauses, filters, top, half, deadline);
+        try self.collectFrom(a, scope, clauses, filters, top, 0, deadline);
+    }
+
+    /// Passes over places whose bonus for being near is less than `least_bonus`,
+    /// but not over all of them.
+    fn collectFrom(
+        self: *const Engine,
+        a: Allocator,
+        scope: Scope,
+        clauses: []const retrieve.Clause,
+        filters: Filters,
+        top: *rank.Top,
+        least_bonus: u32,
+        deadline: io.Deadline,
+    ) !void {
+        const data = self.bundle.data;
+        const counts = self.index.view.header.records;
+        var matches: retrieve.Intersection = try .start(a, clauses, data, counts, deadline);
+        defer matches.deinit();
+        var reach: ?rank.Reach = if (filters.near) |near| .init(near, filters.pull) else null;
+        const given = scope.country_score + rank.languageBonus(filters);
+        matches.passing = .{
+            .zones = &self.zones,
+            .limit = .{ .reach = reach, .bounds = filters.bounds },
+            .given = given,
+            .least_bonus = least_bonus,
+        };
         while (try matches.next(deadline)) |match| {
-            if (!top.canImprove(upper + rank.importance(match.hit.importance))) return;
-            const text = try rank.textScore(data, counts.document(match.hit.id).?, match.text_score, match.asked);
+            const document = counts.document(match.hit.id).?;
+            const least = top.floor();
+            // The places come by their importance.
+            const importance = rank.importance(match.hit.importance);
+            matches.leaveOut(least, scope.country_score + rank.maxBonus(filters) + importance);
+            const most = given + match.text_score + match.asked.mostForWholeName() + importance + retrieve.weights.layers[@backingInt(document.kind)];
+            if (most < least) {
+                if (reach == null or !reach.?.mayGet(least - most, retrieve.record(data, document).coordinate)) continue;
+            }
+            const text = try rank.textScore(data, document, match.text_score, match.asked);
             if (try rank.evaluate(data, counts, match.hit, text + scope.country_score, scope.country, filters, deadline)) |candidate|
                 top.add(candidate);
         }

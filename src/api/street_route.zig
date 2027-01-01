@@ -29,6 +29,7 @@ const matrix_action = @import("matrix_action.zig");
 const isochrone_action = @import("isochrone_action.zig");
 const centroid_action = @import("centroid_action.zig");
 const legs = @import("../search/legs.zig");
+const live_cuts = @import("../search/live_cuts.zig");
 const tripleg = @import("../search/tripleg.zig");
 const directions_builder = @import("../narrative/directions_builder.zig");
 const directions = @import("directions.zig");
@@ -82,6 +83,7 @@ pub const Call = struct {
     guides: ?*kept.Cache = null,
     blocks: ?*graph.blocks.Blocks = null,
     control: search.Control = .{},
+    defaults: candidates.Defaults = .{},
     record: ?*Record = null,
     /// Only have the metric for these options built.
     prepare: bool = false,
@@ -137,7 +139,7 @@ pub fn served(mode: request.Costing) bool {
 }
 
 pub fn run(svc: *const service.Service, view: *const View, ctx: *http.Ctx, options: *request.Options, res: *http.Response, recorder: ?*Recorder) !?errors.Failure {
-    if (try validate(ctx.arena.allocator(), options, svc.limits.route, .{ .deadline = ctx.deadline })) |failure| return failure;
+    if (try validate(ctx.arena.allocator(), options, svc.limits.route, svc.limits.places, .{ .deadline = ctx.deadline })) |failure| return failure;
     if (!served(options.costing)) return .{ .code = 107, .extra = @tagName(options.costing) };
     return answer(svc, view, ctx, options, res, recorder);
 }
@@ -171,6 +173,7 @@ pub fn answer(svc: *const service.Service, view: *const View, ctx: *http.Ctx, op
         .control = control,
         .record = &ctx.record,
         .max_alternates = svc.limits.max_alternates,
+        .defaults = svc.limits.places,
         .recorder = recorder,
     };
     var clamped: std.ArrayList(costing.base.Warning) = .empty;
@@ -249,7 +252,7 @@ pub fn dispatch(call: Call, clamped: *std.ArrayList(costing.base.Warning)) !Outc
     };
 }
 
-fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits, control: search.Control) !?errors.Failure {
+fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits, defaults: candidates.Defaults, control: search.Control) !?errors.Failure {
     const locations = options.locations;
     if (locations.len == 0) return .{ .code = 110 };
     if (locations.len < 2) return .{ .code = 120 };
@@ -264,18 +267,18 @@ fn validate(a: Allocator, options: *request.Options, limits: service.RouteLimits
         if (total > limit.max_distance)
             return .{ .code = 154, .extra = try std.fmt.allocPrint(a, "{d} meters", .{@trunc(limit.max_distance)}) };
     }
-    openEnds(locations);
+    openEnds(locations, defaults);
     return null;
 }
 
 /// Nothing has to reach the origin, and nothing leaves the destination.
-pub fn openEnds(locations: []request.Location) void {
+pub fn openEnds(locations: []request.Location, defaults: candidates.Defaults) void {
     const first = &locations[0];
-    first.minimum_outbound_reachability = candidates.thresholds(first.*, .{}).outbound;
+    first.minimum_outbound_reachability = candidates.thresholds(first.*, defaults).outbound;
     first.minimum_inbound_reachability = 0;
     first.minimum_reachability = null;
     const last = &locations[locations.len - 1];
-    last.minimum_inbound_reachability = candidates.thresholds(last.*, .{}).inbound;
+    last.minimum_inbound_reachability = candidates.thresholds(last.*, defaults).inbound;
     last.minimum_outbound_reachability = 0;
     last.minimum_reachability = null;
 }
@@ -359,7 +362,7 @@ fn find(call: Call, kernel: anytype, travel: tripleg.Travel) !Outcome {
         try call.metrics.?.wantTables(view, kernel, metric_file.tablesKeyOf(kernel), true);
         return .prepared;
     }
-    const defaults: candidates.Defaults = .{};
+    const defaults = call.defaults;
     if (call.matrix) |query| {
         const lease = hold(call, kernel, settings, key);
         defer if (lease) |held| held.release();
@@ -451,13 +454,17 @@ pub fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi
     const options = call.options;
     const control = call.control;
     const geometry = try legs.build(a, view, kernel, path, correlated, control);
-    const attributes = try options.tripAttributes(true, control.deadline);
+    const attributes = try options.tripAttributes(false, control.deadline);
+    const speeds = live_cuts.priced(kernel);
     const output = try a.alloc(model.TripLeg, path.legs.len);
-    for (path.legs, geometry.legs, output, 0..) |leg, *shape, *out, i| {
+    for (path.legs, geometry.legs, output, 0..) |leg, plain, *out, i| {
         try control.check();
+        var shape = plain;
+        const notes = try live_cuts.annotate(a, view, leg.segments, &shape, attributes, speeds, control);
         out.* = try tripleg.build(a, view, .{
             .segments = leg.segments,
-            .geometry = shape,
+            .geometry = &shape,
+            .notes = notes,
             .attributes = attributes,
             .travel = travel,
             .locations = .{

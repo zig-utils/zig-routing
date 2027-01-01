@@ -21,17 +21,10 @@ Kana or Hangul together. The same token retains its normalized script and
 may carry a Latin alias for supported Greek, Cyrillic, and Latin letters.
 [Unicode word segmentation](https://www.unicode.org/reports/tr29/)
 
-Tables for English, German, French, Italian, Dutch and Luxembourgish expand
-street types, directions, and common shortenings. Initial English `St.` before
-a name expands to `saint`. German, Dutch and Luxembourgish street compounds
-split into a name stem and a street type, so `Buchenstraße` and `Buchen Str.`
-produce the same keys. French and Italian articles are words of their own
-before an apostrophe, as in `Rue d'Itzig`, and `P.za` is one word.
-
-A country can have several languages: German, French and Italian in
-Switzerland, for example. The index lists a name that does not say its language
-under its words in each of them, and a query is read in each as well. `Pl.`
-is then found as a Place and as a Platz. Stop words keep their
+English and German tables expand street types, directions, and common
+shortenings. Initial English `St.` before a name expands to `saint`.
+German street compounds split into a name stem and a street type, so
+`Buchenstraße` and `Buchen Str.` produce the same keys. Stop words keep their
 normalized keys and carry the stop-word class. House tokens reuse the house
 number normalization rules for leading zeros, ranges, and fractions.
 [USPS street suffixes](https://pe.usps.com/text/pub28/28apc_002.htm),

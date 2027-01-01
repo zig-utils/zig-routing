@@ -720,6 +720,8 @@ test "a place without a boundary is found by the towns around it and by its addr
     try town.expect("/photon/api?q=9+Elm+Lane+Faraway&layer=house", &.{33});
     try town.expect("/photon/api?q=Elm+Lane+QX&layer=street", &.{113});
     try town.expect("/photon/api?q=Elm+Lane+Quarrystate&layer=street", &.{113});
+    // Everything is in the state, which is no reason to list it.
+    try town.expect("/photon/api?q=Quarrystate", &.{});
     // The whole name comes before a longer one.
     try town.expect("/photon/api?q=Oak+Lane+Northfield&layer=street", &.{ 111, 114 });
     // The street comes before the shop and the house on it, and the shop is
@@ -734,6 +736,96 @@ test "a place without a boundary is found by the towns around it and by its addr
     try testing.expect(std.mem.indexOf(u8, try town.get("/photon/api?q=landes", "", 200), "\"name\":\"Landmuseum\"") != null);
     // The number of the point of a town is not that of a relation.
     try testing.expectEqual(null, geocode.objects.findRegion(places.data(), 11));
+}
+
+test "the first answers do not depend on how many are asked for" {
+    const testing = std.testing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/many.osm.pbf", .{temporary.sub_path});
+    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/many", .{temporary.sub_path});
+    // Few words, many of which begin like others, so that most places have some.
+    const words: []const []const u8 = &.{ "Alder", "Alderley", "Alderman", "Birch", "Birchwood", "Cedar", "Cedarville", "Dale", "Lane", "Street", "Old", "Oldham", "Stateland" };
+    var rng = std.Random.DefaultPrng.init(227);
+    const random = rng.random();
+    const Words = struct {
+        fn some(arena: std.mem.Allocator, from: std.Random, all: []const []const u8, most: usize) ![]const u8 {
+            const chosen = try arena.alloc([]const u8, from.intRangeAtMost(usize, 1, most));
+            for (chosen) |*word| word.* = all[from.uintLessThan(usize, all.len)];
+            return std.mem.join(arena, " ", chosen);
+        }
+    };
+    var nodes: std.ArrayList(gurka.OsmNode) = .empty;
+    try nodes.appendSlice(a, &.{ node(1, 0, 0, &.{}), node(2, 2, 0, &.{}), node(3, 2, 2, &.{}), node(4, 0, 2, &.{}) });
+    var ways: std.ArrayList(gurka.OsmWay) = .empty;
+    try ways.append(a, way(1, &.{ 1, 2, 3, 4, 1 }, &.{}));
+    // No more than are asked for below, so that a search for as many sees all.
+    for (0..85) |i| {
+        const id: i64 = @intCast(10 + 2 * i);
+        const x = 1 + (random.float(f64) - 0.5) * 0.1;
+        const y = 1 + (random.float(f64) - 0.5) * 0.1;
+        const name: gurka.Tag = .{ .key = "name", .value = try Words.some(a, random, words, 3) };
+        const local: gurka.Tag = .{ .key = "name:fr", .value = try Words.some(a, random, words, 2) };
+        const tags: []const gurka.Tag = switch (i % 5) {
+            0 => &.{ .{ .key = "place", .value = if (i % 2 == 0) "town" else "hamlet" }, .{ .key = "population", .value = try std.fmt.allocPrint(a, "{d}", .{random.uintLessThan(u32, 90_000)}) }, name, local },
+            1, 2 => &.{ .{ .key = "addr:housenumber", .value = try std.fmt.allocPrint(a, "{d}", .{random.intRangeAtMost(u32, 1, 12)}) }, .{ .key = "addr:street", .value = name.value } },
+            3 => if (i % 2 == 0) &.{ .{ .key = "shop", .value = "bakery" }, name, local } else &.{ .{ .key = "shop", .value = "bakery" }, name, .{ .key = "addr:housenumber", .value = "7" }, .{ .key = "addr:street", .value = local.value } },
+            else => &.{},
+        };
+        try nodes.append(a, node(id, x, y, try a.dupe(gurka.Tag, tags)));
+        if (i % 5 != 4) continue;
+        try nodes.append(a, node(id + 1, x + 0.001, y, &.{}));
+        try ways.append(a, way(id, try a.dupe(i64, &.{ id, id + 1 }), try a.dupe(gurka.Tag, &.{ .{ .key = "highway", .value = "residential" }, name })));
+    }
+    const boundary: gurka.Tag = .{ .key = "boundary", .value = "administrative" };
+    const members: []const gurka.OsmMember = &.{.{ .kind = .way, .id = 1, .role = "outer" }};
+    const dataset: gurka.Dataset = .{ .nodes = nodes.items, .ways = ways.items, .relations = &.{
+        .{ .id = 201, .members = members, .tags = &.{ boundary, .{ .key = "admin_level", .value = "2" }, .{ .key = "ISO3166-1:alpha2", .value = "GB" }, .{ .key = "name", .value = "Land" } } },
+        .{ .id = 202, .members = members, .tags = &.{ boundary, .{ .key = "admin_level", .value = "4" }, .{ .key = "name", .value = "Stateland" } } },
+    } };
+    try dataset.writePbf(a, source);
+    _ = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
+    _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
+    var typing = try geocode.autocomplete.Engine.open(testing.allocator, output, .none);
+    defer typing.close();
+    try testing.expect(typing.search.index.view.header.records.total() <= geocode.query.max_results);
+    var found: usize = 0;
+    for (0..1500) |i| {
+        var memory: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer memory.deinit();
+        const arena = memory.allocator();
+        var text = try Words.some(arena, random, words, 3);
+        if (i % 3 == 0) text = try std.fmt.allocPrint(arena, "{d} {s}", .{ random.intRangeAtMost(u32, 1, 12), text });
+        if (i % 2 == 0) text = text[0..random.intRangeAtMost(usize, 1, text.len)];
+        var filters: geocode.query.Filters = .{};
+        if (i % 4 < 2) filters.near = .init(1 + (random.float(f64) - 0.5) * 0.1, 1 + (random.float(f64) - 0.5) * 0.1);
+        if (i % 8 == 1) filters.pull = .{ .near = 90, .scale_m = 4000, .importance = 0.5 };
+        if (i % 5 == 0) filters.language = "fr";
+        if (i % 6 == 0) filters.bounds = .{ .west = 0.98, .south = 0.97, .east = 1.03, .north = 1.02 };
+        if (i % 7 == 0) filters.layers = .init(.{ .street = true, .poi = true });
+        for ([_]usize{ 1, 4, 10 }) |limit| {
+            const few = try typing.suggest(arena, .{ .text = text, .filters = filters, .limit = limit }, .none);
+            const all = try typing.suggest(arena, .{ .text = text, .filters = filters, .limit = geocode.query.max_results }, .none);
+            try expectFirst(text, all, few, limit);
+            const few_whole = try typing.search.search(arena, .{ .text = .{ .free = text }, .filters = filters, .limit = limit }, .none);
+            const all_whole = try typing.search.search(arena, .{ .text = .{ .free = text }, .filters = filters, .limit = geocode.query.max_results }, .none);
+            try expectFirst(text, all_whole, few_whole, limit);
+            found += few.len + few_whole.len;
+        }
+    }
+    try testing.expect(found > 10_000);
+}
+
+fn expectFirst(text: []const u8, all: []const geocode.query.Result, few: []const geocode.query.Result, limit: usize) !void {
+    errdefer std.debug.print("asked for {d} of \"{s}\"\n", .{ limit, text });
+    try std.testing.expectEqual(@min(all.len, limit), few.len);
+    for (all[0..few.len], few) |expected, actual| {
+        try std.testing.expectEqual(expected.document, actual.document);
+        try std.testing.expectEqual(expected.score, actual.score);
+    }
 }
 
 test "the code of a state says how its streets are written" {
@@ -815,76 +907,6 @@ test "the code of a state says how its streets are written" {
         try testing.expectEqual(country, (try view.lookup(a, .init(1, 1), .none)).country);
         try testing.expectEqual(null, geocode.objects.findRegion(data, 0));
     }
-}
-
-test "short words are known in each language of a country" {
-    const testing = std.testing;
-    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
-    defer storage.deinit();
-    const a = storage.allocator();
-    var temporary = testing.tmpDir(.{});
-    defer temporary.cleanup();
-    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/languages.osm.pbf", .{temporary.sub_path});
-    const Street = struct { name: []const u8, asked: []const []const u8 };
-    const Country = struct { iso: []const u8, streets: []const Street };
-    const countries = [_]Country{
-        .{ .iso = "CH", .streets = &.{
-            .{ .name = "Avenue de la Gare", .asked = &.{ "Av.+de+la+Gare", "Ave+de+la+Gare", "av+gare" } },
-            .{ .name = "Via dell'Orso", .asked = &.{ "V.+dell'Orso", "Via+Orso", "via+dell'or" } },
-            .{ .name = "Piazza San Carlo", .asked = &.{ "P.za+San+Carlo", "P.zza+S.+Carlo", "Pza+S+Carlo" } },
-            .{ .name = "Bergstrasse", .asked = &.{ "Bergstr.", "Berg+Str." } },
-        } },
-        .{ .iso = "LU", .streets = &.{
-            .{ .name = "Rue d'Itzig", .asked = &.{ "R.+d'Itzig", "rue+itzig", "rue+d'itz" } },
-            .{ .name = "Haaptstrooss", .asked = &.{ "Haapt+Str.", "Haaptstr" } },
-            .{ .name = "Boulevard Royal", .asked = &.{ "Bd+Royal", "Blvd.+Royal" } },
-        } },
-        .{ .iso = "BE", .streets = &.{
-            .{ .name = "Kerkstraat", .asked = &.{ "Kerkstr.", "Kerk+str." } },
-            .{ .name = "Chaussée de Gand", .asked = &.{ "Chée+de+Gand", "chaussee+gand" } },
-        } },
-        .{ .iso = "NL", .streets = &.{
-            .{ .name = "Voorstraat", .asked = &.{ "voorstr", "Voorstr.", "voor+straat", "voorstrat" } },
-            .{ .name = "Amsterdamsestraatweg", .asked = &.{ "amsterdamsestrweg", "Amsterdamse+Straatweg" } },
-            .{ .name = "Burgemeester Reigerstraat", .asked = &.{ "Burg.+Reigerstr", "burg+reigerstraat" } },
-        } },
-    };
-    var nodes: std.ArrayList(gurka.OsmNode) = .empty;
-    var ways: std.ArrayList(gurka.OsmWay) = .empty;
-    var relations: std.ArrayList(gurka.OsmRelation) = .empty;
-    for (countries, 0..) |country, i| {
-        const west: f64 = @floatFromInt(4 * i);
-        const first: i64 = @intCast(100 * (i + 1));
-        const corners = [_][2]f64{ .{ 0, 0 }, .{ 2, 0 }, .{ 2, 2 }, .{ 0, 2 } };
-        for (corners, 0..) |corner, k| try nodes.append(a, node(first + @as(i64, @intCast(k)), west + corner[0], corner[1], &.{}));
-        try ways.append(a, way(first, try a.dupe(i64, &.{ first, first + 1, first + 2, first + 3, first }), &.{}));
-        try relations.append(a, .{
-            .id = first,
-            .members = try a.dupe(gurka.OsmMember, &.{.{ .kind = .way, .id = first, .role = "outer" }}),
-            .tags = try a.dupe(gurka.Tag, &.{
-                .{ .key = "boundary", .value = "administrative" },    .{ .key = "admin_level", .value = "2" },
-                .{ .key = "ISO3166-1:alpha2", .value = country.iso }, .{ .key = "name", .value = country.iso },
-            }),
-        });
-        for (country.streets, 1..) |street, k| {
-            const id = first + 10 * @as(i64, @intCast(k));
-            const lat = 0.5 + 0.1 * @as(f64, @floatFromInt(k));
-            try nodes.append(a, node(id, west + 1, lat, &.{}));
-            try nodes.append(a, node(id + 1, west + 1.001, lat, &.{}));
-            try ways.append(a, way(id, try a.dupe(i64, &.{ id, id + 1 }), try a.dupe(gurka.Tag, &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = street.name } })));
-        }
-    }
-    const dataset: gurka.Dataset = .{ .nodes = nodes.items, .ways = ways.items, .relations = relations.items };
-    try dataset.writePbf(a, source);
-    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/languages", .{temporary.sub_path});
-    _ = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
-    _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
-    var places = try geocode.Geocoder.open(testing.allocator, output, .none);
-    defer places.close();
-    var svc: routing.api.service.Service = .{ .geocoder = &places };
-    const town: Asked = .{ .svc = &svc, .arena = a };
-    for (countries, 0..) |country, i| for (country.streets, 1..) |street, k| for (street.asked) |text|
-        try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&q={s}", .{text}), &.{@intCast(100 * (i + 1) + 10 * k)});
 }
 
 test "a text is read in the languages of all countries" {

@@ -3,6 +3,29 @@ const osm = @import("../osm.zig");
 const build = @import("root.zig");
 const CountingAllocator = @import("../../infra/arena.zig").CountingAllocator;
 
+test "limits for lorries can differ by direction" {
+    const testing = std.testing;
+    var scratch: build.Scratch = .{};
+    // General, forward, backward, and what holds each way.
+    for ([_]struct { ?[]const u8, ?[]const u8, ?[]const u8, [2]u8 }{
+        .{ null, null, null, .{ 0, 0 } },
+        .{ "60", null, null, .{ 60, 60 } },
+        .{ null, "15", null, .{ 15, 0 } },
+        .{ null, null, "10 mph", .{ 0, 16 } },
+        .{ "20", "15", "30", .{ 15, 20 } },
+    }) |case| {
+        var tagged: [4]osm.Tag = undefined;
+        tagged[0] = .{ .key = "highway", .value = "residential" };
+        var count: usize = 1;
+        for ([_]?[]const u8{ case[0], case[1], case[2] }, [_][]const u8{ "maxspeed:hgv", "maxspeed:hgv:forward", "maxspeed:hgv:backward" }) |value, key| {
+            tagged[count] = .{ .key = key, .value = value orelse continue };
+            count += 1;
+        }
+        const way = (try build.transformWay(&scratch, @as([]const osm.Tag, tagged[0..count]), .none)).?;
+        try testing.expectEqual(case[3], [2]u8{ way.truckSpeed(.forward), way.truckSpeed(.backward) });
+    }
+}
+
 test "speed and lane tags retain Valhalla's priority and directional flags" {
     const testing = std.testing;
     var scratch: build.Scratch = .{};
@@ -133,4 +156,19 @@ test "name normalization preserves unsigned refs, directions and language delimi
     try testing.expectEqualStrings("Canal;Straat;Canal;Straat", strings.get(result.name.text).?);
     try testing.expectEqualStrings(";;en;en", strings.get(result.name.language).?);
     try testing.expectEqualStrings("A4 North;A5 South", strings.get(result.ref.text).?);
+
+    // As in RouteWithStreetnameAndSign_en_USMultiWithNameDash of
+    // test/gurka/test_languages.cc (Valhalla 3.9.3).
+    const dashed: osm.Tag = .{ .key = "name", .value = "Pamplona South - Airport" };
+    const english: osm.Tag = .{ .key = "name:en", .value = dashed.value };
+    const french: osm.Tag = .{ .key = "name:fr", .value = "Aéroport" };
+    for ([_][]const osm.Tag{ &.{ unnamed[0], dashed, english }, &.{ unnamed[0], dashed, english, french }, &.{ unnamed[0], dashed } }, 0..) |tags, i| {
+        const names = (try build.transformIndexedWay(&scratch, &strings, tags, .{ .capture_details = true }, .none)).?.names;
+        const base = if (i == 0) "Pamplona South;Airport" else dashed.value;
+        try testing.expectEqualStrings(base, names.base_name);
+        // The name in its own language is split like the one it equals.
+        if (i != 2) try testing.expectEqualStrings(base, for (names.detail_tags) |tag| {
+            if (tag.key.language == .en) break tag.text;
+        } else "");
+    }
 }

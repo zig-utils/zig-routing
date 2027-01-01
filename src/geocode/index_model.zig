@@ -4,7 +4,7 @@ const model = @import("model.zig");
 
 pub const filename = "geocode-index.bin";
 pub const magic = "ZRGIDX02".*;
-pub const version: u32 = 3;
+pub const version: u32 = 2;
 pub const terms_per_block = 16;
 pub const max_term_bytes = std.math.maxInt(u16);
 pub const DatasetUuid = model.DatasetUuid;
@@ -38,6 +38,17 @@ pub const RecordCounts = extern struct {
             offset += count;
         }
         return null;
+    }
+
+    /// After the last ID of a kind.
+    pub fn end(self: RecordCounts, last: Kind) u64 {
+        const places: u64 = self.place;
+        return switch (last) {
+            .place => places,
+            .street => places + self.street,
+            .address => places + self.street + self.address,
+            .poi => self.total(),
+        };
     }
 
     pub fn document(self: RecordCounts, record: RecordId) ?Document {
@@ -97,6 +108,7 @@ test "geocode index IDs round trip without an inverse table" {
         const record: u32 = @intCast(i);
         try std.testing.expectEqual(record, counts.id(counts.document(record).?).?);
     }
+    for ([_]Kind{ .place, .street, .address, .poi }, [_]u64{ 4, 4, 74, 86 }) |kind, end| try std.testing.expectEqual(end, counts.end(kind));
     try std.testing.expectEqual(null, counts.document(86));
     try std.testing.expectEqual(null, counts.id(.{ .kind = .street, .row = 0 }));
 }

@@ -16,7 +16,6 @@ pub const Country = enum {
     fr,
     nl,
     be,
-    it,
 
     pub fn fromIso(iso: []const u8) Country {
         if (iso.len != 2) return .unknown;
@@ -43,7 +42,7 @@ pub fn match(country: Country, input: []const u8, initial: bool, deadline: io.De
             found = try mixed(country, stem, first, deadline) orelse return null;
         },
         else => {
-            const digits: usize = if (country == .us or country == .de or country == .fr or country == .it) 5 else 4;
+            const digits: usize = if (country == .us or country == .de or country == .fr) 5 else 4;
             if (first.len != digits or !matchMask(first, if (digits == 5) "00000" else "0000")) return null;
             found = .{ .first = first, .consumed = first.len };
             if (country == .us and first.len < stem.len and stem[first.len] == '-') {
@@ -77,7 +76,6 @@ pub fn prefixLength(iso: []const u8, code: []const u8) usize {
         'b' => .be,
         'd' => .de,
         'f' => .fr,
-        'i' => .it,
         'l' => .lu,
         else => return 0,
     };

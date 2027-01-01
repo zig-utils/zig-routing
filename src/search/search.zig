@@ -480,8 +480,7 @@ pub const PathAccess = struct {
         var permission = self.permission;
         permission.allow_destination_only = permission.allow_destination_only or position == .end;
         const evaluation = try permission.evaluateRestrictions(record.access_limits, !record.reverse, local, prior, limits, self.control.deadline);
-        // It has the index of the last rule with opening hours.
-        if (!evaluation.allowed and local != null and evaluation.restriction_index != null) if (self.notes) |notes| {
+        if (!evaluation.allowed and local != null and evaluation.timed != null) if (self.notes) |notes| {
             notes.refused = true;
         };
         return evaluation;

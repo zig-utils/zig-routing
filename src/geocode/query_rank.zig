@@ -2,6 +2,7 @@
 const std = @import("std");
 const io = @import("../infra/io.zig");
 const geo = @import("../geo/point.zig");
+const constants = @import("../geo/constants.zig");
 const address_format = @import("address_format.zig");
 const bundle = @import("bundle.zig");
 const format = @import("index_model.zig");
@@ -28,6 +29,16 @@ pub const Bounds = struct {
             self.west <= point.lng and point.lng <= self.east
         else
             self.west <= point.lng or point.lng <= self.east;
+    }
+
+    /// Whether it has a point from `low` to `high`, which do not span the
+    /// antimeridian.
+    pub fn meets(self: Bounds, low: geo.PointLL, high: geo.PointLL) bool {
+        if (high.lat < self.south or low.lat > self.north) return false;
+        return if (self.west <= self.east)
+            self.west <= high.lng and low.lng <= self.east
+        else
+            self.west <= high.lng or low.lng <= self.east;
     }
 };
 
@@ -97,8 +108,13 @@ pub const Top = struct {
         self.len = @min(self.entries.len, self.len + 1);
     }
 
+    /// The least score of a place that may still get in.
+    pub fn floor(self: Top) u32 {
+        return if (self.len < self.entries.len) 0 else self.entries[self.len - 1].score;
+    }
+
     pub fn canImprove(self: Top, upper: u32) bool {
-        return self.len < self.entries.len or upper >= self.entries[self.len - 1].score;
+        return upper >= self.floor();
     }
 };
 
@@ -107,8 +123,11 @@ pub fn importance(raw: u16) u32 {
 }
 
 pub fn maxBonus(filters: Filters) u32 {
-    return weights.max_layer + @as(u32, if (filters.near != null) weights.near else 0) +
-        @as(u32, if (filters.language.len != 0) weights.language else 0);
+    return weights.max_layer + @as(u32, if (filters.near != null) weights.near else 0) + languageBonus(filters);
+}
+
+pub fn languageBonus(filters: Filters) u32 {
+    return if (filters.language.len != 0) weights.language else 0;
 }
 
 /// The score of the words of a query, by how much of the place they are.
@@ -117,6 +136,7 @@ pub fn maxBonus(filters: Filters) u32 {
 pub fn textScore(data: bundle.Data, document: format.Document, text: u32, asked: retrieve.Asked) !u32 {
     const names = retrieve.record(data, document).names;
     if (document.kind == .address and data.addresses[document.row].street.len != 0 and asked.name == 0) {
+        if (asked.street == 0) return text;
         const words = countWords(try data.addresses[document.row].street.get(data.text));
         // Its number is a word too, if nobody asked for it.
         return wholeness(text, weights.street, asked.street, words + @intFromBool(!asked.number));
@@ -154,6 +174,59 @@ fn ownName(data: bundle.Data, span: model.Span) ![]const u8 {
 pub fn nearBonus(pull: Pull, distance: f64) u32 {
     return @intFromFloat(pull.near / (1.0 + distance / pull.scale_m));
 }
+
+/// Tells which places are too far away for a bonus, without the distance.
+pub const Reach = struct {
+    near: geo.PointLL,
+    pull: Pull,
+    /// For every bonus, once it was asked for.
+    boxes: [weights.near + 1]?Box = @splat(null),
+
+    /// Half the sides, in units of 1e-7 degrees.
+    const Box = struct { lat: i64, lng: i64 };
+    const unit = 1e7;
+    const circle = 360 * unit;
+
+    pub fn init(near: geo.PointLL, pull: Pull) Reach {
+        return .{ .near = near, .pull = pull };
+    }
+
+    /// False only if the bonus at `point` is less than `bonus`.
+    pub fn mayGet(self: *Reach, bonus: u32, point: model.Coordinate) bool {
+        return self.someMayGet(bonus, point, point);
+    }
+
+    /// False only if the bonus is less than `bonus` everywhere from `low` to
+    /// `high`, which do not span the antimeridian.
+    pub fn someMayGet(self: *Reach, bonus: u32, low: model.Coordinate, high: model.Coordinate) bool {
+        if (bonus == 0) return true;
+        if (bonus > weights.near) return false;
+        if (self.boxes[bonus] == null) self.boxes[bonus] = self.around(bonus);
+        const box = self.boxes[bonus].?;
+        const lat = self.near.lat * unit;
+        const lng = self.near.lng * unit;
+        const south: f64 = @floatFromInt(low.lat);
+        const north: f64 = @floatFromInt(high.lat);
+        const west: f64 = @floatFromInt(low.lng);
+        const east: f64 = @floatFromInt(high.lng);
+        if (@max(0, south - lat, lat - north) > @as(f64, @floatFromInt(box.lat))) return false;
+        // To the nearer end, or the other way round the earth to the other one.
+        const aside = @max(west - lng, lng - east);
+        const around_earth = circle - @max(east - lng, lng - west);
+        return @min(aside, around_earth) <= @as(f64, @floatFromInt(box.lng));
+    }
+
+    fn around(self: Reach, bonus: u32) Box {
+        // With some room for how the distance is rounded.
+        const metres = self.pull.scale_m * (self.pull.near / @as(f64, @floatFromInt(bonus)) - 1) * 1.001 + 1;
+        if (metres < 0) return .{ .lat = -1, .lng = -1 };
+        const angle = metres / constants.rad_earth_meters_d;
+        const widest = @sin(@min(angle, std.math.pi / 2.0));
+        const parallel = @cos(self.near.lat * std.math.rad_per_deg);
+        const lng = if (widest >= parallel) 180 else std.math.asin(widest / parallel) * std.math.deg_per_rad;
+        return .{ .lat = @intFromFloat(@ceil(@min(angle * std.math.deg_per_rad, 180) * unit)), .lng = @intFromFloat(@ceil(lng * unit)) };
+    }
+};
 
 fn weighed(pull: Pull, raw: u16) u32 {
     const full = importance(raw);
@@ -333,4 +406,35 @@ fn extent(data: bundle.Data, doc: format.Document, center: geo.PointLL, deadline
     if (result.west < -180) result.west += 360;
     if (result.east > 180) result.east -= 360;
     return result;
+}
+
+test "a place outside the box of a bonus does not get it" {
+    const t = std.testing;
+    var rng = std.Random.DefaultPrng.init(227);
+    const random = rng.random();
+    var inside: usize = 0;
+    var outside: usize = 0;
+    for (0..400) |round| {
+        const lat: f64 = switch (round % 4) {
+            0 => 89.99,
+            1 => -90,
+            else => random.float(f64) * 180 - 90,
+        };
+        const near: geo.PointLL = .init(if (round % 3 == 0) 179.999 else random.float(f64) * 360 - 180, lat);
+        const pull: Pull = .{ .near = if (round % 5 == 0) 40.5 else weights.near, .scale_m = if (round % 7 == 0) 2e6 else weights.near_scale_m };
+        var reach: Reach = .init(near, pull);
+        for (0..400) |i| {
+            const spread = std.math.pow(f64, 10, @as(f64, @floatFromInt(i % 9)) - 6);
+            const at: geo.PointLL = .init(
+                @mod(near.lng + (random.float(f64) - 0.5) * spread + 180, 360) - 180,
+                std.math.clamp(near.lat + (random.float(f64) - 0.5) * spread, -90, 90),
+            );
+            const point: model.Coordinate = .{ .lng = @intFromFloat(at.lng * 1e7), .lat = @intFromFloat(at.lat * 1e7) };
+            const bonus = nearBonus(pull, near.distance(point.toPoint()));
+            try t.expect(reach.mayGet(bonus, point));
+            if (reach.mayGet(bonus + 1, point)) inside += 1 else outside += 1;
+        }
+    }
+    // Most places are told apart by the box alone.
+    try t.expect(outside > inside);
 }
