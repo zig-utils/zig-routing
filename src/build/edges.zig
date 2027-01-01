@@ -13,6 +13,7 @@ const usage = @import("node_store/usage.zig");
 const way_shape = @import("way_shape.zig");
 const checkpoint = @import("checkpoint.zig");
 const culdesac = @import("culdesac.zig");
+const pedestrian_areas = @import("pedestrian_areas.zig");
 
 const Allocator = std.mem.Allocator;
 const Point = geo.FixedLL;
@@ -85,6 +86,9 @@ pub const Stats = struct {
     bike_share_stations: u64 = 0,
     /// Stations without a street for walking or for cycling close by.
     unconnected_bike_share_stations: u64 = 0,
+    /// Squares that can be crossed, and the ways across them.
+    pedestrian_areas: u64 = 0,
+    pedestrian_area_ways: u64 = 0,
     dataset_ids: ?osm.DatasetIds = null,
 };
 
@@ -105,6 +109,8 @@ pub const Content = struct {
     use_urban_tag: bool = false,
     /// Put the stations of bike share schemes into the graph.
     import_bike_share_stations: bool = false,
+    /// Lay ways across squares that are mapped as areas.
+    pedestrian_areas: bool = false,
 
     /// What a configuration says. The rest keeps its default.
     pub const Choice = struct {
@@ -117,6 +123,7 @@ pub const Content = struct {
         use_rest_area: ?bool = null,
         use_urban_tag: ?bool = null,
         import_bike_share_stations: ?bool = null,
+        pedestrian_areas: ?bool = null,
 
         pub fn over(self: Choice, content: Content) Content {
             var result = content;
@@ -127,7 +134,7 @@ pub const Content = struct {
         }
     };
 
-    fn holds(self: Content, attrs: *const tags.WayAttrs) bool {
+    pub fn holds(self: Content, attrs: *const tags.WayAttrs) bool {
         if (attrs.flags.pedestrian_area) return false;
         switch (attrs.use) {
             .driveway => if (attrs.private and !self.include_driveways) return false,
@@ -160,6 +167,8 @@ pub const Output = struct {
     shapes: io.File,
     /// The id of the node at each point, as i64, if all of them are kept.
     node_ids: ?io.File = null,
+    /// Where to leave the positions of the nodes, if they are needed later.
+    nodes: ?io.File = null,
 };
 
 /// Build ordered arrays of Edge and Point in distinct, read/write scratch
@@ -202,8 +211,8 @@ pub fn buildWithGeometry(
     comptime observeNode: ?fn (@TypeOf(context), i64, tags.NodeAttrs) anyerror!void,
     comptime observeCuldesac: ?fn (@TypeOf(context), i64) anyerror!void,
 ) !Stats {
-    const store_file = try io.File.temporary(options.scratch_dir);
-    defer store_file.close();
+    const store_file = out.nodes orelse try io.File.temporary(options.scratch_dir);
+    defer if (out.nodes == null) store_file.close();
     var referenced = try usage.Usage.init(options.scratch_dir);
     defer referenced.deinit();
     var prep = try Preparation.init(gpa, options, observeCuldesac != null);
@@ -356,6 +365,7 @@ pub const Preparation = struct {
 
     pub fn selectWays(self: *Preparation, source: anytype, referenced: *usage.Usage) !void {
         try node_store.markReferenced(self.gpa, source, referenced, self.options.deadline, self, include);
+        if (self.options.content.pedestrian_areas) try pedestrian_areas.mark(self.gpa, source, referenced, self.options);
     }
 
     pub fn collectNodes(

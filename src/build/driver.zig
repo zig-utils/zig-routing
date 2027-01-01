@@ -117,8 +117,11 @@ const Inputs = struct {
         // The usual choice keeps the identity that datasets had before.
         if (!std.meta.eql(self.content, edges.Content{})) {
             hash.update("content-v1");
-            inline for (@typeInfo(edges.Content).@"struct".field_names) |name| hash.update(&.{@intFromBool(@field(self.content, name))});
+            inline for (@typeInfo(edges.Content).@"struct".field_names) |name| {
+                if (comptime !std.mem.eql(u8, name, "pedestrian_areas")) hash.update(&.{@intFromBool(@field(self.content, name))});
+            }
         }
+        if (self.content.pedestrian_areas) hash.update("pedestrian-areas-v1");
         if (self.node_ids != .none) {
             hash.update("osm-node-ids-v1");
             hash.update(&.{@backingInt(self.node_ids)});
@@ -718,6 +721,8 @@ fn buildSegments(session: *checkpoint.Session, metadata: *assemble.Metadata, inp
         var edge_source = source;
         edge_source.decode.workers = 1;
         var stats = try edges.generate(gpa, edge_source, .{ .edges = edge_file, .shapes = shape_file, .node_ids = nodes_file }, options, &prep, store, metadata, assemble.Metadata.way, assemble.Metadata.culdesac);
+        if (options.content.pedestrian_areas)
+            try metadata.connectAreas(source, .{ .edges = edge_file, .shapes = shape_file }, store, &stats, options.content);
         if (options.content.import_bike_share_stations) {
             const tags = try session.open(.tags);
             defer tags.close();

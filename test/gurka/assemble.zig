@@ -15326,3 +15326,314 @@ test "no other stations make the trip cheaper" {
     try testing.expect(ridden[0] > 5 and ridden[1] > 20 and ridden[2] > 0);
     try testing.expect(rows > 30);
 }
+
+const square_tags: gurka.Tags = &.{ .{ .key = "highway", .value = "pedestrian" }, .{ .key = "area", .value = "yes" }, .{ .key = "name", .value = "square" } };
+const square_relation: gurka.Tags = &.{ .{ .key = "type", .value = "multipolygon" }, .{ .key = "highway", .value = "pedestrian" }, .{ .key = "area", .value = "yes" }, .{ .key = "name", .value = "plaza" } };
+const across_areas: build.edges.Content = .{ .pedestrian_areas = true };
+
+fn namedFootway(comptime name: []const u8) gurka.Tags {
+    return &.{ .{ .key = "highway", .value = "footway" }, .{ .key = "name", .value = name } };
+}
+
+// Ported from test/gurka/test_area_routing.cc (Valhalla 3.9.3). Our ways
+// across an area are straight and not along its middle line, and a small
+// area has them too instead of a walkable edge.
+test "walks cross squares that are mapped as areas" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const around =
+        \\F--------G
+        \\|        |
+        \\A----B   |
+        \\|    |   |
+        \\D----C   |
+        \\     |   |
+        \\     E---H
+    ;
+    const streets = comptime [_]gurka.Way{
+        .{ .label = "FG", .tags = namedFootway("top") },
+        .{ .label = "GH", .tags = namedFootway("right") },
+        .{ .label = "EH", .tags = namedFootway("bottom") },
+        .{ .label = "FA", .tags = namedFootway("entry") },
+        .{ .label = "CE", .tags = namedFootway("exit") },
+    };
+    const fountain =
+        \\F------------G
+        \\|            |
+        \\A------------B
+        \\|            |
+        \\|   I----J   |
+        \\|   |    |   |
+        \\|   L----K   |
+        \\|            |
+        \\D------------C
+        \\|            |
+        \\E------------H
+    ;
+    const beside = comptime [_]gurka.Way{
+        .{ .label = "ABCDA" },
+        .{ .label = "IJKLI" },
+        .{ .label = "FG", .tags = namedFootway("top") },
+        .{ .label = "EH", .tags = namedFootway("bottom") },
+        .{ .label = "FA", .tags = namedFootway("entry") },
+        .{ .label = "DE", .tags = namedFootway("exit") },
+    };
+    const with_hole: gurka.Relation = .{ .members = &.{
+        .{ .kind = .way, .ref = "ABCDA", .role = "outer" },
+        .{ .kind = .way, .ref = "IJKLI", .role = "inner" },
+    }, .tags = square_relation };
+    const Case = struct {
+        map: []const u8,
+        grid: f64,
+        ways: []const gurka.Way,
+        relations: []const gurka.Relation = &.{},
+        trip: [2][]const u8 = .{ "F", "E" },
+        metres: f64,
+        names: []const []const u8,
+        areas: u64 = 1,
+        lines: u64 = 1,
+    };
+    const cases = comptime [_]Case{
+        // square_skipped_routes_around_and_statsd
+        .{ .map = around, .grid = 100, .ways = &([1]gurka.Way{.{ .label = "ABCDA", .tags = square_tags }} ++ streets), .metres = 200 + 538.5 + 200, .names = &.{ "entry", "square", "exit" } },
+        // tiny_area_keeps_perimeter
+        .{
+            .map =
+            \\F---G
+            \\A-B |
+            \\| | |
+            \\D-C |
+            \\E---H
+            ,
+            .grid = 2,
+            .ways = &([1]gurka.Way{.{ .label = "ABCDA", .tags = square_tags }} ++ streets),
+            .trip = .{ "A", "C" },
+            .metres = 5.7,
+            .names = &.{"square"},
+        },
+        // mapped_paths_inside_skip_generation
+        .{
+            .map =
+            \\F--------G
+            \\|        |
+            \\A----B   |
+            \\| \  |   |
+            \\|  M |   |
+            \\|   \|   |
+            \\D----C   |
+            \\     |   |
+            \\     E---H
+            ,
+            .grid = 100,
+            .ways = &([2]gurka.Way{ .{ .label = "ABCDA", .tags = square_tags }, .{ .label = "AMC", .tags = namedFootway("shortcut") } } ++ streets),
+            .metres = 200 + 360.6 + 282.8 + 200,
+            .names = &.{ "entry", "shortcut", "exit" },
+            .areas = 0,
+            .lines = 0,
+        },
+        // relation_routes_through
+        .{
+            .map =
+            \\W---------X------Y---------Z
+            \\|         |      |         |
+            \\A---------B      M---------N
+            \\|         |      |         |
+            \\|  E---F  |      |  Q---R  |
+            \\|  |   |  |      |  |   |  |
+            \\|  G---H  |      |  S---T  |
+            \\|         |      |         |
+            \\D---------C      P---------O
+            ,
+            .grid = 10,
+            .ways = &.{
+                .{ .label = "ABCDA" },                          .{ .label = "EFHGE" },                          .{ .label = "MNO" },
+                .{ .label = "OPM" },                            .{ .label = "QRTSQ" },                          .{ .label = "WX", .tags = namedFootway("wx") },
+                .{ .label = "XY", .tags = namedFootway("xy") }, .{ .label = "YZ", .tags = namedFootway("yz") }, .{ .label = "WA", .tags = namedFootway("wa") },
+                .{ .label = "XB", .tags = namedFootway("xb") }, .{ .label = "YM", .tags = namedFootway("ym") }, .{ .label = "ZN", .tags = namedFootway("zn") },
+            },
+            .relations = &.{.{ .members = &.{
+                .{ .kind = .way, .ref = "ABCDA", .role = "outer" },
+                .{ .kind = .way, .ref = "EFHGE", .role = "inner" },
+                .{ .kind = .way, .ref = "MNO", .role = "outer" },
+                .{ .kind = .way, .ref = "OPM", .role = "outer" },
+                .{ .kind = .way, .ref = "QRTSQ", .role = "inner" },
+            }, .tags = square_relation }},
+            .trip = .{ "A", "B" },
+            .metres = 100,
+            .names = &.{"plaza"},
+            .lines = 2,
+        },
+        // hole_is_avoided
+        .{ .map = fountain, .grid = 20, .ways = &beside, .relations = &.{with_hole}, .metres = 200, .names = &.{ "entry", "plaza", "exit" } },
+        // way_shared_by_relations. Both areas have the nodes of the inner
+        // ring, so they meet there.
+        .{
+            .map = fountain,
+            .grid = 20,
+            .ways = &(beside ++ [1]gurka.Way{.{ .label = "IJ", .tags = namedFootway("inner_entry") }}),
+            .relations = &.{ with_hole, .{ .members = &.{.{ .kind = .way, .ref = "IJKLI", .role = "outer" }}, .tags = square_relation } },
+            .metres = 200,
+            .names = &.{ "entry", "plaza", "exit" },
+            .areas = 2,
+            .lines = 0,
+        },
+        // Two squares side by side without a street between them.
+        .{
+            .map =
+            \\F--A----B----C
+            \\   |    |    |
+            \\   |    |    |
+            \\   D----I----J---E
+            ,
+            .grid = 50,
+            .ways = &.{ .{ .label = "ABIDA", .tags = square_tags }, .{ .label = "BCJIB", .tags = square_tags }, .{ .label = "FA", .tags = namedFootway("entry") }, .{ .label = "JE", .tags = namedFootway("exit") } },
+            .metres = 150 + 250 + 291.5 + 200,
+            .names = &.{ "entry", "square", "exit" },
+            .areas = 2,
+            .lines = 0,
+        },
+    };
+    for (cases, 0..) |case, number_of_case| {
+        errdefer std.debug.print("case {d}\n", .{number_of_case});
+        var town: OsrmTown = undefined;
+        try town.startWith(a, try gurka.mapToCoordinates(case.map, case.grid), case.ways, &.{}, case.relations, .{ .scratch_dir = "", .workers = 1, .content = across_areas, .node_ids = .all });
+        defer town.deinit();
+        const view = &town.built.bundle.view;
+        try view.verify(.none, null);
+        try testing.expectEqual(case.areas, town.built.stats.source.pedestrian_areas);
+        if (case.lines != 0 or case.areas == 0) try testing.expectEqual(case.lines, town.built.stats.source.pedestrian_area_ways);
+
+        const route = (try dig(try town.route(a, &case.trip, "pedestrian", ""), .{ "routes", 0 })).object;
+        try testing.expectApproxEqAbs(case.metres, number(route.get("distance").?), 3);
+        var names: std.ArrayList([]const u8) = .empty;
+        for ((try dig(.{ .object = route }, .{ "legs", 0, "steps" })).array.items) |step| {
+            const name = step.object.get("name").?.string;
+            if (names.items.len == 0 or !std.mem.eql(u8, names.items[names.items.len - 1], name)) try names.append(a, name);
+        }
+        try testing.expectEqual(case.names.len, names.items.len);
+        for (case.names, names.items) |expected, name| try testing.expectEqualStrings(expected, name);
+
+        // synthetic_node_ids_are_not_stored
+        for (view.edges, 0..) |_, i| {
+            const id: format.EdgeId = @fromBackingInt(@as(u32, @intCast(i)));
+            if ((try view.class((try view.edge(id)).cls.class_id)).flags.node_connector) continue;
+            const record = try view.coldRecord(id);
+            const way = for (town.fixture.osm.ways) |way| {
+                if (way.id == record.way_id) break way;
+            } else return error.TestUnexpectedResult;
+            const area = way.tags.len == 0 or std.mem.eql(u8, way.tags[0].value, "pedestrian");
+            var stored = record.osmNodes();
+            try testing.expectEqual(area, try stored.next() == null);
+        }
+        // Without the option there is no way across, and a walk goes round
+        // or has no route.
+        var plain = try Built.assembleWithOptions(town.fixture.osm, .{ .scratch_dir = "", .workers = 1 });
+        defer plain.deinit();
+        try testing.expectEqual(0, plain.stats.source.pedestrian_area_ways);
+        try testing.expect(plain.stats.source.edges < town.built.stats.source.edges or case.lines == 0);
+    }
+}
+
+test "the ways across areas are the same with more workers and after a pause" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const parent = try io.Directory.open(".");
+    defer parent.close();
+    const scratch = try parent.temporaryChild();
+    defer parent.deleteDir(&scratch.name) catch {};
+    defer scratch.dir.close();
+    defer {
+        for ([_][:0]const u8{ "one", "many", "resumed" }) |name| deleteNamedBundle(scratch.dir, name);
+        for ([_][:0]const u8{ "work-one", "work-many", "work-resumed" }) |name| deleteStagedWork(scratch.dir, name);
+        scratch.dir.deleteFile("town.osm.pbf") catch {};
+    }
+    var random = std.Random.DefaultPrng.init(385);
+    const rng = random.random();
+    const dataset = try withSquares(a, rng, try townDataset(a, rng, 14, 14), 14, 14);
+    const input = try std.fs.path.join(a, &.{ &scratch.name, "town.osm.pbf" });
+    try dataset.writePbf(a, input);
+    const child = struct {
+        fn path(alloc: std.mem.Allocator, dir: []const u8, name: []const u8) ![]const u8 {
+            return std.fs.path.join(alloc, &.{ dir, name });
+        }
+    }.path;
+    const with: build.edges.Content.Choice = .{ .pedestrian_areas = true };
+    var diagnostic: build.driver.Diagnostic = .{};
+    for ([_]build.driver.Options{
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-one"), .output = try child(a, &scratch.name, "one"), .workers = 1, .content = with },
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-many"), .output = try child(a, &scratch.name, "many"), .workers = 3, .content = with },
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 1, .content = with, .to = .edges },
+        .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "resumed"), .workers = 2, .content = with, .from = .order },
+    }) |options| {
+        const stats = try build.driver.run(testing.allocator, options, null, &diagnostic);
+        stats.deinit(testing.allocator);
+    }
+    try testing.expectError(error.CheckpointInputMismatch, build.driver.run(testing.allocator, .{ .inputs = &.{input}, .work_dir = try child(a, &scratch.name, "work-resumed"), .output = try child(a, &scratch.name, "other"), .workers = 1, .from = .order }, null, &diagnostic));
+    var one = try graph.reader.Bundle.openVerified(try child(a, &scratch.name, "one"), .none, null);
+    defer one.close();
+    for ([_][]const u8{ "many", "resumed" }) |name| {
+        var other = try graph.reader.Bundle.openVerified(try child(a, &scratch.name, name), .none, null);
+        defer other.close();
+        for (std.enums.values(format.SectionKind)) |kind| {
+            const first = one.view.header(kind);
+            const second = other.view.header(kind);
+            try testing.expectEqual(first == null, second == null);
+            if (first) |header| try testing.expectEqual(header.payload_hash, second.?.payload_hash);
+        }
+    }
+
+    // Across a square every corner with a street reaches every other one.
+    var svc: routing.api.service.Service = .{ .graph = &one.view };
+    svc.register(.sources_to_targets, routing.api.matrix_action.handle);
+    var endpoint = Endpoint.init(&svc);
+    defer endpoint.deinit();
+    var crossed: usize = 0;
+    for (dataset.ways) |way| {
+        if (!std.mem.eql(u8, way.tags[0].value, "pedestrian")) continue;
+        var corners: std.ArrayList(routing.geo.PointLL) = .empty;
+        for (way.refs[0 .. way.refs.len - 1]) |ref| {
+            const point = dataset.nodes[@intCast(ref - 1)].location;
+            if (at(&one.view, point.toFixed())) |_| try corners.append(a, point) else |_| {}
+        }
+        const places = try placesJson(a, corners.items);
+        const table = try endpoint.post(a, "/sources_to_targets", try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"sources\":{s},\"targets\":{s}}}", .{ places, places }), 200);
+        for (table.get("sources_to_targets").?.array.items, corners.items) |row, from| for (row.array.items, corners.items) |cell, to| {
+            const metres = cell.object.get("distance").?;
+            if (metres == .null) continue;
+            crossed += 1;
+            // The squares are close to convex.
+            try testing.expect(number(metres) * 1000 <= 1.3 * from.distance(to) + 30);
+        };
+    }
+    try testing.expect(crossed > 200);
+}
+
+/// Map some blocks of the town as squares, with the crossings around them
+/// as the corners.
+fn withSquares(a: std.mem.Allocator, rng: std.Random, town: gurka.Dataset, width: usize, height: usize) !gurka.Dataset {
+    var out = town;
+    var ways: std.ArrayList(gurka.OsmWay) = .empty;
+    try ways.appendSlice(a, town.ways);
+    var y: usize = 0;
+    while (y + 3 < height) : (y += 3) {
+        var x: usize = 0;
+        while (x + 3 < width) : (x += 3) {
+            if (rng.uintLessThan(u8, 4) == 0) continue;
+            const right = x + 1 + rng.uintLessThan(usize, 2);
+            const up = y + 1 + rng.uintLessThan(usize, 2);
+            var refs: std.ArrayList(i64) = .empty;
+            for (x..right) |i| try refs.append(a, @intCast(1 + y * width + i));
+            for (y..up) |i| try refs.append(a, @intCast(1 + i * width + right));
+            var i = right;
+            while (i > x) : (i -= 1) try refs.append(a, @intCast(1 + up * width + i));
+            i = up;
+            while (i > y) : (i -= 1) try refs.append(a, @intCast(1 + i * width + x));
+            try refs.append(a, refs.items[0]);
+            try ways.append(a, .{ .id = @intCast(ways.items.len + 1), .label = "", .refs = refs.items, .tags = square_tags });
+        }
+    }
+    out.ways = ways.items;
+    return out;
+}

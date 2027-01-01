@@ -144,6 +144,7 @@ pub const Artifact = enum {
     way_name_details,
     way_speed_limits,
     bike_share_connections,
+    area_ways,
     bundle_transit_metadata,
     bundle_transit_stops,
     bundle_transit_stations,
