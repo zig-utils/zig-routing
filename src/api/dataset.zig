@@ -213,6 +213,7 @@ pub const Dataset = struct {
         defer self.bundle.warm(settings.lock_hot, stopping);
         // Every request needs them, and a slow disk does one thing at a time.
         if (self.metrics) |metrics| metrics.settleKept();
+        self.bundle.warmTurns(stopping);
         const recent = self.recent orelse return;
         if (stopping.load(.acquire)) return;
         // Also if the old list cannot be read, so that a new one is written.
