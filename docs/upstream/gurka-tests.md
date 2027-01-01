@@ -20,7 +20,7 @@ Valhalla rounds those to another spot on the street.
 | admin | | 5 | 650 | 624 | 26 | |  |
 | admin_sidewalk_crossing_override | [assemble.zig](../../test/gurka/assemble.zig) | | | | | | Not compared, since it needs borders. |
 | alternates | | 3 | 390 | 307 | 15 | 68 | The last street costs up to 0.05% more or less, because the place is rounded to another spot on it. |
-| area_routing | | 5 | 519 | 457 | 1 | 61 | Deferred. Walks across squares need `mjolnir.data_processing.pedestrian_areas`. Valhalla's build fails on one of the maps. |
+| area_routing | [assemble.zig](../../test/gurka/assemble.zig) | 5 | 519 | 457 | 1 | 61 | Compared before ours had `mjolnir.pedestrian_areas`. Our ways across a square are straight and Valhalla's follow its middle line, so the walks still differ. Valhalla's build fails on one of the maps. |
 | avoid_pencilpoint_uturns | | 1 | 129 | 129 | | |  |
 | avoid_uturns_on_internals | [assemble.zig](../../test/gurka/assemble.zig) | 1 | 129 | 79 | 49 | 1 | A rounded length in one spoken instruction. |
 | avoids | | 4 | 459 | 382 | 77 | |  |
@@ -127,7 +127,7 @@ Valhalla rounds those to another spot on the street.
 | stop_signs | | 1 | 129 | 129 | | |  |
 | stopimpact | [assemble.zig](../../test/gurka/assemble.zig) | 5 | 396 | 391 | | 5 | Trips of no length at a junction. |
 | sump_buster | [assemble.zig](../../test/gurka/assemble.zig) | 2 | 258 | 255 | 3 | |  |
-| tagged_values | | 2 | 133 | 133 | | | One map has the same node twice, which ours refuses. |
+| tagged_values | [assemble.zig](../../test/gurka/assemble.zig) | 2 | 133 | 133 | | | One map has the same node twice, which ours refuses. |
 | time_dependent_restrictions | [assemble.zig](../../test/gurka/assemble.zig)<br>[examples.zig](../../test/gurka/examples.zig) | 2 | 264 | 209 | 55 | |  |
 | time_dependent_tags | [assemble.zig](../../test/gurka/assemble.zig) | 4 | 520 | 316 | 204 | |  |
 | time_tracking | [assemble.zig](../../test/gurka/assemble.zig) | 2 | 148 | 143 | 5 | |  |

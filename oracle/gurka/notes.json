@@ -5,10 +5,7 @@
     "why": "Not compared, since it needs borders."
   },
   "alternates": "The last street costs up to 0.05% more or less, because the place is rounded to another spot on it.",
-  "area_routing": {
-    "status": "deferred",
-    "why": "Walks across squares need `mjolnir.data_processing.pedestrian_areas`. Valhalla's build fails on one of the maps."
-  },
+  "area_routing": "Compared before ours had `mjolnir.pedestrian_areas`. Our ways across a square are straight and Valhalla's follow its middle line, so the walks still differ. Valhalla's build fails on one of the maps.",
   "avoid_uturns_on_internals": "A rounded length in one spoken instruction.",
   "bicycle_steps": "A place right at a junction. Ours starts on the street that is left on, Valhalla on its neighbour.",
   "build_admin": {
