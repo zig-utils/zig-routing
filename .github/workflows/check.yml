@@ -22,7 +22,7 @@ jobs:
           curl -sfL --retry 6 --retry-all-errors --retry-delay 20 -o $RUNNER_TEMP/region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf
           cp -r probe $RUNNER_TEMP/probe
           for b in $(cat probe/branches); do
-            git checkout -qf origin/$b
+            git checkout -qf $b
             python3 -I $RUNNER_TEMP/probe/patch.py
             zig build -Doptimize=ReleaseFast
             w=$RUNNER_TEMP/$(basename $b)

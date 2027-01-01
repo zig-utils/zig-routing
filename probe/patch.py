@@ -40,16 +40,5 @@ fn slowest(a: Allocator, engine: *const autocomplete.Engine, strokes: []const St
 }
 '''
 q = Path('src/geocode/query.zig'); t = q.read_text()
-if 'pub fn readings' in t:
-    s = s.replace('VARIANTS', '4').replace('SWITCH', 'query.experiment = @intCast(variant);')
-    t = t.replace('pub const Engine = struct {', 'pub var experiment: u8 = 0;\n\npub const Engine = struct {', 1)
-    old = 'rank.maxBonus(filters) + retrieve.weights.whole_name;'
-    assert t.count(old) == 1
-    t = t.replace(old, 'rank.maxBonus(filters) + @as(u32, if (experiment & 1 == 0) retrieve.weights.whole_name else 0);')
-    old = '        try all.append(a, options(language, iso));\n'
-    assert t.count(old) == 1
-    t = t.replace(old, old + '        if (experiment & 2 != 0) return all.items;\n')
-    q.write_text(t)
-else:
-    s = s.replace('VARIANTS', '1').replace('SWITCH', '')
+s = s.replace('VARIANTS', '1').replace('SWITCH', '')
 p.write_text(s)
