@@ -54,9 +54,13 @@ Per-request customisation is infeasible above metro scale. Top-level CCH arcs de
 - **I5.** Lower-bound weights are floor-rounded to integer ticks and potentials are multiplied by `(1 - 2^-20)` to absorb f32 rounding.
 - **Enforcement.** A comptime-enabled relax-time assertion `h(u) <= c(u,v) + h(v)`, plus a property fuzzer over the full legal option ranges.
 
-**Turn costs and restrictions.** Upstream's transition costs are large in cities, so fold the minimum incoming turn cost and entry penalties (steps, gates, toll booths) into the lower-bound edge weight. Simple restrictions live in the turn table. Complex multi-via restrictions become a restriction-automaton state in the label, materialised as virtual edge ids for via edges (under 0.1% of edges, est.). This is exact, unlike walking the predecessor chain under label dominance. Restrictions only increase cost, so potentials are unaffected.
+**Turn costs and restrictions.** Upstream's transition costs are large in cities, so fold the minimum incoming turn cost and entry penalties (steps, gates, toll booths) into the lower-bound edge weight, and what the cheapest turn off the edge costs beyond that. Simple restrictions live in the turn table. Complex multi-via restrictions become a restriction-automaton state in the label, materialised as virtual edge ids for via edges (under 0.1% of edges, est.). This is exact, unlike walking the predecessor chain under label dominance. Restrictions only increase cost, so potentials are unaffected.
 
 **Time dependence and traffic.** Phase 1 uses the free-flow bound. Expect the published 10-16x-over-Dijkstra regime in the worst case: 127-210 ms Germany-wide, 90 ms on TDEur17. Berlin to Prague should take about 100-150k labels (est.) against upstream's 3M. Phase 3 adds time-dependent potentials after Werner and Zeitz, who report up to an order of magnitude over static potentials with live updates in a fraction of a minute.
+
+A timed search first keeps the cheapest label per state, as an untimed one does. Arriving later can still pay where a gate or a turn has opening hours, so if they closed anything on the way, a second search keeps the cheapest label of each minute. It may settle twice as many labels as the first one and 10,000 more, up to 200,000. If that is not enough, the first answer stands. Speeds change with the time too, but entering a road later to be priced at the next five minutes' speed is no real gain.
+
+A search from an arrival time runs backwards and prices each street at the moment one leaves it. The response reports those prices, so that the departure plus the duration is the arrival that was asked for.
 
 **Expected p2p cost, exact key cached, one thread (est.).**
 
@@ -85,7 +89,7 @@ Potential setup is about 0.2 ms: an elimination-tree climb of roughly 1,000-1,30
 
 - **Ids.** Node and directed-edge ids are u32 behind opaque `enum(u32)` types, so widening is a recompile plus a format bump.
 - **Updates.** Full rebuild per bundle. The server loads several bundles and dispatches by location, so DACH can be rebuilt without touching the US.
-- **Regional coverage.** The optional `coverage.bin` section stores one E7 bounding box over the saved nodes and road shapes. West greater than east denotes an antimeridian crossing. Registry setup can derive bounds from node coordinates for older bundles. In overlapping coverage, registry order decides between bundles that can snap all locations to one connected component. If each location snaps and the snaps span different bundles, the request returns Valhalla error 170. Routing across regions requires a merged bundle.
+- **Regional coverage.** The optional `coverage.bin` section stores one E7 bounding box over the saved nodes and road shapes. West greater than east denotes an antimeridian crossing. Older bundles get theirs from the node coordinates when they are opened. A server with several `bundles` takes the first graph that all places of a request belong to. Where boxes overlap, a place belongs to the graphs whose closest street of any kind is within 10 metres of the closest one of all, because borders cut across boxes and no costing should decide about it. Traces look at nine of their points there. A request with places of different graphs gets error 170, and one with a place outside all boxes 171. Vector tiles have the streets of all graphs.
 - **File header (64 B).** Magic, format version, 16-byte dataset UUID, section kind, record size, count and xxh3 of the payload. Startup checks headers, UUIDs and sizes. The `verify` command checks payload hashes offline. The header begins at file offset 0 and the payload begins at 64 KiB, with zero bytes between. The checksum is seedless XXH3-64 over the payload. Bundle creation stages `nodes.bin`, `edges.bin`, `first_edge.bin` and `turns.bin` in a sibling directory and publishes all four in one exclusive rename.
 
 ```zig
@@ -108,6 +112,7 @@ const NodeHot = extern struct {            // 8 B (+ first_edge: u32 in its own 
 - **Turn model.** Per-node turn tables, deduplicated globally (0.796 B/node on the pinned Luxembourg extract, see [measurements](../../oracle/README.md#turn-tables)). The edge-expanded graph is never materialised; labels are per edge. Simple restrictions sit in the turn entry. Complex, timed and per-mode restrictions go in `restr.bin`, keyed by first edge with automaton states. Truck dimensions and hazmat go in a side table reached only when `cold_checks` is set.
 - **Cold data.** `cold_idx: u32` names the shared undirected record and its travel direction. That record contains the u64 way ID, an E7 delta zigzag varint shape with a u32 length, shared string references, speed limit and mean elevation. Signs, lanes and elevation samples are later sections. Node coordinates (2 x i32), timezone and admin (u16) are separate warm arrays. See the [cold section layout and measurements](../../oracle/README.md#cold-graph-data).
 - **Node ordering.** The builder applies the node permutation before emitting any ID-keyed sections: Hilbert by default, or Hilbert followed by nested dissection of the junction graph. The metadata records the kind and hash of the permutation from encounter order; for nested dissection the hash also covers the cell tree. See the [locality measurements](../../oracle/README.md#node-ordering).
+- **Speed limits by time.** A street with `maxspeed:conditional` has them behind its names in `cold.bin`: a bit in the header for the reverse names, a `u32` count and one `u64` per limit, which is a time domain with the limit in bits 54 to 61, as in `valhalla/baldr/conditional_speed_limit.h`. Bundles without them read as before.
 - **OSM dataset ID.** The optional `dataset_id.bin` warm section holds one `u64` ID for native builds. It comes from `mjolnir.dataset_id`, the maximum retained source changeset, or the maximum node ID in the last extract when changeset metadata is absent. Imports with differing tile IDs store a representative ID first, followed by each node's original tile ID in CSR order. Older bundles without this section supply the default zero trip-leg ID.
 - **Build identity.** The dataset UUID includes ordered OSM input fingerprints, an explicit OSM dataset ID override, drive side, node ordering (with the partition settings for nested dissection) and the selected DEM tiles' bytes. The tile catalog chooses duplicates by encoding and then byte order, and hashes tiles in geographic index order. Paths and worker counts stay outside the identity. Checkpoint reports carry run timings outside the bundle. The builder uses portable trigonometry with a fixed rounding order for stored lengths, curvature, turn headings, density and elevation resampling.
 - **Lifted limits.** 21-bit per-tile ids to dense u32. 7-bit opposing index removed. 8 local edges with turn data to 32 (the build splits rarer cases). 15 names to 255. 65535-byte shapes to u32. 12-bit access masks to 16.
@@ -292,6 +297,37 @@ validation and publication path as the one-shot command.
 zig build bench-traffic-feed -Doptimize=ReleaseFast
 ```
 
+### Incidents
+
+`zr traffic incidents BUNDLE FILE` replaces all incidents by those of a JSON
+lines file, and `POST /incidents` on `zr traffic serve` does the same with an
+`application/x-ndjson` body. An empty file removes them all. Every line is one
+incident with the streets it is on:
+
+```json
+{"id":1234,"type":"construction","impact":"major","description":"Bridge works","end_time":1798761600,"road_closed":true,"locations":[{"edge_key":"88293320,1025569552,1025568991,reverse","begin":0.25,"end":0.75}]}
+```
+
+`id`, `type` and `locations` are required. `begin` and `end` are fractions of
+the directed street and default to its ends. The other fields are those of
+Valhalla's incident metadata: `impact`, `description`, `long_description`,
+`sub_type`, `sub_type_description`, `creation_time`, `start_time`, `end_time`,
+`road_closed`, `lanes_blocked`, `num_lanes_blocked`, `clear_lanes`, `length`,
+`alertc_codes`, `congestion` and `display_ll` with `lat` and `lon`.
+`type` and `impact` take the names that the OSRM format writes. Times are Unix
+seconds, and an incident whose `end_time` has passed is left out. The report
+counts the incidents, their streets, unknown keys and invalid lines.
+
+The feeder writes `traffic-incidents.bin` atomically and then sets the incident
+bit in the live record of each street. Setting or expiring a speed leaves that
+bit alone. A request opens the file only when a street of its answer has the
+bit, so a graph without incidents pays nothing. A missing or damaged file costs
+the incidents and not the route. Incidents describe the road. They do not
+change speeds or close streets: send a speed of zero for that.
+
+Routes and traces list them with the filter attribute `incidents`, verbose
+`/locate` with each street, and `/tile` as the layer `incidents`.
+
 ### Predicted traffic profiles
 
 `zr traffic add-predicted BUNDLE FILE` reads a CSV with a quoted stable edge
@@ -318,6 +354,10 @@ The codec evaluates the Valhalla DCT with SIMD. A checked per-profile lane
 bound allows a Q15 basis for ordinary profiles. Its projection error stays
 under 0.253 kph relative to the floating-point basis before final rounding.
 Profiles above the bound use the floating-point projection.
+
+`zr import-valhalla` reads the profiles of Valhalla's tiles into the same
+file. The coefficients are copied as they are, so both engines expand the same
+curve.
 
 ```sh
 zig build bench-predicted-speed -Doptimize=ReleaseFast

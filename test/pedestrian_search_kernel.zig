@@ -42,7 +42,7 @@ pub const Foot = struct {
             .backtrack = movement.incoming_edge.cls.opp_local == movement.outgoing_edge.cls.local,
         };
         return if (direction == .forward)
-            pedestrian.Kernel.allowedPriced(self.profile, from, to, movement.outgoing_edge.*, check)
+            pedestrian.Kernel.allowed(self.profile, from, to, movement.outgoing_edge.*, check)
         else
             pedestrian.Kernel.allowedReverse(self.profile, from, to, check);
     }

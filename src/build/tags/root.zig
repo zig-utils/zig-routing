@@ -80,7 +80,7 @@ pub fn transformIndexedWay(
 /// independently decides which coordinates the graph needs.
 pub fn transformNode(scratch: *Scratch, tags: anytype, deadline: io.Deadline) !?NodeAttrs {
     try scratch.load(tags, deadline);
-    var result: NodeAttrs = .{ .name = scratch.text(.name), .ref = scratch.text(.ref), .exit_to = scratch.text(.exit_to) };
+    var result: NodeAttrs = .{ .name = scratch.text(.name), .ref = scratch.text(.ref), .exit_to = scratch.text(.exit_to), .urban = scratch.id(.urban) == .true };
     try access.applyNode(scratch, deadline, &result);
     try bike_foot.applyNode(&result, scratch, deadline);
     if (result.type == .toll_booth)

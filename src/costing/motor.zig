@@ -169,9 +169,13 @@ pub const Turn = struct {
 const right_turn_cost = [8]f32{ 0.5, 0.75, 1, 1.5, 9.5, 3.5, 2.5, 0.75 };
 const left_turn_cost = [8]f32{ 0.5, 0.75, 2.5, 3.5, 9.5, 1.5, 1, 0.75 };
 
+/// How long the link between the two halves of a road may be, in metres, for
+/// two turns over it to count as one U-turn.
+pub const link_length = 8;
+
 /// Retain a turn onto a short internal edge for the next transition.
 pub fn internalTurn(node: *const NodeHot, class: *const EdgeClass, edge: EdgeHot, turn: base.Turn) InternalTurn {
-    if (!class.flags.internal or edge.geom.len_m > 8) return .none;
+    if (!class.flags.internal or edge.geom.len_m > link_length) return .none;
     const kind = turn.kind();
     if (node.attr.drive_on_left) return if (kind == 2 or kind == 3) .right else .none;
     return if (kind == 5 or kind == 6) .left else .none;

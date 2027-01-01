@@ -5,10 +5,12 @@ const zig_config = @import("zig_config");
 const io = @import("io.zig");
 const http = @import("../server/http.zig");
 const service = @import("../api/service.zig");
+const regions = @import("../api/regions.zig");
 const OrderingKind = @import("../graph/format.zig").OrderingKind;
 
 pub const Diagnostic = zig_config.Diagnostic;
 pub const env_prefix = "ZR";
+const places = (service.Limits{}).places;
 
 pub const Config = struct {
     service_limits: ServiceLimits = .{},
@@ -17,6 +19,13 @@ pub const Config = struct {
     loki: struct {
         actions: []const service.Action = &service.action_order,
         service_defaults: struct {
+            radius: u32 = places.radius,
+            minimum_reachability: u32 = places.minimum_reachability,
+            search_cutoff: u32 = places.search_cutoff,
+            node_snap_tolerance: f32 = places.node_snap_tolerance,
+            street_side_tolerance: u32 = places.street_side_tolerance,
+            street_side_max_distance: u32 = places.street_side_max_distance,
+            heading_tolerance: u31 = places.heading_tolerance,
             mvt_min_zoom_road_class: [8]u8 = (service.TileLimits{}).min_zoom,
             mvt_max_age: []const u8 = (service.TileLimits{}).max_age,
         } = .{},
@@ -28,6 +37,13 @@ pub const Config = struct {
     pub const Mjolnir = struct {
         dataset_id: ?u64 = null,
         reclassify_links: ?bool = null,
+        include_driveways: ?bool = null,
+        include_construction: ?bool = null,
+        include_platforms: ?bool = null,
+        include_driving: ?bool = null,
+        include_bicycle: ?bool = null,
+        include_pedestrian: ?bool = null,
+        import_bike_share_stations: ?bool = null,
         default_speeds_config: ?[]const u8 = null,
         data_processing: struct {
             infer_turn_channels: ?bool = null,
@@ -36,11 +52,15 @@ pub const Config = struct {
             use_admin_db: ?bool = null,
             allow_alt_name: ?bool = null,
             use_direction_on_ways: ?bool = null,
+            use_rest_area: ?bool = null,
+            use_urban_tag: ?bool = null,
         } = .{},
     };
 
     pub const ServiceLimits = struct {
         max_timedep_distance: f32 = 500_000,
+        max_radius: u32 = places.max_radius,
+        max_reachability: u32 = places.max_reachability,
         max_exclude_locations: usize = 50,
         max_exclude_polygons_length: f32 = 10_000,
         max_exclude_polygons_vertices: usize = 100,
@@ -103,16 +123,27 @@ pub const Config = struct {
         corpus: ?[]const u8 = null,
         /// The share of them that must be answered alike.
         corpus_share: f32 = 0.9,
+        /// Which of the server's `bundles` this one is.
+        bundle: ?[]const u8 = null,
         /// How long the servers with the sources may stay silent.
         idle_seconds: u32 = 60,
     };
 
     pub const Checksum = enum { md5, sha256 };
 
+    /// One of several graphs that a server has.
+    pub const Bundle = struct { name: []const u8, path: []const u8 };
+
     pub const ZigRouting = struct {
         build: Build = .{},
         refresh: Refresh = .{},
         bundle_path: ?[]const u8 = null,
+        /// A folder of `zr geocode build` and `zr geocode index`, to search
+        /// places in.
+        geocode_path: ?[]const u8 = null,
+        /// Instead of `bundle_path`, graphs of several regions. A request goes
+        /// to the first that has all of its places.
+        bundles: []const Bundle = &.{},
         /// Where an operator can ask for a reload, in the form of
         /// `httpd.service.listen`, and read `/metrics`. Off by default.
         admin_listen: ?[]const u8 = null,
@@ -145,6 +176,9 @@ pub const Config = struct {
         metric_preload: []const []const u8 = &.{},
         /// Memory for answers to requests that come again. Zero keeps none.
         response_cache_bytes: usize = 0,
+        /// Memory for guides to places that many routes go to. Zero keeps
+        /// none.
+        guide_cache_bytes: usize = 256 << 20,
         /// Threads that one matrix may use. Zero takes half of the CPUs.
         matrix_threads: usize = 0,
         /// Threads for heavy requests, all of their helpers included. Null
@@ -227,6 +261,17 @@ pub const Config = struct {
                 .max_alternates = self.service_limits.max_alternates,
                 .max_timedep_distance_matrix = self.service_limits.max_timedep_distance_matrix,
                 .allow_hard_exclusions = self.service_limits.allow_hard_exclusions,
+                .places = .{
+                    .radius = self.loki.service_defaults.radius,
+                    .max_radius = self.service_limits.max_radius,
+                    .minimum_reachability = self.loki.service_defaults.minimum_reachability,
+                    .max_reachability = self.service_limits.max_reachability,
+                    .search_cutoff = self.loki.service_defaults.search_cutoff,
+                    .heading_tolerance = self.loki.service_defaults.heading_tolerance,
+                    .node_snap_tolerance = self.loki.service_defaults.node_snap_tolerance,
+                    .street_side_tolerance = self.loki.service_defaults.street_side_tolerance,
+                    .street_side_max_distance = self.loki.service_defaults.street_side_max_distance,
+                },
                 .tile = .{
                     .min_zoom = self.loki.service_defaults.mvt_min_zoom_road_class,
                     .max_age = self.loki.service_defaults.mvt_max_age,
@@ -265,6 +310,13 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
     _ = try config.httpConfig();
     if (!(config.zig_routing.log_requests >= 0 and config.zig_routing.log_requests <= 1)) return error.InvalidLogShare;
     if (!(config.zig_routing.refresh.corpus_share >= 0 and config.zig_routing.refresh.corpus_share <= 1)) return error.InvalidCorpusShare;
+    const bundles = config.zig_routing.bundles;
+    if (bundles.len > regions.most or (bundles.len != 0 and config.zig_routing.bundle_path != null)) return error.InvalidBundles;
+    for (bundles, 0..) |bundle, i| {
+        if (!regions.isName(bundle.name)) return error.InvalidBundleName;
+        for (bundles[0..i]) |other| if (std.mem.eql(u8, bundle.name, other.name)) return error.InvalidBundleName;
+    }
+    if (config.zig_routing.refresh.bundle) |name| if (!regions.isName(name)) return error.InvalidBundleName;
     if (config.loki.actions.len == 0 or std.mem.indexOfScalar(service.Action, config.loki.actions, .no_action) != null)
         return error.InvalidLokiActions;
     if (!std.math.isFinite(config.service_limits.skadi.min_resample) or config.service_limits.skadi.min_resample <= 0)
@@ -289,6 +341,8 @@ pub fn decode(arena: std.mem.Allocator, bytes: []const u8, path: []const u8, env
     for ([_]f32{ trace.max_gps_accuracy, trace.max_search_radius, matcher.gps_accuracy, matcher.search_radius, matcher.turn_penalty_factor }) |value| {
         if (!(value >= 0 and std.math.isFinite(value))) return error.InvalidTraceConfiguration;
     }
+    const snap_tolerance = config.loki.service_defaults.node_snap_tolerance;
+    if (!std.math.isFinite(snap_tolerance) or snap_tolerance < 0) return error.InvalidNodeSnapTolerance;
     const min_zoom = config.loki.service_defaults.mvt_min_zoom_road_class;
     if (min_zoom[7] > 30 or !std.sort.isSorted(u8, &min_zoom, {}, std.sort.asc(u8))) return error.InvalidTileMinZoom;
     const cache_age = config.loki.service_defaults.mvt_max_age;
@@ -334,7 +388,7 @@ test "configuration defaults match Valhalla's generated service limits" {
     const generated = try decode(arena, @embedFile("fixtures/valhalla-3.9.3-default.json"), "valhalla.json", null, null);
     try testing.expectEqualDeep(defaults.config.service_limits, generated.config.service_limits);
     try testing.expectEqualDeep(defaults.config.httpd.service, generated.config.httpd.service);
-    try testing.expectEqualSlices(service.Action, &service.action_order, generated.config.loki.actions);
+    try testing.expectEqualDeep(defaults.config.loki, generated.config.loki);
     try testing.expect(generated.config.additional_data.elevation != null);
     try testing.expectEqual(null, generated.config.mjolnir.default_speeds_config);
     try testing.expectEqual(true, generated.config.mjolnir.data_processing.infer_turn_channels.?);
@@ -379,6 +433,33 @@ test "environment overrides file, which overrides typed defaults" {
     for ([_][]const u8{ "-0.1", "1.5" }) |share| {
         const text = try std.fmt.allocPrint(state.allocator(), "{{\"zig_routing\":{{\"log_requests\":{s}}}}}", .{share});
         try testing.expectError(error.InvalidLogShare, decode(state.allocator(), text, "", null, null));
+    }
+    const places_set = try decode(state.allocator(),
+        \\{"service_limits":{"max_radius":7,"max_reachability":8},"loki":{"service_defaults":{"radius":1,"minimum_reachability":2,"search_cutoff":3,
+        \\"node_snap_tolerance":4,"street_side_tolerance":5,"street_side_max_distance":6,"heading_tolerance":9}}}
+    , "", null, null);
+    try testing.expectEqualDeep(@TypeOf(places){
+        .radius = 1,
+        .max_radius = 7,
+        .minimum_reachability = 2,
+        .max_reachability = 8,
+        .search_cutoff = 3,
+        .heading_tolerance = 9,
+        .node_snap_tolerance = 4,
+        .street_side_tolerance = 5,
+        .street_side_max_distance = 6,
+    }, places_set.config.serviceConfig().limits.places);
+    try testing.expectError(error.InvalidNodeSnapTolerance, decode(state.allocator(),
+        \\{"loki":{"service_defaults":{"node_snap_tolerance":-1}}}
+    , "", null, null));
+    for ([_][]const u8{
+        "\"bundle_path\":\"a\",\"bundles\":[{\"name\":\"us\",\"path\":\"b\"}]",
+        "\"bundles\":[{\"name\":\"us\",\"path\":\"a\"},{\"name\":\"us\",\"path\":\"b\"}]",
+        "\"bundles\":[{\"name\":\"../us\",\"path\":\"a\"}]",
+        "\"refresh\":{\"bundle\":\"a&b\"}",
+    }, [_]anyerror{ error.InvalidBundles, error.InvalidBundleName, error.InvalidBundleName, error.InvalidBundleName }) |text, expected| {
+        const whole = try std.fmt.allocPrint(state.allocator(), "{{\"zig_routing\":{{{s}}}}}", .{text});
+        try testing.expectError(expected, decode(state.allocator(), whole, "", null, null));
     }
     try testing.expectError(error.InvalidSkadiMinResample, decode(state.allocator(),
         \\{"service_limits":{"skadi":{"min_resample":0}}}

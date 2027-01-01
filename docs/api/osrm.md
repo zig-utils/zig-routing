@@ -12,6 +12,8 @@
 | `linear_references` | `linear_references` per route: every edge in the binary OpenLR format, in base64. Valhalla's JSON has them too |
 | `recostings` | `duration_<name>` and `weight_<name>` for every route, leg and step, or null for a vehicle that may not go there |
 | `shape_format` | `polyline6`, `polyline5` or `geojson`; `no_shape` leaves out the line of the route |
+| `filters` with the attribute `incidents` | `incidents` per leg, with the points of its line where each begins and ends |
+| `filters` with `shape_attributes.congestion` or `shape_attributes.closure` | the live `congestion` in the `annotation`, and the `closures` of a leg |
 | `generalize` | `0` gives an overview of the route that still has every turn |
 
 A trace gives `matchings` instead of `routes`, and `tracepoints` instead of

@@ -23,7 +23,11 @@ Reload with SIGHUP if every reading matters.
 | `zr_dataset_reloads_total` | Changes to a newer graph |
 | `zr_metric_cache_*_total` | Hits, misses and builds of the metrics that guide searches. They start again at zero with every graph |
 | `zr_metric_cache_file_bytes`, `zr_metric_cache_bytes` | Metrics and tables that are mapped from files, and those that no file could be written for |
+| `zr_guide_cache_*` | Searches that used the guide of an earlier one to the same place, places that have one, evictions, and bytes of the guides that are not in use. They start again at zero with every graph |
 | `zr_response_cache_*` | Hits, misses, evictions and bytes of the kept answers, if `response_cache_bytes` is set. They start again at zero with every graph |
+
+A server with several `bundles` has the last four rows of the table and
+`zr_dataset_reloads_total` for each of them, with its name in the label `bundle`.
 
 The time to read a request from the network and to send the answer is not
 counted. The trace actions count finding the streets as `search`.

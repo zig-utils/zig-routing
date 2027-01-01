@@ -7,6 +7,7 @@ pub const cch = @import("cch.zig");
 pub const cells = @import("cells.zig");
 pub const files = @import("files.zig");
 pub const guide = @import("guide.zig");
+pub const kept = @import("kept.zig");
 pub const metric = @import("metric.zig");
 pub const metric_file = @import("metric_file.zig");
 pub const near = @import("near.zig");

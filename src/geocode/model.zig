@@ -98,7 +98,10 @@ pub const Admin = extern struct {
     attr: packed struct(u32) {
         division: Division,
         level: u8,
-        reserved: u21 = 0,
+        /// It comes from the point of a place, or only from addresses, and not
+        /// from a boundary. Then `osm_id` is not that of a relation.
+        is_point: bool = false,
+        reserved: u20 = 0,
     },
 };
 
@@ -195,13 +198,19 @@ pub const Section = enum(u32) {
     admin_polygons = 16,
     admin_rings = 17,
     admin_coordinates = 18,
+    objects = 19,
+    way_order = 20,
 
     pub fn addressSection(self: Section) bool {
-        return @backingInt(self) >= @backingInt(Section.country_codes) and !self.geometrySection();
+        return @backingInt(self) >= @backingInt(Section.country_codes) and @backingInt(self) <= @backingInt(Section.postcodes);
     }
 
     pub fn geometrySection(self: Section) bool {
-        return @backingInt(self) >= @backingInt(Section.admin_polygons);
+        return @backingInt(self) >= @backingInt(Section.admin_polygons) and @backingInt(self) <= @backingInt(Section.admin_coordinates);
+    }
+
+    pub fn objectSection(self: Section) bool {
+        return @backingInt(self) >= @backingInt(Section.objects);
     }
 
     pub fn filename(self: Section) [:0]const u8 {
@@ -224,6 +233,8 @@ pub const Section = enum(u32) {
             .admin_polygons => "admin-polygons.bin",
             .admin_rings => "admin-rings.bin",
             .admin_coordinates => "admin-coordinates.bin",
+            .objects => "objects.bin",
+            .way_order => "way-order.bin",
         };
     }
 
@@ -243,6 +254,7 @@ pub const Section = enum(u32) {
             .interpolations => Interpolation,
             .postcodes => Postcode,
             .admin_polygons => AdminPolygon,
+            .objects, .way_order => u32,
         };
     }
 };

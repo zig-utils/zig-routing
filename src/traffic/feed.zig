@@ -5,6 +5,8 @@ const csv = @import("../build/gtfs/csv.zig");
 const keys = @import("../graph/edge_keys.zig");
 const live = @import("live.zig");
 const expiry = @import("expiry.zig");
+const Update = @import("sheet.zig").Update;
+const incidents = @import("incidents.zig");
 const EdgeId = @import("../graph/format.zig").EdgeId;
 const Allocator = std.mem.Allocator;
 
@@ -198,6 +200,7 @@ pub const Report = struct {
 };
 
 pub const Feeder = struct {
+    dir: io.Directory,
     writer: live.Writer,
     ages: expiry.Ages,
     index: keys.View,
@@ -212,13 +215,68 @@ pub const Feeder = struct {
             else => return err,
         };
         errdefer writer.close();
-        return .{ .writer = writer, .ages = try expiry.Ages.open(a, dir, writer.view, deadline), .index = index, .max_age = max_age };
+        writer.setMaxAge(max_age);
+        const own = try dir.again();
+        errdefer own.close();
+        return .{ .dir = own, .writer = writer, .ages = try expiry.Ages.open(a, dir, writer.view, deadline), .index = index, .max_age = max_age };
     }
 
     pub fn close(self: Feeder) void {
         self.ages.close();
         self.writer.close();
+        self.dir.close();
     }
+
+    /// Replace all incidents by those of `input`, see `incidents.encode`. The
+    /// speeds stay as they are.
+    pub fn setIncidents(self: *Feeder, a: Allocator, input: []const u8, now: u64, deadline: io.Deadline) !incidents.Report {
+        const graph = self.writer.graph;
+        var report: incidents.Report = .{};
+        errdefer report.deinit(a);
+        const bytes = try incidents.encode(a, input, Streets{ .feeder = self }, graph.uuid, graph.edges.len, now, &report, deadline);
+        defer a.free(bytes);
+        const aligned = try a.alignedAlloc(u8, .of(incidents.Header), bytes.len);
+        defer a.free(aligned);
+        @memcpy(aligned, bytes);
+        const places = (try incidents.View.parse(aligned, graph.uuid, graph.edges.len)).places;
+
+        // The marks follow the file: in between, a request may miss an
+        // incident, but it never finds a street of the old file in the new one.
+        try self.ages.prepare(self.writer.view, deadline);
+        try self.dir.writeAtomic(incidents.filename, bytes);
+        var batch: ?live.Batch = try self.writer.begin(now);
+        var next: usize = 0;
+        for (self.writer.view.blocks, 0..) |block, group| {
+            if (group % 1024 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            var mask = block.mask;
+            while (mask != 0) : (mask &= mask - 1) {
+                const id: u32 = @intCast(group * 64 + @ctz(mask));
+                while (next < places.len and places[next].edge < id) next += 1;
+                const marked = next < places.len and places[next].edge == id;
+                const edge: EdgeId = @fromBackingInt(id);
+                var record = self.writer.view.record(edge).?;
+                if (record.has_incidents == marked) continue;
+                record.has_incidents = marked;
+                _ = try batch.?.put(edge, record);
+            }
+        }
+        // The batch makes the overlay new, so old speeds have to go with it.
+        _ = try self.expireDue(&batch, now, deadline);
+        _ = try self.finish(&batch, now, deadline);
+        return report;
+    }
+
+    const Streets = struct {
+        feeder: *const Feeder,
+
+        pub fn edge(self: Streets, key: keys.Key) !?EdgeId {
+            return self.feeder.index.find(key);
+        }
+
+        pub fn drivable(self: Streets, id: EdgeId) bool {
+            return self.feeder.writer.view.slot(id) != null;
+        }
+    };
 
     pub fn apply(self: *Feeder, a: Allocator, input: []const u8, kind: Format, now: u64, deadline: io.Deadline) !Report {
         var parser = Input.init(a, input, kind);
@@ -244,19 +302,7 @@ pub const Feeder = struct {
                         _ = try missing.getOrPut(a, observation.key);
                         continue;
                     };
-                    const slot = self.writer.view.slot(id) orelse {
-                        report.not_drivable += 1;
-                        continue;
-                    };
-                    const existing = self.ages.observed[@backingInt(slot)];
-                    if (timestamp < existing) {
-                        report.older_observations += 1;
-                        continue;
-                    }
-                    const stale = expiry.isDue(timestamp, now, self.max_age);
-                    try self.put(&batch, now, id, if (stale) .unknown else observation.record, if (stale) 0 else timestamp);
-                    report.applied += 1;
-                    report.expired += @intFromBool(stale);
+                    try self.offer(&batch, &report, id, observation.record, timestamp, now);
                 },
             }
         }
@@ -265,6 +311,47 @@ pub const Feeder = struct {
         errdefer report.deinit(a);
         report.metadata = try self.finish(&batch, now, deadline);
         return report;
+    }
+
+    /// Apply records of streets that are known already.
+    pub fn applyUpdates(self: *Feeder, updates: []const Update, now: u64, deadline: io.Deadline) !Report {
+        var report: Report = .{};
+        var batch: ?live.Batch = null;
+        try self.ages.prepare(self.writer.view, deadline);
+        for (updates, 0..) |update, i| {
+            if (i % 1024 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            report.rows += 1;
+            const timestamp = update.observed_at orelse now;
+            if (timestamp == 0 or timestamp > now) {
+                report.out_of_range += 1;
+                continue;
+            }
+            try self.offer(&batch, &report, update.edge, update.record, timestamp, now);
+        }
+        report.expired += try self.expireDue(&batch, now, deadline);
+        report.metadata = try self.finish(&batch, now, deadline);
+        return report;
+    }
+
+    fn offer(self: *Feeder, batch: *?live.Batch, report: *Report, id: EdgeId, record: live.Record, timestamp: u64, now: u64) !void {
+        const slot = self.writer.view.slot(id) orelse {
+            report.not_drivable += 1;
+            return;
+        };
+        if (timestamp < self.ages.observed[@backingInt(slot)]) {
+            report.older_observations += 1;
+            return;
+        }
+        const stale = expiry.isDue(timestamp, now, self.max_age);
+        // Nothing new. Without this a feed that repeats itself would make
+        // everybody read the overlay again.
+        if (!stale and timestamp == self.ages.observed[@backingInt(slot)] and std.meta.eql(self.writer.view.record(id), @as(?live.Record, record))) {
+            report.applied += 1;
+            return;
+        }
+        try self.put(batch, now, id, if (stale) .unknown else record, if (stale) 0 else timestamp);
+        report.applied += 1;
+        report.expired += @intFromBool(stale);
     }
 
     pub fn expire(self: *Feeder, now: u64, deadline: io.Deadline) !usize {
@@ -299,7 +386,10 @@ pub const Feeder = struct {
 
     fn put(self: *Feeder, batch: *?live.Batch, now: u64, edge: EdgeId, record: live.Record, timestamp: u64) !void {
         if (batch.* == null) batch.* = try self.writer.begin(now);
-        const slot = try batch.*.?.put(edge, record);
+        // Speeds come and go without the incidents.
+        var word = record;
+        if (self.writer.view.record(edge)) |known| word.has_incidents = known.has_incidents;
+        const slot = try batch.*.?.put(edge, word);
         self.ages.update(slot, edge, timestamp);
     }
 

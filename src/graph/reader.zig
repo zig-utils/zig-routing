@@ -3,6 +3,8 @@
 const std = @import("std");
 const live = @import("../traffic/live.zig");
 const predicted = @import("../traffic/predicted.zig");
+const Limits = @import("../traffic/limits.zig").Limits;
+const traffic_incidents = @import("../traffic/incidents.zig");
 const io = @import("../infra/io.zig");
 const format = @import("format.zig");
 const class_table = @import("class_table.zig");
@@ -31,6 +33,7 @@ pub const Bundle = struct {
     view: View,
     live_overlay: ?live.Reader = null,
     predicted_overlay: ?predicted.Reader = null,
+    incidents: ?traffic_incidents.Source = null,
 
     pub fn open(path: []const u8) !Bundle {
         return openDescribed(path, null);
@@ -80,6 +83,8 @@ pub const Bundle = struct {
         if (try live.Reader.open(dir, result.view.dataset_uuid, result.view.edges.len, deadline)) |overlay| {
             result.live_overlay = overlay;
             result.view.live_traffic = overlay.view;
+            result.incidents = .{ .dir = try dir.again(), .uuid = result.view.dataset_uuid, .edge_count = result.view.edges.len };
+            result.view.incidents = result.incidents;
         }
         if (try predicted.Reader.open(dir, result.view.dataset_uuid, result.view.edges.len, deadline)) |overlay| {
             result.predicted_overlay = overlay;
@@ -90,6 +95,7 @@ pub const Bundle = struct {
 
     pub noinline fn close(self: *Bundle) void {
         if (self.predicted_overlay) |overlay| overlay.close();
+        if (self.incidents) |source| source.dir.close();
         if (self.live_overlay) |overlay| overlay.close();
         for (kinds) |kind| self.mappings.get(kind).unmap();
         self.* = undefined;
@@ -156,6 +162,10 @@ pub const View = struct {
     headers: Headers,
     dataset_uuid: format.DatasetUuid,
     live_traffic: ?live.View = null,
+    /// Kept by a server that looks at new live speeds.
+    speed_limits: ?*const Limits = null,
+    /// Only a graph with live speeds has incidents.
+    incidents: ?traffic_incidents.Source = null,
     predicted_traffic: ?predicted.View = null,
     nodes: []const format.NodeHot,
     edges: []const format.EdgeHot,

@@ -27,10 +27,29 @@ threshold returns error 175. Successful responses use
 `Cache-Control: public, max-age=1800` by default. Change the cache
 lifetime with `loki.service_defaults.mvt_max_age`.
 
-Feature IDs and directional ID properties use dense graph IDs. The flat
-native graph reports `tile_level=0`. The graph renderer covers the
-`edges` and `nodes` layers. Unknown live speeds use Valhalla's 254 km/h
-sentinel, with zero breakpoints and congestion.
+A server with several graphs draws the streets of all of them, whose IDs may
+repeat. Feature IDs and directional ID properties use dense graph IDs. The flat
+native graph reports `tile_level=0`. The layers are `edges`,
+`nodes`, `access_restrictions` and `incidents`. There is no `shortcuts` layer,
+because the graph stores no shortcuts. Unknown live speeds use Valhalla's
+254 km/h sentinel, with zero breakpoints and congestion.
+
+The `access_restrictions` layer has a line for each limit of a street in each
+direction, at the zoom levels that show the street. `edge_id` is the direction,
+`type` the kind of limit, `modes` the mask of travel modes it holds for, and
+`except_destination` tells whether traffic to the street may ignore it. `value`
+is in metres or tons, true or false for dangerous goods, a number of axles, or
+the packed time range of opening hours. The ID of a feature is the edge ID times
+65,536 plus the number of the limit in that direction. Attribute filters do not
+apply to this layer, as in Valhalla.
+
+The `incidents` layer has a line for the part of the street that an incident
+is on. An incident at a single point, or with a `display_ll`, also has a point.
+Its properties are the `incident.*` filter attributes. Three details differ
+from Valhalla 3.9.3. An incident on the opposite direction of a street is
+measured from the start of that direction, a point incident does not hide the
+ones after it on the same street, and points carry the incident ID as well.
+The country codes are those of the street.
 
 ## Oracle and latency checks
 

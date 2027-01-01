@@ -177,7 +177,7 @@ pub const Profile = struct {
     }
 
     fn hasClassCost(self: *const Profile, class: *const EdgeClass) bool {
-        return self.may_allow_edges or self.pathClassAllowed(class);
+        return self.may_allow_edges or self.pathClassAllowed(&base.smooth(class));
     }
 
     fn capSpeed(self: *const Profile, edge: EdgeHot, kph: u8) u8 {
@@ -244,6 +244,9 @@ pub const PathCheck = struct {
     closed: bool = false,
     closure_pruning: bool = false,
     allow_destination_only: bool = true,
+    /// A search checks the limits on its own, as the ends of a trip may
+    /// exceed them.
+    limits: bool = true,
     previous_access: base.AccessState = .{},
     time: ?graph.datetime.Local = null,
 };
@@ -279,7 +282,7 @@ pub const Kernel = struct {
             !permission.allowedExclusions(from, to)) return .{ .allowed = false };
 
         const edge = try view.edge(id);
-        if (edge.cls.cold_checks == 0 or permission.flags.contains(.ignore_restrictions))
+        if (!check.limits or edge.cls.cold_checks == 0 or permission.flags.contains(.ignore_restrictions))
             return .{ .state = .{ .destination_only = candidate.flags.destination_only_hgv } };
         var previous_access = check.previous_access;
         previous_access.destination_only = previous_destination;

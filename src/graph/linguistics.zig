@@ -132,6 +132,7 @@ pub const Entry = extern struct {
 
 pub const Tag = enum(u8) {
     layer = 1,
+    bike_share_station = 3,
     level = 4,
     level_ref = 5,
     levels = 8,
@@ -141,7 +142,7 @@ pub const Tag = enum(u8) {
 
     pub fn valid(self: Tag) bool {
         return switch (self) {
-            .layer, .level, .level_ref, .levels, .tunnel, .bridge => true,
+            .layer, .bike_share_station, .level, .level_ref, .levels, .tunnel, .bridge => true,
             else => false,
         };
     }

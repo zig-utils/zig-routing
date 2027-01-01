@@ -6,6 +6,7 @@ const address_format = @import("address_format.zig");
 const bundle = @import("bundle.zig");
 const format = @import("index_model.zig");
 const model = @import("model.zig");
+const place = @import("place.zig");
 const retrieve = @import("query_retrieve.zig");
 const Allocator = std.mem.Allocator;
 const weights = retrieve.weights;
@@ -30,11 +31,21 @@ pub const Bounds = struct {
     }
 };
 
+/// How `near` weighs against the importance of a place. Neither can be more
+/// than by default, which the bounds of a search rely on.
+pub const Pull = struct {
+    near: f32 = weights.near,
+    scale_m: f64 = weights.near_scale_m,
+    importance: f32 = 1,
+};
+
 pub const Filters = struct {
     language: []const u8 = "",
     near: ?geo.PointLL = null,
+    pull: Pull = .{},
     bounds: ?Bounds = null,
     layers: std.EnumSet(format.Kind) = .full,
+    rules: ?*const place.Rules = null,
 };
 
 pub const Result = struct {
@@ -100,8 +111,53 @@ pub fn maxBonus(filters: Filters) u32 {
         @as(u32, if (filters.language.len != 0) weights.language else 0);
 }
 
-pub fn nearBonus(distance: f64) u32 {
-    return @intFromFloat(weights.near / (1.0 + distance / weights.near_scale_m));
+/// The score of the words of a query, by how much of the place they are.
+/// Hauptstraße comes before Alte Hauptstraße for who asks for it. A street in
+/// Utrecht comes before the shop FC Utrecht on it, and before its houses.
+pub fn textScore(data: bundle.Data, document: format.Document, text: u32, asked: retrieve.Asked) !u32 {
+    const names = retrieve.record(data, document).names;
+    if (document.kind == .address and data.addresses[document.row].street.len != 0 and asked.name == 0) {
+        const words = countWords(try data.addresses[document.row].street.get(data.text));
+        // Its number is a word too, if nobody asked for it.
+        return wholeness(text, weights.street, asked.street, words + @intFromBool(!asked.number));
+    }
+    // The kind of a street and its direction count as words of a street.
+    const own = if (document.kind == .street) asked.name + asked.street else asked.name;
+    if (own == 0) return text;
+    return wholeness(text, weights.name, own, countWords(try ownName(data, names)));
+}
+
+/// The score `text` when `asked` words of a name with so many were asked for,
+/// each worth `weight` as part of the whole name and a city's word otherwise.
+fn wholeness(text: u32, weight: u32, asked: u32, words: u32) u32 {
+    const surplus = (weight - weights.city) * asked;
+    return text - @min(text, surplus - share(surplus, asked, words)) + share(weights.whole_name, asked, words);
+}
+
+/// The part of `whole` that `asked` of so many words are worth.
+fn share(whole: u32, asked: u32, words: u32) u32 {
+    return if (words <= asked) whole else whole * asked / words;
+}
+
+fn countWords(name: []const u8) u32 {
+    var words: u32 = 0;
+    var parts = std.mem.tokenizeAny(u8, name, " -/.,()'&:");
+    while (parts.next()) |_| words += 1;
+    return words;
+}
+
+fn ownName(data: bundle.Data, span: model.Span) ![]const u8 {
+    for (try span.get(data.names)) |label| if (label.language.len == 0) return label.text.get(data.text);
+    return "";
+}
+
+pub fn nearBonus(pull: Pull, distance: f64) u32 {
+    return @intFromFloat(pull.near / (1.0 + distance / pull.scale_m));
+}
+
+fn weighed(pull: Pull, raw: u16) u32 {
+    const full = importance(raw);
+    return if (pull.importance == 1) full else @intFromFloat(pull.importance * @as(f32, @floatFromInt(full)));
 }
 
 pub fn evaluate(
@@ -119,8 +175,9 @@ pub fn evaluate(
     if (country != .unknown and feature.hierarchy.country != country) return null;
     const point = feature.coordinate.toPoint();
     if (filters.bounds) |bounds| if (!bounds.contains(point)) return null;
-    var score = text_score + importance(hit.importance) + weights.layers[@backingInt(document.kind)];
-    if (filters.near) |near| score += nearBonus(near.distance(point));
+    if (filters.rules) |rules| if (!try rules.allow(data, document)) return null;
+    var score = text_score + weighed(filters.pull, hit.importance) + weights.layers[@backingInt(document.kind)];
+    if (filters.near) |near| score += nearBonus(filters.pull, near.distance(point));
     if (filters.language.len != 0 and (try selectName(data, feature.names, filters.language, deadline)).preferred)
         score += weights.language;
     return .{ .hit = hit, .document = document, .score = score };
@@ -150,9 +207,13 @@ fn baseLanguage(tag: []const u8) []const u8 {
     return tag[0 .. std.mem.indexOfScalar(u8, tag, '-') orelse tag.len];
 }
 
+pub fn nameOf(data: bundle.Data, span: model.Span, language: []const u8, deadline: io.Deadline) ![]const u8 {
+    return (try selectName(data, span, language, deadline)).text;
+}
+
 pub fn adminName(data: bundle.Data, id: model.AdminId, language: []const u8, deadline: io.Deadline) ![]const u8 {
     const admin = try data.admin(id) orelse return "";
-    return (try selectName(data, admin.names, language, deadline)).text;
+    return nameOf(data, admin.names, language, deadline);
 }
 
 pub fn assembleAll(a: Allocator, data: bundle.Data, top: Top, language: []const u8, deadline: io.Deadline) ![]Result {

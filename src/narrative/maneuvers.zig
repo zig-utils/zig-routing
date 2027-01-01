@@ -375,6 +375,14 @@ const Builder = struct {
             const common = try self.commonBaseNames(current.nameList(), self.nameStyle(index), value.street_names, value.name_style);
             if (common.len < current.nameList().len) value.begin_street_names = current.nameList();
         }
+        if (node.isBikeShare()) if (self.leg.prevEdge(index, 1)) |previous| {
+            const modes = [2]trip.TravelMode{ previous.value.travel_mode, value.travel_mode };
+            if (std.meta.eql(modes, .{ .kBicycle, .kPedestrian }))
+                value.bss_maneuver_type = .kReturnBikeAtBikeShare
+            else if (std.meta.eql(modes, .{ .kPedestrian, .kBicycle }))
+                value.bss_maneuver_type = .kRentBikeAtBikeShare;
+            if (value.bss_maneuver_type != .kNoneAction) value.bss_info = node.value.bss_info orelse .{};
+        };
         if (current.value.sign) |sign| {
             value.signs.guide_onto_streets = sign.guide_onto_streets;
             value.signs.guide_toward_locations = sign.guide_toward_locations;

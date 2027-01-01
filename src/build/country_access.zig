@@ -51,9 +51,8 @@ pub fn compile(gpa: std.mem.Allocator, input: ?admin.View, deadline: io.Deadline
             else => continue,
         };
         const iso = try index.text(country.iso_code);
-        if (iso.len != 2 or iso[0] == 0) continue;
         out.* = .{
-            .iso = std.mem.readInt(u16, iso[0..2], .little),
+            .iso = if (iso.len == 2 and iso[0] != 0) std.mem.readInt(u16, iso[0..2], .little) else 0,
             .rules = defaults(try index.text(country.name), try index.text(country.english_name)),
         };
     }

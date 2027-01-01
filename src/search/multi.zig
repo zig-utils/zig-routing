@@ -43,6 +43,8 @@ pub const Route = struct {
     total: Cost,
     retried: bool,
     invariant_time: bool = false,
+    /// Searched backwards from the clock of the last waypoint.
+    arrive_by: bool = false,
 };
 
 pub const Options = struct {
@@ -100,7 +102,9 @@ pub fn guidedRoute(engine: anytype, arena: *scratch.Arena, kernel: anytype, loca
         retried = true;
         break :blk try findPairs(engine, arena, kernel, locations, reachable, options, false, guide, control);
     };
-    return assemble(a, engine.view, locations, ranked, paths, retried, options.search.timing.invariant, control);
+    var found = try assemble(a, engine.view, locations, ranked, paths, retried, options.search.timing.invariant, control);
+    found.arrive_by = options.date_time_type == .arrive_by;
+    return found;
 }
 
 /// The route of a path that was found by other means, between two locations.
@@ -116,8 +120,26 @@ pub fn single(a: std.mem.Allocator, view: *const graph.reader.View, locations: [
     return assemble(a, view, locations, ranked, .{ .paths = &.{path}, .times = times }, false, clock.invariant, control);
 }
 
+/// The route of a path that was priced without a time. The clock of the
+/// place that has one tells that of the other.
+pub fn untimed(a: std.mem.Allocator, view: *const graph.reader.View, locations: []const api.Location, ranked: []const endpoints.Ranked, path: endpoints.Path, kind: api.DateTimeType, now: i64, control: search.Control) !Route {
+    const first = path.segments[0].edge;
+    const last = path.segments[path.segments.len - 1].edge;
+    if (kind != .arrive_by) return single(a, view, locations, ranked, path, try startTiming(view, first, kind, locations[0].date_time, now, control), control);
+    const arrival = try startTiming(view, last, kind, locations[1].date_time, now, control);
+    if (!arrival.start.valid) return single(a, view, locations, ranked, path, .{}, control);
+    const times = try a.dupe(TimeInfo, &.{ try arrival.at(view, try edgeHead(view, first), @ceil(path.secs - 0.5), .reverse), arrival.start });
+    return assemble(a, view, locations, ranked, .{ .paths = &.{path}, .times = times }, false, false, control);
+}
+
 fn isThrough(kind: api.LocationType) bool {
     return kind == .through or kind == .break_through;
+}
+
+/// Whether the turns of a trip are checked, also at its start. Nothing is
+/// known of an engine that has kernels of its own, which all do.
+fn turnsAreChecked(comptime K: type) bool {
+    return K == void or @hasDecl(K, "allowedTurn");
 }
 
 fn isBreak(kind: api.LocationType) bool {
@@ -177,11 +199,17 @@ fn findPairs(engine: anytype, arena: *scratch.Arena, kernel: anytype, locations:
                 const passing = if (reverse) &to else &from;
                 passing.* = try filter(a, passing.*, .{ .edge = edge }, control);
                 restricted = passing.*;
-                pair_options.forbid_initial_uturn = true;
+                // The costings only turn round where the street ends, and
+                // there the trip has no other way to go on.
+                pair_options.forbid_initial_uturn = comptime !turnsAreChecked(@TypeOf(kernel));
             }
         }
         const potential = try guide.aim(pair_options.direction, if (reverse) from.all else to.all, control);
-        const path = endpoints.routeRanked(engine, arena, kernel, from, to, pair_options, potential, control) catch |err| {
+        const result = if (comptime @hasDecl(@typeInfo(@TypeOf(engine)).pointer.child, "routePair"))
+            engine.routePair(arena, pair, from, to, pair_options, control)
+        else
+            endpoints.routeRanked(engine, arena, kernel, from, to, pair_options, potential, control);
+        const path = result catch |err| {
             if (err != error.NoPath or !allow_reach_retry) return err;
             if (restricted) |choice| {
                 if (choice.preferred_count != 0 and
