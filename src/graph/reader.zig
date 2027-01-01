@@ -107,15 +107,20 @@ pub const Bundle = struct {
         for (kinds) |kind| {
             if (stopping.load(.acquire)) return;
             const mapping = self.mappings.get(kind);
-            placeMapping(mapping, kind.placement(), lock_hot);
+            placeMapping(mapping, kind.placement(), lock_hot, stopping);
         }
+    }
+
+    /// Read what every node shares with others, wherever a search begins.
+    pub fn warmTurns(self: *const Bundle, stopping: *const std.atomic.Value(bool)) void {
+        for ([_]Kind{ .turns, .turn_sides }) |kind| self.touch(kind, 0, std.math.maxInt(u64), stopping);
     }
 
     /// Read what a search that begins in a cell of the node order needs: the
     /// part that every section has for the cell, and for the separators around
     /// it, which every way up the hierarchy goes through. Cells whose place in
     /// `done` is set were read before.
-    /// The turns are not in the order of the nodes, and are read as a whole.
+    /// The turns are not in the order of the nodes, see `warmTurns`.
     pub fn warmCell(self: *const Bundle, index: u32, done: *std.DynamicBitSetUnmanaged, stopping: *const std.atomic.Value(bool)) void {
         const cells = self.view.dissection_cells orelse return;
         if (index >= cells.len) return;
@@ -177,11 +182,12 @@ pub const Bundle = struct {
     }
 };
 
-fn placeMapping(mapping: anytype, placement: format.Placement, lock_hot: bool) void {
+fn placeMapping(mapping: anytype, placement: format.Placement, lock_hot: bool, stopping: *const std.atomic.Value(bool)) void {
     switch (placement) {
         .hot => {
             mapping.adviseAll(.huge_page) catch {};
-            mapping.adviseAll(.will_need) catch {};
+            // Linux reads no more than about a megabyte for the advice alone.
+            mapping.touch(0, mapping.bytes.len, stopping);
             if (lock_hot) mapping.lock() catch {};
         },
         .cold => mapping.adviseAll(.random) catch {},
@@ -191,6 +197,8 @@ fn placeMapping(mapping: anytype, placement: format.Placement, lock_hot: bool) v
 
 test "placement continues when the IO shim rejects advice and page locks" {
     const Failure = struct {
+        bytes: [3]u8 = @splat(0),
+        touched: usize = 0,
         advice: std.EnumSet(io.Advice) = .{},
         lock_attempts: u8 = 0,
 
@@ -199,21 +207,28 @@ test "placement continues when the IO shim rejects advice and page locks" {
             return error.InvalidArgument;
         }
 
+        fn touch(self: *@This(), offset: usize, len: usize, stopping: *const std.atomic.Value(bool)) void {
+            if (!stopping.load(.monotonic)) self.touched += offset + len;
+        }
+
         fn lock(self: *@This()) error{AccessDenied}!void {
             self.lock_attempts += 1;
             return error.AccessDenied;
         }
     };
     var mapping: Failure = .{};
-    placeMapping(&mapping, .warm, true);
+    const stopping: std.atomic.Value(bool) = .init(false);
+    placeMapping(&mapping, .warm, true, &stopping);
     try std.testing.expect(mapping.advice.count() == 0 and mapping.lock_attempts == 0);
-    placeMapping(&mapping, .cold, true);
+    placeMapping(&mapping, .cold, true, &stopping);
     try std.testing.expectEqual(std.EnumSet(io.Advice).initOne(.random), mapping.advice);
     try std.testing.expectEqual(@as(u8, 0), mapping.lock_attempts);
-    placeMapping(&mapping, .hot, false);
-    try std.testing.expect(mapping.advice.contains(.huge_page) and mapping.advice.contains(.will_need));
+    try std.testing.expectEqual(0, mapping.touched);
+    placeMapping(&mapping, .hot, false, &stopping);
+    try std.testing.expect(mapping.advice.contains(.huge_page));
+    try std.testing.expectEqual(mapping.bytes.len, mapping.touched);
     try std.testing.expectEqual(@as(u8, 0), mapping.lock_attempts);
-    placeMapping(&mapping, .hot, true);
+    placeMapping(&mapping, .hot, true, &stopping);
     try std.testing.expectEqual(@as(u8, 1), mapping.lock_attempts);
 }
 
