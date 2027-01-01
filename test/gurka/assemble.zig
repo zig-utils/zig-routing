@@ -9350,7 +9350,9 @@ test "a server reads ahead at its start where requests went before" {
     const nodes = current.active.raw.bundle.recordSpan(.nodes, 1, 3).?;
     try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(view.nodes[1..3]), current.active.raw.bundle.mappings.get(.nodes).bytes[nodes.offset..][0..nodes.len]);
     // Every cell can be read, whatever the list says.
-    for (0..view.dissection_cells.?.len + 1) |cell| current.active.raw.bundle.warmCell(@intCast(cell), &stopping);
+    var done: std.DynamicBitSetUnmanaged = try .initEmpty(a, view.dissection_cells.?.len);
+    for (0..view.dissection_cells.?.len + 1) |cell| current.active.raw.bundle.warmCell(@intCast(cell), &done, &stopping);
+    try testing.expectEqual(done.bit_length, done.count());
 
     // A new graph gets the places from the old one, not from the file.
     try directory.writeAtomic(recent_places.filename, "broken");
