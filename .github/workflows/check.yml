@@ -29,6 +29,6 @@ jobs:
           test -x zig-out/bin/zr
           [ -s r.osm.pbf ] || curl -sfL --retry 30 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o r.osm.pbf https://download.geofabrik.de/europe/netherlands-260101.osm.pbf
           zig-out/bin/zr build r.osm.pbf --output nl --work-dir work --threads 4 --order nested_dissection > build.log 2>&1 || { tail -c 2000 build.log; exit 1; }
-          rm -rf work r.osm.pbf; du -sh nl; free -m; lscpu | grep "Model name"
+          rm -rf work; du -sh nl; free -m; lscpu | grep "Model name"
           dd if=nl/edges.bin of=/dev/null bs=1M iflag=direct 2>&1 | tail -1
           for costing in auto pedestrian; do python3 -I probe/diag.py $costing; done
