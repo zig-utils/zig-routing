@@ -763,7 +763,7 @@ test "the first answers do not depend on how many are asked for" {
     var ways: std.ArrayList(gurka.OsmWay) = .empty;
     try ways.append(a, way(1, &.{ 1, 2, 3, 4, 1 }, &.{}));
     // No more than are asked for below, so that a search for as many sees all.
-    for (0..95) |i| {
+    for (0..85) |i| {
         const id: i64 = @intCast(10 + 2 * i);
         const x = 1 + (random.float(f64) - 0.5) * 0.1;
         const y = 1 + (random.float(f64) - 0.5) * 0.1;
@@ -772,7 +772,7 @@ test "the first answers do not depend on how many are asked for" {
         const tags: []const gurka.Tag = switch (i % 5) {
             0 => &.{ .{ .key = "place", .value = if (i % 2 == 0) "town" else "hamlet" }, .{ .key = "population", .value = try std.fmt.allocPrint(a, "{d}", .{random.uintLessThan(u32, 90_000)}) }, name, local },
             1, 2 => &.{ .{ .key = "addr:housenumber", .value = try std.fmt.allocPrint(a, "{d}", .{random.intRangeAtMost(u32, 1, 12)}) }, .{ .key = "addr:street", .value = name.value } },
-            3 => &.{ .{ .key = "shop", .value = "bakery" }, name, local },
+            3 => if (i % 2 == 0) &.{ .{ .key = "shop", .value = "bakery" }, name, local } else &.{ .{ .key = "shop", .value = "bakery" }, name, .{ .key = "addr:housenumber", .value = "7" }, .{ .key = "addr:street", .value = local.value } },
             else => &.{},
         };
         try nodes.append(a, node(id, x, y, try a.dupe(gurka.Tag, tags)));
@@ -804,6 +804,7 @@ test "the first answers do not depend on how many are asked for" {
         if (i % 4 < 2) filters.near = .init(1 + (random.float(f64) - 0.5) * 0.1, 1 + (random.float(f64) - 0.5) * 0.1);
         if (i % 8 == 1) filters.pull = .{ .near = 90, .scale_m = 4000, .importance = 0.5 };
         if (i % 5 == 0) filters.language = "fr";
+        if (i % 6 == 0) filters.bounds = .{ .west = 0.98, .south = 0.97, .east = 1.03, .north = 1.02 };
         if (i % 7 == 0) filters.layers = .init(.{ .street = true, .poi = true });
         for ([_]usize{ 1, 4, 10 }) |limit| {
             const few = try typing.suggest(arena, .{ .text = text, .filters = filters, .limit = limit }, .none);
