@@ -653,3 +653,293 @@ fn expectPart(body: []const u8, part: []const u8) !void {
     errdefer std.debug.print("{s}\nis not in\n{s}\n", .{ part, body });
     try std.testing.expect(std.mem.indexOf(u8, body, part) != null);
 }
+
+test "a place without a boundary is found by the towns around it and by its address" {
+    const testing = std.testing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/towns.osm.pbf", .{temporary.sub_path});
+    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/towns", .{temporary.sub_path});
+    const residential: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const boundary: gurka.Tag = .{ .key = "boundary", .value = "administrative" };
+    const Make = struct {
+        fn town(kind: []const u8, name: []const u8) [2]gurka.Tag {
+            return .{ .{ .key = "place", .value = kind }, .{ .key = "name", .value = name } };
+        }
+
+        fn house(number: []const u8, street: []const u8, city: []const u8) [3]gurka.Tag {
+            return .{ .{ .key = "addr:housenumber", .value = number }, .{ .key = "addr:street", .value = street }, .{ .key = "addr:city", .value = city } };
+        }
+    };
+    const dataset: gurka.Dataset = .{
+        .nodes = &.{
+            node(1, 0, 0, &.{}),                                                                                                                                                  node(2, 2, 0, &.{}),                                                                                                                                                                                                     node(3, 2, 2, &.{}),                                                 node(4, 0, 2, &.{}),
+            node(11, 1, 1, &Make.town("city", "Northfield")),                                                                                                                     node(12, 1.1, 1, &Make.town("village", "Millbrook")),                                                                                                                                                                    node(13, 1.01, 1, &Make.town("suburb", "Harbour")),                  node(21, 1.001, 1.001, &.{}),
+            node(22, 1.002, 1.001, &.{}),                                                                                                                                         node(23, 1.1, 1.001, &.{}),                                                                                                                                                                                              node(24, 1.101, 1.001, &.{}),                                        node(25, 1.6, 1.6, &.{}),
+            node(26, 1.601, 1.6, &.{}),                                                                                                                                           node(31, 1.0015, 1.0011, &Make.house("7", "Oak Lane", "Northfield")),                                                                                                                                                    node(32, 1.1005, 1.0011, &Make.house("7", "Oak Lane", "Millbrook")), node(33, 1.6005, 1.6001, &Make.house("9", "Elm Lane", "Faraway")),
+            node(34, 1.0016, 1.0012, &.{ .{ .key = "tourism", .value = "museum" }, .{ .key = "name", .value = "Landmuseum" }, .{ .key = "short_name", .value = "LMN;Landes" } }), node(35, 1.0017, 1.0011, &.{ .{ .key = "shop", .value = "bicycle" }, .{ .key = "name", .value = "Northfield Bikes" }, .{ .key = "addr:street", .value = "Oak Lane" }, .{ .key = "addr:city", .value = "Northfield" } }),
+        },
+        .ways = &.{
+            way(101, &.{ 1, 2, 3, 4, 1 }, &.{}),
+            way(111, &.{ 21, 22 }, &.{ .{ .key = "name", .value = "Oak Lane" }, residential }),
+            way(112, &.{ 23, 24 }, &.{ .{ .key = "name", .value = "Oak Lane" }, residential }),
+            way(113, &.{ 25, 26 }, &.{ .{ .key = "name", .value = "Elm Lane" }, residential }),
+            way(114, &.{ 22, 34 }, &.{ .{ .key = "name", .value = "Old Oak Lane" }, residential }),
+        },
+        .relations = &.{
+            .{
+                .id = 201,
+                .members = &.{.{ .kind = .way, .id = 101, .role = "outer" }},
+                .tags = &.{ boundary, .{ .key = "admin_level", .value = "2" }, .{ .key = "ISO3166-1:alpha2", .value = "US" }, .{ .key = "name", .value = "Land" } },
+            },
+            .{
+                .id = 202,
+                .members = &.{.{ .kind = .way, .id = 101, .role = "outer" }},
+                .tags = &.{ boundary, .{ .key = "admin_level", .value = "4" }, .{ .key = "ISO3166-2", .value = "US-QX" }, .{ .key = "name", .value = "Quarrystate" } },
+            },
+        },
+    };
+    try dataset.writePbf(a, source);
+    const report = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
+    // Northfield, Harbour, Millbrook and Faraway.
+    try testing.expectEqual(4, report.settlements);
+    _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
+    var places = try geocode.Geocoder.open(testing.allocator, output, .none);
+    defer places.close();
+    var svc: routing.api.service.Service = .{ .geocoder = &places };
+    const town: Asked = .{ .svc = &svc, .arena = a };
+
+    try town.expect("/photon/api?q=7+Oak+Lane+Northfield&layer=house", &.{31});
+    try town.expect("/photon/api?q=7+Oak+Lane+Millbrook&layer=house", &.{32});
+    // The streets have no address of their own.
+    try town.expect("/photon/api?q=Oak+Lane+Millbrook&layer=street", &.{112});
+    // A town that is only in addresses, and a state by its code and its name.
+    try town.expect("/photon/api?q=9+Elm+Lane+Faraway&layer=house", &.{33});
+    try town.expect("/photon/api?q=Elm+Lane+QX&layer=street", &.{113});
+    try town.expect("/photon/api?q=Elm+Lane+Quarrystate&layer=street", &.{113});
+    // The whole name comes before a longer one.
+    try town.expect("/photon/api?q=Oak+Lane+Northfield&layer=street", &.{ 111, 114 });
+    // The street comes before the shop and the house on it, and the shop is
+    // found by its own name.
+    try town.expect("/photon/api?q=Oak+Lane+Northfield&limit=1", &.{111});
+    try town.expect("/photon/api?q=Northfield+Bikes&limit=1", &.{35});
+    try town.expect("/photon/api?q=7+Oak+Lane+Northfield&limit=1", &.{31});
+    // One wrong word does not lose the rest.
+    try town.expect("/photon/api?q=9+Elm+Lane+Zzyzx&layer=house", &.{33});
+    try town.expect("/photon/api?q=Zzyzx+Qwerty+Lane", &.{});
+    // Other names are found, and the proper one is shown.
+    try testing.expect(std.mem.indexOf(u8, try town.get("/photon/api?q=landes", "", 200), "\"name\":\"Landmuseum\"") != null);
+    // The number of the point of a town is not that of a relation.
+    try testing.expectEqual(null, geocode.objects.findRegion(places.data(), 11));
+}
+
+test "the code of a state says how its streets are written" {
+    const testing = std.testing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/state.osm.pbf", .{temporary.sub_path});
+    const residential: gurka.Tag = .{ .key = "highway", .value = "residential" };
+    const Case = struct { code: []const u8, streets: [2][]const u8, postcode: []const u8, first: []const []const u8, second: []const []const u8, house: []const []const u8 };
+    const cases = [_]Case{
+        .{
+            .code = "US-QX",
+            .streets = .{ "Main Street Northwest", "Oakgate Avenue" },
+            .postcode = "20001-4217",
+            .first = &.{ "Main+St+NW", "Main+Street+Northw", "Main+St" },
+            .second = &.{ "Oakgate+Ave", "Oak+Gate+Avenue", "Oak+Gaet+Avenue" },
+            .house = &.{ "20001", "20001-4217", "7+Main+St+NW+20001" },
+        },
+        .{
+            .code = "DE-QY",
+            .streets = .{ "Schulstraße", "Obere Landstraße" },
+            .postcode = "12345",
+            .first = &.{ "Schulstr.", "Schulstra", "Schulstrsse", "Schul+Strasse" },
+            .second = &.{ "Obere+Landstr", "Obere+Landstras", "Landsrtasse" },
+            .house = &.{ "12345", "Schulstr+7" },
+        },
+    };
+    for (cases) |case| {
+        const dataset: gurka.Dataset = .{
+            .nodes = &.{
+                node(1, 0, 0, &.{}),      node(2, 2, 0, &.{}),      node(3, 2, 2, &.{}),    node(4, 0, 2, &.{}),
+                node(21, 1.001, 1, &.{}), node(22, 1.002, 1, &.{}), node(23, 1.1, 1, &.{}), node(24, 1.101, 1, &.{}),
+                node(31, 1.0015, 1.0001, &.{
+                    .{ .key = "addr:housenumber", .value = "7" },
+                    .{ .key = "addr:street", .value = case.streets[0] },
+                    .{ .key = "addr:postcode", .value = case.postcode },
+                }),
+            },
+            .ways = &.{
+                way(101, &.{ 1, 2, 3, 4, 1 }, &.{}),
+                way(111, &.{ 21, 22 }, &.{ .{ .key = "name", .value = case.streets[0] }, residential }),
+                way(112, &.{ 23, 24 }, &.{ .{ .key = "name", .value = case.streets[1] }, residential }),
+            },
+            .relations = &.{.{
+                .id = 202,
+                .members = &.{.{ .kind = .way, .id = 101, .role = "outer" }},
+                .tags = &.{
+                    .{ .key = "boundary", .value = "administrative" },
+                    .{ .key = "admin_level", .value = "4" },
+                    .{ .key = "ISO3166-2", .value = case.code },
+                    .{ .key = "name", .value = "Quarrystate" },
+                },
+            }},
+        };
+        try dataset.writePbf(a, source);
+        const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/{s}", .{ temporary.sub_path, case.code });
+        _ = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
+        _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
+        var places = try geocode.Geocoder.open(testing.allocator, output, .none);
+        defer places.close();
+        var svc: routing.api.service.Service = .{ .geocoder = &places };
+        const town: Asked = .{ .svc = &svc, .arena = a };
+        for (case.first) |text| try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&q={s}", .{text}), &.{111});
+        for (case.second) |text| try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&q={s}", .{text}), &.{112});
+        for (case.house) |text| try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=house&q={s}", .{text}), &.{31});
+        // The street comes before the house on it, and the language of the
+        // answer changes nothing about how its name is read.
+        for (case.first) |text| for ([_][]const u8{ "default", "en", "de" }) |language|
+            try town.expect(try std.fmt.allocPrint(a, "/photon/api?limit=1&lang={s}&q={s}", .{ language, text }), &.{111});
+
+        const data = places.data();
+        const country = data.streets[0].record.hierarchy.country;
+        try testing.expectEqualStrings(case.code[0..2], try data.countryIso(country));
+        var view = (try geocode.admin_geometry.View.open(testing.allocator, data, .none)).?;
+        defer view.close();
+        try testing.expectEqual(country, (try view.lookup(a, .init(1, 1), .none)).country);
+        try testing.expectEqual(null, geocode.objects.findRegion(data, 0));
+    }
+}
+
+test "short words are known in each language of a country" {
+    const testing = std.testing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/languages.osm.pbf", .{temporary.sub_path});
+    const Street = struct { name: []const u8, asked: []const []const u8 };
+    const Country = struct { iso: []const u8, streets: []const Street };
+    const countries = [_]Country{
+        .{ .iso = "CH", .streets = &.{
+            .{ .name = "Avenue de la Gare", .asked = &.{ "Av.+de+la+Gare", "Ave+de+la+Gare", "av+gare" } },
+            .{ .name = "Via dell'Orso", .asked = &.{ "V.+dell'Orso", "Via+Orso", "via+dell'or" } },
+            .{ .name = "Piazza San Carlo", .asked = &.{ "P.za+San+Carlo", "P.zza+S.+Carlo", "Pza+S+Carlo" } },
+            .{ .name = "Bergstrasse", .asked = &.{ "Bergstr.", "Berg+Str." } },
+        } },
+        .{ .iso = "LU", .streets = &.{
+            .{ .name = "Rue d'Itzig", .asked = &.{ "R.+d'Itzig", "rue+itzig", "rue+d'itz" } },
+            .{ .name = "Haaptstrooss", .asked = &.{ "Haapt+Str.", "Haaptstr" } },
+            .{ .name = "Boulevard Royal", .asked = &.{ "Bd+Royal", "Blvd.+Royal" } },
+        } },
+        .{ .iso = "BE", .streets = &.{
+            .{ .name = "Kerkstraat", .asked = &.{ "Kerkstr.", "Kerk+str." } },
+            .{ .name = "Chaussée de Gand", .asked = &.{ "Chée+de+Gand", "chaussee+gand" } },
+        } },
+        .{ .iso = "NL", .streets = &.{
+            .{ .name = "Voorstraat", .asked = &.{ "voorstr", "Voorstr.", "voor+straat", "voorstrat" } },
+            .{ .name = "Amsterdamsestraatweg", .asked = &.{ "amsterdamsestrweg", "Amsterdamse+Straatweg" } },
+            .{ .name = "Burgemeester Reigerstraat", .asked = &.{ "Burg.+Reigerstr", "burg+reigerstraat" } },
+        } },
+    };
+    var nodes: std.ArrayList(gurka.OsmNode) = .empty;
+    var ways: std.ArrayList(gurka.OsmWay) = .empty;
+    var relations: std.ArrayList(gurka.OsmRelation) = .empty;
+    for (countries, 0..) |country, i| {
+        const west: f64 = @floatFromInt(4 * i);
+        const first: i64 = @intCast(100 * (i + 1));
+        const corners = [_][2]f64{ .{ 0, 0 }, .{ 2, 0 }, .{ 2, 2 }, .{ 0, 2 } };
+        for (corners, 0..) |corner, k| try nodes.append(a, node(first + @as(i64, @intCast(k)), west + corner[0], corner[1], &.{}));
+        try ways.append(a, way(first, try a.dupe(i64, &.{ first, first + 1, first + 2, first + 3, first }), &.{}));
+        try relations.append(a, .{
+            .id = first,
+            .members = try a.dupe(gurka.OsmMember, &.{.{ .kind = .way, .id = first, .role = "outer" }}),
+            .tags = try a.dupe(gurka.Tag, &.{
+                .{ .key = "boundary", .value = "administrative" },    .{ .key = "admin_level", .value = "2" },
+                .{ .key = "ISO3166-1:alpha2", .value = country.iso }, .{ .key = "name", .value = country.iso },
+            }),
+        });
+        for (country.streets, 1..) |street, k| {
+            const id = first + 10 * @as(i64, @intCast(k));
+            const lat = 0.5 + 0.1 * @as(f64, @floatFromInt(k));
+            try nodes.append(a, node(id, west + 1, lat, &.{}));
+            try nodes.append(a, node(id + 1, west + 1.001, lat, &.{}));
+            try ways.append(a, way(id, try a.dupe(i64, &.{ id, id + 1 }), try a.dupe(gurka.Tag, &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = street.name } })));
+        }
+    }
+    const dataset: gurka.Dataset = .{ .nodes = nodes.items, .ways = ways.items, .relations = relations.items };
+    try dataset.writePbf(a, source);
+    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/languages", .{temporary.sub_path});
+    _ = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
+    _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
+    var places = try geocode.Geocoder.open(testing.allocator, output, .none);
+    defer places.close();
+    var svc: routing.api.service.Service = .{ .geocoder = &places };
+    const town: Asked = .{ .svc = &svc, .arena = a };
+    for (countries, 0..) |country, i| for (country.streets, 1..) |street, k| for (street.asked) |text|
+        try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&q={s}", .{text}), &.{@intCast(100 * (i + 1) + 10 * k)});
+}
+
+test "a text is read in the languages of all countries" {
+    const testing = std.testing;
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var temporary = testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const source = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/countries.osm.pbf", .{temporary.sub_path});
+    const Make = struct {
+        fn country(comptime iso: []const u8, comptime name: []const u8) [4]gurka.Tag {
+            return .{ .{ .key = "boundary", .value = "administrative" }, .{ .key = "admin_level", .value = "2" }, .{ .key = "ISO3166-1:alpha2", .value = iso }, .{ .key = "name", .value = name } };
+        }
+        fn street(comptime name: []const u8) [2]gurka.Tag {
+            return .{ .{ .key = "highway", .value = "residential" }, .{ .key = "name", .value = name } };
+        }
+    };
+    const dataset: gurka.Dataset = .{
+        .nodes = &.{
+            node(1, 0, 0, &.{}),                                                                                    node(2, 2, 0, &.{}),                                                                                                      node(3, 2, 2, &.{}),  node(4, 0, 2, &.{}),
+            node(5, 4, 0, &.{}),                                                                                    node(6, 6, 0, &.{}),                                                                                                      node(7, 6, 2, &.{}),  node(8, 4, 2, &.{}),
+            node(21, 1, 1, &.{}),                                                                                   node(22, 1.001, 1, &.{}),                                                                                                 node(23, 5, 1, &.{}), node(24, 5.001, 1, &.{}),
+            node(11, 5, 1.001, &.{ .{ .key = "place", .value = "town" }, .{ .key = "name", .value = "Steinau" } }), node(12, 5.0005, 1.0001, &.{ .{ .key = "tourism", .value = "museum" }, .{ .key = "name", .value = "Museum Bergland" } }),
+            node(13, 5.0007, 1.0001, &.{ .{ .key = "addr:housenumber", .value = "7" }, .{ .key = "addr:street", .value = "Schulstraße" }, .{ .key = "addr:postcode", .value = "54321" }, .{ .key = "addr:city", .value = "Steinau" } }),
+        },
+        .ways = &.{
+            way(101, &.{ 1, 2, 3, 4, 1 }, &.{}),
+            way(102, &.{ 5, 6, 7, 8, 5 }, &.{}),
+            way(111, &.{ 21, 22 }, &Make.street("Mill Street")),
+            way(112, &.{ 23, 24 }, &Make.street("Schulstraße")),
+        },
+        .relations = &.{
+            .{ .id = 201, .members = &.{.{ .kind = .way, .id = 101, .role = "outer" }}, .tags = &Make.country("US", "Quarryland") },
+            .{ .id = 202, .members = &.{.{ .kind = .way, .id = 102, .role = "outer" }}, .tags = &Make.country("DE", "Bergland") },
+        },
+    };
+    try dataset.writePbf(a, source);
+    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/countries", .{temporary.sub_path});
+    _ = try geocode.extract.build(testing.allocator, source, output, .{ .workers = 2 }, .none);
+    _ = try geocode.index_build.build(testing.allocator, output, 1, .none);
+    var places = try geocode.Geocoder.open(testing.allocator, output, .none);
+    defer places.close();
+    var svc: routing.api.service.Service = .{ .geocoder = &places };
+    const town: Asked = .{ .svc = &svc, .arena = a };
+    for ([_][]const u8{ "Mill+St", "Mill+St.", "Mill+St+Quarryland", "Mill+St,+Quarryland", "Mill+St,+US" }) |text|
+        try town.expect(try std.fmt.allocPrint(a, "/photon/api?q={s}", .{text}), &.{111});
+    for ([_][]const u8{ "Schulstr", "Schulstr.", "Schul+Str.", "Schulstr+Bergland", "Schulstr.,+Bergland", "Schulstr,+DE", "Schulstrsse" }) |text|
+        try town.expect(try std.fmt.allocPrint(a, "/photon/api?layer=street&lang=en&q={s}", .{text}), &.{112});
+    try town.expectPlaces("/nominatim/search?q=Schulstr.&limit=1&format=json", &.{112});
+    try testing.expectEqual(2, places.typing.search.locales.len);
+    // A country may stand at the end, also while its name is that of a place.
+    try town.expect("/photon/api?limit=1&q=Steinau+Bergland", &.{11});
+    try town.expect("/photon/api?limit=1&q=Museum+Bergland", &.{12});
+    try town.expect("/photon/api?limit=1&q=Steinau+Quarryland", &.{});
+    for ([_][]const u8{ "D-54321", "DE-54321", "D-54321+Steinau", "54321" }) |text|
+        try town.expect(try std.fmt.allocPrint(a, "/photon/api?limit=1&layer=house&q={s}", .{text}), &.{13});
+}
