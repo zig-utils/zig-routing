@@ -10532,6 +10532,17 @@ test "a trace of a route gives the route back with its maneuvers" {
         .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape\":[{{\"lat\":{d},\"lon\":{d}}}]}}", .{ via.lat, via.lng }), .code = 123 },
         .{ .body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"edge_walk\",\"shape\":[{{\"lat\":{d},\"lon\":{d}}},{{\"lat\":{d},\"lon\":{d}}}]}}", .{ ends[0].lat, ends[0].lng, ends[1].lat, ends[1].lng }), .code = 443 },
     }) |case| try testing.expectEqual(case.code, (try endpoint.post(a, "/trace_route", case.body, 400)).get("error_code").?.integer);
+
+    // With no street near any point there is nothing to match. With one near
+    // some of them there is no path.
+    for ([_]struct { lat: f64, route: i64, attributes: i64 }{
+        .{ .lat = via.lat + 0.011, .route = 443, .attributes = 443 },
+        .{ .lat = via.lat, .route = 442, .attributes = 444 },
+    }) |case| {
+        const body = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"map_snap\",\"shape\":[{{\"lat\":{d},\"lon\":{d},\"radius\":15}},{{\"lat\":{d},\"lon\":{d},\"radius\":15}}]}}", .{ case.lat, via.lng, via.lat + 0.01, via.lng });
+        try testing.expectEqual(case.route, (try endpoint.post(a, "/trace_route", body, 400)).get("error_code").?.integer);
+        try testing.expectEqual(case.attributes, (try endpoint.post(a, "/trace_attributes", body, 400)).get("error_code").?.integer);
+    }
 }
 
 test "a gap in a trace starts another route" {
