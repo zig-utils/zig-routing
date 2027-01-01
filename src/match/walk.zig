@@ -76,7 +76,9 @@ const Walker = struct {
         return true;
     }
 
-    fn endOfEdge(self: *Walker, id: EdgeId, hot: *const graph.format.EdgeHot, from: u32, metres: f32) !?u32 {
+    /// The first point of the trace past `tried` at which the street that
+    /// was entered at `from` can end.
+    fn endOfEdge(self: *Walker, id: EdgeId, hot: *const graph.format.EdgeHot, from: u32, tried: u32, metres: f32) !?u32 {
         const end = (try self.view.coordinate(@fromBackingInt(hot.head))).toPoint();
         var length: f32 = 0;
         for (self.trace[from + 1 ..], from + 1..) |point, index| {
@@ -84,6 +86,7 @@ const Walker = struct {
             try self.prepareThrough(index);
             length += self.distances[index];
             if (length > lengthLimit(metres)) break;
+            if (index <= tried) continue;
             if (point.point.approxEql(end) and metres < lengthLimit(length)) {
                 if (hot.geom.len_m == 0 and index == from + 1) return @intCast(index);
                 if (try self.matchShape(id, from, @intCast(index))) return @intCast(index);
@@ -147,7 +150,7 @@ const Walker = struct {
                     if (ancestor.node == head) break :next null;
                 }
                 break :next @as(?u32, from);
-            } else try self.endOfEdge(id, hot, from, @floatFromInt(hot.geom.len_m));
+            } else try self.endOfEdge(id, hot, from, from, @floatFromInt(hot.geom.len_m));
             if (next) |point| {
                 try self.path.append(a, .{ .segment = .{ .edge = id, .begin = 0, .end = 1 }, .first = from, .last = point });
                 try self.frames.append(a, try self.frame(head, point));
@@ -165,7 +168,12 @@ const Walker = struct {
             if (!(origin.percent_along >= 0 and origin.percent_along <= 1)) return error.InvalidCandidate;
             const hot = try self.view.edge(origin.id);
             const metres = @as(f32, @floatFromInt(hot.geom.len_m)) * (1 - origin.percent_along);
-            if (try self.endOfEdge(origin.id, hot, 0, metres)) |point| {
+            // Where the last points of the street are closer together than
+            // the tolerance, each of them looks like its end. Valhalla
+            // gives up after the first. The streets that follow match
+            // their whole shape, so only one point fits them.
+            var tried: u32 = 0;
+            while (try self.endOfEdge(origin.id, hot, 0, tried, metres)) |point| {
                 try self.loadTargets(destination);
                 try self.path.append(a, .{
                     .segment = .{ .edge = origin.id, .begin = origin.percent_along, .end = 1 },
@@ -173,7 +181,7 @@ const Walker = struct {
                     .last = point,
                 });
                 if (try self.descend(@fromBackingInt(hot.head), point)) return self.path.items;
-                return error.NoEdgeWalk;
+                tried = point;
             }
             if (!try self.withinLength(lengthLimit(metres))) continue;
             try self.loadTargets(destination);
