@@ -30,6 +30,16 @@ pub const Bounds = struct {
         else
             self.west <= point.lng or point.lng <= self.east;
     }
+
+    /// Whether it has a point from `low` to `high`, which do not span the
+    /// antimeridian.
+    pub fn meets(self: Bounds, low: geo.PointLL, high: geo.PointLL) bool {
+        if (high.lat < self.south or low.lat > self.north) return false;
+        return if (self.west <= self.east)
+            self.west <= high.lng and low.lng <= self.east
+        else
+            self.west <= high.lng or low.lng <= self.east;
+    }
 };
 
 /// How `near` weighs against the importance of a place. Neither can be more
@@ -183,13 +193,27 @@ pub const Reach = struct {
 
     /// False only if the bonus at `point` is less than `bonus`.
     pub fn mayGet(self: *Reach, bonus: u32, point: model.Coordinate) bool {
+        return self.someMayGet(bonus, point, point);
+    }
+
+    /// False only if the bonus is less than `bonus` everywhere from `low` to
+    /// `high`, which do not span the antimeridian.
+    pub fn someMayGet(self: *Reach, bonus: u32, low: model.Coordinate, high: model.Coordinate) bool {
         if (bonus == 0) return true;
         if (bonus > weights.near) return false;
         if (self.boxes[bonus] == null) self.boxes[bonus] = self.around(bonus);
         const box = self.boxes[bonus].?;
-        const lat = @abs(@as(f64, @floatFromInt(point.lat)) - self.near.lat * unit);
-        const lng = @abs(@as(f64, @floatFromInt(point.lng)) - self.near.lng * unit);
-        return lat <= @as(f64, @floatFromInt(box.lat)) and @min(lng, circle - lng) <= @as(f64, @floatFromInt(box.lng));
+        const lat = self.near.lat * unit;
+        const lng = self.near.lng * unit;
+        const south: f64 = @floatFromInt(low.lat);
+        const north: f64 = @floatFromInt(high.lat);
+        const west: f64 = @floatFromInt(low.lng);
+        const east: f64 = @floatFromInt(high.lng);
+        if (@max(0, south - lat, lat - north) > @as(f64, @floatFromInt(box.lat))) return false;
+        // To the nearer end, or the other way round the earth to the other one.
+        const aside = @max(west - lng, lng - east);
+        const around_earth = circle - @max(east - lng, lng - west);
+        return @min(aside, around_earth) <= @as(f64, @floatFromInt(box.lng));
     }
 
     fn around(self: Reach, bonus: u32) Box {
