@@ -15520,7 +15520,7 @@ test "walks cross squares that are mapped as areas" {
             if ((try view.class((try view.edge(id)).cls.class_id)).flags.node_connector) continue;
             const record = try view.coldRecord(id);
             const way = for (town.fixture.osm.ways) |way| {
-                if (way.id == record.way_id) break way;
+                if (way.id == @as(i64, @bitCast(record.wayId()))) break way;
             } else return error.TestUnexpectedResult;
             const area = way.tags.len == 0 or std.mem.eql(u8, way.tags[0].value, "pedestrian");
             var stored = record.osmNodes();
