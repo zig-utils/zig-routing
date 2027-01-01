@@ -657,6 +657,13 @@ fn buildFailure(a: Allocator, diagnostic: routing.build.driver.Diagnostic, err: 
 }
 
 /// What the configuration says about building a graph.
+/// The ids along a street include those at its ends.
+fn nodeIds(settings: config.Config.Mjolnir) ?routing.build.edges.NodeIds {
+    if (settings.keep_all_osm_node_ids orelse false) return .all;
+    if (settings.keep_osm_node_ids orelse false) return .ends;
+    return if (settings.keep_all_osm_node_ids == null and settings.keep_osm_node_ids == null) null else .none;
+}
+
 fn buildSettings(loaded: config.Config) routing.build.driver.Options {
     const configured = loaded.zig_routing;
     const settings = configured.build;
@@ -689,7 +696,9 @@ fn buildSettings(loaded: config.Config) routing.build.driver.Options {
             .use_rest_area = processing.use_rest_area,
             .use_urban_tag = processing.use_urban_tag,
             .import_bike_share_stations = loaded.mjolnir.import_bike_share_stations,
+            .pedestrian_areas = loaded.mjolnir.pedestrian_areas,
         },
+        .node_ids = nodeIds(loaded.mjolnir),
         .order = settings.order,
         .workers = settings.threads orelse configured.threads,
         .pbf_buffer_bytes = settings.pbf_buffer_bytes orelse routing.build.driver.default_pbf_buffer_bytes,

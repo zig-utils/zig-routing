@@ -40,6 +40,8 @@ const ferry_connections = @import("ferry_connections.zig");
 const grid = @import("../geo/grid.zig");
 const transit_stage = @import("transit_stage.zig");
 const bike_share = @import("bike_share.zig");
+const node_store = @import("node_store.zig");
+const pedestrian_areas = @import("pedestrian_areas.zig");
 const transit_connections = @import("transit_connections.zig");
 const gtfs = @import("gtfs/root.zig");
 const edge_key_hash = @import("edge_key_hash.zig");
@@ -57,6 +59,9 @@ pub const Options = struct {
     drive_side: ?edge_class.DriveSide = null,
     workers: usize = 0,
     content: edges.Content = .{},
+    node_ids: edges.NodeIds = .none,
+    /// The node at each point of the shapes, if all ids are kept.
+    shape_nodes: []const i64 = &.{},
     dem_source: ?elevation.Source = null,
     admin_drive_side: ?enhance.AdminDriveSide = null,
     admin_index: ?graph.admin.View = null,
@@ -165,14 +170,22 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     defer edge_file.close();
     const shape_file = try io.File.temporary(options.scratch_dir);
     defer shape_file.close();
+    const nodes_file = if (options.node_ids == .all) try io.File.temporary(options.scratch_dir) else null;
+    defer if (nodes_file) |file| file.close();
 
-    var source_stats = try edges.buildWithGeometry(gpa, source, .{ .edges = edge_file, .shapes = shape_file }, .{
+    const positions = if (options.content.pedestrian_areas) try io.File.temporary(options.scratch_dir) else null;
+    defer if (positions) |file| file.close();
+
+    var source_stats = try edges.buildWithGeometry(gpa, source, .{ .edges = edge_file, .shapes = shape_file, .node_ids = nodes_file, .nodes = positions }, .{
         .scratch_dir = options.scratch_dir,
         .workers = options.workers,
         .content = options.content,
+        .node_ids = options.node_ids,
         .deadline = options.deadline,
     }, &metadata, Metadata.way, Metadata.node, Metadata.culdesac);
     source_stats.dataset_ids.?.max_changeset = @max(source_stats.dataset_ids.?.max_changeset, relation_changeset);
+    if (positions) |file|
+        try metadata.connectAreas(source, .{ .edges = edge_file, .shapes = shape_file }, try node_store.Store.open(file), &source_stats, options.content);
     if (options.content.import_bike_share_stations)
         try metadata.connectStations(source, .{ .edges = edge_file, .shapes = shape_file }, &source_stats, options);
 
@@ -184,6 +197,9 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
     defer shape_map.unmap();
     const segments = try edge_map.slice(edges.Edge, 0, @intCast(source_stats.edges));
     const shape_points = try shape_map.slice(geo.FixedLL, 0, @intCast(source_stats.shape_points));
+    const nodes_map = if (nodes_file) |file| try io.Mapping.mapFd(file, .read_only) else null;
+    defer if (nodes_map) |mapped| mapped.unmap();
+    if (nodes_map) |mapped| options.shape_nodes = try checkpoint.array(i64, mapped);
 
     var plan = try Layout.plan(gpa, segments, shape_points, &metadata, options);
     defer plan.deinit(gpa);
@@ -199,6 +215,8 @@ pub fn build(gpa: Allocator, source: pbf.file.Stream, writer: *format.BundleWrit
         .topology = &topology,
         .segments = segments,
         .shape_points = shape_points,
+        .node_ids = options.node_ids,
+        .shape_nodes = options.shape_nodes,
         .ways = &metadata.ways,
         .metadata = &metadata,
         .admin_ids = if (admin_ids) |ids| ids.data else null,
@@ -338,6 +356,8 @@ pub fn buildStaged(
         .topology = &topology,
         .segments = segments,
         .shape_points = points,
+        .node_ids = options.node_ids,
+        .shape_nodes = options.shape_nodes,
         .ways = &metadata.ways,
         .metadata = metadata,
         .admin_ids = if (admin_ids) |ids| ids.data else null,
@@ -563,7 +583,7 @@ noinline fn writeEdgeKeys(gpa: Allocator, shared: *const Shared, plan: *const La
         const road_way = shared.metadata.transit_ways.get(segment.way_id);
         const kind: keys.Kind = if (road_way != null) .transit else .osm;
         const station_way = shared.metadata.station_ways.get(segment.way_id);
-        const way_id: i64 = if (road_way) |orig| @bitCast(orig) else if (station_way) |row| row.source else segment.way_id;
+        const way_id: i64 = if (road_way) |orig| @bitCast(orig) else shared.metadata.osmWay(if (station_way) |row| row.source else segment.way_id);
         records.data[2 * i] = .{
             .key = .{ .way_id = way_id, .begin_node = segment.from, .end_node = segment.to, .flags = .{ .kind = kind } },
             .edge = topology.placements.data[2 * i].slot,
@@ -721,6 +741,27 @@ const StationWay = extern struct {
     reversed: u32,
 };
 
+/// The ways across an area have an id of their own, since a street along its
+/// boundary may have that of the OSM way.
+const AreaWay = extern struct { id: i64, source: i64 };
+
+/// The streets as the search for entrances of areas sees them.
+const AreaStreets = struct {
+    segments: []const edges.Edge,
+    points: []const geo.FixedLL,
+    ways: *const Ways,
+
+    pub fn shape(self: AreaStreets, street: u32) ![]const geo.FixedLL {
+        return segmentShape(self.points, self.segments[street]);
+    }
+
+    pub fn walkable(self: AreaStreets, street: u32) ![2]bool {
+        const way = self.ways.get(self.segments[street].way_id) orelse return error.MissingWayAttributes;
+        const class = way.by_direction[0];
+        return .{ class.forwardAccess().pedestrian, class.reverseAccess().pedestrian };
+    }
+};
+
 /// The streets as the search for the closest to a station sees them.
 const StationStreets = struct {
     segments: []const edges.Edge,
@@ -813,6 +854,8 @@ pub const Metadata = struct {
     ways: Ways = .empty,
     /// The ways to bike share stations, by their made-up ids.
     station_ways: std.AutoHashMapUnmanaged(i64, StationWay) = .empty,
+    /// The OSM ways that bound areas, by the made-up ids of the ways across.
+    area_ways: std.AutoHashMapUnmanaged(i64, i64) = .empty,
     transit_ways: std.AutoHashMapUnmanaged(i64, u64) = .empty,
     transit_timezones: std.AutoHashMapUnmanaged(i64, graph.transit.Text) = .empty,
     transit_names: std.ArrayList(tags.names.Id) = .empty,
@@ -947,6 +990,61 @@ pub const Metadata = struct {
             while (connections.next()) |row| try rows_to_stations.append(self.gpa, row.*);
             try tx.writeArray(rows_to_stations.items, .bike_share_connections);
         }
+        if (self.area_ways.count() != 0) {
+            var rows_to_areas: std.ArrayList(AreaWay) = .empty;
+            defer rows_to_areas.deinit(self.gpa);
+            var across = self.area_ways.iterator();
+            while (across.next()) |entry| try rows_to_areas.append(self.gpa, .{ .id = entry.key_ptr.*, .source = entry.value_ptr.* });
+            try tx.writeArray(rows_to_areas.items, .area_ways);
+        }
+    }
+
+    /// The id that a way has in OSM.
+    fn osmWay(self: *const Metadata, id: i64) i64 {
+        return if (self.area_ways.count() == 0) id else self.area_ways.get(id) orelse id;
+    }
+
+    /// Lay ways across squares that are mapped as areas, after the streets.
+    pub noinline fn connectAreas(self: *Metadata, source: anytype, files: edges.Output, store: node_store.Store, stats: *edges.Stats, content: edges.Content) !void {
+        var catalog = try pedestrian_areas.collect(self.gpa, source, content, try lowestOsmId(&self.ways, self.deadline), self.deadline, self, way);
+        defer catalog.deinit();
+        if (stats.edges == 0) return;
+        const edge_map = try io.Mapping.mapFd(files.edges, .read_only);
+        defer edge_map.unmap();
+        const shape_map = try io.Mapping.mapFd(files.shapes, .read_only);
+        defer shape_map.unmap();
+        const Sink = struct {
+            metadata: *Metadata,
+            files: edges.Output,
+            stats: *edges.Stats,
+
+            pub fn add(sink: *@This(), area: pedestrian_areas.Area, from: i64, to: i64, shape: []const geo.FixedLL, metres: f64) !void {
+                if (sink.stats.edges >= std.math.maxInt(u32) / 2) return error.TooManyDirectedEdges;
+                const segment: edges.Edge = .{
+                    .way_id = area.id,
+                    .from = from,
+                    .to = to,
+                    .shape_offset = sink.stats.shape_points,
+                    .length_m = metres,
+                    .shape_count = std.math.cast(u32, shape.len) orelse return error.TooManyShapePoints,
+                    .flags = .{},
+                };
+                try sink.files.shapes.pwriteAll(std.mem.sliceAsBytes(shape), sink.stats.shape_points * @sizeOf(geo.FixedLL));
+                try sink.files.edges.pwriteAll(std.mem.asBytes(&segment), sink.stats.edges * @sizeOf(edges.Edge));
+                sink.stats.edges += 1;
+                sink.stats.shape_points += shape.len;
+                try sink.metadata.area_ways.put(sink.metadata.gpa, area.id, area.source);
+            }
+        };
+        var sink: Sink = .{ .metadata = self, .files = files, .stats = stats };
+        const found = try pedestrian_areas.connect(self.gpa, &catalog, store, AreaStreets{
+            .segments = try edge_map.slice(edges.Edge, 0, @intCast(stats.edges)),
+            .points = try shape_map.slice(geo.FixedLL, 0, @intCast(stats.shape_points)),
+            .ways = &self.ways,
+        }, try lowestOsmId(&self.nodes, self.deadline), &sink, self.deadline);
+        stats.nodes += found.nodes;
+        stats.pedestrian_areas = found.areas;
+        stats.pedestrian_area_ways = found.ways;
     }
 
     /// Put the stations of bike share schemes beside the nearest street for
@@ -1143,6 +1241,7 @@ pub const Metadata = struct {
             }
         }
         try self.loadStationWays(saved);
+        try self.loadAreaWays(saved);
     }
 
     pub fn deinit(self: *Metadata) void {
@@ -1150,6 +1249,7 @@ pub const Metadata = struct {
         self.controls.deinit(self.gpa);
         self.ways.deinit(self.gpa);
         self.station_ways.deinit(self.gpa);
+        self.area_ways.deinit(self.gpa);
         self.transit_ways.deinit(self.gpa);
         self.transit_timezones.deinit(self.gpa);
         self.transit_names.deinit(self.gpa);
@@ -1168,6 +1268,17 @@ pub const Metadata = struct {
         self.name_ids.deinit(self.gpa);
         self.levels.deinit(self.gpa);
         self.strings.deinit();
+    }
+
+    fn loadAreaWays(self: *Metadata, saved: *const checkpoint.Existing) !void {
+        if (saved.manifest.files.get(.area_ways) == null) return;
+        const mapped = try saved.map(.area_ways, self.deadline);
+        defer mapped.unmap();
+        for (try checkpoint.array(AreaWay, mapped), 0..) |row, i| {
+            try checkDeadline(self.deadline, i);
+            if (!self.ways.contains(row.id)) return error.InvalidCheckpoint;
+            try self.area_ways.putNoClobber(self.gpa, row.id, row.source);
+        }
     }
 
     fn loadStationWays(self: *Metadata, saved: *const checkpoint.Existing) !void {
@@ -1906,6 +2017,8 @@ const Shared = struct {
     topology: *Topology,
     segments: []const edges.Edge,
     shape_points: []const geo.FixedLL,
+    node_ids: edges.NodeIds = .none,
+    shape_nodes: []const i64 = &.{},
     ways: *const Ways,
     metadata: *const Metadata,
     admin_ids: ?[]const graph.admin.Id = null,
@@ -1917,6 +2030,23 @@ const Shared = struct {
 
     fn country(self: *const Shared, node: u32) country_access.Country {
         return if (self.admin_ids) |ids| self.countries[ids[node]] else .{};
+    }
+
+    /// The ids that the bundle keeps for a street from OSM.
+    fn osmNodes(self: *const Shared, segment: *const edges.Edge, ends: *[2]i64) ![]const u64 {
+        switch (self.node_ids) {
+            .none => return &.{},
+            .ends => {
+                ends.* = .{ segment.from, segment.to };
+                const kept: []const i64 = ends;
+                return @ptrCast(kept);
+            },
+            .all => {
+                if (segment.shape_offset > self.shape_nodes.len or segment.shape_count > self.shape_nodes.len - segment.shape_offset)
+                    return error.InvalidSegmentShape;
+                return @ptrCast(self.shape_nodes[@intCast(segment.shape_offset)..][0..segment.shape_count]);
+            },
+        }
     }
 
     fn adminDriveOnLeft(self: *const Shared, node: u32, options: *const Options) !?bool {
@@ -3345,12 +3475,12 @@ noinline fn buildCold(gpa: Allocator, shared: *const Shared, metadata: *Metadata
                 const seg = shared.segments[ref / 2];
                 const way = shared.ways.get(seg.way_id) orelse return error.MissingWayAttributes;
                 const station_way = if (metadata.station_ways.count() != 0) metadata.station_ways.get(seg.way_id) else null;
-                const way_id: u64 = if (station_way) |row|
-                    @bitCast(row.source)
-                else if (shared.transit != null)
-                    metadata.transit_ways.get(seg.way_id) orelse @bitCast(seg.way_id)
-                else
-                    @bitCast(seg.way_id);
+                const transit_way = if (shared.transit != null) metadata.transit_ways.get(seg.way_id) else null;
+                const way_id: u64 = transit_way orelse @bitCast(metadata.osmWay(if (station_way) |row| row.source else seg.way_id));
+                // Connections to stations and stops and the ways across
+                // areas have no nodes in OSM.
+                var ends: [2]i64 = undefined;
+                const osm_nodes: []const u64 = if (station_way == null and transit_way == null and !metadata.area_ways.contains(seg.way_id)) try shared.osmNodes(&seg, &ends) else &.{};
                 const station: []const u8 = if (station_way) |row| metadata.strings.get(row.info).? else "";
                 const active = refs[0..way.names.count];
                 const ref_start = way.names.ref_start;
@@ -3395,12 +3525,14 @@ noinline fn buildCold(gpa: Allocator, shared: *const Shared, metadata: *Metadata
                         .indoor = indoor,
                         .access_limits = access_limits,
                         .speed_limits = speed_limits,
+                        .osm_nodes = osm_nodes,
                     });
                 }
                 break :blk try builder.appendFull(way_id, way.speeds.limit, mean, shape, active, .{
                     .indoor = indoor,
                     .access_limits = access_limits,
                     .speed_limits = speed_limits,
+                    .osm_nodes = osm_nodes,
                 });
             } else try builder.append(0, 0, graph.cold.no_elevation, &.{ topo.coordinates[node], topo.coordinates[edge.head] }, &.{}, .{});
             index.data[slot] = graph.cold.directedIndex(record, reverse);

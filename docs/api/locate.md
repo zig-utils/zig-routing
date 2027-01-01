@@ -38,6 +38,10 @@ arrays and includes a reason in verbose mode.
 - `conditional_speed_limits` has the limits of `maxspeed:conditional`, in the
   order of the tag. Limits in miles per hour are converted, which Valhalla
   does not do.
+- `osm_node_ids` lists the OSM nodes along the street, or the two at its ends,
+  if the graph was built with `mjolnir.keep_all_osm_node_ids` or
+  `mjolnir.keep_osm_node_ids`. They follow the stored shape. Connections to
+  stations and stops have none.
 - `format: "osrm"` selects an [OSRM nearest-style response](https://project-osrm.org/docs/v5.24.0/api/#nearest-service)
   with one nearest waypoint per location and a `NoSegment` error when
   an input cannot snap. Each waypoint uses `[longitude, latitude]` and

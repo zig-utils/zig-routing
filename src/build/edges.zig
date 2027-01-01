@@ -13,6 +13,7 @@ const usage = @import("node_store/usage.zig");
 const way_shape = @import("way_shape.zig");
 const checkpoint = @import("checkpoint.zig");
 const culdesac = @import("culdesac.zig");
+const pedestrian_areas = @import("pedestrian_areas.zig");
 
 const Allocator = std.mem.Allocator;
 const Point = geo.FixedLL;
@@ -85,6 +86,9 @@ pub const Stats = struct {
     bike_share_stations: u64 = 0,
     /// Stations without a street for walking or for cycling close by.
     unconnected_bike_share_stations: u64 = 0,
+    /// Squares that can be crossed, and the ways across them.
+    pedestrian_areas: u64 = 0,
+    pedestrian_area_ways: u64 = 0,
     dataset_ids: ?osm.DatasetIds = null,
 };
 
@@ -105,6 +109,8 @@ pub const Content = struct {
     use_urban_tag: bool = false,
     /// Put the stations of bike share schemes into the graph.
     import_bike_share_stations: bool = false,
+    /// Lay ways across squares that are mapped as areas.
+    pedestrian_areas: bool = false,
 
     /// What a configuration says. The rest keeps its default.
     pub const Choice = struct {
@@ -117,6 +123,7 @@ pub const Content = struct {
         use_rest_area: ?bool = null,
         use_urban_tag: ?bool = null,
         import_bike_share_stations: ?bool = null,
+        pedestrian_areas: ?bool = null,
 
         pub fn over(self: Choice, content: Content) Content {
             var result = content;
@@ -127,7 +134,7 @@ pub const Content = struct {
         }
     };
 
-    fn holds(self: Content, attrs: *const tags.WayAttrs) bool {
+    pub fn holds(self: Content, attrs: *const tags.WayAttrs) bool {
         if (attrs.flags.pedestrian_area) return false;
         switch (attrs.use) {
             .driveway => if (attrs.private and !self.include_driveways) return false,
@@ -144,16 +151,24 @@ pub const Content = struct {
     }
 };
 
+/// Which ids of OSM nodes a graph keeps for its streets.
+pub const NodeIds = enum { none, ends, all };
+
 pub const Options = struct {
     scratch_dir: []const u8,
     workers: usize = 0,
     content: Content = .{},
+    node_ids: NodeIds = .none,
     deadline: io.Deadline = .none,
 };
 
 pub const Output = struct {
     edges: io.File,
     shapes: io.File,
+    /// The id of the node at each point, as i64, if all of them are kept.
+    node_ids: ?io.File = null,
+    /// Where to leave the positions of the nodes, if they are needed later.
+    nodes: ?io.File = null,
 };
 
 /// Build ordered arrays of Edge and Point in distinct, read/write scratch
@@ -196,8 +211,8 @@ pub fn buildWithGeometry(
     comptime observeNode: ?fn (@TypeOf(context), i64, tags.NodeAttrs) anyerror!void,
     comptime observeCuldesac: ?fn (@TypeOf(context), i64) anyerror!void,
 ) !Stats {
-    const store_file = try io.File.temporary(options.scratch_dir);
-    defer store_file.close();
+    const store_file = out.nodes orelse try io.File.temporary(options.scratch_dir);
+    defer if (out.nodes == null) store_file.close();
     var referenced = try usage.Usage.init(options.scratch_dir);
     defer referenced.deinit();
     var prep = try Preparation.init(gpa, options, observeCuldesac != null);
@@ -218,15 +233,17 @@ pub fn generate(
     comptime consumeWay: fn (@TypeOf(context), i64, tags.WayAttrs, pbf.block.TagIterator) anyerror!void,
     comptime observeCuldesac: ?fn (@TypeOf(context), i64) anyerror!void,
 ) !Stats {
-    if (out.edges.fd == out.shapes.fd) return error.InvalidEdgeOutput;
+    if (out.edges.fd == out.shapes.fd or (options.node_ids == .all) != (out.node_ids != null)) return error.InvalidEdgeOutput;
     const cuts = try prep.cuts.freeze(options.deadline);
     var used = try usage.Usage.init(options.scratch_dir);
     defer used.deinit();
     try out.edges.truncate(0);
     try out.shapes.truncate(0);
+    if (out.node_ids) |file| try file.truncate(0);
     errdefer {
         out.edges.truncate(0) catch {};
         out.shapes.truncate(0) catch {};
+        if (out.node_ids) |file| file.truncate(0) catch {};
     }
 
     const requested = if (options.workers == 0) std.Thread.getCpuCount() catch 1 else options.workers;
@@ -348,6 +365,7 @@ pub const Preparation = struct {
 
     pub fn selectWays(self: *Preparation, source: anytype, referenced: *usage.Usage) !void {
         try node_store.markReferenced(self.gpa, source, referenced, self.options.deadline, self, include);
+        if (self.options.content.pedestrian_areas) try pedestrian_areas.mark(self.gpa, source, referenced, self.options);
     }
 
     pub fn collectNodes(
@@ -541,6 +559,8 @@ const Worker = struct {
     ways: std.ArrayList(WayRecord),
     edges: std.ArrayList(Edge),
     shapes: std.ArrayList(Point),
+    /// Parallel to the shapes if all ids are kept.
+    node_ids: std.ArrayList(i64),
     candidates: std.ArrayList(Candidate),
     road_occurrences: std.ArrayList(culdesac.Occurrence),
     stats: Stats,
@@ -557,6 +577,7 @@ const Worker = struct {
         self.ways = .empty;
         self.edges = .empty;
         self.shapes = .empty;
+        self.node_ids = .empty;
         self.candidates = .empty;
         self.road_occurrences = .empty;
         self.stats = .{};
@@ -571,6 +592,7 @@ const Worker = struct {
         self.ways.deinit(gpa);
         self.edges.deinit(gpa);
         self.shapes.deinit(gpa);
+        self.node_ids.deinit(gpa);
         self.candidates.deinit(gpa);
         self.road_occurrences.deinit(gpa);
     }
@@ -579,6 +601,7 @@ const Worker = struct {
         self.ways.clearRetainingCapacity();
         self.edges.clearRetainingCapacity();
         self.shapes.clearRetainingCapacity();
+        self.node_ids.clearRetainingCapacity();
         self.candidates.clearRetainingCapacity();
         self.road_occurrences.clearRetainingCapacity();
         self.stats = .{};
@@ -631,6 +654,7 @@ const Worker = struct {
             if (start_edge == self.edges.items.len) {
                 self.shapes.shrinkRetainingCapacity(base);
             } else {
+                if (shared.options.node_ids == .all) try self.node_ids.appendSlice(gpa, refs);
                 try self.ways.append(gpa, .{ .source = way, .attrs = attrs });
             }
         }
@@ -861,6 +885,7 @@ fn StreamPass(comptime Context: type, comptime consumeWay: anytype) type {
             const base = self.stats.shape_points;
             const shape_bytes = std.mem.sliceAsBytes(worker.shapes.items);
             try self.out.shapes.pwriteAll(shape_bytes, base * @sizeOf(Point));
+            if (self.out.node_ids) |file| try file.pwriteAll(std.mem.sliceAsBytes(worker.node_ids.items), base * @sizeOf(i64));
             for (worker.ways.items, 0..) |way, i| {
                 try checkDeadline(deadline, i);
                 try consumeWay(self.context, way.source.id, way.attrs, way.source.tags);

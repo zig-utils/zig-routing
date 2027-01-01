@@ -286,7 +286,7 @@ const Query = struct {
             if (filter.exclude_restricted and !costing.meetsAccessRestrictions(edge)) return false;
         }
         if (filter.level != request.max_level) {
-            const record = try edge.graph_view.coldRecord(edge.id);
+            const record = try edge.graph_view.coldRecordWithDeadline(edge.id, self.deadline);
             return record.indoor.includes(filter.level, self.deadline);
         }
         return true;
@@ -299,7 +299,7 @@ const Query = struct {
             if (@min(diff, 360 - diff) > tolerance) return true;
         }
         if (self.location.preferred_layer) |layer| {
-            const record = try opposite.graph_view.coldRecord(opposite.id);
+            const record = try opposite.graph_view.coldRecordWithDeadline(opposite.id, self.deadline);
             if (layer != record.indoor.layer) return true;
         }
         const preferred = self.location.preferred_side;
@@ -404,7 +404,7 @@ const Work = struct {
     }
 
     fn decode(self: *Work, edge: DirectedEdge) ![]const geo.PointLL {
-        var record = try edge.graph_view.coldRecord(edge.id);
+        var record = try edge.graph_view.coldRecordWithDeadline(edge.id, self.query.deadline);
         record.reverse = false;
         const len = record.header.point_count;
         try self.fixed.resize(self.query.arena, len);

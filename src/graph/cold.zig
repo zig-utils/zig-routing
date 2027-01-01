@@ -50,7 +50,8 @@ const IndoorHeader = extern struct {
 const ReverseHeader = extern struct {
     attr: packed struct(u32) {
         name_count: u8,
-        reserved: u20 = 0,
+        reserved: u19 = 0,
+        osm_nodes: bool = false,
         speed_limits: bool = false,
         name_details: bool = false,
         inherit_names: bool = false,
@@ -186,16 +187,33 @@ pub fn chunkCount(records: u32) usize {
     return (@as(usize, records) + chunk_size - 1) / chunk_size;
 }
 
+/// Makes parts of the section readable that are not on this machine yet.
+/// Until then their bytes in the file are zeros.
+pub const Pages = struct {
+    context: *anyopaque,
+    need: *const fn (*anyopaque, usize, usize, io.Deadline) error{DeadlineExceeded}!void,
+};
+
 pub const View = struct {
     bytes: []const u8,
     header: Header,
     chunks_start: usize,
     names_start: usize,
     strings_start: usize,
+    /// Only for a section that is not complete.
+    pages: ?Pages = null,
+    /// How long a name may take that is not on this machine yet.
+    deadline: io.Deadline = .none,
 
     /// Validate directory bounds and sentinels without paging in the records.
     pub fn parse(bytes: []const u8) !View {
+        return parsePages(bytes, null, .none);
+    }
+
+    pub fn parsePages(bytes: []const u8, pages: ?Pages, deadline: io.Deadline) !View {
         if (bytes.len < @sizeOf(Header)) return error.TruncatedColdHeader;
+        const whole: View = .{ .bytes = bytes, .header = undefined, .chunks_start = 0, .names_start = 0, .strings_start = 0, .pages = pages, .deadline = deadline };
+        try whole.need(0, @sizeOf(Header) + @sizeOf(u64), deadline);
         const header = std.mem.bytesToValue(Header, bytes[0..@sizeOf(Header)]);
         if (header.record_count > high_bit or header.name_count > high_bit) return error.InvalidColdHeader;
         const chunks = chunkCount(header.record_count);
@@ -206,6 +224,9 @@ pub const View = struct {
         const name_entries = @as(u64, header.name_count) + 1;
         if (name_entries > (bytes.len - names_start) / @sizeOf(u64)) return error.InvalidNameDirectory;
         const strings_start = names_start + @as(usize, @intCast(name_entries)) * @sizeOf(u64);
+        try whole.need(chunks_start - @sizeOf(u64), @sizeOf(u64), deadline);
+        try whole.need(names_start, @sizeOf(u64), deadline);
+        try whole.need(strings_start - @sizeOf(u64), @sizeOf(u64), deadline);
         if (readInt(u64, bytes, @sizeOf(Header)) != 0 or
             readInt(u64, bytes, chunks_start - @sizeOf(u64)) != names_start - chunks_start)
             return error.InvalidColdDirectory;
@@ -218,7 +239,26 @@ pub const View = struct {
             .chunks_start = chunks_start,
             .names_start = names_start,
             .strings_start = strings_start,
+            .pages = pages,
         };
+    }
+
+    /// The same section for one request.
+    pub fn until(self: View, deadline: io.Deadline) View {
+        var copy = self;
+        copy.deadline = deadline;
+        return copy;
+    }
+
+    /// The caller checks the bounds afterwards, as for a complete section.
+    inline fn need(self: View, offset: usize, len: usize, deadline: io.Deadline) error{DeadlineExceeded}!void {
+        const pages = self.pages orelse return;
+        const start = @min(offset, self.bytes.len);
+        return pages.need(pages.context, start, @min(len, self.bytes.len - start), deadline);
+    }
+
+    fn needSlice(self: View, part: []const u8, deadline: io.Deadline) error{DeadlineExceeded}!void {
+        return self.need(@intFromPtr(part.ptr) - @intFromPtr(self.bytes.ptr), part.len, deadline);
     }
 
     pub fn record(self: View, index: u32) !Record {
@@ -231,14 +271,17 @@ pub const View = struct {
         const chunk = id / chunk_size;
         const count: usize = @min(chunk_size, self.header.record_count - chunk * chunk_size);
         const directory = @sizeOf(Header) + chunk * @sizeOf(u64);
+        try self.need(directory, 2 * @sizeOf(u64), deadline);
         const chunk_bytes = try bounds(self.bytes[self.chunks_start..self.names_start], readInt(u64, self.bytes, directory), readInt(u64, self.bytes, directory + @sizeOf(u64)));
         const records_start = (count + 1) * @sizeOf(u64);
         if (records_start > chunk_bytes.len) return error.InvalidColdChunk;
+        try self.needSlice(chunk_bytes[0..records_start], deadline);
         if (readInt(u64, chunk_bytes, 0) != 0 or
             readInt(u64, chunk_bytes, records_start - @sizeOf(u64)) != chunk_bytes.len - records_start)
             return error.InvalidColdChunk;
         const local = (id % chunk_size) * @sizeOf(u64);
         const data = try bounds(chunk_bytes[records_start..], readInt(u64, chunk_bytes, local), readInt(u64, chunk_bytes, local + @sizeOf(u64)));
+        try self.needSlice(data, deadline);
         return Record.parse(data, index & high_bit != 0, deadline);
     }
 
@@ -246,6 +289,8 @@ pub const View = struct {
     pub fn chunkSpan(self: View, first: u32, end: u32) !struct { start: usize, len: usize } {
         if (first >= end or end > self.header.record_count) return error.InvalidColdIndex;
         const directory = @sizeOf(Header);
+        try self.need(directory + first / chunk_size * @sizeOf(u64), @sizeOf(u64), self.deadline);
+        try self.need(directory + chunkCount(end) * @sizeOf(u64), @sizeOf(u64), self.deadline);
         const from = readInt(u64, self.bytes, directory + first / chunk_size * @sizeOf(u64));
         const to = readInt(u64, self.bytes, directory + chunkCount(end) * @sizeOf(u64));
         const chunks = try bounds(self.bytes[self.chunks_start..self.names_start], from, to);
@@ -256,7 +301,9 @@ pub const View = struct {
         const id: usize = @as(u31, @truncate(reference));
         if (id >= self.header.name_count) return error.InvalidNameReference;
         const index = self.names_start + id * @sizeOf(u64);
+        try self.need(index, 2 * @sizeOf(u64), self.deadline);
         const text = try bounds(self.bytes[self.strings_start..], readInt(u64, self.bytes, index), readInt(u64, self.bytes, index + @sizeOf(u64)));
+        try self.needSlice(text, self.deadline);
         return .{ .text = text, .route = reference & high_bit != 0 };
     }
 };
@@ -378,6 +425,7 @@ pub const Record = struct {
     indoor: Indoor,
     access_limits: []align(1) const access_restriction.Entry = &.{},
     speed_limits: []align(1) const SpeedLimit = &.{},
+    osm_nodes: []const u8 = &.{},
 
     fn parse(bytes: []const u8, reverse: bool, deadline: io.Deadline) !Record {
         if (bytes.len < @sizeOf(RecordHeader)) return error.TruncatedColdRecord;
@@ -393,6 +441,7 @@ pub const Record = struct {
         var name_details: []const u8 = &.{};
         var access_limits: []align(1) const access_restriction.Entry = &.{};
         var speed_limits: []align(1) const SpeedLimit = &.{};
+        var osm_nodes: []const u8 = &.{};
         const indoor: Indoor = if (trailer.len == 0) .{} else blk: {
             if (trailer.len < @sizeOf(IndoorHeader)) return error.InvalidColdIndoorData;
             const info = std.mem.bytesToValue(IndoorHeader, trailer[0..@sizeOf(IndoorHeader)]).attributes;
@@ -405,7 +454,7 @@ pub const Record = struct {
                 const rev = std.mem.bytesToValue(ReverseHeader, extra[0..@sizeOf(ReverseHeader)]).attr;
                 const refs_end = @sizeOf(ReverseHeader) + @as(usize, rev.name_count) * @sizeOf(u32);
                 if (rev.reserved != 0 or refs_end > extra.len or
-                    (rev.inherit_names and ((!rev.restrictions and !rev.name_details and !rev.speed_limits) or rev.name_count != 0)))
+                    (rev.inherit_names and ((!rev.restrictions and !rev.name_details and !rev.speed_limits and !rev.osm_nodes) or rev.name_count != 0)))
                     return error.InvalidColdReverseNames;
                 if (!rev.inherit_names) reverse_references = extra[@sizeOf(ReverseHeader)..refs_end];
                 var limit_bytes = extra[refs_end..];
@@ -420,6 +469,14 @@ pub const Record = struct {
                         if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
                         if (!limit.valid()) return error.InvalidColdSpeedLimits;
                     }
+                }
+                if (rev.osm_nodes) {
+                    if (limit_bytes.len < @sizeOf(u32)) return error.InvalidColdNodes;
+                    const len = readInt(u32, limit_bytes, 0);
+                    limit_bytes = limit_bytes[@sizeOf(u32)..];
+                    if (len < 2 or len > limit_bytes.len) return error.InvalidColdNodes;
+                    osm_nodes = limit_bytes[0..len];
+                    limit_bytes = limit_bytes[len..];
                 }
                 if (rev.name_details) {
                     if (limit_bytes.len < @sizeOf(u32)) return error.InvalidColdNameDetails;
@@ -451,7 +508,27 @@ pub const Record = struct {
             .indoor = indoor,
             .access_limits = access_limits,
             .speed_limits = speed_limits,
+            .osm_nodes = osm_nodes,
         };
+    }
+
+    /// The ids of the OSM nodes along the stored shape, or only those at its
+    /// ends. None if the bundle was built without them.
+    pub fn osmNodes(self: Record) polyline.IntDecoder(u64) {
+        return .init(self.osm_nodes);
+    }
+
+    /// The first and the last of these nodes in the direction of travel.
+    pub fn osmEnds(self: Record, deadline: io.Deadline) !?[2]u64 {
+        var nodes = self.osmNodes();
+        const first = try nodes.next() orelse return null;
+        var last = first;
+        var i: usize = 0;
+        while (try nodes.next()) |id| : (i += 1) {
+            if (i % 256 == 0 and deadline.expired()) return error.DeadlineExceeded;
+            last = id;
+        }
+        return if (self.reverse) .{ last, first } else .{ first, last };
     }
 
     pub fn wayId(self: Record) u64 {
@@ -469,7 +546,7 @@ pub const Record = struct {
     pub fn names(self: Record, table: View, options: Names.Options) !Names {
         const references = if (self.reverse) self.reverse_references orelse self.references else self.references;
         return .{
-            .table = table,
+            .table = table.until(options.deadline),
             .references = references,
             .details = try readNameDetails(self.name_details, references.len / @sizeOf(u32), self.reverse, options.deadline),
             .options = options,
@@ -544,6 +621,8 @@ pub const Trailer = struct {
     indoor: Indoor = .{},
     access_limits: []const access_restriction.Entry = &.{},
     speed_limits: []const SpeedLimit = &.{},
+    /// One for each vertex, or the two at the ends.
+    osm_nodes: []const u64 = &.{},
 };
 
 fn readNameDetails(bytes: []const u8, names: usize, reverse: bool, deadline: io.Deadline) !NameDetails {
@@ -603,6 +682,8 @@ pub fn appendFullRecord(out: *std.ArrayList(u8), allocator: Allocator, way_id: u
         if (!limit.valid()) return error.InvalidColdSpeedLimits;
     }
     const speed_count = std.math.cast(u32, trailer.speed_limits.len) orelse return error.InvalidColdSpeedLimits;
+    const node_count = trailer.osm_nodes.len;
+    if (node_count != 0 and node_count != 2 and node_count != vertices.len) return error.InvalidColdNodes;
     const point_count = std.math.cast(u32, vertices.len) orelse return error.ShapeTooLarge;
     const name_count = std.math.cast(u8, refs.len) orelse return error.TooManyEdgeNames;
     const reverse_count = std.math.cast(u8, (trailer.reverse_refs orelse refs).len) orelse return error.TooManyEdgeNames;
@@ -625,7 +706,7 @@ pub fn appendFullRecord(out: *std.ArrayList(u8), allocator: Allocator, way_id: u
     try out.appendSlice(allocator, std.mem.sliceAsBytes(refs));
     const indoor = trailer.indoor;
     const has_limits = trailer.access_limits.len != 0;
-    const has_reverse_header = trailer.reverse_refs != null or has_limits or has_details or speed_count != 0;
+    const has_reverse_header = trailer.reverse_refs != null or has_limits or has_details or speed_count != 0 or node_count != 0;
     if (indoor.layer != 0 or indoor.levels.len != 0 or has_reverse_header) {
         const count = std.math.cast(u24, indoor.levels.len) orelse return error.TooManyLevels;
         const indoor_header: IndoorHeader = .{ .attributes = .{ .layer = indoor.layer, .count = count } };
@@ -643,12 +724,21 @@ pub fn appendFullRecord(out: *std.ArrayList(u8), allocator: Allocator, way_id: u
             .inherit_names = trailer.reverse_refs == null,
             .restrictions = has_limits,
             .speed_limits = speed_count != 0,
+            .osm_nodes = node_count != 0,
         } };
         try out.appendSlice(allocator, std.mem.asBytes(&reverse_header));
         try out.appendSlice(allocator, std.mem.sliceAsBytes(names));
         if (speed_count != 0) {
             try out.appendSlice(allocator, std.mem.asBytes(&speed_count));
             try out.appendSlice(allocator, std.mem.sliceAsBytes(trailer.speed_limits));
+        }
+        if (node_count != 0) {
+            const bytes = out.items.len;
+            try out.ensureUnusedCapacity(allocator, @sizeOf(u32) + node_count * 10);
+            out.appendNTimesAssumeCapacity(0, @sizeOf(u32));
+            const len = try polyline.encodeInts(u64, trailer.osm_nodes, out.unusedCapacitySlice());
+            out.items.len += len;
+            std.mem.writeInt(u32, out.items[bytes..][0..@sizeOf(u32)], std.math.cast(u32, len) orelse return error.InvalidColdNodes, .little);
         }
         if (has_details) try appendNameDetails(out, allocator, trailer.name_details, trailer.reverse_name_details);
         try out.appendSlice(allocator, std.mem.sliceAsBytes(trailer.access_limits));
@@ -888,4 +978,39 @@ test "a record keeps the speed limits that hold at certain times" {
     defer bytes.deinit(a);
     const spoiled: SpeedLimit = .init(@as(u64, @bitCast(TimeDomain{ .begin_hour = 25 })), 1);
     try testing.expectError(error.InvalidColdSpeedLimits, appendFullRecord(&bytes, a, 1, 0, no_elevation, &vertices, &.{}, .{ .speed_limits = &.{spoiled} }, .none));
+}
+
+test "a record keeps the OSM nodes of its shape" {
+    const testing = std.testing;
+    const a = testing.allocator;
+    const vertices = [_]point.FixedLL{ .{ .lat = 0, .lng = 0 }, .{ .lat = 10, .lng = 10 }, .{ .lat = 20, .lng = 10 } };
+    const night: SpeedLimit = .init(@as(u64, @bitCast(TimeDomain{ .dow = 1 })), 30);
+    const access: access_restriction.Entry = .{ .value = 3, .attr = .{ .kind = .maxweight, .direction = .both, .modes = 1 } };
+    const ids = [_]u64{ 987_653, std.math.maxInt(u64), 1 };
+    for ([_]Trailer{
+        .{ .osm_nodes = &ids },
+        .{ .osm_nodes = &.{ ids[0], ids[2] } },
+        .{ .osm_nodes = &ids, .reverse_refs = &.{ 5, 6 }, .speed_limits = &.{night}, .access_limits = &.{access}, .name_details = .{ .linguistic = &.{.{ .attr = .{ .name_index = 0, .language = .fr } }} } },
+    }) |trailer| {
+        var bytes: std.ArrayList(u8) = .empty;
+        defer bytes.deinit(a);
+        try appendFullRecord(&bytes, a, 1, 50, no_elevation, &vertices, &.{7}, trailer, .none);
+        for ([_]bool{ false, true }) |reverse| {
+            const record = try Record.parse(bytes.items, reverse, .none);
+            var nodes = record.osmNodes();
+            for (trailer.osm_nodes) |id| try testing.expectEqual(id, (try nodes.next()).?);
+            try testing.expectEqual(null, try nodes.next());
+            const ends = (try record.osmEnds(.none)).?;
+            try testing.expectEqual(ids[0], ends[@intFromBool(reverse)]);
+            try testing.expectEqual(ids[2], ends[@intFromBool(!reverse)]);
+            try testing.expectEqual(trailer.speed_limits.len, record.speed_limits.len);
+            try testing.expectEqual(trailer.access_limits.len, record.access_limits.len);
+        }
+        for (0..bytes.items.len) |end| _ = Record.parse(bytes.items[0..end], true, .none) catch continue;
+    }
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(a);
+    try testing.expectError(error.InvalidColdNodes, appendFullRecord(&bytes, a, 1, 0, no_elevation, &vertices, &.{}, .{ .osm_nodes = &.{1} }, .none));
+    try appendFullRecord(&bytes, a, 1, 0, no_elevation, &vertices, &.{}, .{}, .none);
+    try testing.expectEqual(null, try (try Record.parse(bytes.items, false, .none)).osmEnds(.none));
 }

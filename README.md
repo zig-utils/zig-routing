@@ -92,6 +92,9 @@ The build reads Valhalla's options from the file that `--config` names:
 | `mjolnir.include_driving` | `true` | Keep streets for motor vehicles |
 | `mjolnir.include_bicycle` | `true` | Keep streets for bicycles |
 | `mjolnir.include_pedestrian` | `true` | Keep streets for pedestrians |
+| `mjolnir.keep_osm_node_ids` | `false` | Keep the ids of the OSM nodes at both ends of a street, for `node_id` in `/trace_attributes` and `osm_node_ids` in the verbose `/locate` |
+| `mjolnir.keep_all_osm_node_ids` | `false` | The same for every node along a street |
+| `mjolnir.pedestrian_areas` | `false` | Add ways for walking across squares that are mapped as areas, see [Pedestrian areas](docs/design/pedestrian-areas.md) |
 | `mjolnir.import_bike_share_stations` | `false` | Connect the stations of bike share schemes to the streets, for `bikeshare` |
 | `mjolnir.data_processing.use_rest_area` | `false` | Tell rest areas and service areas from other service roads |
 | `mjolnir.data_processing.use_urban_tag` | `false` | Take towns from the tag `urban` of the nodes instead of the density of streets |
@@ -168,7 +171,8 @@ traffic are the same, so it has the very bytes that were computed for it. Reques
 time are never answered that way.
 
 A server that starts reads ahead what the last requests before its stop needed: the streets around
-the last `recent_places` places (64 by default, zero turns this off), after what all requests need.
+the last `recent_places` places (64 by default, zero turns this off) and their part of the hierarchy.
+What all requests need comes after that.
 For this it writes every five minutes and at its end which parts of the graph were asked for, each
 as the closest crossing to the last place in it and the minute, to `recent-places.bin` in
 `metric_dir` (the bundle by default). A graph that a reload brings gets the places of the one before.
@@ -188,6 +192,10 @@ serving and the reason is logged and returned. Put the new bundle in a directory
 `bundle_path` a symbolic link that you replace: files that are being served must never be written
 to. During a change both bundles are open, and each has its own `metric_cache_bytes`,
 `response_cache_bytes` and `guide_cache_bytes`.
+
+A new machine need not copy the bundle first: with `bundle_origin` the server fetches it over HTTP
+and answers as soon as it has what the searches read, while the names and shapes still come.
+[Bundles over HTTP](docs/design/range-bundles.md)
 
 One server can have the graphs of several regions, listed in `bundles` instead of `bundle_path`:
 

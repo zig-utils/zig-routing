@@ -29,7 +29,43 @@ presence. After restart, remembered extents are verified on first use,
 so an interrupted write or damaged cache entry is fetched again. A
 completed fill checks each full file and runs the native bundle verifier.
 
-The cache filler accepts recent ranges and runs them after hot sections,
-then fills the remaining sections. Online serving from the sparse cache
-requires the route request integration and the bundle cell table.
-[Range-fetch issue](https://github.com/zig-utils/zig-routing/issues/105)
+`fetch-bundle` fills the hot sections first and then the others.
+
+## Serving before everything is here
+
+```json
+{
+  "zig_routing": {
+    "bundle_path": "CACHE_DIRECTORY",
+    "bundle_origin": "ORIGIN_URL",
+    "bundle_manifest": "MANIFEST"
+  }
+}
+```
+
+In `bundles` the same two are `origin` and `manifest` beside each `path`.
+
+The server fetches the sections that searches read before it listens, over
+four connections in runs of up to 4 MiB. If that fails it stops with the
+error, and the next start goes on from what it has. Names and shapes
+(`cold.bin`) are left for later. So are the edge keys, which only the tools
+that write speeds read.
+
+A request that needs a name or a shape that is not here fetches its extent.
+It waits until its deadline at most, and one transfer never takes longer than
+two seconds. If the origin does not answer, the request gets status 504. The
+searches themselves never wait for the network.
+
+Meanwhile a worker fetches the rest in runs of 1 MiB. If the origin fails it
+tries again every ten seconds. As long as something is missing the directory
+has the file `range-incomplete`, and other commands refuse to open it. Without
+that file it is a bundle like any other. `/status` with `verbose` and the
+operator's `/status` tell how much is here in `fetched_bytes` and
+`total_bytes`.
+
+A reload reads the manifest again. If it is the one that is served, nothing
+happens. Otherwise the new bundle gets a directory of its own beside the old
+one, which can be deleted after the reload.
+
+The places that requests asked for last are warmed at the next start, and
+that fetches their names and shapes as well.

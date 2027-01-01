@@ -17,6 +17,7 @@ const turn_sides = @import("turn_sides.zig");
 const restrictions = @import("turn_restrictions.zig");
 const automaton = @import("restriction_automaton.zig");
 const transit = @import("transit.zig");
+const range_cache = @import("range_cache.zig");
 const Kind = format.SectionKind;
 const Header = format.SectionHeader;
 const kinds = std.enums.values(Kind);
@@ -35,6 +36,8 @@ pub const Bundle = struct {
     live_overlay: ?live.Reader = null,
     predicted_overlay: ?predicted.Reader = null,
     incidents: ?traffic_incidents.Source = null,
+    /// Where the names and shapes come from that are not here yet.
+    remote: ?*range_cache.Cache = null,
 
     pub fn open(path: []const u8) !Bundle {
         return openDescribed(path, null);
@@ -56,20 +59,41 @@ pub const Bundle = struct {
         note(diagnostic, null);
         const dir = try io.Directory.open(path);
         defer dir.close();
-        return openDir(dir, deadline, diagnostic);
+        return openDir(dir, null, deadline, diagnostic);
     }
 
     pub fn openInDir(dir: io.Directory, diagnostic: ?*Diagnostic) !Bundle {
-        return openDir(dir, .none, diagnostic);
+        return openDir(dir, null, .none, diagnostic);
     }
 
-    noinline fn openDir(dir: io.Directory, deadline: io.Deadline, diagnostic: ?*Diagnostic) !Bundle {
-        var result: Bundle = .{ .mappings = .initFill(.{ .bytes = &.{} }), .view = undefined };
+    /// Open what `remote` has so far, which is every section but those in
+    /// `range_cache.later`. It fetches the names and shapes that are read, and
+    /// stays open for longer than the bundle.
+    pub fn openRemote(remote: *range_cache.Cache, deadline: io.Deadline, diagnostic: ?*Diagnostic) !Bundle {
+        var bundle = try openDir(remote.dir, remote, deadline, diagnostic);
+        errdefer bundle.close();
+        if (!std.mem.eql(u8, &bundle.view.dataset_uuid, &remote.manifest.dataset_uuid)) return error.DatasetUuidMismatch;
+        return bundle;
+    }
+
+    noinline fn openDir(dir: io.Directory, remote: ?*range_cache.Cache, deadline: io.Deadline, diagnostic: ?*Diagnostic) !Bundle {
+        var result: Bundle = .{ .mappings = .initFill(.{ .bytes = &.{} }), .view = undefined, .remote = remote };
         errdefer result.close();
+        if (remote == null) {
+            if (dir.readFile(range_cache.incomplete_marker)) |file| {
+                file.close();
+                return error.IncompleteBundle;
+            } else |err| if (err != error.FileNotFound) return err;
+        }
         var files: Files = .initFill(null);
         for (kinds) |kind| {
             if (deadline.expired()) return error.DeadlineExceeded;
             note(diagnostic, kind);
+            if (remote) |cache| if (range_cache.later.contains(kind)) {
+                // Nobody asks a served graph for the keys of its edges.
+                if (kind != .cold or cache.manifest.sections.get(kind) == null) continue;
+                _ = try cache.read(.{ .kind = kind, .offset = 0, .len = @sizeOf(Header) }, deadline);
+            };
             const file = dir.readFile(kind.filename()) catch |err| {
                 if (err == error.FileNotFound and !format.required_sections.contains(kind)) continue;
                 return err;
@@ -79,7 +103,7 @@ pub const Bundle = struct {
             result.mappings.set(kind, mapping);
             files.set(kind, mapping.bytes);
         }
-        result.view = try View.parseWithDeadline(files, diagnostic, deadline);
+        result.view = try View.parseRemote(files, if (remote) |cache| cache.pages() else null, diagnostic, deadline);
         note(diagnostic, null);
         if (try live.Reader.open(dir, result.view.dataset_uuid, result.view.edges.len, deadline)) |overlay| {
             result.live_overlay = overlay;
@@ -111,21 +135,56 @@ pub const Bundle = struct {
         }
     }
 
-    /// Read the part that every section has for one cell of the node order.
+    /// Read what a search that begins in a cell of the node order needs: the
+    /// part that every section has for the cell, and for the separators around
+    /// it, which every way up the hierarchy goes through. Cells whose place in
+    /// `done` is set were read before.
     /// The turns are not in the order of the nodes, and are read as a whole.
-    pub fn warmCell(self: *const Bundle, index: u32, stopping: *const std.atomic.Value(bool)) void {
-        const view = &self.view;
-        const cells = view.dissection_cells orelse return;
+    pub fn warmCell(self: *const Bundle, index: u32, done: *std.DynamicBitSetUnmanaged, stopping: *const std.atomic.Value(bool)) void {
+        const cells = self.view.dissection_cells orelse return;
         if (index >= cells.len) return;
-        const cell = cells[index];
-        if (cell.begin >= cell.end or cell.end > view.nodes.len) return;
+        // They are in preorder, so those around a cell come before it.
+        var at: usize = 0;
+        while (at <= index) {
+            const cell = cells[at];
+            if (cell.subtree_end <= index) {
+                at = @max(cell.subtree_end, at + 1);
+                continue;
+            }
+            if (at == index) {
+                if (!done.isSet(at)) self.warmNodes(.{ cell.begin, cell.end }, .{ cell.cold_begin, cell.cold_end }, stopping);
+            } else if (!done.isSet(at)) {
+                self.warmNodes(.{ cell.separator_begin, cell.end }, .{ cell.cold_separator, cell.cold_end }, stopping);
+            }
+            done.set(at);
+            at += 1;
+        }
+    }
+
+    fn warmNodes(self: *const Bundle, nodes: [2]u32, details: [2]u32, stopping: *const std.atomic.Value(bool)) void {
+        const view = &self.view;
+        if (nodes[0] >= nodes[1] or nodes[1] > view.nodes.len) return;
         for ([_]Kind{ .first_edge, .nodes, .coordinates, .components, .node_admins, .node_timezones }) |kind|
-            self.touch(kind, cell.begin, cell.end, stopping);
+            self.touch(kind, nodes[0], nodes[1], stopping);
         for ([_]Kind{ .edges, .cold_idx, .slopes, .headings }) |kind|
-            self.touch(kind, view.first_edge[cell.begin], view.first_edge[cell.end], stopping);
+            self.touch(kind, view.first_edge[nodes[0]], view.first_edge[nodes[1]], stopping);
+        if (view.contraction) |*topology| {
+            self.touchPart(.cch_topology, u32, topology.first_up[nodes[0] .. nodes[1] + 1], stopping);
+            self.touchPart(.cch_topology, u32, topology.heads[topology.first_up[nodes[0]]..topology.first_up[nodes[1]]], stopping);
+        }
         const records = view.cold_data orelse return;
-        const span = records.chunkSpan(cell.cold_begin, cell.cold_end) catch return;
+        const span = records.chunkSpan(details[0], details[1]) catch return;
+        if (self.remote) |remote| {
+            // Without them the requests fetch what they need.
+            _ = remote.read(.{ .kind = .cold, .offset = format.payload_offset + span.start, .len = span.len }, .fromNowMs(5_000)) catch {};
+            return;
+        }
         self.mappings.get(.cold).touch(format.payload_offset + span.start, span.len, stopping);
+    }
+
+    fn touchPart(self: *const Bundle, kind: Kind, comptime T: type, part: []const T, stopping: *const std.atomic.Value(bool)) void {
+        const mapping = self.mappings.get(kind);
+        if (part.len != 0) mapping.touch(@intFromPtr(part.ptr) - @intFromPtr(mapping.bytes.ptr), part.len * @sizeOf(T), stopping);
     }
 
     fn touch(self: *const Bundle, kind: Kind, first: u64, end: u64, stopping: *const std.atomic.Value(bool)) void {
@@ -259,10 +318,10 @@ pub const View = struct {
     edge_key_index: ?@import("edge_keys.zig").View = null,
 
     pub fn parse(files: Files, diagnostic: ?*Diagnostic) !View {
-        return parseWithDeadline(files, diagnostic, .none);
+        return parseRemote(files, null, diagnostic, .none);
     }
 
-    fn parseWithDeadline(files: Files, diagnostic: ?*Diagnostic, deadline: io.Deadline) !View {
+    fn parseRemote(files: Files, pages: ?cold.Pages, diagnostic: ?*Diagnostic, deadline: io.Deadline) !View {
         var headers: Headers = .initFill(null);
         for (kinds) |kind| {
             note(diagnostic, kind);
@@ -393,7 +452,7 @@ pub const View = struct {
         }
         if (graph.cold) |bytes| {
             note(diagnostic, .cold);
-            graph.cold_data = try cold.View.parse(bytes);
+            graph.cold_data = try cold.View.parsePages(bytes, pages, deadline);
             if (graph.cold_data.?.header.record_count != edge_count / 2) return error.InvalidColdRecordCount;
         }
         if (graph.signs) |records| {

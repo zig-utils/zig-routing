@@ -97,6 +97,11 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *service.Options, 
                 try writer.key("bbox");
                 try writer.raw(try extent(a, &.{box_of}));
             }
+            // Only of a graph that is served while it is being fetched.
+            if (pinned.dataset.fetched()) |progress| {
+                try writer.field("fetched_bytes", progress.present);
+                try writer.field("total_bytes", progress.total);
+            }
             // Left out where the system does not tell.
             try writer.beginObjectField("resident_bytes");
             inline for (comptime std.enums.values(graph.format.SectionKind)) |kind| {
