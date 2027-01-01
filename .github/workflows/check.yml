@@ -1,0 +1,40 @@
+name: Big searches
+on:
+  push:
+    branches: ['check/big']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  cold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: tables
+      - run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          zig build install -Doptimize=ReleaseFast 2>&1 | grep -A8 "error:" | head -80 || true
+          test -x zig-out/bin/zr
+          curl -sfL --retry 8 --retry-all-errors --retry-delay 20 --connect-timeout 20 -o r.osm.pbf https://download.geofabrik.de/europe/netherlands-latest.osm.pbf
+          zig-out/bin/zr build r.osm.pbf --output nl --work-dir work --threads 4 --order nested_dissection > build.log 2>&1 || { tail -c 2000 build.log; exit 1; }
+          rm -rf work r.osm.pbf; du -sh nl; free -m; lscpu | grep "Model name"
+          for memory in 536870912 8589934592; do
+            echo "MEMORY $memory"
+            for metrics in 0 2147483648; do
+              echo "{\"httpd\":{\"service\":{\"listen\":\"tcp://127.0.0.1:8002\"}},\"zig_routing\":{\"bundle_path\":\"nl\",\"threads\":2,\"request_memory_bytes\":$memory,\"metric_cache_bytes\":$metrics,\"metric_preload\":[\"{\\\"costing\\\":\\\"auto\\\"}\"]}}" > c.json
+              [ $metrics = 0 ] && sed -i 's/,"metric_preload":.*\]}}/}}/' c.json; cat c.json
+              zig-out/bin/zr --config c.json serve > serve.log 2>&1 & pid=$!
+              for i in $(seq 120); do curl -sf localhost:8002/status > /dev/null && break; sleep 1; done
+              [ $metrics = 0 ] || sleep 60
+              python3 -I probe/ask.py http://127.0.0.1:8002 3000 $pid
+              kill $pid; wait $pid || true; tail -3 serve.log
+            done
+          done
