@@ -151,6 +151,11 @@ Gate G passes. All 1,144 traces of the two regions are matched to the same
 streets in the same order, and `/trace_route` draws the same line for them.
 [Comparison](experiments/guidance-parity.md#traces)
 
+All 34 map matching tests of upstream pass. A server matches 2.2 to 2.9 times as
+many traces per second as Valhalla on the same four cores. The goal of 5 times
+is missed. Its memory is the same after 1.1 million traces as after 100,000.
+[Measurement](../bench/experiments/map-matching.md)
+
 ## Startup, resident memory and build
 
 | Dataset | Startup through first `/status` | Process RSS after soak |
