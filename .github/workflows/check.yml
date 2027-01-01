@@ -57,7 +57,8 @@ jobs:
           LD_LIBRARY_PATH=$P valhalla_build_extract -c v.json --overwrite >> v.log 2>&1
           (while true; do LD_LIBRARY_PATH=$P valhalla_service v.json 4 >> vs.log 2>&1 || true; echo RESTARTED >> vs.log; sleep 0.5; done) &
           zr import-valhalla $PWD/tiles.tar --output same | tail -3
-          zr build $pbf --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
+          echo '{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"tzid":"Europe/Amsterdam"},"geometry":{"type":"Polygon","coordinates":[[[3,50],[8,50],[8,54],[3,54],[3,50]]]}}]}' > tz.geojson
+          zr build $pbf --timezones $PWD/tz.geojson --output graph --work-dir work --threads 4 --order nested_dissection | tail -3
           for g in same graph; do
             [ $g = same ] && p=8003 || p=8004
             echo "{\"meili\":{\"default\":{\"max_search_radius\":200,\"search_radius\":15,\"turn_penalty_factor\":200}},\"httpd\":{\"service\":{\"listen\":\"tcp://127.0.0.1:$p\"}},\"zig_routing\":{\"bundle_path\":\"$g\"}}" > $g.json
@@ -66,6 +67,7 @@ jobs:
           for p in 8002 8003 8004; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; curl -s localhost:$p/status | cut -c1-120; echo; done
           cd ..
           for p in 8002 8003 8004; do echo "== $p"; python3 oracle/mapmatch-tests.py http://127.0.0.1:$p $([ $p = 8002 ] || echo --reference http://127.0.0.1:8002) 2>&1 | cut -c1-1500 | sed "s/^/$p /" || true; done
+          python3 probe/walk.py http://127.0.0.1:8004 2>&1 | cut -c1-6000 || true
           lscpu | grep -i "model name\|^CPU(s)"
           cat corpora/route-*.tsv | grep '^/' | shuf --random-source=<(yes 2>/dev/null) > routes.tsv || true; wc -l routes.tsv
           for a in trace_route trace_attributes; do for e in 1 5; do python3 oracle/trace-corpus.py http://127.0.0.1:8003 routes.tsv $a.$e.tsv --action $a --traces 400 --every $e; done; done

@@ -43,6 +43,7 @@ pub fn handle(svc: *service.Service, ctx: *http.Ctx, options: *request.Options, 
         },
         error.InvalidClassFactor => errors.negative_cost,
         error.NoEdgeWalk => .{ .code = 443, .extra = "edge_walk algorithm failed to find exact route match.  Try using shape_match:'walk_or_snap' to fallback to map-matching algorithm" },
+        error.NoCandidates => .{ .code = 443 },
         error.NoMatch, error.InvalidTraceRoute, error.InvalidTracePath, error.DisconnectedPath, error.TransitionMemoryLimit => .{ .code = 444, .extra = switch (options.trace.shape_match) {
             .map_snap => "map_snap algorithm failed to snap the shape points to the correct shape.",
             else => "walk_or_snap algorithm failed to snap the shape points to the correct shape.",

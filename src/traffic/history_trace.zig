@@ -250,7 +250,7 @@ const Work = struct {
                 };
                 chunk.report.points += points.len;
                 const result = match.route.resolve(&arena, &finder, &router, kernel, points, observations, movements, .{}, self.control) catch |err| switch (err) {
-                    error.InvalidMeasurement, error.NoEdgeWalk, error.DisconnectedPath, error.InvalidTracePath, error.TransitionMemoryLimit => {
+                    error.InvalidMeasurement, error.NoCandidates, error.NoEdgeWalk, error.DisconnectedPath, error.InvalidTracePath, error.TransitionMemoryLimit => {
                         chunk.report.unmatched_traces += 1;
                         continue;
                     },

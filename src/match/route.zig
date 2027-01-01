@@ -226,6 +226,9 @@ fn snapTrace(arena: *memory.Arena, finder: *candidates.Finder, router: anytype, 
     const a = arena.allocator();
     var columns: Columns = .{};
     try columns.collect(a, finder, kernel, trace, options.interpolation_distance, control);
+    for (columns.states.columns.items) |column| {
+        if (column.candidates.len != 0) break;
+    } else return error.NoCandidates;
     var search = try columns.states.startSearch(arena, control);
     // Later ranks reuse the original scoring rows when states are cloned.
     // A single result never needs a row whose moves cannot improve the queue.
