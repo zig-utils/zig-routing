@@ -1,0 +1,6 @@
+{
+  "regions": {
+    "liechtenstein": { "top1": 0.955, "top3": 0.98 },
+    "luxembourg": { "top1": 0.915, "top3": 0.965 }
+  }
+}
