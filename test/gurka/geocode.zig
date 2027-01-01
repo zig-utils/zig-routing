@@ -804,6 +804,7 @@ test "the first answers do not depend on how many are asked for" {
         if (i % 4 < 2) filters.near = .init(1 + (random.float(f64) - 0.5) * 0.1, 1 + (random.float(f64) - 0.5) * 0.1);
         if (i % 8 == 1) filters.pull = .{ .near = 90, .scale_m = 4000, .importance = 0.5 };
         if (i % 5 == 0) filters.language = "fr";
+        if (i % 6 == 0) filters.bounds = .{ .west = 0.98, .south = 0.97, .east = 1.03, .north = 1.02 };
         if (i % 7 == 0) filters.layers = .init(.{ .street = true, .poi = true });
         for ([_]usize{ 1, 4, 10 }) |limit| {
             const few = try typing.suggest(arena, .{ .text = text, .filters = filters, .limit = limit }, .none);

@@ -8,6 +8,8 @@ const model = @import("model.zig");
 const postings = @import("index_postings.zig");
 const edit = @import("query_edit.zig");
 const parse = @import("query_parse.zig");
+const rank = @import("query_rank.zig");
+const zones = @import("zones.zig");
 const Allocator = std.mem.Allocator;
 
 pub const weights = struct {
@@ -362,6 +364,17 @@ const Union = struct {
     }
 };
 
+/// Passes over places that are too far away to be among the answers.
+pub const Nearby = struct {
+    zones: *const zones.Zones,
+    limit: zones.Limit,
+    /// What every place gets beside the scores of its words, for its
+    /// importance and for its kind.
+    given: u32,
+    /// No place with a smaller bonus is wanted now.
+    least_bonus: u32 = 0,
+};
+
 /// The places that have a word of every clause. A region says more about a
 /// place, but does not find one: everything is in it.
 pub const Intersection = struct {
@@ -376,6 +389,7 @@ pub const Intersection = struct {
     /// What `leaveOut` was told last.
     floor: u32 = 0,
     rest: u32 = std.math.maxInt(u32),
+    nearby: ?Nearby = null,
 
     pub fn start(a: Allocator, clauses: []const Clause, data: bundle.Data, counts: format.RecordCounts, deadline: io.Deadline) !Intersection {
         var total: usize = 0;
@@ -424,7 +438,14 @@ pub const Intersection = struct {
             if (self.checks % 64 == 0 and deadline.expired()) return error.DeadlineExceeded;
             self.checks +%= 1;
             const before = target;
-            for (self.unions) |*one| target = try one.advance(target, self.data, self.counts, deadline) orelse return null;
+            // The clause with the fewest places decides where to look.
+            target = try self.unions[0].advance(target, self.data, self.counts, deadline) orelse return null;
+            if (self.nearby) |*nearby| {
+                const first = target;
+                target = try self.passFar(nearby, target, deadline);
+                if (target != first) continue;
+            }
+            for (self.unions[1..]) |*one| target = try one.advance(target, self.data, self.counts, deadline) orelse return null;
             if (target != before) continue;
             const hit = self.unions[0].streams[self.unions[0].heap[0].stream].current.?;
             self.previous = hit;
@@ -438,6 +459,18 @@ pub const Intersection = struct {
             if (asked.found) return .{ .hit = hit, .text_score = score, .asked = asked };
             target += 1;
         }
+    }
+
+    /// The first place from `target` on that may be near enough. All places up
+    /// to there have the same importance and kind.
+    fn passFar(self: *Intersection, nearby: *Nearby, target: u64, deadline: io.Deadline) !u64 {
+        const id: format.RecordId = @truncate(target);
+        const raw: u16 = @intCast(std.math.maxInt(u16) - (target >> 32));
+        const kind = self.counts.document(id).?.kind;
+        var most = nearby.given + weights.whole_name + rank.importance(raw) + weights.layers[@backingInt(kind)];
+        for (self.unions) |*one| most += one.most();
+        nearby.limit.bonus = @max(nearby.least_bonus, self.floor -| most);
+        return target - id + try nearby.zones.next(&nearby.limit, id, self.counts.end(kind), deadline);
     }
 
     /// Leaves out words that no place with a score of `floor` has as its best

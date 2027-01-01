@@ -10,6 +10,7 @@ const model = @import("model.zig");
 const parse = @import("query_parse.zig");
 const rank = @import("query_rank.zig");
 const retrieve = @import("query_retrieve.zig");
+const Zones = @import("zones.zig").Zones;
 const Allocator = std.mem.Allocator;
 
 pub const Bounds = rank.Bounds;
@@ -60,9 +61,10 @@ pub const Engine = struct {
     index: index.Index,
     /// How texts are read in its countries, as far as that is known.
     locales: []const analysis.Options,
-    country_memory: std.heap.ArenaAllocator,
+    memory: std.heap.ArenaAllocator,
     regions: []const Region,
     aliases: []const CountryAlias,
+    zones: Zones = .{},
 
     pub fn open(a: Allocator, path: []const u8, deadline: io.Deadline) !Engine {
         const dir = try io.Directory.open(path);
@@ -74,9 +76,9 @@ pub const Engine = struct {
         if (!std.meta.eql(dictionary.view.header.records, try index_build.counts(source.data)))
             return error.GeocodeIndexRecordCountMismatch;
 
-        var country_memory: std.heap.ArenaAllocator = .init(a);
-        errdefer country_memory.deinit();
-        const owned = country_memory.allocator();
+        var memory: std.heap.ArenaAllocator = .init(a);
+        errdefer memory.deinit();
+        const owned = memory.allocator();
         var regions: std.ArrayList(Region) = .empty;
         var aliases: std.ArrayList(CountryAlias) = .empty;
         {
@@ -103,18 +105,20 @@ pub const Engine = struct {
             const locale = analysis.Options.forIso(region.iso);
             if (!std.meta.eql(locale, .{})) try addLocale(owned, &locales, locale);
         }
+        const zones: Zones = try .init(owned, source.data, dictionary.view.header.records, deadline);
         return .{
             .bundle = source,
             .index = dictionary,
             .locales = locales.items,
-            .country_memory = country_memory,
+            .memory = memory,
             .regions = regions.items,
             .aliases = aliases.items,
+            .zones = zones,
         };
     }
 
     pub fn close(self: *Engine) void {
-        self.country_memory.deinit();
+        self.memory.deinit();
         self.index.close();
         self.bundle.close();
         self.* = undefined;
@@ -380,17 +384,41 @@ pub const Engine = struct {
         top: *rank.Top,
         deadline: io.Deadline,
     ) !void {
-        const data = self.bundle.data;
-        const counts = self.index.view.header.records;
         if (clauses.len == 0) {
             if (scope.country != .unknown) try self.collectAll(scope, filters, top, deadline);
             return;
         }
         for (clauses) |clause| if (clause.streams.items.len == 0) return;
+        // The best ones around the point leave little to look for elsewhere.
+        const half: u32 = @intFromFloat(filters.pull.near / 2);
+        if (filters.near != null and half != 0) try self.collectFrom(a, scope, clauses, filters, top, half, deadline);
+        try self.collectFrom(a, scope, clauses, filters, top, 0, deadline);
+    }
+
+    /// Passes over places whose bonus for being near is less than `least_bonus`,
+    /// but not over all of them.
+    fn collectFrom(
+        self: *const Engine,
+        a: Allocator,
+        scope: Scope,
+        clauses: []const retrieve.Clause,
+        filters: Filters,
+        top: *rank.Top,
+        least_bonus: u32,
+        deadline: io.Deadline,
+    ) !void {
+        const data = self.bundle.data;
+        const counts = self.index.view.header.records;
         var matches: retrieve.Intersection = try .start(a, clauses, data, counts, deadline);
         defer matches.deinit();
         var reach: ?rank.Reach = if (filters.near) |near| .init(near, filters.pull) else null;
         const given = scope.country_score + rank.languageBonus(filters);
+        if (reach != null or filters.bounds != null) matches.nearby = .{
+            .zones = &self.zones,
+            .limit = .{ .reach = reach, .bounds = filters.bounds },
+            .given = given,
+            .least_bonus = least_bonus,
+        };
         while (try matches.next(deadline)) |match| {
             const document = counts.document(match.hit.id).?;
             const least = top.floor();
