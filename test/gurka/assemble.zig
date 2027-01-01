@@ -15538,9 +15538,12 @@ test "walks cross squares that are mapped as areas" {
 
         const route = (try dig(try town.route(a, &case.trip, "pedestrian", ""), .{ "routes", 0 })).object;
         try testing.expectApproxEqAbs(case.metres, number(route.get("distance").?), 3);
+        // The streets walked. Going straight on needs no step of its own, so
+        // the steps do not name them all.
         var names: std.ArrayList([]const u8) = .empty;
-        for ((try dig(.{ .object = route }, .{ "legs", 0, "steps" })).array.items) |step| {
-            const name = step.object.get("name").?.string;
+        const walked = try town.endpoint.post(a, "/trace_attributes", try std.fmt.allocPrint(a, "{{\"costing\":\"pedestrian\",\"shape_match\":\"edge_walk\",\"encoded_polyline\":{f}}}", .{std.json.fmt(route.get("geometry").?, .{})}), 200);
+        for (walked.get("edges").?.array.items) |edge| {
+            const name = (try dig(edge, .{ "names", 0 })).string;
             if (names.items.len == 0 or !std.mem.eql(u8, names.items[names.items.len - 1], name)) try names.append(a, name);
         }
         try testing.expectEqual(case.names.len, names.items.len);
