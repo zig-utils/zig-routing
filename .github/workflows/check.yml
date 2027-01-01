@@ -19,7 +19,7 @@ jobs:
       - run: |
           set -euo pipefail
           lscpu | grep "Model name"
-          curl -sfL --retry 6 --retry-all-errors --retry-delay 20 -o $RUNNER_TEMP/region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf
+          curl -sfL --retry 15 --retry-all-errors --retry-delay 30 --connect-timeout 20 -o $RUNNER_TEMP/region.osm.pbf https://download.geofabrik.de/europe/luxembourg-260101.osm.pbf
           cp -r probe $RUNNER_TEMP/probe
           for b in $(cat probe/branches); do
             git checkout -qf $b
