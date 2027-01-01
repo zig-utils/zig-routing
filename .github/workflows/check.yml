@@ -1,0 +1,39 @@
+name: Squares
+on:
+  push:
+    branches: ['check/longer']
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  squares:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v6
+        with: {fetch-depth: 0}
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0-dev.1857+3c46da14d
+          cache-key: tables
+      - run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -qq; sudo apt-get install -y -qq osmium-tool jq > /dev/null
+          cp -r probe $RUNNER_TEMP/probe; cd $RUNNER_TEMP
+          (cd $GITHUB_WORKSPACE && git checkout -q $(cat $RUNNER_TEMP/probe/high) && zig build -Doptimize=ReleaseFast); cp $GITHUB_WORKSPACE/zig-out/bin/zr zr-high
+          ls -l zr-high
+          curl -sfL --retry 8 --retry-all-errors --retry-delay 20 -o r.osm.pbf https://download.geofabrik.de/europe/netherlands-latest.osm.pbf; ls -l r.osm.pbf; lscpu | grep "Model name"
+          echo '{"mjolnir":{"pedestrian_areas":true}}' > on.json
+          for v in high on; do
+            zr=./zr-$v; c=; [ $v = on ] && zr=./zr-high && c="--config on.json"
+            s=$(date +%s.%N)
+            $zr $c build r.osm.pbf --output b-$v --work-dir w-$v --threads 4 > build-$v.log 2>&1 || { tail -c 2000 build-$v.log; exit 1; }
+            echo "BUILD $v $(echo "$(date +%s.%N) - $s" | bc) s $(du -sb b-$v | cut -f1) bytes"; rm -rf w-$v; grep -i "area" build-$v.log | head -5 || true
+          done
+          for v in high on; do echo "SIZES $v $(cd b-$v && ls -l | awk 'NR>1{printf "%s=%s ", $9, $5}')"; done
+          osmium tags-filter r.osm.pbf w/highway=pedestrian -o p.osm.pbf; osmium export p.osm.pbf -f geojsonseq --geometry-types=polygon -o p.geojsonl
+          jq -c '(if .geometry.type=="MultiPolygon" then .geometry.coordinates[0][0] else .geometry.coordinates[0] end) | map({lon:.[0],lat:.[1]})' <(tr -d '\036' < p.geojsonl) > squares.jsonl; wc -l squares.jsonl
+          for x in "8002 high" "8003 on"; do set -- $x; echo "{\"httpd\":{\"service\":{\"listen\":\"tcp://127.0.0.1:$1\"}},\"zig_routing\":{\"bundle_path\":\"b-$2\"}}" > $2s.json; (./zr-high --config $2s.json serve > $2s.log 2>&1 &); done
+          for p in 8002 8003; do for i in $(seq 60); do curl -sf localhost:$p/status > /dev/null && break; sleep 1; done; done
+          python3 -I probe/walks.py
