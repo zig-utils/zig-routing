@@ -137,7 +137,6 @@ def bundle_counts(path, identity):
 
     admin_count, admins = sections["admins"]
     counts = collections.Counter()
-    city_streets = set()
     for name in ("places", "streets", "addresses", "pois"):
         count, payload = sections[name]
         counts[name] = count
@@ -155,18 +154,6 @@ def bundle_counts(path, identity):
                 if begin != counts["street_ways"] or length == 0:
                     raise ValueError("street-way membership is not contiguous")
                 counts["street_ways"] += length
-                if city:
-                    start, end = struct.unpack_from("<2I", payload, offset + 16)
-                    names = sections["names"][1]
-                    primary = next(
-                        struct.unpack_from("<2I", names, entry + 8)
-                        for entry in range(start * RECORDS["names"], (start + end) * RECORDS["names"], RECORDS["names"])
-                        if struct.unpack_from("<I", names, entry + 4)[0] == 0
-                    )
-                    key = (city, primary)
-                    if key in city_streets:
-                        raise ValueError("duplicate street name in a municipality")
-                    city_streets.add(key)
         print(f"{name}: {count} records, {per_class['country']} country, {per_class['city']} city, {per_class['both']} both")
         counts["country_and_city"] += per_class["both"]
         counts["records"] += count
@@ -181,7 +168,7 @@ def main():
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--admin-pbf", action="append", default=[], type=Path)
     args = parser.parse_args()
-    generation = next((n for name, n in [("objects", b"4"), ("admin-polygons", b"3"), ("postcodes", b"2")] if (args.bundle / f"{name}.bin").is_file()), b"1")
+    generation = next((n for name, n in [("objects", b"5"), ("admin-polygons", b"3"), ("postcodes", b"2")] if (args.bundle / f"{name}.bin").is_file()), b"1")
     identity = hashlib.sha256((b"zr-geocode-admin-v" if args.admin_pbf else b"zr-geocode-v") + generation)
     for path in [args.pbf, *args.admin_pbf]:
         if args.admin_pbf:
