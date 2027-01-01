@@ -36,6 +36,7 @@ const lane_build = @import("lanes.zig");
 const bike_routes = @import("bike_routes.zig");
 const name_details = @import("name_details.zig");
 const link_classification = @import("link_classification.zig");
+const ferry_connections = @import("ferry_connections.zig");
 const grid = @import("../geo/grid.zig");
 const transit_stage = @import("transit_stage.zig");
 const transit_connections = @import("transit_connections.zig");
@@ -1874,6 +1875,79 @@ const LinkSource = struct {
         };
     }
 
+    pub fn nodeAccess(self: LinkSource, id: u32) u16 {
+        return self.plan.nodes.items[id].hot.attr.access;
+    }
+
+    pub fn ferryArcs(self: LinkSource, id: u32, out: *std.ArrayList(ferry_connections.Arc), a: Allocator) !void {
+        const Use = graph.constants.Use;
+        const topo = self.shared.topology;
+        const node = self.plan.nodes.items[id];
+        try out.ensureUnusedCapacity(a, node.degree);
+        for (node.first_alias..node.first_alias + aliasCount(node.degree)) |alias| {
+            try checkDeadline(self.shared.deadline, alias);
+            const first_edge = topo.first_edge[alias];
+            for (topo.slot_refs.data[first_edge..][0..topo.groups[alias].real_degree]) |ref| {
+                const road_arc = try self.arc(ref);
+                const segment = self.shared.segments[ref / 2];
+                const way = self.shared.ways.get(segment.way_id) orelse return error.MissingWayAttributes;
+                const class = way.by_direction[ref & 1];
+                const outbound = @as(u16, @bitCast(class.forwardAccess())) & ferry_connections.vehicular;
+                const inbound = @as(u16, @bitCast(class.reverseAccess())) & ferry_connections.vehicular;
+                const use: Use = @fromBackingInt(class.category.use);
+                out.appendAssumeCapacity(.{
+                    .ref = ref,
+                    .head = road_arc.head,
+                    .way = segment.way_id,
+                    .road_class = road_arc.road_class,
+                    .ferry = (use == .ferry or use == .rail_ferry) and (outbound | inbound) != 0,
+                    .link = class.flags.link,
+                    .road = switch (use) {
+                        .road, .ramp, .turn_channel, .service_road, .other => true,
+                        else => false,
+                    },
+                    .private = class.flags.destination_only,
+                    .outbound = outbound,
+                    .inbound = inbound,
+                    .kph = way.speeds.forward,
+                    .metres = segment.length_m,
+                });
+            }
+        }
+    }
+
+    /// The junctions with a ferry, each once, in the order of their ids.
+    fn landings(self: LinkSource, a: Allocator) !std.ArrayList(u32) {
+        const Use = graph.constants.Use;
+        const shared = self.shared;
+        var ferries: std.AutoHashMapUnmanaged(i64, void) = .empty;
+        defer ferries.deinit(a);
+        var ends: std.ArrayList(u32) = .empty;
+        errdefer ends.deinit(a);
+        var ways = shared.ways.iterator();
+        var i: usize = 0;
+        while (ways.next()) |entry| : (i += 1) {
+            try checkDeadline(shared.deadline, i);
+            const use = entry.value_ptr.by_direction[0].category.use;
+            if (use == @backingInt(Use.ferry) or use == @backingInt(Use.rail_ferry)) try ferries.put(a, entry.key_ptr.*, {});
+        }
+        if (ferries.count() == 0) return ends;
+        for (shared.segments, 0..) |segment, n| {
+            try checkDeadline(shared.deadline, n);
+            if (!ferries.contains(segment.way_id)) continue;
+            for ([_]i64{ segment.from, segment.to }) |id| try ends.append(a, self.plan.by_id.get(id) orelse return error.MissingLinkNode);
+        }
+        std.mem.sortUnstable(u32, ends.items, {}, std.sort.asc(u32));
+        var kept: usize = 0;
+        for (ends.items) |node| {
+            if (kept != 0 and ends.items[kept - 1] == node) continue;
+            ends.items[kept] = node;
+            kept += 1;
+        }
+        ends.shrinkRetainingCapacity(kept);
+        return ends;
+    }
+
     pub fn length(self: LinkSource, ref: u32) f64 {
         return self.shared.segments[ref / 2].length_m;
     }
@@ -1893,6 +1967,7 @@ const Job = struct {
     end: usize,
     interner: classes.Interner,
     link_results: []const link_classification.Result,
+    ferry_streets: *const ferry_connections.Streets,
     result: anyerror!void = {},
 
     fn run(self: *Job) void {
@@ -1934,6 +2009,7 @@ const Job = struct {
                         }
                     }
                 }
+                if (self.ferry_streets.count() != 0 and self.ferry_streets.contains(ref / 2)) class.flags.destination_only = false;
                 if (shared.metadata.signs.ways.count() != 0 or shared.metadata.signs.nodes.count() != 0)
                     class.flags.sign = (try selectEdgeSigns(shared, @intCast(node), segment, ref, class)) != null;
                 edge_class.applySegmentControls(&class, segment.flags, direction == 0, way.attr.oneway);
@@ -2005,7 +2081,12 @@ fn populate(gpa: Allocator, shared: *const Shared, plan: *const Layout, options:
     const run_links = options.reclassify_links or options.infer_turn_channels;
     const classified = try Scratch(link_classification.Result).init(if (run_links) shared.segments.len else 0, options.scratch_dir);
     defer classified.deinit();
-    try link_classification.classify(gpa, LinkSource{ .shared = shared, .plan = plan }, classified.data, .{
+    const source: LinkSource = .{ .shared = shared, .plan = plan };
+    var landings = try source.landings(gpa);
+    defer landings.deinit(gpa);
+    var ferry_streets = try ferry_connections.open(gpa, source, landings.items, options.deadline);
+    defer ferry_streets.deinit(gpa);
+    try link_classification.classify(gpa, source, classified.data, .{
         .reclassify = options.reclassify_links,
         .infer_turn_channels = options.infer_turn_channels,
         .deadline = options.deadline,
@@ -2019,7 +2100,7 @@ fn populate(gpa: Allocator, shared: *const Shared, plan: *const Layout, options:
     for (active, 0..) |*job, i| {
         const start = (nodes * i) / count;
         const end = (nodes * (i + 1)) / count;
-        job.* = .{ .shared = shared, .options = &options, .start = start, .end = end, .interner = .init(gpa), .link_results = classified.data };
+        job.* = .{ .shared = shared, .options = &options, .start = start, .end = end, .interner = .init(gpa), .link_results = classified.data, .ferry_streets = &ferry_streets };
     }
     defer for (active) |*job| job.interner.deinit();
 

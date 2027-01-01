@@ -3656,6 +3656,52 @@ test "a build leaves out the kinds of streets that its options name" {
     }
 }
 
+// Ported from test/gurka/test_ferry_connections.cc (Valhalla 3.9.3).
+test "streets for customers on the way to a ferry are open to all" {
+    const trunk: gurka.Tags = &.{.{ .key = "highway", .value = "trunk" }};
+    const open: gurka.Tags = &.{.{ .key = "highway", .value = "residential" }};
+    const customers: gurka.Tags = &.{ .{ .key = "highway", .value = "residential" }, .{ .key = "access", .value = "customers" } };
+    const ferry: gurka.Tags = &.{
+        .{ .key = "motor_vehicle", .value = "yes" }, .{ .key = "motorcar", .value = "yes" },   .{ .key = "bicycle", .value = "yes" },
+        .{ .key = "moped", .value = "yes" },         .{ .key = "bus", .value = "yes" },        .{ .key = "hov", .value = "yes" },
+        .{ .key = "taxi", .value = "yes" },          .{ .key = "motorcycle", .value = "yes" }, .{ .key = "route", .value = "ferry" },
+    };
+    // The street at the ferry decides: only one that is for customers opens
+    // the streets behind it. A crossing of 1.4 km opens none.
+    for ([_]f64{ 500, 200 }) |grid| {
+        var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer storage.deinit();
+        const a = storage.allocator();
+        const fixture = try gurka.Map.init(a, try gurka.mapToCoordinates(
+            \\A--B--C--D------E--F---G--H--M
+            \\   |  |            |   |
+            \\   I--J            K---L
+        , grid), &.{
+            .{ .label = "AB", .tags = trunk },     .{ .label = "BC", .tags = customers },
+            .{ .label = "BIJC", .tags = open },    .{ .label = "CD", .tags = customers },
+            .{ .label = "DE", .tags = ferry },     .{ .label = "EF", .tags = open },
+            .{ .label = "FG", .tags = customers }, .{ .label = "FKLG", .tags = open },
+            .{ .label = "GH", .tags = open },      .{ .label = "HM", .tags = trunk },
+        }, &.{}, &.{});
+        var built = try Built.assemble(fixture.osm, 1);
+        defer built.deinit();
+        const view = &built.bundle.view;
+        const long = grid == 500;
+        for ([_]struct { []const u8, []const u8, bool }{ .{ "B", "C", !long }, .{ "C", "D", !long }, .{ "F", "G", true } }) |street| {
+            for ([_][2][]const u8{ .{ street[0], street[1] }, .{ street[1], street[0] } }) |ends| {
+                const edge = try view.edge(try directedBetween(view, &fixture, ends[0], ends[1]));
+                try testing.expectEqual(street[2], (try view.class(edge.cls.class_id)).flags.destination_only);
+            }
+        }
+        if (!long) continue;
+        const expected: []const []const u8 = &.{ "AB", "BC", "CD", "DE", "EF", "FKLG", "GH", "HM" };
+        for ([_]routing.costing.auto.Mode{ .auto, .bus, .taxi }) |mode|
+            try checkMotorTrip(routing.costing.auto, mode, a, view, &fixture, "A", "M", "{}", expected);
+        try checkTruckTrip(a, view, &fixture, "A", "M", "{}", expected);
+        try checkMotorTrip(routing.costing.motorcycle, .motorcycle, a, view, &fixture, "A", "M", "{}", expected);
+    }
+}
+
 // Ported from test/gurka/test_sump_buster.cc (Valhalla 3.9.3).
 test "sump buster barriers respect the mode mask and explicit access" {
     const barrier: gurka.Tags = &.{.{ .key = "barrier", .value = "sump_buster" }};
