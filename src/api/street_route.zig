@@ -649,6 +649,10 @@ fn hold(call: Call, kernel: anytype, settings: guide.Settings, key: metric_file.
     // This request makes do with another metric or none, and the next ones
     // may not have to.
     cache.want(call.view, kernel, settings, key, false) catch |err| std.log.warn("a metric was not queued ({t})", .{err});
+    if (cache.await(key, call.control.deadline)) |lease| {
+        call.guidedBy(.metric);
+        return lease;
+    }
     const lease = cache.nearest(call.view, kernel, settings) orelse return null;
     call.guidedBy(.scaled);
     return lease;
@@ -662,7 +666,9 @@ pub fn holdTables(call: Call, kernel: anytype) ?Cache.Lease {
         return lease;
     }
     cache.wantTables(call.view, kernel, key, false) catch |err| std.log.warn("tables were not queued ({t})", .{err});
-    return null;
+    const lease = cache.await(key, call.control.deadline) orelse return null;
+    call.guidedBy(.tables);
+    return lease;
 }
 
 pub fn describe(call: Call, kernel: anytype, travel: tripleg.Travel, path: multi.Route, correlated: []const candidates.PathLocation) !model.TripRoute {

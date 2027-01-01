@@ -8202,15 +8202,36 @@ test "a metric cache builds a repeated option set once and keeps metrics in use"
         lease.release();
         try testing.expect(cache.acquire(setups[1].key) == null);
     }
-    // After a restart the two files that were left are read.
-    var again: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{}, .directory = try io.Directory.open(&scratch.name) };
-    try again.start();
-    defer again.deinit();
-    for (&setups) |*setup| try again.want(view, setup.kernel(a), .{}, setup.key, true);
-    again.settle();
-    try testing.expectEqual(2, again.counters.built.load(.monotonic));
-    try testing.expectEqual(2, again.counters.opened.load(.monotonic));
-    for (setups) |setup| again.acquire(setup.key).?.release();
+    // After a restart the two files that were left are read, as soon as
+    // somebody asks and before anything is built. That is worth a wait.
+    {
+        var again: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{}, .directory = try io.Directory.open(&scratch.name) };
+        defer again.deinit();
+        for (setups[1..3]) |*setup| {
+            try again.want(view, setup.kernel(a), .{}, setup.key, true);
+            try testing.expect(again.await(setup.key, .none) == null);
+        }
+        for ([_]usize{ 0, 3 }) |i| try again.want(view, setups[i].kernel(a), .{}, setups[i].key, false);
+        try testing.expect(again.await(setups[3].key, .fromNowMs(1)) == null);
+        try again.start();
+        again.settleKept();
+        try testing.expectEqual(2, again.counters.opened.load(.monotonic));
+        for ([_]usize{ 3, 0 }) |i| again.await(setups[i].key, .none).?.release();
+        again.settle();
+        try testing.expectEqual(2, again.counters.built.load(.monotonic));
+        try testing.expectEqual(2, again.counters.opened.load(.monotonic));
+        for (setups) |setup| again.acquire(setup.key).?.release();
+    }
+    // A damaged one is made again.
+    try scratch.dir.writeAtomic(&accel.files.filename(.metric, setups[0].key), "ZR");
+    var last: accel.cache.Cache = .{ .gpa = testing.allocator, .topology = topology, .settings = .{}, .directory = try io.Directory.open(&scratch.name) };
+    defer last.deinit();
+    try last.want(view, setups[0].kernel(a), .{}, setups[0].key, false);
+    try last.start();
+    last.settle();
+    try testing.expectEqual(1, last.counters.built.load(.monotonic));
+    try testing.expectEqual(0, last.counters.opened.load(.monotonic));
+    last.acquire(setups[0].key).?.release();
 }
 
 /// A directory for the files of a cache.
@@ -13029,6 +13050,38 @@ test "a route tells what other vehicles need for it" {
     }
 }
 
+test "a walk finds the end of its first street among points that are close together" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    var town: OsrmTown = undefined;
+    const street: []const gurka.Tag = &.{.{ .key = "highway", .value = "residential" }};
+    // The bend P is a metre before the crossing N.
+    try town.start(a, try gurka.mapToCoordinates(
+        \\X---------1-------------------------P
+        \\                                    N-------------------------E--------2---------F
+        \\                                    |                         |
+        \\                                    S                         T
+    , 1), &.{
+        .{ .label = "XPN", .tags = street },
+        .{ .label = "NE", .tags = street },
+        .{ .label = "EF", .tags = street },
+        .{ .label = "NS", .tags = street },
+        .{ .label = "ET", .tags = street },
+    }, &.{}, &.{});
+    defer town.deinit();
+    for ([_][2][]const u8{ .{ "1", "2" }, .{ "2", "1" } }) |trip| {
+        const points = try placesJson(a, &.{ town.fixture.layout.get(trip[0]).?, town.fixture.layout.get(trip[1]).? });
+        const route: std.json.Value = .{ .object = try town.endpoint.post(a, "/route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"locations\":{s}}}", .{points}), 200) };
+        const leg = (try dig(route, .{ "trip", "legs" })).array.items[0];
+        const line = (try dig(leg, .{"shape"})).string;
+        const walked: std.json.Value = .{ .object = try town.endpoint.post(a, "/trace_route", try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"edge_walk\",\"encoded_polyline\":{f}}}", .{std.json.fmt(line, .{})}), 200) };
+        const found = (try dig(walked, .{ "trip", "legs" })).array.items[0];
+        try testing.expectEqualStrings(line, (try dig(found, .{"shape"})).string);
+        try testing.expectApproxEqAbs(number(try dig(leg, .{ "summary", "length" })), number(try dig(found, .{ "summary", "length" })), 0.0011);
+    }
+}
+
 /// The first vehicle is the one of the route, and the last one may not take
 /// it. For a whole route the others are slower one after another.
 fn expectSlower(a: std.mem.Allocator, part: std.json.ObjectMap, own: []const u8, prefix: []const u8, names: []const []const u8, whole: bool) !void {
@@ -15045,4 +15098,43 @@ test "no other stations make the trip cheaper" {
     errdefer std.debug.print("{any} trips without, with one and with more rides, {d} without a way\n", .{ ridden, none });
     try testing.expect(ridden[0] > 5 and ridden[1] > 20 and ridden[2] > 0);
     try testing.expect(rows > 30);
+}
+
+test "traces need no more memory once the server is warm" {
+    var storage: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer storage.deinit();
+    const a = storage.allocator();
+    const ways = comptime [_]gurka.Way{
+        .{ .label = "ABC", .tags = &.{.{ .key = "highway", .value = "primary" }} },
+        .{ .label = "DEF", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "AD", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "BE", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+        .{ .label = "CF", .tags = &.{.{ .key = "highway", .value = "residential" }} },
+    };
+    var town: OsrmTown = undefined;
+    try town.start(a, try gurka.mapToCoordinates(
+        \\A----B----C
+        \\|    |    |
+        \\D----E----F
+    , 100), &ways, &.{}, &.{});
+    defer town.deinit();
+    town.svc.register(.trace_attributes, routing.api.trace_attributes_action.handle);
+    var backing = std.testing.FailingAllocator.init(testing.allocator, .{});
+    var endpoint: Endpoint = .{ .svc = &town.svc, .arena = .init(backing.allocator(), .{}), .scratch = .init(backing.allocator(), .{}) };
+    defer endpoint.deinit();
+
+    const points = try a.alloc(routing.geo.PointLL, 4);
+    for (points, [_][]const u8{ "A", "B", "E", "F" }) |*point, label| point.* = town.fixture.findNode(label).?.location;
+    const places = try placesJson(a, points);
+    var bodies: [2][]const u8 = undefined;
+    for (&bodies, [_][]const u8{ "map_snap", "edge_walk" }) |*body, mode| body.* = try std.fmt.allocPrint(a, "{{\"costing\":\"auto\",\"shape_match\":\"{s}\",\"shape\":{s}}}", .{ mode, places });
+    var warm: usize = 0;
+    for (0..23) |round| {
+        for ([_][]const u8{ "/trace_route", "/trace_attributes" }) |path| {
+            for (bodies) |body| _ = try endpoint.send(path, &.{}, body, 200);
+        }
+        if (round == 2) warm = backing.allocations;
+    }
+    try testing.expect(warm != 0);
+    try testing.expectEqual(warm, backing.allocations);
 }
