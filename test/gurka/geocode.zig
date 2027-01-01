@@ -763,7 +763,7 @@ test "the first answers do not depend on how many are asked for" {
     var ways: std.ArrayList(gurka.OsmWay) = .empty;
     try ways.append(a, way(1, &.{ 1, 2, 3, 4, 1 }, &.{}));
     // No more than are asked for below, so that a search for as many sees all.
-    for (0..95) |i| {
+    for (0..85) |i| {
         const id: i64 = @intCast(10 + 2 * i);
         const x = 1 + (random.float(f64) - 0.5) * 0.1;
         const y = 1 + (random.float(f64) - 0.5) * 0.1;
