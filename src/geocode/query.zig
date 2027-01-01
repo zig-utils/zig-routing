@@ -413,7 +413,7 @@ pub const Engine = struct {
         defer matches.deinit();
         var reach: ?rank.Reach = if (filters.near) |near| .init(near, filters.pull) else null;
         const given = scope.country_score + rank.languageBonus(filters);
-        if (reach != null or filters.bounds != null) matches.nearby = .{
+        matches.passing = .{
             .zones = &self.zones,
             .limit = .{ .reach = reach, .bounds = filters.bounds },
             .given = given,
